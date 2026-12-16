@@ -6,6 +6,7 @@ const GATE_MARGIN = 10;      // a gate reaches this far beyond the road edge, m
 const TELEPORT = 10;         // a larger move in one step is a reset, not driving, m
 const WRONG_WAY_SPEED = 3;   // m/s against the track
 const WRONG_WAY_TIME = 0.6;  // s
+const END_SLACK = 1e-6;      // a pass: the road end may project this far short of the finish gate (rounding), m
 
 /**
  * @param {object} track see CONTRACT.md "Track"
@@ -70,7 +71,7 @@ export function createRace(track) {
           if (ahead <= 0) ahead += track.length;
           else if (ahead > track.length) ahead -= track.length;
         } else if (ahead <= 0) continue;
-        if (ahead <= moved) return passGate(i, (1 - ahead / moved) * dt);
+        if (ahead <= moved + (closed ? 0 : END_SLACK)) return passGate(i, Math.max(0, 1 - ahead / moved) * dt);
       }
       return null;
     },

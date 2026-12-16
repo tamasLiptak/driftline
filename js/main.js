@@ -10,6 +10,9 @@ import { createDrift } from './game/drift.js';
 import { createRace } from './game/race.js';
 import { createCarView } from './car/carView.js';
 import { createWorld } from './world/world.js';
+import { moodOf } from './world/moods.js';
+import { sceneryQuality } from './world/quality.js';
+import { createPost, GRAPHICS } from './fx/post.js';
 import { createChaseCamera, FOV_MIN, FOV_MAX } from './fx/camera.js';
 import { createFx } from './fx/fx.js';
 import { createInput } from './input.js';
@@ -28,8 +31,10 @@ const VIEW_NAMES = { chase: 'Chase camera', drift: 'Drift camera', far: 'Far cam
 
 const canvas = document.getElementById('game');
 const ui = document.getElementById('ui');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+// No canvas MSAA: the post effects draw the scene into their own 4x MSAA target and only a
+// full-screen quad reaches the canvas.
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.toneMapping = THREE.ACESFilmicToneMapping; // applied once, by the OutputPass of js/fx/post.js
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.localClippingEnabled = true; // the cockpit cuts the body skin away inside the cabin
@@ -40,6 +45,9 @@ const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1500);
 scene.userData.renderer = renderer;
 const save = createSave();
 const saved = save.get();
+/** Post effects for every track and the showroom. Without them (no WebGL2 float targets) the scene draws directly. */
+let post = null;
+try { post = createPost(renderer, { tier: saved.graphics }); } catch (e) { console.error('post effects off', e); }
 const chase = createChaseCamera(camera);
 chase.mode = saved.camera;
 chase.fov = saved.fov;
@@ -56,15 +64,25 @@ const trackCache = new Map();
 const defOf = (id) => TRACK_DEFS.find((d) => d.id === id) ?? TRACK_DEFS[0];
 let track = null, world = null, race = null, hud = null;
 
-/** Build (or take from the cache) and show a track. Disposes the old world. */
-function loadTrack(id) {
+let worldTier = null; // graphics tier the current world was built with
+const kindOf = (def) => def.kind ?? 'circuit';
+/** True if the loaded world was built for another scenery quality than the saved tier asks for. */
+function worldOutdated() {
+  const tier = save.get().graphics, kind = kindOf(track.def);
+  return sceneryQuality(kind, worldTier) !== sceneryQuality(kind, tier);
+}
+
+/** Build (or take from the cache) and show a track. Disposes the old world. force: rebuild the same track. */
+function loadTrack(id, force = false) {
   const def = defOf(id);
-  if (track?.def?.id === def.id && world) return track;
+  if (track?.def?.id === def.id && world && !force) return track;
   world?.dispose();
   world = null;
   track = trackCache.get(def.id) ?? buildTrack(def);
   trackCache.set(def.id, track);
-  world = createWorld(scene, track, { quality: 'medium' });
+  worldTier = save.get().graphics;
+  world = createWorld(scene, track, { quality: worldTier });
+  post?.setGrade(moodOf(world.mood ?? track.mood).grade);
   race = createRace(track);
   hud?.setTrack(track, { record: save.best(def.id, game.config.mode)?.time ?? null });
   fx.clear();
@@ -214,7 +232,7 @@ let showroomLoading = null;
 function withShowroom(fn) {
   if (showroom) { fn(showroom); return; }
   showroomLoading ??= import('./menu/showroom.js').then(({ createShowroom }) => {
-    showroom = createShowroom(renderer, CAR_SPECS, { colors: COLORS });
+    showroom = createShowroom(renderer, CAR_SPECS, { colors: COLORS, post });
     return showroom;
   });
   showroomLoading.then(fn, (e) => console.error('showroom', e));
@@ -259,16 +277,20 @@ const menu = createMenu(ui, {
       save.set({ fov: chase.fov });
       if (game.state === 'paused') { chase.snap(shownCar(), track); }
     },
+    graphics: () => post?.tier ?? save.get().graphics,
+    onGraphics(tier) { setGraphics(tier); },
   },
   async onStart(config) {
     save.set(config);
     audio.unlock();
     showroom?.pause();
-    if (track.def.id !== defOf(config.trackId).id) {
+    const other = track.def.id !== defOf(config.trackId).id;
+    if (other || worldOutdated()) {
+      // Another track, or the graphics tier asks for other scenery: build it now, never mid-race.
       game.state = 'loading';
       menu.loading(`Loading ${defOf(config.trackId).name}`);
       await frames();          // let the note paint before the build blocks the page
-      loadTrack(config.trackId);
+      loadTrack(config.trackId, !other);
       menu.loading(null);
     }
     startRun(config);
@@ -437,11 +459,29 @@ function adaptResolution(raw) {
   }
 }
 
+/**
+ * Graphics tier from the settings: effects switch at once, the scenery follows at the next track start
+ * (the world is never rebuilt while driving).
+ */
+function setGraphics(tier) {
+  if (!GRAPHICS.includes(tier)) return;
+  const changed = tier !== post?.tier;
+  save.set({ graphics: tier });
+  post?.setTier(tier);
+  if (changed) {
+    // A new tier costs a different amount: let the resolution scaler measure again from full size.
+    Object.assign(resolution, { scale: 1, time: 0, frames: 0, before: 0, done: false });
+    resize();
+  }
+  if (game.state === 'paused' || game.state === 'held') present(0);
+}
+
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   if (!w || !h) return;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5) * resolution.scale);
   renderer.setSize(w, h, false);
+  post?.setSize(w, h, renderer.getPixelRatio());
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -506,7 +546,25 @@ function present(dt) {
   else if (dt > 0) chase.update(car, dt, track);
   world.update(dt, car.pos);
   if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode });
-  renderer.render(scene, camera);
+  if (post) {
+    post.render(scene, camera, {
+      speed01: car.speed / topSpeed(car.spec),
+      boost: car.boosting ?? 0,
+      cockpit: !filming && chase.mode === 'cockpit',
+    });
+  } else renderer.render(scene, camera);
+}
+
+/** Top speed in the top gear at the redline, m/s: the speed blur's 100 %. */
+const topSpeeds = new Map();
+function topSpeed(spec) {
+  let v = topSpeeds.get(spec);
+  if (!v) {
+    const top = spec.gears?.at(-1) ?? 1, final = spec.finalDrive ?? 4;
+    v = spec.redline * Math.PI / 30 / (top * final) * (spec.wheelRadius ?? 0.3) || 60;
+    topSpeeds.set(spec, v);
+  }
+  return v;
 }
 
 // The autopilot drives the title background once its module is there (it may not exist yet).
@@ -542,7 +600,11 @@ window.DRIFTLINE = {
   get view() { return game.view; },
   get menu() { return menu; },
   get showroom() { return showroom; },
+  get post() { return post; },
+  /** Switch the graphics tier like the Settings screen does; scenery follows at the next start(). */
+  graphics(tier) { setGraphics(tier); return this.info().graphics; },
   cars, drift, chase, renderer, scene, save, attract,
+  renderCamera: camera,
   /** Simulate `seconds` synchronously with a fixed input, or input = (car, t) => input. `shift` acts as one key press. */
   sim(seconds, controls = {}) {
     const n = Math.round(seconds / DT);
@@ -560,7 +622,9 @@ window.DRIFTLINE = {
   },
   /** Race at once, without the menu. config: { trackId, carId, mode, manual }, all optional. */
   start(config = {}) {
-    if (config.trackId) loadTrack(config.trackId);
+    const id = config.trackId ? defOf(config.trackId).id : track.def.id;
+    if (id !== track.def.id) loadTrack(id);
+    else if (worldOutdated()) loadTrack(id, true); // the graphics tier changed since this world was built
     menu.hide();
     showroom?.pause();
     startRun({ ...game.config, ...config, trackId: track.def.id });
@@ -595,8 +659,10 @@ window.DRIFTLINE = {
       slipDeg: Math.round(c.slipAngle * 57.3), pos: { ...c.pos }, boost: drift.boost, pending: drift.pending,
       score: drift.score, lap: race.lap, lapTime: race.lapTime, finished: game.finished,
       frameMs: +frameMs.toFixed(1), workMs: +workMs.toFixed(2), resolution: +resolution.scale.toFixed(2),
-      calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
-      memory: { ...renderer.info.memory },
+      calls: post ? post.sceneInfo.calls : renderer.info.render.calls,
+      triangles: post ? post.sceneInfo.triangles : renderer.info.render.triangles,
+      memory: { ...renderer.info.memory }, programs: renderer.info.programs?.length ?? 0,
+      graphics: { tier: post?.tier ?? save.get().graphics, saved: save.get().graphics, passes: post?.passes ?? [], world: worldTier },
     };
   },
 };

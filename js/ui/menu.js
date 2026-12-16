@@ -24,6 +24,11 @@ const GEARBOXES = [
   ['auto', 'Automatic', 'Shifts for you.'],
   ['manual', 'Manual', 'You shift with E and Q, or RB and LB.'],
 ];
+const GRAPHICS = [
+  ['low', 'Low', 'Colour grade only. Lightest on the graphics card; less roadside detail on the pass.'],
+  ['medium', 'Medium', 'Adds bloom on lights and sky and a speed blur at the screen edges.'],
+  ['high', 'High', 'Adds soft contact shadows (ambient occlusion) and the densest roadside on the pass.'],
+];
 const MOODS = { day: 'Day', afternoon: 'Afternoon', dusk: 'Dusk' };
 const CONTROLS = [
   ['Throttle', ['W', '↑'], 'RT'],
@@ -233,6 +238,8 @@ export function createMenu(root, o) {
     view.onFov?.(Number(fovInput.value));
   }
   fovInput._lr = (dir) => { fovInput.stepUp(dir); changeFov(); }; // stepUp(-1) steps down, both stay in range
+  // Left and right on the focused tier pick the next one, like the other toggles.
+  const graphicsToggle = segmented('Graphics', GRAPHICS, () => view.graphics?.() ?? 'medium', (v) => view.onGraphics?.(v));
   const settingsEl = h('section.screen.screen-panel.screen-settings', { 'aria-label': 'Settings' },
     h('div.panel', null,
       heading(null, 'Settings'),
@@ -240,7 +247,11 @@ export function createMenu(root, o) {
         h('div.setting-head', null, h('span.field-label', null, 'Field of view'), fovValue),
         fovInput,
         h('p.setting-note', null, 'Horizontal degrees, for every camera. Wide values show more of the cockpit. V or D-pad down changes it while driving.')),
-      h('p.setting-later', null, 'Graphics and sound settings come later.')));
+      h('div.setting.setting-graphics', null,
+        h('div.setting-head', null, h('span.field-label', null, 'Graphics')),
+        graphicsToggle.el,
+        h('p.setting-note', null, 'Effects change at once. Roadside detail on the pass changes at the next start.')),
+      h('p.setting-later', null, 'Sound settings come later.')));
 
   const controlsEl = h('section.screen.screen-panel.screen-controls', { 'aria-label': 'Controls' },
     h('div.panel.panel-wide', null,
@@ -291,7 +302,7 @@ export function createMenu(root, o) {
     title: { el: titleEl, rows: () => titleButtons.map((b) => [b]), first: () => titleButtons[0], back: () => {} },
     tracks: { el: tracksEl, rows: () => [modeToggle.buttons, cards], first: () => cards.find((c) => c.dataset.id === picked.trackId) ?? cards[0], enter: refreshCards },
     cars: { el: carsEl, rows: () => [[carPicker], gearToggle.buttons, [raceButton]], first: () => raceButton, enter: () => { gearToggle.refresh(); showCar(); } },
-    settings: { el: settingsEl, rows: () => [[fovInput]], first: () => fovInput, enter: () => { fovInput.value = fovNow(); fovValue.textContent = `${fovInput.value}°`; } },
+    settings: { el: settingsEl, rows: () => [[fovInput], graphicsToggle.buttons], first: () => fovInput, enter: () => { fovInput.value = fovNow(); fovValue.textContent = `${fovInput.value}°`; graphicsToggle.refresh(); } },
     controls: { el: controlsEl, rows: () => [[backButton]], first: () => backButton },
     pause: { el: pauseEl, rows: () => pauseButtons.map((b) => [b]), first: () => pauseButtons[0], back: resume },
     result: { el: resultEl, rows: () => resultButtons.map((b) => [b]), first: () => resultButtons[0], back: quit },

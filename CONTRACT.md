@@ -284,3 +284,96 @@ export function createSave(storage = globalThis.localStorage): {
   record(trackId, mode, time, carId): boolean   // true = new best, stored
 }
 ```
+
+
+## Pass density and post effects (2026-12-16)
+
+Additions for `docs/superpowers/plans/2026-12-16-pass-density-graphics.md`. Where they differ from
+the sections above, these win.
+
+### Post effects: `js/fx/post.js`
+
+three.js addons come from `three@0.170.0` `examples/jsm/`, copied unchanged into `vendor/addons/`
+(`postprocessing/`, `shaders/`, `math/`, MIT licence in `vendor/addons/LICENSE`), import map
+`"three/addons/": "./vendor/addons/"`. Importing `post.js` touches no WebGL (Node tests import it).
+
+```js
+export const GRAPHICS = ['low', 'medium', 'high'];
+export function passesFor(tier): string[];
+// low    ['render', 'grade', 'output']
+// medium ['render', 'bloom', 'grade', 'blur', 'output']
+// high   ['render', 'gtao', 'bloom', 'grade', 'blur', 'output']
+export function speedBlurAmount(speed01, boost, cockpit): number;  // 0..1; 0 below speed01 0.55,
+// max at 1; boost adds up to +0.35; cockpit x 0.25
+export function createPost(renderer, { tier = 'high' } = {}): {
+  tier,                                   // current tier
+  setTier(t),                             // at once; passes only switch enabled, nothing compiles
+  setGrade(grade),                        // Mood.grade
+  setSize(w, h, pixelRatio),              // CSS size + renderer pixel ratio; call on every resize
+  render(scene, camera, { speed01 = 0, boost = 0, cockpit = false, grade? } = {}),
+                                          // scene/camera may change every call; grade overrides for this frame
+  sceneInfo: { calls, triangles },        // of the scene pass alone (renderer.info only sees the last quad)
+  sizes, passes, debug,                   // debugging
+  dispose() };
+```
+
+Pipeline: the scene renders linear into its own 4x MSAA half-float target with a depth texture
+(the canvas has no MSAA, `antialias: false`). GTAO (high) reads that depth at half resolution
+(normals rebuilt from depth once into a float G-buffer, nothing beyond 70 m), so it needs no
+second scene render and respects alpha test, clipping and the cockpit cut-away. Then
+UnrealBloomPass, grade + vignette, radial speed blur, OutputPass (ACES from
+`renderer.toneMapping`, sRGB). All passes are created once; the first frame draws every pass once
+so a tier switch never compiles mid-race. Materials with `toneMapped: false` now get ACES too.
+
+### Moods: `js/world/moods.js`
+
+```js
+Mood.grade = { exposure, contrast, saturation, lift: [r, g, b], gain: [r, g, b], vignette /* 0..1 */,
+  bloom: { strength, radius, threshold /* linear luminance, (0, 2] */ } };   // day, afternoon, dusk
+```
+
+### Save: `js/save.js`
+
+```js
+export const SAVE_GRAPHICS = ['low', 'medium', 'high'];
+export const DEFAULT_GRAPHICS = 'medium';        // High (GTAO) is over the 7 ms budget on the pass
+export const TRACK_LAYOUTS = { 'kurogane-pass': 2 }; // missing track = layout 1
+save.get().graphics                              // one of SAVE_GRAPHICS
+// Best times are stored as { time, carId, layout }; a record of another layout is dropped on load.
+// best() still returns { time, carId }.
+```
+
+### Menu: `js/ui/menu.js`
+
+`view` gains `graphics(): tier` and `onGraphics(tier)`. Settings shows a "Graphics" row
+Low / Medium / High (left/right on keyboard and pad, like the other toggles).
+
+### Main and showroom
+
+- `main.js` draws race, pause and title background through `post.render(scene, camera,
+  { speed01: speed / top speed in top gear at the redline, boost: car.boosting, cockpit })`,
+  calls `post.setGrade(moodOf(world.mood).grade)` after each track load and `post.setSize` on every
+  resize, including the automatic resolution scaler.
+- `createWorld(scene, track, { quality: save.get().graphics })`. A tier change applies the effects
+  at once and the scenery at the next start (only when `sceneryQuality(kind, tier)` differs; circuits
+  stay 'medium'), using `sceneryQuality` from `js/world/quality.js`.
+- `createShowroom(renderer, specs, { colors, post })` draws through the same post with its own scene,
+  camera and studio grade.
+- Debug: `DRIFTLINE.info().graphics` = `{ tier, saved, passes, world }`, `DRIFTLINE.graphics(tier)`,
+  `DRIFTLINE.post`, `DRIFTLINE.renderCamera`; `info().calls/triangles` are the scene pass alone,
+  `info().programs` the program count.
+
+### Pass scenery: `js/world/*`
+
+```js
+sceneryQuality(kind /* 'pass' | 'circuit' */, tier) -> tier for a pass, always 'medium' otherwise   // js/world/quality.js
+planRoadside(track, quality, heightAt) -> Array<{ kind, x, y, z, yaw, scale, variant, side, dist }>  // js/world/roadsidePlan.js, pure
+  // kind: 'rock' | 'retaining' | 'gutter' | 'undergrowth' | 'delineator' | 'chevron' | 'warning' | 'kmpost' | 'pole' | 'treeNear'
+SOLID_KINDS   // Set of kinds that look like hard obstacles: always behind the wall line
+createRoadside(scene, track, terrain, quality, mood) -> { items, update(focus), dispose() }   // js/world/roadside.js
+createVista(scene, track, terrain, quality, mood) -> { update(focus), dispose() }  // js/world/vista.js: ridgelines, valley mist, village and house lights
+bakeCells(parent, material, pieces, { cell, hideAt, order })  // js/world/instances.js: static pieces merged per cell
+```
+
+`createWorld(scene, track, { quality })` maps `quality` through `sceneryQuality(track.def.kind, quality)` and builds
+roadside and vista for passes only.

@@ -6,7 +6,7 @@ import { buildTrack, trackOutline } from '../js/track/buildTrack.js';
 /** Spec table (design 2026-12-15, section 6). `widthAll` bounds every sample, `width` the straights. */
 const TABLE = {
   'redline-circuit': { name: 'Redline Circuit', kind: 'circuit', laps: 3, mood: 'afternoon', length: [2000, 2400], width: [14, 16], widthAll: [14, 18] },
-  'kurogane-pass': { name: 'Kurogane Pass', kind: 'pass', laps: 1, mood: 'dusk', length: [2800, 3200], width: [9, 11], widthAll: [9, 14] },
+  'kurogane-pass': { name: 'Kurogane Pass', kind: 'pass', laps: 1, mood: 'dusk', length: [4800, 5300], width: [8, 9], widthAll: [8, 12.5] },
   'proving-ground': { name: 'Proving Ground', kind: 'circuit', laps: 3, mood: 'day', length: [1400, 1900], width: [12, 15], widthAll: [12, 15] },
 };
 
@@ -206,13 +206,15 @@ for (const def of TRACK_DEFS) {
       assert.equal(track.pad, null);
       const s = points[0], f = points[N - 1];
       const drop = track.heightAt(s.x, s.z) - track.heightAt(f.x, f.z);
-      assert.ok(drop >= 150 && drop <= 300, `drop ${drop}`);
+      assert.ok(drop >= 280 && drop <= 450, `drop ${drop}`);
       for (let i = 0; i + 20 < N; i++) {
         const g = Math.abs(points[i + 20].y - points[i].y) / 20;
         assert.ok(g <= 0.12, `grade ${g} at ${i}`);
       }
       const hairpins = measureCorners().filter((c) => c.r <= 25 && c.angle > 140);
-      assert.ok(hairpins.length >= 4, `hairpins ${hairpins.length}`);
+      assert.ok(hairpins.length >= 7 && hairpins.length <= 8, `hairpins ${hairpins.length}`);
+      // A narrow mountain road: the runoff between edge and wall is 0.5 to 1 m.
+      assert.ok(def.runoff >= 0.5 && def.runoff <= 1, `runoff ${def.runoff}`);
       assert.ok(track.startDist >= 15 && track.startDist < 60, `startDist ${track.startDist}`);
     });
 
@@ -320,7 +322,9 @@ for (const def of TRACK_DEFS) {
           const q = offset(p, p.width * f);
           const dd = (track.heightAt(q.x + p.tx * e, q.z + p.tz * e) - 2 * track.heightAt(q.x, q.z)
             + track.heightAt(q.x - p.tx * e, q.z - p.tz * e)) / (e * e);
-          if (prev !== null) assert.ok(Math.abs(dd - prev) < 0.0002, `h'' jump ${dd - prev} at ${d} lane ${f} scale ${e}`);
+          // Tight hairpins (radius under 30 m, slow) on the pass bank hard on a narrow road: a little more there.
+          const limit = def.kind === 'pass' && track.corners.some((c) => c.radius < 30 && d > c.from - 15 && d < c.to + 15) ? 0.0003 : 0.0002;
+          if (prev !== null) assert.ok(Math.abs(dd - prev) < limit, `h'' jump ${dd - prev} at ${d} lane ${f} scale ${e}`);
           prev = dd;
         }
       }
@@ -425,6 +429,8 @@ for (const def of TRACK_DEFS) {
 
   test(`${id}: walls form closed lines and never intrude on road, pad or entrance`, () => {
     const ends = new Map();
+    // Circuits keep 2.5 m of runoff or more; the pass keeps most of its narrow runoff.
+    const clear = def.kind === 'pass' ? def.runoff * 0.7 : 2.5;
     for (const w of track.walls) {
       assert.ok(['rail', 'concrete', 'tires'].includes(w.kind));
       assert.ok(w.h >= 0.6 && w.h <= 2);
@@ -434,7 +440,7 @@ for (const def of TRACK_DEFS) {
       for (let t = 0; t <= len; t += 0.5) {
         const x = w.x1 + ((w.x2 - w.x1) * t) / len, z = w.z1 + ((w.z2 - w.z1) * t) / len;
         const p = track.project(x, z);
-        assert.ok(Math.abs(p.lateral) > points[p.index].width / 2 + 2.5, `wall on road at ${p.dist}: ${p.lateral}`);
+        assert.ok(Math.abs(p.lateral) > points[p.index].width / 2 + clear, `wall on road at ${p.dist}: ${p.lateral}`);
         const s = track.surfaceAt(x, z);
         assert.ok(s === 'grass' || s === 'gravel', `wall on ${s} at ${x},${z}`);
       }

@@ -19,7 +19,7 @@ function leafCard(size) {
 }
 
 // `thin` keeps every third card and enlarges it, for distant trees.
-function treeParts(conifer, thin = false) {
+export function treeParts(conifer, thin = false) {
   const rnd = seeded(conifer ? 3 : 7);
   let nth = 0;
   const H = conifer ? 9 : 7.2;
@@ -59,7 +59,7 @@ function treeParts(conifer, thin = false) {
   return merge([stem, leaves]);
 }
 
-function leafMaterial(tex) {
+export function leafMaterial(tex) {
   // Cards are lit by the crown normal on both sides.
   return matteMaterial({ map: tex, alphaTest: 0.42, alphaToCoverage: true, side: THREE.DoubleSide }, (s) => {
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;');
@@ -208,7 +208,7 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
     // At dusk the trees neither cast nor receive sun shadows: the low sun is weak, the saving is big.
     sets.push(scatter(group, [
       { geometry: near, far, farAt: 35, material: mat, order: 2, cast: quality !== 'low' && !pass },
-    ], list, pass ? { cell: 90, receive: false, hideAt: (mood.fog?.far ?? 1e4) * 0.85 } : { cell: 120 }));
+    ], list, pass ? { cell: 130, receive: false, hideAt: (mood.fog?.far ?? 1e4) * 0.85 } : { cell: 120 }));
   }
 
   // ---- light poles just behind the wall, alternating sides (circuits)

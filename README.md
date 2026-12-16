@@ -6,13 +6,15 @@ build step and there are no asset files.
 
 **Status:** phase 3. Two cars, three tracks, a cockpit view with hand-over-hand steering, and a full
 menu: title screen, track choice, car turntable, pause and result. Best times are saved per track and mode.
+Post effects (bloom, colour grade, speed blur, GTAO on High) on every track; Settings has a Graphics
+tier Low / Medium / High (default Medium, which keeps every track under 7 ms per frame on an RTX 4060).
 
 ## Tracks
 
 | Track | Kind | Length | Mood |
 |---|---|---|---|
 | Redline Circuit | circuit, 3 laps | 2.1 km | sunny afternoon |
-| Kurogane Pass | mountain pass, one downhill run | 3.0 km | dusk, headlights on |
+| Kurogane Pass | narrow mountain pass, one downhill run, 8 hairpins, dense roadside | 4.9 km | dusk, headlights on |
 | Proving Ground | circuit, 3 laps, with a practice pad | 1.6 km | day |
 
 ## Run

@@ -644,3 +644,47 @@ test('pass: reversing over a line does nothing', () => {
   assert.equal(drive(race, car, PL + 3, 20, 0, pass).at(-1).type, 'finish');
   assert.equal(race.finished, true);
 });
+
+test('kurogane-pass: the autopilot finishes the run', async () => {
+  const { DT: STEP, CAR_SPECS, createCar, stepCars } = await import('../js/physics/car.js');
+  const { createAutopilot } = await import('../js/game/autopilot.js');
+  // The spawn stands just before the start line (startDist): the clock starts when the car crosses it.
+  const car = createCar(CAR_SPECS.kaido86, 'arcade', pass.spawn);
+  const drift = createDrift(), race = createRace(pass), pilot = createAutopilot(pass);
+  const input = { throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0, shift: 0, manual: false };
+  let contact = 0;
+  for (let t = 0; t < 300 && !race.finished; t += STEP) {
+    pilot.control(car, drift, race, input);
+    const events = stepCars([car], [input], pass, STEP);
+    if (events.some((e) => e.type === 'wall')) contact += STEP;
+    drift.update(car, events, pilot.wantBoost, STEP);
+    race.update(car, STEP);
+  }
+  assert.ok(race.finished, `stuck at ${pilot.dist.toFixed(0)} m`);
+  assert.ok(contact < 3, `wall contact ${contact.toFixed(2)} s`);
+});
+
+test('a pass finishes even when the road end projects a hair short of the finish gate', () => {
+  // The last centreline sample can sit 1 ulp below track.length, so project() never reaches the gate exactly.
+  const length = 100, end = length * (1 - Number.EPSILON);
+  let x = 0;
+  const point = { width: 9, tx: 1, tz: 0 };
+  const track = {
+    closed: false, laps: 1, length, startDist: 10,
+    checkpoints: [{ dist: 50, x: 50, y: 0, z: 0, yaw: 0 }, { dist: length, x: length, y: 0, z: 0, yaw: 0 }],
+    points: [point],
+    spawn: { pos: { x: 0, y: 0, z: 0 }, yaw: 0 },
+    project(px, pz, _hint, out) { out.dist = Math.min(px, end); out.lateral = 0; out.index = 0; out.offRoad = false; return out; },
+  };
+  const race = createRace(track);
+  const car = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 20, y: 0, z: 0 }, gear: 3 };
+  let finish = null;
+  for (let i = 0; i < 2000 && !finish; i++) {
+    x += 20 / 120;
+    car.pos.x = x;
+    const e = race.update(car, 1 / 120);
+    if (e?.type === 'finish') finish = e;
+  }
+  assert.ok(finish, 'finish event');
+  assert.equal(race.finished, true);
+});

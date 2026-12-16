@@ -1,4 +1,4 @@
-// DRIFTLINE saved data: last setup, camera, field of view and best times per track and mode.
+// DRIFTLINE saved data: last setup, camera, field of view, graphics tier and best times per track and mode.
 // Pure JS (no DOM): the storage is anything with getItem/setItem. Never throws: a broken or
 // blocked storage just means nothing survives a reload.
 
@@ -11,8 +11,18 @@ export const SAVE_CARS = ['kaido86', 'brawlerV8'];
 const MODES = ['arcade', 'sim'];
 const CAMERAS = ['chase', 'drift', 'far', 'hood', 'cockpit'];
 const FOV_MIN = 80, FOV_MAX = 120;
+/** Graphics tiers, as in js/fx/post.js GRAPHICS (kept here too: the save is pure JS, without three.js). */
+export const SAVE_GRAPHICS = ['low', 'medium', 'high'];
+/** Tier on a fresh save. */
+export const DEFAULT_GRAPHICS = 'medium'; // High (GTAO) goes over the 7 ms budget on the pass, measured 2026-12-16
+/**
+ * Layout number per track. Raise it when a track is rebuilt so old best times no longer count;
+ * a track that is missing here has layout 1.
+ */
+export const TRACK_LAYOUTS = Object.freeze({ 'kurogane-pass': 2 });
+const layoutOf = (trackId) => TRACK_LAYOUTS[trackId] ?? 1;
 
-const DEFAULTS = Object.freeze({ trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90 });
+const DEFAULTS = Object.freeze({ trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
@@ -25,6 +35,7 @@ const VALID = {
   manual: (v) => typeof v === 'boolean',
   camera: (v) => CAMERAS.includes(v),
   fov: (v) => typeof v === 'number' && Number.isFinite(v) && v >= FOV_MIN && v <= FOV_MAX,
+  graphics: (v) => SAVE_GRAPHICS.includes(v),
 };
 
 /** Copy the valid fields of `patch` onto `into`. */
@@ -36,12 +47,18 @@ function merge(into, patch) {
   return into;
 }
 
-/** Only well-formed records survive loading. */
+/**
+ * Only well-formed records of the current track layout survive loading. Records from before layouts
+ * existed count as layout 1.
+ */
 function cleanBest(raw) {
   const out = {};
   if (!isObject(raw)) return out;
   for (const [key, r] of Object.entries(raw)) {
-    if (isObject(r) && isTime(r.time) && typeof r.carId === 'string') out[key] = { time: r.time, carId: r.carId };
+    if (!isObject(r) || !isTime(r.time) || typeof r.carId !== 'string') continue;
+    const layout = r.layout ?? 1;
+    if (layout !== layoutOf(key.split('|')[0])) continue;
+    out[key] = { time: r.time, carId: r.carId, layout };
   }
   return out;
 }
@@ -93,7 +110,7 @@ export function createSave(storage = defaultStorage()) {
     /** Best total time on a track in a mode, with the car it was set with. */
     best(trackId, mode) {
       const r = best[keyOf(trackId, mode)];
-      return r ? { ...r } : null;
+      return r ? { time: r.time, carId: r.carId } : null;
     },
 
     /**
@@ -104,7 +121,7 @@ export function createSave(storage = defaultStorage()) {
       if (!isTime(time)) return false;
       const key = keyOf(trackId, mode);
       if (best[key] && best[key].time <= time) return false;
-      best[key] = { time, carId: String(carId) };
+      best[key] = { time, carId: String(carId), layout: layoutOf(trackId) };
       write();
       return true;
     },

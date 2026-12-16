@@ -176,8 +176,30 @@ window.TRACKDEV = {
   size(w = 1920, h = 1080) { window.removeEventListener("resize", resize); renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); },
   /** Rebuild the world n times (leak check). */
   rebuild(n = 1) {
-    for (let i = 0; i < n; i++) { world.dispose(); world = createWorld(scene, track, { quality: 'medium' }); }
+    for (let i = 0; i < n; i++) { world.dispose(); world = createWorld(scene, track, { quality: query.get('quality') ?? 'medium' }); }
     view.setHeadlights?.(world.headlights);
     return { geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, children: scene.children.length };
+  },
+  /**
+   * Leak check: switch the world `n` times between this track and another one (each drawn once),
+   * then back. Returns memory, program count and build time per switch.
+   */
+  async leak(n = 10, otherId = 'redline-circuit') {
+    const other = buildTrack(TRACK_DEFS.find((d) => d.id === otherId));
+    const q = query.get('quality') ?? 'medium', rows = [];
+    const mem = () => ({ geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, prog: renderer.info.programs.length, kids: scene.children.length });
+    for (let i = 0; i < 2 * n; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      const t = i % 2 ? track : other;
+      world.dispose();
+      const a = performance.now();
+      world = createWorld(scene, t, { quality: q });
+      const ms = performance.now() - a;
+      world.update(0, t.spawn.pos);
+      renderer.render(scene, camera);
+      rows.push({ track: t.def.id, ms: Math.round(ms), ...mem() });
+    }
+    view.setHeadlights?.(world.headlights);
+    return rows;
   },
 };

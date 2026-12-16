@@ -103,3 +103,68 @@ export function extrudeProfile(profile, caps = true) {
   g.setIndex(idx);
   return g;
 }
+
+/**
+ * Bake many small static pieces into one mesh per spatial cell: one draw call per cell instead of one per
+ * piece type. Pieces keep their own colour as a vertex colour (the material needs `vertexColors`).
+ * @param {THREE.Group} parent
+ * @param {THREE.Material} material
+ * @param {{geometry: THREE.BufferGeometry, m: THREE.Matrix4, color?: THREE.Color}[]} pieces geometries need
+ *   position, normal and uv; they are not disposed here (they are usually shared)
+ * @param {{cell?: number, hideAt?: number, order?: number}} [opts]
+ */
+export function bakeCells(parent, material, pieces, { cell = CELL, hideAt = Infinity, order = -2 } = {}) {
+  const cells = new Map();
+  for (const p of pieces) {
+    const key = `${Math.floor(p.m.elements[12] / cell)},${Math.floor(p.m.elements[14] / cell)}`;
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(p);
+  }
+  const meshes = [], nm = new THREE.Matrix3(), v = new THREE.Vector3();
+  for (const list of cells.values()) {
+    let nv = 0, ni = 0;
+    for (const p of list) { const c = p.geometry.attributes.position.count; nv += c; ni += p.geometry.index ? p.geometry.index.count : c; }
+    const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), col = new Float32Array(nv * 3);
+    const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    let o = 0, k = 0;
+    for (const p of list) {
+      const g = p.geometry, P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, c = P.count;
+      nm.getNormalMatrix(p.m);
+      const r = p.color?.r ?? 1, gg = p.color?.g ?? 1, b = p.color?.b ?? 1;
+      for (let i = 0; i < c; i++) {
+        v.fromBufferAttribute(P, i).applyMatrix4(p.m);
+        pos[(o + i) * 3] = v.x; pos[(o + i) * 3 + 1] = v.y; pos[(o + i) * 3 + 2] = v.z;
+        v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
+        nrm[(o + i) * 3] = v.x; nrm[(o + i) * 3 + 1] = v.y; nrm[(o + i) * 3 + 2] = v.z;
+        if (U) { uv[(o + i) * 2] = U.getX(i); uv[(o + i) * 2 + 1] = U.getY(i); }
+        col[(o + i) * 3] = r; col[(o + i) * 3 + 1] = gg; col[(o + i) * 3 + 2] = b;
+      }
+      if (g.index) for (let i = 0; i < g.index.count; i++) idx[k++] = g.index.getX(i) + o;
+      else for (let i = 0; i < c; i++) idx[k++] = o + i;
+      o += c;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.renderOrder = order;
+    mesh.matrixAutoUpdate = false;
+    parent.add(mesh);
+    meshes.push(mesh);
+  }
+  return {
+    meshes,
+    update(focus) {
+      if (hideAt === Infinity) return;
+      for (const m of meshes) {
+        const s = m.geometry.boundingSphere;
+        m.visible = Math.hypot(s.center.x - focus.x, s.center.z - focus.z) - s.radius < hideAt;
+      }
+    },
+    dispose() { for (const m of meshes) { m.removeFromParent(); m.geometry.dispose(); } },
+  };
+}

@@ -66,10 +66,8 @@ const VERT = /* glsl */`
   varying float vHeight;  // m above the ground
   varying float vSize;
   #include <fog_pars_vertex>
-  // Puffs overlap dozens of times, so tone mapping runs per corner instead of per pixel.
-  #include <tonemapping_pars_fragment>
-  #include <colorspace_pars_fragment>
-  vec3 display(vec3 c) { return sRGBTransferOETF(vec4(ACESFilmicToneMapping(c), 1.0)).rgb; }
+  // Linear HDR colour: the post chain tone-maps and encodes the whole picture once (js/fx/post.js).
+  vec3 display(vec3 c) { return c; }
   void main() {
     float c = cos(iLook.x), s = sin(iLook.x);
     vec2 q = position.xy;

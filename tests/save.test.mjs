@@ -1,9 +1,9 @@
 // Saved settings and best times: defaults, merging, records and broken or old data.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSave } from '../js/save.js';
+import { createSave, DEFAULT_GRAPHICS, TRACK_LAYOUTS } from '../js/save.js';
 
-const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90 };
+const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS };
 
 /** Minimal stand-in for localStorage. */
 function fakeStorage(entries = {}) {
@@ -110,4 +110,45 @@ test('blocked site data: reading localStorage itself throws, the save still work
     if (had) Object.defineProperty(globalThis, 'localStorage', had);
     else delete globalThis.localStorage;
   }
+});
+
+test('graphics defaults to DEFAULT_GRAPHICS and only accepts low, medium, high', () => {
+  assert.ok(['low', 'medium', 'high'].includes(DEFAULT_GRAPHICS));
+  const storage = fakeStorage();
+  const save = createSave(storage);
+  assert.equal(save.get().graphics, DEFAULT_GRAPHICS);
+  for (const tier of ['low', 'medium', 'high']) {
+    save.set({ graphics: tier });
+    assert.equal(save.get().graphics, tier);
+    assert.equal(createSave(storage).get().graphics, tier);
+  }
+  save.set({ graphics: 'ultra' });
+  assert.equal(save.get().graphics, 'high');
+  save.set({ graphics: 2 });
+  assert.equal(save.get().graphics, 'high');
+  assert.equal(createSave(fakeStorage({ 'driftline.save': '{"graphics":"ultra"}' })).get().graphics, DEFAULT_GRAPHICS);
+});
+
+test('a pass best time from the old layout is dropped, other tracks keep theirs', () => {
+  assert.equal(TRACK_LAYOUTS['kurogane-pass'], 2);
+  const old = { best: { 'kurogane-pass|arcade': { time: 100, carId: 'kaido86' }, 'redline-circuit|arcade': { time: 80, carId: 'kaido86' } } };
+  const storage = fakeStorage({ 'driftline.save': JSON.stringify(old) });
+  const save = createSave(storage);
+  assert.equal(save.best('kurogane-pass', 'arcade'), null);
+  assert.deepEqual(save.best('redline-circuit', 'arcade'), { time: 80, carId: 'kaido86' });
+  // A slower new pass time is a record now: the old one does not count.
+  assert.equal(save.record('kurogane-pass', 'arcade', 180, 'brawlerV8'), true);
+  assert.deepEqual(save.best('kurogane-pass', 'arcade'), { time: 180, carId: 'brawlerV8' });
+  // A record stored with another layout number is dropped too.
+  const wrong = { best: { 'kurogane-pass|sim': { time: 150, carId: 'kaido86', layout: 1 } } };
+  assert.equal(createSave(fakeStorage({ 'driftline.save': JSON.stringify(wrong) })).best('kurogane-pass', 'sim'), null);
+});
+
+test('a new pass record survives a reload', () => {
+  const storage = fakeStorage();
+  const save = createSave(storage);
+  assert.equal(save.record('kurogane-pass', 'sim', 175.5, 'kaido86'), true);
+  const again = createSave(storage);
+  assert.deepEqual(again.best('kurogane-pass', 'sim'), { time: 175.5, carId: 'kaido86' });
+  assert.equal(again.record('kurogane-pass', 'sim', 176, 'kaido86'), false);
 });

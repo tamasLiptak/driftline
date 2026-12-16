@@ -1,0 +1,429 @@
+// DRIFTLINE post effects: scene -> ambient occlusion -> bloom -> colour grade + vignette -> speed blur
+// -> tone mapping. One instance draws every track and the showroom; the graphics tier only switches
+// passes on and off, it never builds or compiles anything after the first frame.
+//
+// The scene is drawn into its own 4x MSAA half-float target with a depth texture. GTAO reads that
+// depth (normals come from the depth too), so it needs no second scene pass and sees exactly what was
+// drawn: alpha-tested leaves, the clipped car body in the cockpit, nothing transparent. The other
+// passes work on plain half-float targets, so they pay no multisample resolve. Tone mapping and sRGB
+// happen once, in OutputPass, from renderer.toneMapping (the scene pass itself renders linear).
+//
+// Importing this module must not touch WebGL: tests import it in Node.
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { CopyShader } from 'three/addons/shaders/CopyShader.js';
+
+/** Graphics tiers, lowest first. */
+export const GRAPHICS = ['low', 'medium', 'high'];
+
+const PASSES = {
+  low: ['render', 'grade', 'output'],
+  medium: ['render', 'bloom', 'grade', 'blur', 'output'],
+  high: ['render', 'gtao', 'bloom', 'grade', 'blur', 'output'],
+};
+const tierOf = (t) => (GRAPHICS.includes(t) ? t : 'medium'); // the default tier (save.js DEFAULT_GRAPHICS)
+
+/**
+ * Largest luminance that enters bloom. A lamp's point highlight on clear coat reaches about 500 in one
+ * pixel and would bloom into a blob; lamp heads, lenses, tail lights and the day sun disc stay below.
+ */
+export const BLOOM_MAX = 8;
+
+/** Patch the high-pass shader of an UnrealBloomPass so its input luminance is capped at BLOOM_MAX. Call before the first render. */
+export function capBloomInput(bloom) {
+  const hp = bloom.materialHighPassFilter;
+  const from = 'vec4 texel = texture2D( tDiffuse, vUv );';
+  if (!hp.fragmentShader.includes(from)) throw new Error('UnrealBloomPass high-pass shader changed: bloom cap not applied');
+  hp.defines = { ...hp.defines, BLOOM_MAX: BLOOM_MAX.toFixed(1) };
+  hp.fragmentShader = hp.fragmentShader.replace(from, from + '\n\t\t\ttexel.rgb *= min( 1.0, BLOOM_MAX / max( luminance( texel.rgb ), 1e-4 ) );');
+  hp.needsUpdate = true;
+  return bloom;
+}
+
+/**
+ * Passes of a tier, in drawing order.
+ * @param {'low'|'medium'|'high'} tier
+ * @returns {string[]}
+ */
+export const passesFor = (tier) => [...PASSES[tierOf(tier)]];
+
+const clamp01 = (v) => (v > 1 ? 1 : v > 0 ? v : 0); // NaN -> 0
+const BLUR_FROM = 0.55;      // speed01 where the speed blur starts
+const BLUR_SPEED = 0.65;     // share of the full blur that speed alone reaches
+const BLUR_BOOST = 0.35;     // boost adds up to this
+const BLUR_COCKPIT = 0.25;   // the cockpit has its own frame; only a hint there
+
+/**
+ * Strength of the radial speed blur, 0..1. Nothing below 55 % of top speed; grows to its maximum at
+ * top speed; boost adds up to 0.35 (it also fades in above 55 %); the cockpit gets a quarter.
+ * @param {number} speed01 speed / top speed
+ * @param {number} boost 0..1
+ * @param {boolean} cockpit
+ * @returns {number}
+ */
+export function speedBlurAmount(speed01, boost, cockpit) {
+  const t = clamp01((speed01 - BLUR_FROM) / (1 - BLUR_FROM));
+  if (t <= 0) return 0;
+  const eased = t * t * (3 - 2 * t);
+  const amount = clamp01(BLUR_SPEED * eased + BLUR_BOOST * clamp01(boost) * clamp01(t / 0.25));
+  return cockpit ? amount * BLUR_COCKPIT : amount;
+}
+
+// --- tuning ---------------------------------------------------------------------------------------
+const SAMPLES = 4;          // MSAA of the scene target
+const AO_SCALE = 0.5;       // GTAO and its denoise run at this fraction of the screen
+const AO = { radius: 0.9, distanceExponent: 1.6, thickness: 1.2, distanceFallOff: 1, scale: 1, samples: 16 };
+const AO_DENOISE = { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 };
+const AO_INTENSITY = 0.75;
+const AO_FAR = 70;          // m; beyond this GTAO skips the pixel (too small to see, foliage only adds speckle)
+const BLUR_TAPS = 12;
+const BLUR_REACH = 0.05;    // uv shift toward the centre at full blur, per unit distance
+
+/** Neutral grade, used until setGrade is called. */
+const NEUTRAL = Object.freeze({
+  exposure: 1, contrast: 1, saturation: 1, lift: [0, 0, 0], gain: [1, 1, 1], vignette: 0,
+  bloom: { strength: 0.2, radius: 0.5, threshold: 1.2 },
+});
+
+const GradeShader = {
+  name: 'DriftlineGrade',
+  uniforms: {
+    tDiffuse: { value: null },
+    exposure: { value: 1 },
+    contrast: { value: 1 },
+    saturation: { value: 1 },
+    lift: { value: new THREE.Vector3() },
+    gain: { value: new THREE.Vector3(1, 1, 1) },
+    vignette: { value: 0 },
+    aspect: { value: 16 / 9 },
+  },
+  vertexShader: CopyShader.vertexShader,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tDiffuse;
+    uniform float exposure, contrast, saturation, vignette, aspect;
+    uniform vec3 lift, gain;
+    varying vec2 vUv;
+    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      vec3 c = max(texel.rgb, vec3(0.0)) * exposure * gain;
+      // Lift tints the shadows only, so highlights keep their white balance.
+      c += lift * (1.0 - smoothstep(0.0, 0.4, dot(c, LUMA)));
+      // Contrast around middle grey, in log space: shadows deepen, highlights open, grey stays.
+      c = 0.18 * pow(max(c, vec3(1e-6)) / 0.18, vec3(contrast));
+      float l = dot(c, LUMA);
+      c = max(mix(vec3(l), c, saturation), vec3(0.0));
+      // Vignette: round, reaches the corners, leaves the middle and the edge centres almost alone.
+      vec2 p = (vUv - 0.5) * vec2(aspect, 1.0) / length(vec2(aspect, 1.0)) * 2.0;
+      c *= 1.0 - vignette * smoothstep(0.4, 1.1, length(p));
+      gl_FragColor = vec4(c, texel.a);
+    }`,
+};
+
+const SpeedBlurShader = {
+  name: 'DriftlineSpeedBlur',
+  defines: { TAPS: BLUR_TAPS },
+  uniforms: {
+    tDiffuse: { value: null },
+    amount: { value: 0 },
+    center: { value: new THREE.Vector2(0.5, 0.5) },
+    aspect: { value: 16 / 9 },
+  },
+  vertexShader: CopyShader.vertexShader,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tDiffuse;
+    uniform float amount, aspect;
+    uniform vec2 center;
+    varying vec2 vUv;
+    void main() {
+      vec2 d = vUv - center;
+      // Sharp in the middle where the road is, streaks toward the edges.
+      float mask = smoothstep(0.22, 0.85, length(d * vec2(aspect, 1.0)) / aspect * 1.6);
+      vec2 stepUv = d * (${BLUR_REACH.toFixed(4)} * amount * mask / float(TAPS));
+      // Interleaved gradient noise shifts the taps per pixel: no visible copies, only fine grain.
+      float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      vec3 sum = vec3(0.0);
+      for (int i = 0; i < TAPS; i++) sum += texture2D(tDiffuse, vUv - stepUv * (float(i) + jitter)).rgb;
+      gl_FragColor = vec4(sum / float(TAPS), 1.0);
+    }`,
+};
+
+/** Draws the scene into its own MSAA target; copies it on unless GTAO reads it directly. */
+class ScenePass extends Pass {
+  constructor() {
+    super();
+    this.scene = null;
+    this.camera = null;
+    this.target = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType, samples: SAMPLES, depthTexture: new THREE.DepthTexture(1, 1),
+    });
+    this.target.texture.name = 'post.scene';
+    this.copyMaterial = new THREE.ShaderMaterial({
+      name: 'post.copy', uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
+      vertexShader: CopyShader.vertexShader, fragmentShader: CopyShader.fragmentShader,
+      blending: THREE.NoBlending, depthTest: false, depthWrite: false,
+    });
+    this.copyMaterial.uniforms.tDiffuse.value = this.target.texture;
+    this.quad = new FullScreenQuad(this.copyMaterial);
+    this.stats = { calls: 0, triangles: 0 };
+  }
+
+  setSize(w, h) { this.target.setSize(w, h); }
+
+  render(renderer, writeBuffer) {
+    renderer.setRenderTarget(this.target);
+    if (!renderer.autoClear) renderer.clear();
+    const info = renderer.info.render;
+    const calls = renderer.info.autoReset ? 0 : info.calls, tris = renderer.info.autoReset ? 0 : info.triangles;
+    renderer.render(this.scene, this.camera);
+    this.stats.calls = info.calls - calls;
+    this.stats.triangles = info.triangles - tris;
+    if (!this.needsSwap) return; // GTAO takes the picture from here
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.quad.render(renderer);
+  }
+
+  dispose() {
+    this.target.depthTexture?.dispose();
+    this.target.dispose();
+    this.copyMaterial.dispose();
+  }
+}
+
+/**
+ * Half-resolution G-buffer from the scene depth: view normal (packed to rgb, rebuilt from the depth
+ * once per pixel) and the depth itself in alpha, 32-bit float so far depth keeps its precision.
+ * GTAO and its denoise then read one texel per sample instead of rebuilding normals from nine.
+ */
+const PackShader = {
+  name: 'DriftlineAOPack',
+  uniforms: {
+    tDepth: { value: null },
+    cameraProjectionMatrixInverse: { value: new THREE.Matrix4() },
+  },
+  vertexShader: CopyShader.vertexShader,
+  fragmentShader: /* glsl */`
+    #include <packing>
+    uniform highp sampler2D tDepth;
+    uniform mat4 cameraProjectionMatrixInverse;
+    varying vec2 vUv;
+    vec3 viewAt(vec2 uv, float depth) {
+      vec4 p = cameraProjectionMatrixInverse * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
+      return p.xyz / p.w;
+    }
+    float fetchDepth(ivec2 p) { return texelFetch(tDepth, p, 0).x; }
+    void main() {
+      vec2 size = vec2(textureSize(tDepth, 0));
+      ivec2 p = ivec2(vUv * size);
+      vec2 uv = (vec2(p) + 0.5) / size;
+      float c0 = fetchDepth(p);
+      if (c0 >= 1.0) { gl_FragColor = vec4(0.5, 0.5, 1.0, 1.0); return; }
+      float l2 = fetchDepth(p - ivec2(2, 0)), l1 = fetchDepth(p - ivec2(1, 0));
+      float r1 = fetchDepth(p + ivec2(1, 0)), r2 = fetchDepth(p + ivec2(2, 0));
+      float b2 = fetchDepth(p - ivec2(0, 2)), b1 = fetchDepth(p - ivec2(0, 1));
+      float t1 = fetchDepth(p + ivec2(0, 1)), t2 = fetchDepth(p + ivec2(0, 2));
+      // Take the side whose depth continues the slope best, so edges do not bend the normal.
+      float dl = abs((2.0 * l1 - l2) - c0), dr = abs((2.0 * r1 - r2) - c0);
+      float db = abs((2.0 * b1 - b2) - c0), dt = abs((2.0 * t1 - t2) - c0);
+      vec3 ce = viewAt(uv, c0);
+      // Far pixels count as sky: GTAO and the denoise skip them.
+      if (-ce.z > ${AO_FAR.toFixed(1)}) { gl_FragColor = vec4(0.5, 0.5, 1.0, 1.0); return; }
+      vec3 dpdx = dl < dr ? ce - viewAt(uv - vec2(1.0 / size.x, 0.0), l1) : viewAt(uv + vec2(1.0 / size.x, 0.0), r1) - ce;
+      vec3 dpdy = db < dt ? ce - viewAt(uv - vec2(0.0, 1.0 / size.y), b1) : viewAt(uv + vec2(0.0, 1.0 / size.y), t1) - ce;
+      gl_FragColor = vec4(packNormalToRGB(normalize(cross(dpdx, dpdy))), c0);
+    }`,
+};
+
+/** GTAO on the depth of the scene pass, at reduced resolution, following its scene and camera. */
+class SceneAOPass extends GTAOPass {
+  /** @param {boolean} [fullFloat] EXT_color_buffer_float is there; else the G-buffer is half float */
+  constructor(source, fullFloat = true) {
+    super(new THREE.Scene(), new THREE.PerspectiveCamera(), 1, 1, undefined, AO, AO_DENOISE);
+    this.source = source;
+    this.packTarget = new THREE.WebGLRenderTarget(1, 1, {
+      type: fullFloat ? THREE.FloatType : THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false,
+    });
+    this.packTarget.texture.name = 'post.aoGBuffer';
+    this.packMaterial = new THREE.ShaderMaterial({
+      name: PackShader.name, uniforms: THREE.UniformsUtils.clone(PackShader.uniforms),
+      vertexShader: PackShader.vertexShader, fragmentShader: PackShader.fragmentShader,
+      blending: THREE.NoBlending, depthTest: false, depthWrite: false,
+    });
+    this.packMaterial.uniforms.tDepth.value = source.target.depthTexture;
+    // Same texture for both: normals from rgb, depth from alpha. No G-buffer render of the scene.
+    this.setGBuffer(this.packTarget.texture, this.packTarget.texture);
+    this.pdMaterial.defines.DEPTH_VALUE_SOURCE = 1; // the denoise names its depth switch differently
+    this.blendIntensity = AO_INTENSITY;
+    this.input = { texture: source.target.texture };
+  }
+
+  setSize(w, h) {
+    const aw = Math.max(1, Math.round(w * AO_SCALE)), ah = Math.max(1, Math.round(h * AO_SCALE));
+    this.packTarget?.setSize(aw, ah);
+    super.setSize(aw, ah);
+  }
+
+  render(renderer, writeBuffer, readBuffer, deltaTime, maskActive) {
+    this.scene = this.source.scene;
+    this.camera = this.source.camera;
+    this.packMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(this.camera.projectionMatrixInverse);
+    this.renderPass(renderer, this.packMaterial, this.packTarget);
+    super.render(renderer, writeBuffer, this.input, deltaTime, maskActive);
+  }
+
+  dispose() {
+    super.dispose();
+    this.gtaoMaterial.dispose();
+    this.blendMaterial.dispose();
+    this.packMaterial.dispose();
+    this.packTarget.dispose();
+  }
+}
+
+/**
+ * @param {THREE.WebGLRenderer} renderer
+ * @param {{tier?: 'low'|'medium'|'high'}} [opts]
+ */
+export function createPost(renderer, { tier = 'medium' } = {}) {
+  // Every target is a float target; without these extensions the composer would draw black.
+  const ext = renderer.extensions;
+  const fullFloat = ext.has('EXT_color_buffer_float');
+  if (!fullFloat && !ext.has('EXT_color_buffer_half_float')) throw new Error('no float render targets');
+  const size = renderer.getSize(new THREE.Vector2());
+  let pixelRatio = renderer.getPixelRatio();
+  const target = new THREE.WebGLRenderTarget(
+    Math.max(1, Math.round(size.x * pixelRatio)), Math.max(1, Math.round(size.y * pixelRatio)),
+    { type: THREE.HalfFloatType, depthBuffer: false },
+  );
+  target.texture.name = 'post.a';
+  const composer = new EffectComposer(renderer, target);
+  composer.renderTarget2.texture.name = 'post.b';
+  composer.setPixelRatio(pixelRatio);
+  composer.setSize(size.x, size.y);
+
+  const scenePass = new ScenePass();
+  const gtao = new SceneAOPass(scenePass, fullFloat);
+  const bloom = capBloomInput(new UnrealBloomPass(new THREE.Vector2(256, 256), NEUTRAL.bloom.strength, NEUTRAL.bloom.radius, NEUTRAL.bloom.threshold));
+  const grade = new ShaderPass(GradeShader);
+  const blur = new ShaderPass(SpeedBlurShader);
+  const output = new OutputPass();
+  for (const p of [scenePass, gtao, bloom, grade, blur, output]) composer.addPass(p);
+  const byName = { render: scenePass, gtao, bloom, grade, blur, output };
+
+  let current = tierOf(tier);
+  let blurAllowed = true;
+  let applied = null;          // grade whose values are in the uniforms
+  let chosen = NEUTRAL;        // grade from setGrade
+  let warmed = false;
+
+  function applyTier() {
+    const on = new Set(PASSES[current]);
+    for (const [name, pass] of Object.entries(byName)) pass.enabled = on.has(name);
+    blurAllowed = on.has('blur');
+    // Without GTAO the scene pass copies its picture into the chain itself.
+    scenePass.needsSwap = !gtao.enabled;
+  }
+
+  function applyGrade(g) {
+    if (g === applied) return;
+    applied = g;
+    const u = grade.uniforms;
+    u.exposure.value = g.exposure ?? 1;
+    u.contrast.value = g.contrast ?? 1;
+    u.saturation.value = g.saturation ?? 1;
+    u.lift.value.fromArray(g.lift ?? [0, 0, 0]);
+    u.gain.value.fromArray(g.gain ?? [1, 1, 1]);
+    u.vignette.value = g.vignette ?? 0;
+    const b = g.bloom ?? NEUTRAL.bloom;
+    bloom.strength = b.strength;
+    bloom.radius = b.radius;
+    bloom.threshold = b.threshold;
+    // A soft knee instead of a hard cut: small lights fade in and out of the bloom without popping.
+    bloom.highPassUniforms.smoothWidth.value = b.threshold * 0.6;
+  }
+
+  function setAspect() {
+    const aspect = size.x / Math.max(1, size.y);
+    grade.uniforms.aspect.value = aspect;
+    blur.uniforms.aspect.value = aspect;
+  }
+
+  applyTier();
+  setAspect();
+
+  return {
+    get tier() { return current; },
+
+    /** Switch effects at once. Every pass already exists; nothing is built or compiled here. */
+    setTier(t) {
+      current = tierOf(t);
+      applyTier();
+    },
+
+    /** Colour grade and bloom of a mood (Mood.grade). */
+    setGrade(g) { chosen = g ?? NEUTRAL; },
+
+    /** CSS size of the canvas and the renderer's pixel ratio. */
+    setSize(w, h, ratio = renderer.getPixelRatio()) {
+      if (!w || !h) return;
+      if (w === size.x && h === size.y && ratio === pixelRatio) return;
+      size.set(w, h);
+      pixelRatio = ratio;
+      // One reallocation per change: setPixelRatio alone already resizes every target.
+      if (w === composer._width && h === composer._height) composer.setPixelRatio(ratio);
+      else { composer._pixelRatio = ratio; composer.setSize(w, h); }
+      setAspect();
+    },
+
+    /**
+     * Draw a frame. scene and camera may change from call to call (race, attract, showroom).
+     * opts.grade overrides the grade for this frame (the showroom has its own).
+     */
+    render(scene, camera, { speed01 = 0, boost = 0, cockpit = false, grade: frameGrade = null } = {}) {
+      scenePass.scene = scene;
+      scenePass.camera = camera;
+      applyGrade(frameGrade ?? chosen);
+      const amount = speedBlurAmount(speed01, boost, cockpit);
+      blur.uniforms.amount.value = amount;
+      blur.enabled = blurAllowed && amount > 0.002;
+      if (!warmed) {
+        // First frame: every pass once, so a later tier switch or speed blur does not compile mid-race.
+        warmed = true;
+        for (const pass of Object.values(byName)) pass.enabled = true;
+        scenePass.needsSwap = false;
+        composer.render(0);
+        applyTier();
+        blur.enabled = blurAllowed && amount > 0.002;
+      }
+      composer.render(0);
+    },
+
+    /** Draw calls and triangles of the last scene pass alone (renderer.info counts the last quad only). */
+    get sceneInfo() { return { ...scenePass.stats }; },
+
+    /** Sizes in pixels, for debugging: canvas size, chain targets, AO and bloom targets. */
+    get sizes() {
+      const px = (t) => `${t.width}x${t.height}`;
+      return {
+        css: `${size.x}x${size.y}`, pixelRatio, scene: px(scenePass.target), chain: px(composer.renderTarget1),
+        ao: px(gtao.pdRenderTarget), bloom: px(bloom.renderTargetBright),
+      };
+    },
+
+    /** The pass objects by name, for tuning from the console. */
+    get debug() { return byName; },
+
+    /** Passes switched on for the current tier (for debugging). */
+    get passes() { return Object.entries(byName).filter(([, p]) => p.enabled).map(([n]) => n); },
+
+    dispose() {
+      for (const pass of Object.values(byName)) pass.dispose();
+      composer.dispose();
+    },
+  };
+}

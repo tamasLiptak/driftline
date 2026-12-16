@@ -112,6 +112,23 @@ function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
           // Long construction seam.
           diffuseColor.rgb *= 1.0 - 0.45 * bar(lat + 0.12 * (nB.b - 0.5), 0.018);
           paint = bar(abs(lat) - (hw - 0.42), 0.075);
+          if (uCenter > 0.5) {
+            // Mountain road: repair patches of newer, darker asphalt with a sealed seam around them.
+            vec2 pq = vec2(lat / 2.6, d / 7.5);
+            vec2 cell = floor(pq), f = pq - cell;
+            vec4 h = texture2D(uNoise, (cell + 0.5) * 0.173);
+            float lim = 0.62 + 0.3 * h.g;
+            float inPatch = step(0.66, h.r) * step(0.08, f.x) * step(f.x, 0.92) * step(0.1, f.y) * step(f.y, lim);
+            float seam = step(0.66, h.r) * max(bar(f.x - 0.08, 0.01) + bar(f.x - 0.92, 0.01), bar(f.y - 0.1, 0.008) + bar(f.y - lim, 0.008))
+              * step(0.07, f.x) * step(f.x, 0.93) * step(0.09, f.y) * step(f.y, lim + 0.01);
+            diffuseColor.rgb *= mix(1.0, 0.66 + 0.18 * h.b, inPatch) * (1.0 - 0.55 * min(1.0, seam));
+            // Fine cracks: iso-lines of stretched noise, only in older stretches.
+            float cn = texture2D(uNoise, vec2(lat * 0.07 + d * 0.004, d * 0.021)).a;
+            float crack = 1.0 - smoothstep(0.0, max(fwidth(cn) * 1.2, 0.002), abs(cn - 0.5));
+            diffuseColor.rgb *= 1.0 - 0.5 * crack * smoothstep(0.5, 0.65, nA.g) * (1.0 - inPatch);
+            // Painted lines wear off along the wheel tracks and the centre.
+            paintColor = vec3(0.78, 0.77, 0.72);
+          }
           // Start line: three rows of checks, and a bar in front of the grid boxes.
           float inside = 1.0 - step(hw - 0.36, abs(lat));
           if (abs(d) < 1.4) {
@@ -135,7 +152,8 @@ function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
             paint = max(paint * (1.0 - band), band * chk);
           }
           // Mountain road: dashed centre line.
-          paint = max(paint, uCenter * bar(lat, 0.06) * step(fract(d / 12.0), 0.45) * step(2.0, abs(df)) * step(2.0, abs(d)));
+          paint = max(paint, uCenter * bar(lat, 0.06) * step(fract(d / 12.0), 0.45) * step(2.0, abs(df)) * step(2.0, abs(d))
+            * (0.45 + 0.55 * smoothstep(0.3, 0.7, nB.a)));
           float box = bar(d + 7.0, 0.07) * (1.0 - step(1.35, abs(abs(lat) - hw * 0.42)));
           box = max(box, bar(abs(abs(lat) - hw * 0.42) - 1.35, 0.05) * step(-8.6, d) * step(d, -7.0));
           paint = max(paint, box);

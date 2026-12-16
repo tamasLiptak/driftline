@@ -10,6 +10,12 @@ const SPIN = 0.24;            // rad/s of the turntable
 const SLIDE_TIME = 0.42;      // s for a car change
 const TABLE_RADIUS = 3.3;
 const ACCENT = '#ffd21f';
+/** Colour grade of the studio for the post effects (same shape as Mood.grade in js/world/moods.js). */
+const STUDIO_GRADE = Object.freeze({
+  exposure: 0.95, contrast: 1.12, saturation: 1.04,
+  lift: [0.0, 0.001, 0.003], gain: [1.0, 1.0, 1.0], vignette: 0.38,
+  bloom: { strength: 0.22, radius: 0.45, threshold: 1.8 },
+});
 
 /** Radial alpha ramp for the floor: see-through near the car, solid at the edge. */
 function floorTexture() {
@@ -74,10 +80,10 @@ function studioEnvironment(renderer) {
 /**
  * @param {THREE.WebGLRenderer} renderer
  * @param {Record<string, object>} specs CAR_SPECS
- * @param {{colors?: Record<string, string>}} [opts]
+ * @param {{colors?: Record<string, string>, post?: object}} [opts] post: draw through these post effects (js/fx/post.js)
  * @returns {{show(carId: string): void, render(dt: number): void, dispose(): void, readonly carId: string|null}}
  */
-export function createShowroom(renderer, specs, { colors = {} } = {}) {
+export function createShowroom(renderer, specs, { colors = {}, post = null } = {}) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(28, 16 / 9, 0.1, 120);
   const env = studioEnvironment(renderer);
@@ -232,7 +238,8 @@ export function createShowroom(renderer, specs, { colors = {} } = {}) {
         place(leaving.holder, -e * 9 * slideDir);
         if (slide >= 1) { leaving.holder.visible = false; leaving = null; }
       }
-      renderer.render(scene, camera);
+      if (post) post.render(scene, camera, { grade: STUDIO_GRADE });
+      else renderer.render(scene, camera);
     },
 
     /** Stop reacting to drags; call when the car screen closes. */

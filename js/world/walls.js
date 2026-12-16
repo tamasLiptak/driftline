@@ -99,12 +99,15 @@ export function createWalls(scene, track) {
   }
 
   const sets = [];
+  // A pass is long and narrow: bigger cells (fewer draw calls), nothing drawn deep in the fog.
+  const pass = track.def?.kind === 'pass';
+  const opts = pass ? { cell: 220, hideAt: 480 } : {};
   if (rails.length) {
     const steel = keep(new THREE.MeshStandardMaterial({ color: '#aab0b4', metalness: 0.85, roughness: 0.42 }));
     const post = keep(matteMaterial({ color: '#5c6165' }));
     const postGeo = keep(new THREE.BoxGeometry(0.06, 1, 0.1).translate(0, 0.5, 0));
-    sets.push(scatter(group, [{ geometry: keep(beamGeometry()), material: steel }], rails));
-    sets.push(scatter(group, [{ geometry: postGeo, material: post }], posts));
+    sets.push(scatter(group, [{ geometry: keep(beamGeometry()), material: steel }], rails, opts));
+    sets.push(scatter(group, [{ geometry: postGeo, material: post, cast: !pass }], posts, opts));
   }
   if (blocks.length) {
     const tex = keep(concreteTexture());
@@ -127,7 +130,7 @@ export function createWalls(scene, track) {
     const prof = [[-0.12, 0], [-0.08, 0.18], [0.02, 0.42], [0.08, 0.58], [0.2, 0.8], [0.34, 0.93], [0.55, 1], [1.1, 1], [1.1, 0]];
     const g = keep(extrudeProfile(prof));
     for (let i = 0; i < g.attributes.uv.count; i++) g.attributes.uv.setXY(i, g.attributes.uv.getX(i) * 0.8, g.attributes.uv.getY(i) * 0.6);
-    sets.push(scatter(group, [{ geometry: g, material: mat }], rocks));
+    sets.push(scatter(group, [{ geometry: g, material: mat }], rocks, opts));
   }
   scene.add(group);
   return { update(focus) { for (const x of sets) x.update(focus); }, dispose() { scene.remove(group); for (const x of sets) x.dispose(); for (const t of trash) t.dispose(); } };

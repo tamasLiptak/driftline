@@ -347,7 +347,9 @@ function createDials(spec, style) {
 
   const group = new THREE.Group();
   const geos = [], mats = [];
-  const basic = (o) => { const m = new THREE.MeshBasicMaterial({ toneMapped: false, ...o }); mats.push(m); return m; };
+  // The post chain tone-maps every pixel (toneMapped: false only works on the canvas): lift the gauges so ACES brings them back to about full white.
+  const GAUGE_LIFT = 1.5;
+  const basic = (o) => { const m = new THREE.MeshBasicMaterial({ toneMapped: false, ...o }); m.color.multiplyScalar(GAUGE_LIFT); mats.push(m); return m; };
   const add = (g, m, pos) => { geos.push(g); const mesh = new THREE.Mesh(g, m); if (pos) mesh.position.copy(pos); group.add(mesh); return mesh; };
   add(new THREE.PlaneGeometry(FACE_W, faceH).rotateY(Math.PI), basic({ map: faceTex }));
 
