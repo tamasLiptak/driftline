@@ -1,0 +1,223 @@
+// Bench for HUD, start panel, input and sound with fake state, no physics needed.
+// ?scene=menu|tracks|cars|settings|controls|paused|result|idle|drift|full|boost|missed|wrongway (default menu),
+// &bench=0 hides the bench. The car screen has no turntable here (no 3D), only its panel.
+import { createInput } from '../js/input.js';
+import { createAudio } from '../js/audio/audio.js';
+import { createHud } from '../js/ui/hud.js';
+import { createMenu } from '../js/ui/menu.js';
+import { createSave } from '../js/save.js';
+import { h } from '../js/ui/dom.js';
+
+const query = new URLSearchParams(location.search);
+const ui = document.getElementById('ui');
+const SPECS = {
+  kaido86: { id: 'kaido86', name: 'Kaido 86', mass: 980, powerKw: 125, redline: 7600, driftEase: 0.9 },
+  brawlerV8: { id: 'brawlerV8', name: 'Brawler V8', mass: 1680, powerKw: 338, redline: 6500, driftEase: 0.6 }
+};
+
+// --- fake track: a wobbly loop, 1 m per point ---------------------------------------------
+function fakeTrack() {
+  const at = (a) => {
+    const r = 150 + 55 * Math.sin(2 * a + 0.6) + 34 * Math.sin(3 * a) + 14 * Math.cos(5 * a);
+    return { x: r * Math.cos(a) * 1.3, z: r * Math.sin(a) };
+  };
+  const points = [];
+  const n = 1500;
+  for (let i = 0; i < n; i++) {
+    const p = at(i / n * 2 * Math.PI), q = at((i + 1) / n * 2 * Math.PI);
+    const len = Math.hypot(q.x - p.x, q.z - p.z);
+    const tx = (q.x - p.x) / len, tz = (q.z - p.z) / len;
+    points.push({ ...p, y: 0, tx, tz, nx: tz, nz: -tx, width: 13, dist: i, surface: i > 560 && i < 760 ? 'wet' : 'asphalt', curvature: 0 });
+  }
+  const checkpoints = Array.from({ length: 10 }, (_, i) => points[(i + 1) * 150 % n]);
+  return { points, closed: true, length: n, checkpoints, pad: { minX: -60, maxX: 40, minZ: -45, maxZ: 45 } };
+}
+const track = fakeTrack();
+
+// --- fake state ------------------------------------------------------------------------------
+const wheel = () => ({ grounded: true, load: 2400, surface: 'asphalt', slip: 0, locked: false });
+const car = {
+  spec: SPECS.kaido86, pos: { x: 0, y: 0, z: 0 }, yaw: 0, speed: 0, slipAngle: 0, rpm: 0.12, gear: 1,
+  throttle: 0, brake: 0, handbrake: 0, boosting: 0, groundedCount: 4, wheels: [wheel(), wheel(), wheel(), wheel()]
+};
+const drift = { active: false, angleDeg: 0, side: 0, time: 0, score: 0, multiplier: 1, pending: 0, boost: 0 };
+const race = { running: true, lap: 1, lapTime: 0, lastLap: null, bestLap: null, nextCheckpoint: 0, missed: false, wrongWay: false, progress: 0 };
+const SCENES = {
+  menu: {}, tracks: {}, cars: {}, settings: {}, controls: {}, result: {},
+  paused: { car: { speed: 22, rpm: 0.5, gear: 2 }, race: { lap: 2, lapTime: 31.07, lastLap: 72.48, bestLap: 72.48, nextCheckpoint: 4 } },
+  idle: {},
+  drift: {
+    car: { speed: 27.2, rpm: 0.82, gear: 3 },
+    drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, pending: 22, boost: 41 },
+    race: { lap: 2, lapTime: 43.21, lastLap: 72.48, bestLap: 71.9, nextCheckpoint: 5 }
+  },
+  full: {
+    car: { speed: 73.3, rpm: 0.96, gear: 4 },
+    drift: { active: true, angleDeg: 104, score: 128450, multiplier: 4.5, pending: 64, boost: 88 },
+    race: { lap: 12, lapTime: 743.21, lastLap: 672.48, bestLap: 671.9, nextCheckpoint: 5 }
+  },
+  boost: { car: { speed: 54, rpm: 0.93, gear: 5, boosting: 1 }, drift: { boost: 63 }, race: { lap: 3, lapTime: 8.4, lastLap: 71.02, bestLap: 71.02, nextCheckpoint: 1 } },
+  missed: { car: { speed: 31, rpm: 0.6, gear: 3 }, drift: { boost: 7 }, race: { lapTime: 52.3, nextCheckpoint: 3, missed: true } },
+  wrongway: { car: { speed: 12, rpm: 0.4, gear: 2 }, drift: { boost: 18 }, race: { lapTime: 20.1, nextCheckpoint: 3, wrongWay: true } }
+};
+const sceneName = SCENES[query.get('scene')] ? query.get('scene') : 'menu';
+const scene = SCENES[sceneName];
+Object.assign(car, scene.car);
+Object.assign(drift, scene.drift);
+Object.assign(race, scene.race);
+
+const input = createInput(window);
+const audio = createAudio();
+const hud = createHud(ui, track);
+let options = { mode: 'arcade', manual: query.get('manual') === '1' };
+let live = false;       // driving the fake car with the keyboard
+let along = 620;        // m along the fake track
+let surface = 'asphalt';
+
+// Fake menu data: the loop of the fake track and a wiggly open road for a pass.
+const outline = track.points.filter((_, i) => i % 16 === 0).map((p) => [p.x, p.z]);
+const passLine = Array.from({ length: 96 }, (_, i) => [i * 30 + 120 * Math.sin(i / 6), 400 * Math.sin(i / 11) + 90 * Math.cos(i / 3)]);
+const TRACKS = [
+  { id: 'redline-circuit', name: 'Redline Circuit', kind: 'circuit', laps: 3, mood: 'afternoon', blurb: 'Fast circuit with wide learner corners and gravel traps.', lengthKm: 2.2, outline },
+  { id: 'kurogane-pass', name: 'Kurogane Pass', kind: 'pass', laps: 1, mood: 'dusk', blurb: 'Downhill mountain road with tight hairpins.', lengthKm: 3.0, outline: passLine },
+  { id: 'proving-ground', name: 'Proving Ground', kind: 'circuit', laps: 3, mood: 'day', blurb: 'Open test track with a wet bend and a practice pad.', lengthKm: 1.6, outline },
+];
+let fov = 90;
+const begin = (config) => {
+  console.info('onStart', JSON.stringify(config));
+  audio.unlock();
+  audio.resume();
+  if (config) {
+    options = config;
+    car.spec = SPECS[config.carId];
+    car.speed = 0;
+    Object.assign(drift, { active: false, boost: 40, pending: 0 });
+    audio.startEngine(car.spec);
+  }
+  hud.setVisible(true);
+  live = true;
+};
+const panel = createMenu(ui, {
+  tracks: TRACKS, cars: SPECS, save: createSave({ getItem: () => null, setItem() {} }), // never touches the game's save
+  view: { min: 80, max: 120, fov: () => fov, onFov: (deg) => { fov = deg; } },
+  onStart: begin, onResume: () => begin(null), onRestart: () => begin(null),
+  onQuit: () => console.info('onQuit'),
+  onScreen: (name) => console.info('onScreen', name),
+  onSound: (name) => audio.sfx(name),
+});
+
+/** Toy longitudinal model, only so that the instruments and the engine move. */
+function drive(dt) {
+  const c = input.read(dt, car.speed);
+  if (c.pause) { live = false; audio.suspend(); panel.showPause({ trackName: 'Proving Ground', mode: options.mode, carName: car.spec.name }); return; }
+  const firing = c.boost && drift.boost > 0;
+  const power = c.throttle * (9 - car.speed * 0.13) * (firing ? 1.4 : 1);
+  car.speed = Math.max(0, car.speed + (power - c.brake * 11 - 0.4) * dt);
+  const tops = [13, 22, 32, 43, 60];
+  let gear = tops.findIndex((v) => car.speed < v * 0.96) + 1 || 5;
+  if (gear < car.gear && car.speed > tops[gear - 1] * 0.85) gear = car.gear;
+  if (gear !== car.gear) audio.sfx('shift');
+  car.gear = gear;
+  car.throttle = c.throttle;
+  car.boosting = firing ? 1 : 0;
+  const slide = Math.min(1, Math.abs(c.steer) * car.speed / 16 + c.handbrake * 0.6);
+  const rolling = Math.min(1, 0.12 + car.speed / tops[gear - 1]);
+  car.rpm = Math.min(1, Math.max(0.12, rolling * 0.88 + slide * c.throttle * 0.15));
+  for (const [i, w] of car.wheels.entries()) { w.slip = i > 1 ? slide : slide * 0.4; w.surface = surface; }
+
+  const was = drift.active;
+  drift.active = slide > 0.35 && car.speed > 9;
+  if (drift.active) {
+    if (!was) { hud.onDriftEvent({ type: 'start' }); Object.assign(drift, { score: 0, pending: 0, multiplier: 1 }); }
+    drift.angleDeg = slide * 46;
+    drift.pending = Math.min(100, drift.pending + 11 * slide * dt);
+    drift.score += 900 * dt;
+  } else if (was) {
+    const gained = Math.min(drift.pending, 100 - drift.boost);
+    drift.boost += gained;
+    hud.onDriftEvent({ type: 'end', reason: 'clean', score: drift.score, gained });
+    audio.sfx('bank');
+    drift.pending = 0;
+  }
+  if (firing) drift.boost = Math.max(0, drift.boost - 33 * dt);
+  race.lapTime += dt;
+  along += car.speed * dt;
+  audio.update(car, dt);
+}
+
+
+function place() {
+  const p = track.points[Math.floor(along) % track.points.length];
+  car.pos.x = p.x;
+  car.pos.z = p.z;
+  car.yaw = Math.atan2(p.tx, p.tz) - (drift.active ? 0.5 : 0);
+}
+
+// --- bright stand-in for the 3D scene, the worst case for legibility ---------------------------
+const canvas = document.getElementById('game');
+function paintScene() {
+  const w = canvas.width = innerWidth, hgt = canvas.height = innerHeight;
+  const g = canvas.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, hgt * 0.45);
+  sky.addColorStop(0, '#7db9ea');
+  sky.addColorStop(1, '#f4f7f7');
+  g.fillStyle = sky;
+  g.fillRect(0, 0, w, hgt);
+  g.fillStyle = '#8fae62';
+  g.fillRect(0, hgt * 0.43, w, hgt);
+  const poly = (color, ...pts) => {
+    g.fillStyle = color;
+    g.beginPath();
+    for (const [x, y] of pts) g.lineTo(x * w, y * hgt);
+    g.fill();
+  };
+  poly('#e9e6dc', [0.44, 0.43], [0.56, 0.43], [1.25, 1], [-0.25, 1]);
+  poly('#8b8d8e', [0.445, 0.43], [0.555, 0.43], [1.2, 1], [-0.2, 1]);
+  poly('#f5c9a0', [0.7, 0.31], [1, 0.22], [1, 0.45], [0.7, 0.44]);
+  poly('#e4e4de', [0.4, 0.6], [0.6, 0.58], [0.63, 0.74], [0.39, 0.76]);
+  poly('#2b3137', [0.43, 0.56], [0.57, 0.55], [0.6, 0.62], [0.41, 0.63]);
+}
+addEventListener('resize', paintScene);
+paintScene();
+
+// --- bench panel ------------------------------------------------------------------------------
+const bench = document.getElementById('bench');
+bench.hidden = query.get('bench') === '0';
+const button = (text, click) => h('button', { type: 'button', on: { click: (e) => { click(); e.target.blur(); } } }, text);
+const testSfx = (name) => { audio.unlock(); setTimeout(() => audio.sfx(name), 60); };
+bench.append(
+  h('p', null, 'Sounds'),
+  ...['wall', 'shift', 'land', 'bank', 'lost', 'lap', 'checkpoint', 'click'].map((n) => button(n, () => testSfx(n))),
+  h('p', null, 'Road under the fake car'),
+  ...['asphalt', 'wet', 'gravel', 'grass'].map((n) => button(n, () => { surface = n; })),
+  h('p', null, 'Messages'),
+  button('banked', () => hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250, gained: 22 })),
+  button('wall', () => hud.onDriftEvent({ type: 'end', reason: 'wall', score: 4250, gained: 0 })),
+  button('spin', () => hud.onDriftEvent({ type: 'end', reason: 'spin', score: 4250, gained: 0 })),
+  button('best lap', () => hud.onRaceEvent({ type: 'lap', time: 71.02, best: true })),
+  button('lap', () => hud.onRaceEvent({ type: 'lap', time: 73.5, best: false })),
+  h('p', null, 'Volume'),
+  h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: 0.8, 'aria-label': 'Volume', on: { input: (e) => audio.setVolume(Number(e.target.value)) } })
+);
+
+const MENU_SCENES = ['menu', 'tracks', 'cars', 'settings', 'controls', 'paused', 'result'];
+if (sceneName === 'menu') panel.showTitle();
+else if (sceneName === 'paused') panel.showPause({ trackName: 'Proving Ground', mode: 'arcade', carName: 'Kaido 86' });
+else if (sceneName === 'result') {
+  panel.showResult({ trackId: 'redline-circuit', trackName: 'Redline Circuit', mode: 'arcade', carId: 'kaido86', carName: 'Kaido 86',
+    total: 215.38, bestLap: 70.78, laps: 3, newRecord: true, record: null });
+} else if (MENU_SCENES.includes(sceneName)) panel.show(sceneName);
+hud.setVisible(!MENU_SCENES.includes(sceneName));
+
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (live) drive(dt);
+  place();
+  hud.update({ car, drift, race, ...options });
+}
+requestAnimationFrame(frame);
+
+window.UI = { input, audio, hud, panel, car, drift, race, createAudio };

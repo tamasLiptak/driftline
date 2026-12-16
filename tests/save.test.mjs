@@ -1,0 +1,113 @@
+// Saved settings and best times: defaults, merging, records and broken or old data.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createSave } from '../js/save.js';
+
+const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90 };
+
+/** Minimal stand-in for localStorage. */
+function fakeStorage(entries = {}) {
+  const data = new Map(Object.entries(entries));
+  return {
+    data,
+    getItem: (k) => (data.has(k) ? data.get(k) : null),
+    setItem: (k, v) => { data.set(k, String(v)); },
+  };
+}
+
+test('defaults on an empty storage', () => {
+  assert.deepEqual(createSave(fakeStorage()).get(), DEFAULTS);
+});
+
+test('set merges and survives a new instance', () => {
+  const storage = fakeStorage();
+  const save = createSave(storage);
+  save.set({ carId: 'brawlerV8', manual: true });
+  save.set({ trackId: 'kurogane-pass', fov: 105, camera: 'cockpit' });
+  const want = { ...DEFAULTS, carId: 'brawlerV8', manual: true, trackId: 'kurogane-pass', fov: 105, camera: 'cockpit' };
+  assert.deepEqual(save.get(), want);
+  assert.deepEqual(createSave(storage).get(), want);
+});
+
+test('get returns a copy, changing it changes nothing', () => {
+  const save = createSave(fakeStorage());
+  save.get().carId = 'brawlerV8';
+  assert.equal(save.get().carId, 'kaido86');
+});
+
+test('best and record keep the fastest time per track and mode', () => {
+  const storage = fakeStorage();
+  const save = createSave(storage);
+  assert.equal(save.best('kurogane-pass', 'arcade'), null);
+  assert.equal(save.record('kurogane-pass', 'arcade', 120, 'kaido86'), true);
+  assert.equal(save.record('kurogane-pass', 'arcade', 125, 'brawlerV8'), false);
+  assert.deepEqual(save.best('kurogane-pass', 'arcade'), { time: 120, carId: 'kaido86' });
+  assert.equal(save.record('kurogane-pass', 'arcade', 118, 'brawlerV8'), true);
+  assert.deepEqual(save.best('kurogane-pass', 'arcade'), { time: 118, carId: 'brawlerV8' });
+  assert.equal(save.best('kurogane-pass', 'sim'), null);
+  assert.equal(save.best('redline-circuit', 'arcade'), null);
+  assert.deepEqual(createSave(storage).best('kurogane-pass', 'arcade'), { time: 118, carId: 'brawlerV8' });
+  // Records and settings do not overwrite each other.
+  save.set({ mode: 'sim' });
+  assert.deepEqual(createSave(storage).best('kurogane-pass', 'arcade'), { time: 118, carId: 'brawlerV8' });
+});
+
+test('record ignores times that are not a finite positive number', () => {
+  const save = createSave(fakeStorage());
+  for (const t of [NaN, Infinity, -3, 0, null, '12']) assert.equal(save.record('proving-ground', 'arcade', t, 'kaido86'), false, String(t));
+  assert.equal(save.best('proving-ground', 'arcade'), null);
+});
+
+test('corrupt or old saves fall back to defaults', () => {
+  const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const broken = createSave(throwing);
+  assert.deepEqual(broken.get(), DEFAULTS);
+  broken.set({ carId: 'brawlerV8' });                // still works in memory
+  assert.equal(broken.get().carId, 'brawlerV8');
+  assert.equal(broken.record('proving-ground', 'arcade', 80, 'kaido86'), true);
+
+  assert.deepEqual(createSave(fakeStorage({ 'driftline.save': '{oops' })).get(), DEFAULTS);
+  assert.deepEqual(createSave(fakeStorage({ 'driftline.save': 'null' })).get(), DEFAULTS);
+  assert.deepEqual(createSave(fakeStorage({ 'driftline.save': '[1,2]' })).get(), DEFAULTS);
+  assert.equal(createSave(fakeStorage({ 'driftline.save': '{"best":"x"}' })).best('proving-ground', 'arcade'), null);
+  assert.equal(createSave(fakeStorage({ 'driftline.save': '{"best":{"proving-ground|arcade":{"time":"fast"}}}' })).best('proving-ground', 'arcade'), null);
+
+  const old = createSave(fakeStorage({ 'driftline.view': '{"mode":"cockpit","fov":105}' })).get();
+  assert.deepEqual(old, { ...DEFAULTS, camera: 'cockpit', fov: 105 });
+  const level = createSave(fakeStorage({ 'driftline.view': '{"mode":"hood","fov":2}' })).get();
+  assert.deepEqual(level, { ...DEFAULTS, camera: 'hood', fov: 90 });
+  assert.deepEqual(createSave(fakeStorage({ 'driftline.view': '{oops' })).get(), DEFAULTS);
+  assert.deepEqual(createSave(fakeStorage({ 'driftline.view': '{"mode":"spaceship","fov":"wide"}' })).get(), DEFAULTS);
+  // A real save wins over the old entry.
+  const both = fakeStorage({ 'driftline.view': '{"mode":"cockpit","fov":105}', 'driftline.save': '{"camera":"far"}' });
+  assert.equal(createSave(both).get().camera, 'far');
+});
+
+test('unknown track or car ids fall back to the defaults', () => {
+  const save = createSave(fakeStorage({ 'driftline.save': JSON.stringify({ trackId: 'moon-base', carId: 'hovercraft', mode: 'easy', manual: 'yes', camera: 'top', fov: 300 }) }));
+  assert.deepEqual(save.get(), DEFAULTS);
+  save.set({ trackId: 'kurogane-pass' });
+  save.set({ trackId: 'nowhere', carId: 'brawlerV8', fov: 'wide' }); // bad values are ignored, good ones kept
+  assert.equal(save.get().trackId, 'kurogane-pass');
+  assert.equal(save.get().carId, 'brawlerV8');
+  assert.equal(save.get().fov, 90);
+  for (const id of ['redline-circuit', 'kurogane-pass', 'proving-ground']) {
+    save.set({ trackId: id });
+    assert.equal(save.get().trackId, id);
+  }
+});
+
+test('blocked site data: reading localStorage itself throws, the save still works in memory', () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+  try {
+    const save = createSave();
+    assert.equal(save.get().fov, 90);
+    save.set({ fov: 110 });
+    assert.equal(save.get().fov, 110);
+    assert.equal(save.record('kurogane-pass', 'arcade', 120, 'kaido86'), true);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'localStorage', had);
+    else delete globalThis.localStorage;
+  }
+});

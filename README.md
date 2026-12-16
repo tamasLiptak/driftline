@@ -1,0 +1,67 @@
+# DRIFTLINE
+
+A 3D drift racing game for the browser. Race the clock: clean drifts charge a boost, a wall
+hit loses what the current drift has earned. Everything is generated in code, there is no
+build step and there are no asset files.
+
+**Status:** phase 3. Two cars, three tracks, a cockpit view with hand-over-hand steering, and a full
+menu: title screen, track choice, car turntable, pause and result. Best times are saved per track and mode.
+
+## Tracks
+
+| Track | Kind | Length | Mood |
+|---|---|---|---|
+| Redline Circuit | circuit, 3 laps | 2.1 km | sunny afternoon |
+| Kurogane Pass | mountain pass, one downhill run | 3.0 km | dusk, headlights on |
+| Proving Ground | circuit, 3 laps, with a practice pad | 1.6 km | day |
+
+## Run
+
+```
+npm start
+```
+
+Open http://localhost:5174. No `npm install` needed, Three.js is included in `vendor/`.
+
+## Controls
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Throttle | W / ↑ | RT |
+| Brake, reverse | S / ↓ | LT |
+| Steer | A D / ← → | left stick |
+| Handbrake | Space | A |
+| Boost | Shift / F | X |
+| Shift up / down (manual) | E / Q | RB / LB |
+| Camera (chase, drift, far, bonnet, cockpit) | C | D-pad up |
+| Field of view, 80 to 120° (also a slider in Settings) | V | D-pad down |
+| Reset to last checkpoint | Backspace | B |
+| Restart | T | Y |
+| Pause | Esc / P | Start |
+| Menus: move, select, back | arrows, Enter, Esc | D-pad or stick, A, B |
+
+## Layout
+
+| Path | What |
+|---|---|
+| `js/physics/`, `js/track/`, `js/game/` | Simulation in pure JS, testable in Node |
+| `js/car/`, `js/world/`, `js/fx/` | Three.js view |
+| `js/input.js`, `js/audio/`, `js/ui/` | Input, sound, HUD and menus |
+| `js/menu/` | Car turntable and the title-screen background drive |
+| `js/save.js` | Saved settings and best times |
+| `js/main.js` | Wires everything together |
+| `CONTRACT.md` | Interfaces between the modules |
+| `docs/superpowers/` | Design and plans |
+| `tests/` | `npm test` |
+| `dev/` | Preview pages (`view.html` car and cockpit, `track.html?track=<id>` tracks, `ui.html` menus); `node dev/balance.mjs` compares grip laps with drift laps on every track |
+
+## Debugging
+
+```js
+DRIFTLINE.start({ trackId: 'kurogane-pass', carId: 'brawlerV8', mode: 'sim' });
+DRIFTLINE.hold();                              // stop the live loop
+DRIFTLINE.sim(3, { throttle: 1 });             // simulate 3 s at once
+DRIFTLINE.sim(60, await DRIFTLINE.autopilot()); // let the autopilot drive
+DRIFTLINE.camera('cockpit', 100);
+DRIFTLINE.info();
+```

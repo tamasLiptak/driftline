@@ -1,0 +1,602 @@
+// DRIFTLINE: entry point. Wires simulation, view, input, audio, HUD and menu together.
+// States: 'attract' (title background, autopilot drives), 'showroom' (car turntable, world not
+// drawn), 'run', 'paused', 'result' (car rolls out behind the result screen), 'held' (debug),
+// 'loading' (a track is being built).
+import * as THREE from 'three';
+import { DT, CAR_SPECS, createCar, resetCar, setMode, stepCars, packFrame, lerpFrame, applyFrame } from './physics/car.js';
+import { TRACK_DEFS } from './track/trackDefs.js';
+import * as trackModule from './track/buildTrack.js'; // namespace import: trackOutline may not exist yet
+import { createDrift } from './game/drift.js';
+import { createRace } from './game/race.js';
+import { createCarView } from './car/carView.js';
+import { createWorld } from './world/world.js';
+import { createChaseCamera, FOV_MIN, FOV_MAX } from './fx/camera.js';
+import { createFx } from './fx/fx.js';
+import { createInput } from './input.js';
+import { createAudio } from './audio/audio.js';
+import { createHud } from './ui/hud.js';
+import { createMenu } from './ui/menu.js';
+import { createSave } from './save.js';
+import { createAttract } from './menu/attract.js';
+
+const { buildTrack } = trackModule;
+const MAX_STEPS = 12;          // per frame; below 10 fps the game slows down instead of jumping
+const FLIP_RESET_TIME = 2;     // s on the roof or side before the automatic reset
+const RESULT_DELAY = 1.6;      // s between crossing the finish and the result screen
+const COLORS = { kaido86: '#e8e4da', brawlerV8: '#c2181b' };
+const VIEW_NAMES = { chase: 'Chase camera', drift: 'Drift camera', far: 'Far camera', hood: 'Bonnet camera', cockpit: 'Cockpit camera' };
+
+const canvas = document.getElementById('game');
+const ui = document.getElementById('ui');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.localClippingEnabled = true; // the cockpit cuts the body skin away inside the cabin
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1500);
+// The world builds its environment map through PMREM, which needs the renderer.
+scene.userData.renderer = renderer;
+const save = createSave();
+const saved = save.get();
+const chase = createChaseCamera(camera);
+chase.mode = saved.camera;
+chase.fov = saved.fov;
+const fx = createFx(scene);
+const input = createInput(window);
+const audio = createAudio();
+const drift = createDrift();
+const attract = createAttract(camera);
+const cars = [];
+const inputs = [{ throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0, shift: 0, manual: false }];
+
+// --- tracks: built on demand, one at a time in the scene, kept by id -------------------------------
+const trackCache = new Map();
+const defOf = (id) => TRACK_DEFS.find((d) => d.id === id) ?? TRACK_DEFS[0];
+let track = null, world = null, race = null, hud = null;
+
+/** Build (or take from the cache) and show a track. Disposes the old world. */
+function loadTrack(id) {
+  const def = defOf(id);
+  if (track?.def?.id === def.id && world) return track;
+  world?.dispose();
+  world = null;
+  track = trackCache.get(def.id) ?? buildTrack(def);
+  trackCache.set(def.id, track);
+  world = createWorld(scene, track, { quality: 'medium' });
+  race = createRace(track);
+  hud?.setTrack(track, { record: save.best(def.id, game.config.mode)?.time ?? null });
+  fx.clear();
+  applyHeadlights();
+  game.finished = false;
+  if (cars[0]) {
+    resetCar(cars[0], track.spawn);
+    drift.reset();
+    clearMotion();
+    if (game.state === 'attract' || game.state === 'result') driveBackground();
+  }
+  return track;
+}
+
+/**
+ * Hand the car to the autopilot (title background, roll-out after the finish). It always drives in
+ * Arcade: in Sim it spins and hits walls, which is no show. The player's saved mode stays as it is.
+ */
+function driveBackground(options) {
+  if (!cars[0]) return;
+  setMode(cars[0], 'arcade');
+  setMode(pose.car, 'arcade');
+  attract.setup(track, cars[0], { ...game.config, mode: 'arcade' }, options);
+}
+
+function applyHeadlights() {
+  const on = !!world?.headlights;
+  if (typeof game.view?.setHeadlights === 'function') game.view.setHeadlights(on);
+}
+
+const game = {
+  state: 'attract',
+  config: { trackId: defOf(saved.trackId).id, carId: CAR_SPECS[saved.carId] ? saved.carId : 'kaido86', mode: saved.mode, manual: saved.manual },
+  view: null, acc: 0, shift: 0,
+  finished: false, finishTimer: 0, lapSum: 0, result: null,
+};
+const views = new Map(); // car views by id; only the current one is visible
+
+loadTrack(game.config.trackId);
+hud = createHud(ui, track);
+hud.setRecord(save.best(track.def.id, game.config.mode)?.time ?? null);
+
+// The screen shows the car between the last two physics steps, so motion is smooth at any refresh rate.
+const pose = { before: [], after: [], blend: [], car: null };
+function poseBeforeStep() { packFrame(cars[0], pose.before); }
+/** The car as drawn this frame: blended by the time left in the accumulator. */
+function shownCar() {
+  const car = cars[0];
+  packFrame(car, pose.after);
+  lerpFrame(pose.before, pose.after, game.acc / DT, pose.blend);
+  applyFrame(pose.car, pose.blend);
+  const w = pose.car.angVel, a = car.angVel;
+  w.x = a.x; w.y = a.y; w.z = a.z;
+  pose.car.slipAngle = car.slipAngle;
+  return pose.car;
+}
+
+/** Car view for a car id: built once, then shown and hidden. */
+function useView(carId) {
+  for (const [id, v] of views) if (id !== carId) v.setVisible(false);
+  let v = views.get(carId);
+  if (!v) {
+    v = createCarView(scene, CAR_SPECS[carId], { color: COLORS[carId] });
+    views.set(carId, v);
+  }
+  v.setVisible(true);
+  return v;
+}
+
+/** Put the configured car at the spawn and clear everything left over from the last run. */
+function setupCar(config) {
+  game.config = { ...game.config, ...config };
+  const spec = CAR_SPECS[game.config.carId] ?? CAR_SPECS.kaido86;
+  game.view = useView(spec.id);
+  chase.eye = game.view.eye;
+  if (cars[0]?.spec !== spec) {
+    cars[0] = createCar(spec, game.config.mode, track.spawn);
+    pose.car = createCar(spec, game.config.mode, track.spawn); // drawing copy, never simulated
+  } else {
+    setMode(cars[0], game.config.mode);
+    setMode(pose.car, game.config.mode);
+    resetCar(cars[0], track.spawn);
+  }
+  inputs[0].manual = !!game.config.manual;
+  applyHeadlights();
+  drift.reset();
+  race.reset();
+  game.finished = false;
+  game.finishTimer = 0;
+  game.lapSum = 0;
+  clearMotion();
+}
+
+/** Start a race with this setup on the loaded track. */
+function startRun(config) {
+  setupCar(config);
+  hud.setRecord(save.best(track.def.id, game.config.mode)?.time ?? null);
+  audio.startEngine(cars[0].spec);
+}
+
+/** After any teleport: no smoke, no skid strip, no camera swing, no leftover time. */
+function clearMotion() {
+  fx.clear();
+  hud?.clear();
+  chase.snap(cars[0], track);
+  game.view?.setView(chase.mode);
+  game.acc = 0;
+  game.shift = 0;
+  poseBeforeStep();
+}
+
+function respawn() {
+  resetCar(cars[0], race.respawn());
+  drift.reset(true);           // keeps the boost bar, drops the running drift
+  clearMotion();
+}
+
+function restart() {
+  resetCar(cars[0], track.spawn);
+  drift.reset();
+  race.reset(true);             // the best lap stays as the time to beat
+  game.finished = false;
+  game.finishTimer = 0;
+  game.lapSum = 0;
+  clearMotion();
+}
+
+// --- menu flow ----------------------------------------------------------------------------------
+/** Title background: the autopilot drives the configured car on the loaded track. */
+function enterAttract() {
+  if (game.state === 'attract') return;
+  const from = game.state;
+  game.state = 'attract';
+  hud.setVisible(false);
+  audio.stopEngine();
+  audio.resume();              // menu clicks after a pause
+  if (from === 'showroom' && game.attractReady) return; // the drive just went on hold behind the turntable
+  setupCar({});
+  game.view.setView('chase');
+  driveBackground();
+  game.attractReady = true;
+}
+
+let showroom = null;
+let showroomLoading = null;
+/** The turntable is built on first use; until then the title background stays. */
+function withShowroom(fn) {
+  if (showroom) { fn(showroom); return; }
+  showroomLoading ??= import('./menu/showroom.js').then(({ createShowroom }) => {
+    showroom = createShowroom(renderer, CAR_SPECS, { colors: COLORS });
+    return showroom;
+  });
+  showroomLoading.then(fn, (e) => console.error('showroom', e));
+}
+
+function enterShowroom() {
+  if (game.state !== 'attract' && game.state !== 'showroom') enterAttract();
+  game.state = 'showroom';
+  hud.setVisible(false);
+}
+
+function pause() {
+  if (game.state !== 'run') return;
+  game.state = 'paused';
+  audio.suspend();
+  menu.showPause({ trackName: track.def.name, mode: game.config.mode, carName: cars[0].spec.name });
+}
+
+/** Back into the race after a menu. */
+function toRun() {
+  input.release();             // buttons used in the menu must not act in the game
+  audio.unlock();
+  audio.resume();
+  hud.setVisible(true);
+  game.acc = 0;
+  game.shift = 0;
+  poseBeforeStep();
+  game.state = 'run';
+}
+
+const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+
+const menu = createMenu(ui, {
+  tracks: TRACK_DEFS.map(trackCard),
+  cars: CAR_SPECS,
+  save,
+  view: {
+    min: FOV_MIN, max: FOV_MAX,
+    fov: () => chase.fov,
+    onFov(deg) {
+      chase.fov = deg;
+      save.set({ fov: chase.fov });
+      if (game.state === 'paused') { chase.snap(shownCar(), track); }
+    },
+  },
+  async onStart(config) {
+    save.set(config);
+    audio.unlock();
+    showroom?.pause();
+    if (track.def.id !== defOf(config.trackId).id) {
+      game.state = 'loading';
+      menu.loading(`Loading ${defOf(config.trackId).name}`);
+      await frames();          // let the note paint before the build blocks the page
+      loadTrack(config.trackId);
+      menu.loading(null);
+    }
+    startRun(config);
+    game.attractReady = false;
+    toRun();
+    // The window may have lost focus while the track was building: start paused then.
+    if (document.hidden || !document.hasFocus()) pause();
+  },
+  onResume() { toRun(); },
+  onRestart() {
+    restart();
+    audio.startEngine(cars[0].spec);
+    toRun();
+  },
+  onQuit() { game.attractReady = false; },
+  onScreen(name) {
+    if (name !== 'cars') showroom?.pause();
+    if (name === 'title' || name === 'tracks') enterAttract();
+    else if (name === 'cars') enterShowroom();
+    // settings and controls keep whatever they were opened over
+  },
+  onCar(carId) { withShowroom((s) => s.show(carId, 1)); },
+  onSound(name) { audio.sfx(name); },
+});
+
+/** Data for a track card. The outline is cheap; the full track is only built when raced. */
+function trackCard(def) {
+  let outline = null;
+  if (typeof trackModule.trackOutline === 'function') {
+    try { outline = trackModule.trackOutline(def); } catch { outline = null; }
+  }
+  const built = trackCache.get(def.id);
+  if (!outline && built) {
+    const step = Math.max(1, Math.floor(built.points.length / 96));
+    outline = built.points.filter((_, i) => i % step === 0).map((p) => [p.x, p.z]);
+  }
+  if (!outline) outline = [[def.start.x, def.start.z], ...def.corners.map((c) => [c.x, c.z]), ...(def.finish ? [[def.finish.x, def.finish.z]] : [])];
+  const kind = def.kind ?? (built?.closed === false ? 'pass' : 'circuit');
+  let length = 0;
+  for (let i = 1; i < outline.length; i++) length += Math.hypot(outline[i][0] - outline[i - 1][0], outline[i][1] - outline[i - 1][1]);
+  if (kind !== 'pass' && outline.length > 2) length += Math.hypot(outline[0][0] - outline.at(-1)[0], outline[0][1] - outline.at(-1)[1]);
+  return {
+    id: def.id, name: def.name, kind, laps: def.laps ?? (kind === 'pass' ? 1 : 3), mood: def.mood ?? 'day',
+    blurb: def.blurb ?? '', lengthKm: (built?.length ?? length) / 1000, outline,
+  };
+}
+
+// --- race end ----------------------------------------------------------------------------------
+const lapsOf = () => track.laps ?? track.def.laps ?? 3;
+
+/** The finish: stop the clock, keep the record, show the result a moment later. */
+function finishRace(e) {
+  if (game.finished) return;
+  game.finished = true;
+  game.finishTimer = RESULT_DELAY;
+  const { trackId, mode, carId } = { ...game.config, trackId: track.def.id };
+  const before = save.best(trackId, mode);
+  const newRecord = save.record(trackId, mode, e.time, carId);
+  hud.onRaceEvent(e);
+  if (newRecord) hud.setRecord(e.time);
+  audio.sfx('lap');
+  game.result = {
+    trackId, trackName: track.def.name, mode, carId, carName: CAR_SPECS[carId].name,
+    total: e.time, bestLap: e.bestLap ?? race.bestLap, laps: race.laps ?? lapsOf(), newRecord, record: before,
+  };
+}
+
+function showResult() {
+  game.state = 'result';
+  hud.setVisible(false);
+  audio.stopEngine();
+  game.view.setView('chase');  // filmed from outside: no cockpit cut-away
+  driveBackground({ cool: true });
+  menu.showResult(game.result);
+}
+
+/** One fixed simulation step. quiet: no sound and no HUD (title background, result). */
+function step(controls, quiet = false) {
+  const car = cars[0], i = inputs[0];
+  i.throttle = controls.throttle;
+  i.brake = controls.brake;
+  i.steer = controls.steer;
+  i.handbrake = controls.handbrake;
+  i.shift = game.shift;        // an edge belongs to exactly one step, even when a frame has none
+  game.shift = 0;
+  i.boost = drift.boostInput;
+  poseBeforeStep();
+  const events = stepCars(cars, inputs, track, DT);
+  for (const e of events) {
+    if (e.type === 'wall') {
+      if (!quiet) audio.sfx('wall', Math.min(1, e.impact / 12));
+      if (e.impact > 1.5 && !quiet) chase.shake(Math.min(1, e.impact / 15)); // scraping along a wall must not shake
+      fx.sparks(e.pos, e.nx, e.nz, e.impact);
+    } else if (quiet) continue;
+    else if (e.type === 'shift') audio.sfx('shift');
+    else if (e.type === 'land') audio.sfx('land', Math.min(1, e.impact / 6));
+  }
+  const d = drift.update(car, events, !!controls.boost, DT);
+  if (d && !quiet) {
+    hud.onDriftEvent(d);
+    if (d.type === 'end' && d.reason === 'clean' && d.gained > 0) audio.sfx('bank');
+    else if (d.type === 'end' && d.reason !== 'clean') audio.sfx('lost');
+  }
+  const r = race.update(car, DT);
+  if (r && !quiet) {
+    if (r.type === 'finish') finishRace(r);
+    else if (r.type === 'lap' && typeof race.finished !== 'boolean') {
+      // Older race rules without a finish: the lap that completes the distance ends the race.
+      game.lapSum += r.time;
+      if (race.lap > lapsOf()) finishRace({ type: 'finish', time: game.lapSum, bestLap: race.bestLap });
+      else { hud.onRaceEvent(r); audio.sfx('lap'); }
+    } else if (!game.finished) {
+      hud.onRaceEvent(r);
+      audio.sfx(r.type === 'lap' ? 'lap' : 'checkpoint');
+    }
+  }
+  if (car.flippedTime > FLIP_RESET_TIME && !quiet) respawn();
+}
+
+/** Title background and result: the autopilot (or nobody) drives. */
+const autoControls = { throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: false, shift: 0 };
+function autoStep() {
+  const c = attract.control(cars[0], drift, race, DT);
+  autoControls.throttle = c.throttle ?? 0;
+  autoControls.brake = c.brake ?? 0;
+  autoControls.steer = c.steer ?? 0;
+  autoControls.handbrake = c.handbrake ?? 0;
+  autoControls.boost = attract.boostHeld;
+  game.shift = c.shift ?? 0;
+  step(autoControls, true);
+  // Behind the result screen a car that rolled onto its roof is put back on its wheels.
+  if (game.state === 'result' && cars[0].flippedTime > FLIP_RESET_TIME) respawn();
+  if (game.state === 'attract' && attract.needsReset(cars[0], race, DT)) {
+    resetCar(cars[0], track.spawn);
+    drift.reset();
+    race.reset();
+    fx.clear();
+    attract.restarted(cars[0]);
+    poseBeforeStep();
+  }
+}
+
+// Slow graphics cards: lower the render resolution step by step until the frame rate is fluid.
+const SLOW_FRAME = 1 / 52, MIN_SCALE = 0.6;
+const resolution = { scale: 1, time: 0, frames: 0, before: 0, done: false };
+/** A cut is kept only if it made frames faster. A 50 Hz screen or a battery saver is no GPU problem. */
+function adaptResolution(raw) {
+  if (resolution.done) return;
+  if (raw > 0.1) { resolution.time = resolution.frames = 0; return; } // hitch or background tab, says nothing about the GPU
+  resolution.time += raw;
+  resolution.frames++;
+  if (resolution.time < 1.5) return;
+  const average = resolution.time / resolution.frames;
+  resolution.time = resolution.frames = 0;
+  if (resolution.before && average > resolution.before * 0.93) {
+    resolution.scale = Math.min(1, resolution.scale / 0.88); // did not help: undo and stop trying
+    resolution.done = true;
+    resize();
+    return;
+  }
+  resolution.before = 0;
+  if (average > SLOW_FRAME && resolution.scale > MIN_SCALE) {
+    resolution.before = average;
+    resolution.scale = Math.max(MIN_SCALE, resolution.scale * 0.88);
+    resize();
+  }
+}
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  if (!w || !h) return;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5) * resolution.scale);
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Sound needs a user gesture; the first click or key anywhere is one.
+const unlockAudio = () => { audio.unlock(); window.removeEventListener('pointerdown', unlockAudio, true); window.removeEventListener('keydown', unlockAudio, true); };
+window.addEventListener('pointerdown', unlockAudio, true);
+window.addEventListener('keydown', unlockAudio, true);
+
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+window.addEventListener('blur', pause);
+
+let last = performance.now();
+let frameMs = 16.7, workMs = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const raw = (now - last) / 1000;
+  last = now;
+  frameMs += (raw * 1000 - frameMs) * 0.05;
+  const dt = Math.min(Math.max(raw, 0), MAX_STEPS * DT);
+  const t0 = performance.now();
+  if (game.state === 'run') {
+    adaptResolution(raw);
+    const controls = input.read(dt, cars[0].speed);
+    if (controls.shift) game.shift = controls.shift;
+    if (controls.pause) pause();
+    if (controls.restart) restart();
+    else if (controls.reset) respawn();
+    if (controls.camera) {
+      game.view.setView(chase.cycle());
+      hud.notice(VIEW_NAMES[chase.mode] ?? chase.mode, 'C or D-pad up: next camera');
+      save.set({ camera: chase.mode });
+    }
+    if (controls.fov) {
+      hud.notice(`Field of view ${chase.cycleFov()}°`, 'V or D-pad down, or in Settings');
+      save.set({ fov: chase.fov });
+    }
+    if (game.state === 'run') {
+      game.acc += dt;
+      while (game.acc >= DT) { game.acc -= DT; step(controls); }
+      audio.update(cars[0], dt);
+      if (game.finished && (game.finishTimer -= dt) <= 0) showResult();
+    }
+  } else if (game.state === 'attract' || game.state === 'result') {
+    game.acc += dt;
+    while (game.acc >= DT) { game.acc -= DT; autoStep(); }
+  }
+  if (game.state === 'showroom' && showroom) showroom.render(dt);
+  else present(game.state === 'paused' || game.state === 'held' || game.state === 'loading' ? 0 : dt);
+  workMs += (performance.now() - t0 - workMs) * 0.05;
+}
+
+/** Draw the current state. dt = 0 freezes all animation. */
+function present(dt) {
+  const car = shownCar();
+  const filming = game.state === 'attract' || game.state === 'result' || game.state === 'showroom';
+  game.view.update(car, dt);
+  if (dt > 0) fx.update(car, dt, camera);
+  if (filming) attract.update(car, dt);
+  else if (dt > 0) chase.update(car, dt, track);
+  world.update(dt, car.pos);
+  if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode });
+  renderer.render(scene, camera);
+}
+
+// The autopilot drives the title background once its module is there (it may not exist yet).
+import('./game/autopilot.js')
+  .then((m) => {
+    attract.setFactory(m.createAutopilot);
+    if (game.state === 'attract' || game.state === 'showroom') driveBackground();
+  })
+  .catch(() => { /* no autopilot: the title camera circles the parked car */ });
+
+game.state = 'menu';
+enterAttract();
+menu.showTitle();
+requestAnimationFrame((t) => { last = t; frame(t); });
+
+/** Controls for DRIFTLINE.sim() from the autopilot, if it is loaded: DRIFTLINE.sim(200, DRIFTLINE.autopilot()). */
+async function autopilotControls(options = {}) {
+  const m = await import('./game/autopilot.js');
+  const pilot = m.createAutopilot(track, { carId: game.config.carId, mode: game.config.mode, drift: true, boost: true, ...options });
+  const out = { throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0, shift: 0, manual: false };
+  return () => {
+    const c = pilot.control(cars[0], drift, race, out) ?? out;
+    const boost = typeof pilot.wantBoost === 'boolean' ? pilot.wantBoost : (c.boost ?? 0) > 0; // held, not the drift's output
+    return { throttle: c.throttle, brake: c.brake, steer: c.steer, handbrake: c.handbrake, boost, shift: c.shift ?? 0 };
+  };
+}
+
+// Debugging helpers for the console and automated checks.
+window.DRIFTLINE = {
+  get track() { return track; },
+  get race() { return race; },
+  get world() { return world; },
+  get view() { return game.view; },
+  get menu() { return menu; },
+  get showroom() { return showroom; },
+  cars, drift, chase, renderer, scene, save, attract,
+  /** Simulate `seconds` synchronously with a fixed input, or input = (car, t) => input. `shift` acts as one key press. */
+  sim(seconds, controls = {}) {
+    const n = Math.round(seconds / DT);
+    for (let k = 0; k < n; k++) {
+      const c = typeof controls === 'function' ? controls(cars[0], k * DT) : controls;
+      // A fixed input object shifts once, on the first step; a function decides per step.
+      game.shift = typeof controls === 'function' || k === 0 ? c.shift || 0 : 0;
+      step({ throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: false, shift: 0, ...c });
+      if (k % 2 === 1) { game.view.update(cars[0], 2 * DT); fx.update(cars[0], 2 * DT, camera); chase.update(cars[0], 2 * DT, track); }
+    }
+    game.acc = 0;
+    poseBeforeStep();
+    present(0);
+    return this.info();
+  },
+  /** Race at once, without the menu. config: { trackId, carId, mode, manual }, all optional. */
+  start(config = {}) {
+    if (config.trackId) loadTrack(config.trackId);
+    menu.hide();
+    showroom?.pause();
+    startRun({ ...game.config, ...config, trackId: track.def.id });
+    game.attractReady = false;
+    toRun();
+  },
+  hold() { game.state = 'held'; },     // stop the live loop so sim() has full control
+  /** Back to the live loop after hold(). */
+  run() { if (game.state === 'held') toRun(); },
+  restart, respawn,
+  /** Build (or reuse) a track and put the car on it. */
+  loadTrack(id) {
+    const t = loadTrack(id);
+    if (game.state === 'run' || game.state === 'held' || game.state === 'paused') startRun({ trackId: t.def.id });
+    return t.def.id;
+  },
+  /** End the race now with a made-up time, to check the result flow. */
+  finish(time = 100) { if (game.state === 'run' || game.state === 'held') finishRace({ type: 'finish', time, bestLap: race.bestLap }); },
+  autopilot: autopilotControls,
+  /** Switch the camera without the keyboard, e.g. while held. */
+  camera(mode, fov = chase.fov) {
+    chase.mode = mode; chase.fov = fov;
+    game.view.setView(chase.mode);
+    chase.snap(shownCar(), track);
+    present(0);
+    return chase.mode;
+  },
+  info() {
+    const c = cars[0];
+    return {
+      state: game.state, screen: menu.screen, track: track.def.id, car: c.spec.id, mode: c.mode, kmh: Math.round(c.speed * 3.6), gear: c.gear,
+      slipDeg: Math.round(c.slipAngle * 57.3), pos: { ...c.pos }, boost: drift.boost, pending: drift.pending,
+      score: drift.score, lap: race.lap, lapTime: race.lapTime, finished: game.finished,
+      frameMs: +frameMs.toFixed(1), workMs: +workMs.toFixed(2), resolution: +resolution.scale.toFixed(2),
+      calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+      memory: { ...renderer.info.memory },
+    };
+  },
+};

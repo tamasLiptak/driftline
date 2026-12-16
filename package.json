@@ -1,0 +1,10 @@
+{
+  "name": "driftline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.cjs 5174",
+    "test": "node --test \"tests/*.test.mjs\""
+  }
+}

@@ -1,0 +1,300 @@
+// Input: key state, edges, steering smoothing and gamepad merging, tested with a fake event target.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createInput } from '../js/input.js';
+
+const DT = 1 / 60;
+const kmh = (v) => v / 3.6;
+
+/** Minimal stand-in for `window`. */
+function fakeTarget() {
+  const listeners = new Map();
+  const pads = [];
+  return {
+    pads,
+    navigator: { getGamepads: () => pads },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+    count() { let n = 0; for (const s of listeners.values()) n += s.size; return n; },
+    emit(type, props = {}) {
+      const e = { type, target: { tagName: 'BODY' }, repeat: false, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; }, ...props };
+      for (const fn of [...(listeners.get(type) ?? [])]) fn(e);
+      return e;
+    },
+    down(code, props) { return this.emit('keydown', { code, ...props }); },
+    up(code, props) { return this.emit('keyup', { code, ...props }); }
+  };
+}
+
+function fakePad(over = {}) {
+  return { index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), ...over };
+}
+const press = (pad, i, value = 1) => { pad.buttons[i] = { pressed: value > 0.5, value }; };
+
+/** Seconds until `done(steer)` holds. */
+function timeUntil(input, speed, done) {
+  for (let t = DT; t < 5; t += DT) if (done(input.read(DT, speed).steer)) return t;
+  return Infinity;
+}
+
+test('keyboard full lock takes longer at 150 km/h than at 30 km/h', () => {
+  const at = (v) => {
+    const t = fakeTarget();
+    const input = createInput(t);
+    t.down('KeyD');
+    return timeUntil(input, kmh(v), (s) => s >= 1);
+  };
+  const slow = at(30), fast = at(150);
+  assert.ok(slow <= 0.25, `30 km/h: ${slow}`);
+  assert.ok(fast >= slow * 1.5, `150 km/h ${fast} vs 30 km/h ${slow}`);
+  assert.ok(fast <= 0.6, `still usable at speed: ${fast}`);
+});
+
+test('steering sign: A and left arrow are negative, D and right arrow positive', () => {
+  for (const [code, sign] of [['KeyA', -1], ['ArrowLeft', -1], ['KeyD', 1], ['ArrowRight', 1]]) {
+    const t = fakeTarget();
+    const input = createInput(t);
+    t.down(code);
+    assert.equal(Math.sign(input.read(DT, 10).steer), sign, code);
+  }
+});
+
+test('counter-steering moves clearly faster than building up', () => {
+  for (const v of [30, 150]) {
+    const t = fakeTarget();
+    const input = createInput(t);
+    t.down('KeyA');
+    const build = 1 / timeUntil(input, kmh(v), (s) => s <= -1);
+    t.up('KeyA');
+    t.down('KeyD');
+    const counter = 2 / timeUntil(input, kmh(v), (s) => s >= 1);
+    assert.ok(counter >= build * 1.5, `${v} km/h: ${counter} vs ${build} per second`);
+  }
+});
+
+test('releasing returns to exact center quickly', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  t.down('KeyD');
+  timeUntil(input, 40, (s) => s >= 1);
+  t.up('KeyD');
+  assert.ok(timeUntil(input, 40, (s) => s === 0) <= 0.25);
+  assert.equal(input.read(DT, 40).steer, 0);
+});
+
+test('with both directions held the last pressed wins, releasing it falls back', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  t.down('KeyA');
+  t.down('KeyD');
+  assert.ok(timeUntil(input, 20, (s) => s >= 1) < 1);
+  t.up('KeyD');
+  assert.ok(timeUntil(input, 20, (s) => s <= -1) < 1);
+});
+
+test('steering does not depend on the frame rate', () => {
+  const run = (dt) => {
+    const t = fakeTarget();
+    const input = createInput(t);
+    t.down('KeyD');
+    let s = 0;
+    for (let i = 0; i < Math.round(0.2 / dt); i++) s = input.read(dt, 40).steer;
+    return s;
+  };
+  assert.ok(Math.abs(run(1 / 30) - run(1 / 120)) < 0.02);
+});
+
+test('steer stays finite and in range for odd dt and speed', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  t.down('KeyD');
+  for (const [dt, v] of [[0, 0], [NaN, 10], [0.016, NaN], [10, 300], [-1, -20], [0.016, undefined]]) {
+    const { steer } = input.read(dt, v);
+    assert.ok(Number.isFinite(steer) && Math.abs(steer) <= 1, `${dt} ${v} -> ${steer}`);
+  }
+});
+
+for (const type of ['blur', 'visibilitychange']) {
+  test(`${type} releases every key and drops pending edges`, () => {
+    const t = fakeTarget();
+    const input = createInput(t);
+    for (const c of ['KeyW', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyF', 'KeyT']) t.down(c);
+    t.emit(type);
+    const r = input.read(DT, 20);
+    assert.deepEqual([r.throttle, r.brake, r.steer, r.handbrake, r.boost, r.restart], [0, 0, 0, 0, false, false]);
+    t.down('KeyW', { repeat: true }); // auto-repeat of a key that was held across the focus change
+    assert.equal(input.read(DT, 20).throttle, 0);
+  });
+}
+
+test('edge keys fire exactly once, key repeat does not fire them again', () => {
+  const keys = { KeyC: 'camera', KeyV: 'fov', Backspace: 'reset', KeyT: 'restart', Escape: 'pause', KeyP: 'pause' };
+  for (const [code, name] of Object.entries(keys)) {
+    const t = fakeTarget();
+    const input = createInput(t);
+    assert.equal(input.read(DT, 0)[name], false);
+    t.down(code);
+    assert.equal(input.read(DT, 0)[name], true, code);
+    assert.equal(input.read(DT, 0)[name], false, code);
+    t.down(code, { repeat: true });
+    assert.equal(input.read(DT, 0)[name], false, `${code} repeat`);
+    t.up(code);
+    t.down(code);
+    assert.equal(input.read(DT, 0)[name], true, `${code} second press`);
+  }
+});
+
+test('shift is +1 for E, -1 for Q, for one read', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  t.down('KeyE');
+  assert.deepEqual([input.read(DT, 0).shift, input.read(DT, 0).shift], [1, 0]);
+  t.down('KeyQ');
+  assert.deepEqual([input.read(DT, 0).shift, input.read(DT, 0).shift], [-1, 0]);
+});
+
+test('a short tap between two reads still counts as an edge', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  t.down('KeyE');
+  t.up('KeyE');
+  assert.equal(input.read(DT, 0).shift, 1);
+});
+
+test('both Shift keys and F give boost', () => {
+  for (const code of ['ShiftLeft', 'ShiftRight', 'KeyF']) {
+    const t = fakeTarget();
+    const input = createInput(t);
+    t.down(code);
+    assert.equal(input.read(DT, 20).boost, true, code);
+    t.up(code);
+    assert.equal(input.read(DT, 20).boost, false, code);
+  }
+});
+
+test('boost does not stick when Windows swallows the keyup of one of two Shift keys', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  t.down('ShiftLeft', { shiftKey: true });
+  t.down('ShiftRight', { shiftKey: true });
+  t.up('ShiftRight', { shiftKey: false }); // no keyup for ShiftLeft
+  assert.equal(input.read(DT, 20).boost, false);
+});
+
+test('preventDefault only for scrolling keys outside form controls', () => {
+  const t = fakeTarget();
+  createInput(t);
+  for (const c of ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace']) {
+    assert.equal(t.down(c).defaultPrevented, true, c);
+    for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']) {
+      assert.equal(t.down(c, { target: { tagName } }).defaultPrevented, false, `${c} in ${tagName}`);
+    }
+  }
+  for (const c of ['KeyW', 'Tab', 'F5', 'Escape', 'ShiftLeft']) assert.equal(t.down(c).defaultPrevented, false, c);
+});
+
+test('typing in a form control and browser shortcuts do not drive the car', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  t.down('KeyW', { target: { tagName: 'INPUT' } });
+  t.down('KeyT', { ctrlKey: true });
+  t.down('KeyF', { metaKey: true });
+  const r = input.read(DT, 0);
+  assert.deepEqual([r.throttle, r.restart, r.boost], [0, false, false]);
+});
+
+test('gamepad: triggers, deadzone, response curve and buttons', () => {
+  const t = fakeTarget();
+  const pad = fakePad();
+  t.pads.push(pad);
+  const input = createInput(t);
+  pad.axes[0] = 0.08;
+  assert.equal(input.read(DT, 20).steer, 0, 'deadzone');
+  pad.axes[0] = 0.5;
+  const half = input.read(DT, 20).steer;
+  assert.ok(half > 0.15 && half < 0.45, `gentle around center: ${half}`);
+  pad.axes[0] = -1;
+  assert.equal(input.read(DT, 20).steer, -1);
+  press(pad, 7, 0.6); press(pad, 6, 0.3); press(pad, 0); press(pad, 2);
+  const r = input.read(DT, 20);
+  assert.ok(r.throttle > 0.5 && r.throttle < 0.7 && r.brake > 0.2 && r.brake < 0.4);
+  assert.deepEqual([r.handbrake, r.boost], [1, true]);
+  for (const [i, name, want] of [[5, 'shift', 1], [4, 'shift', -1], [12, 'camera', true], [13, 'fov', true], [1, 'reset', true], [3, 'restart', true], [9, 'pause', true]]) {
+    press(pad, i);
+    assert.equal(input.read(DT, 20)[name], want, name);
+    assert.ok(!input.read(DT, 20)[name], `${name} only once`);
+    press(pad, i, 0);
+    input.read(DT, 20);
+  }
+});
+
+test('device follows the last used one and survives a disconnect', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  assert.equal(input.device, 'keyboard');
+  const pad = fakePad();
+  t.pads[0] = pad;
+  input.read(DT, 0);
+  assert.equal(input.device, 'keyboard', 'an idle pad changes nothing');
+  press(pad, 7, 1);
+  assert.equal(input.read(DT, 0).throttle, 1);
+  assert.equal(input.device, 'gamepad');
+  t.down('KeyW');
+  input.read(DT, 0);
+  assert.equal(input.device, 'keyboard', 'a steadily held trigger does not take it back');
+  t.up('KeyW');
+  press(pad, 0);
+  input.read(DT, 0);
+  assert.equal(input.device, 'gamepad');
+  t.pads[0] = null;
+  const r = input.read(DT, 0);
+  assert.deepEqual([r.throttle, r.handbrake, input.device], [0, 0, 'keyboard']);
+});
+
+test('a button already held when the pad appears is not an edge', () => {
+  const t = fakeTarget();
+  const pad = fakePad();
+  press(pad, 9);
+  t.pads.push(pad);
+  const input = createInput(t);
+  assert.equal(input.read(DT, 0).pause, false);
+});
+
+test('dispose removes every listener', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  assert.ok(t.count() > 0);
+  input.dispose();
+  assert.equal(t.count(), 0);
+});
+
+test('back is an edge on Escape and on pad button 1', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  assert.equal(input.read(DT, 0).back, false);
+  t.down('Escape');
+  assert.equal(input.read(DT, 0).back, true);
+  assert.equal(input.read(DT, 0).back, false, 'only once');
+  t.down('Escape', { repeat: true });
+  assert.equal(input.read(DT, 0).back, false, 'repeat');
+  t.up('Escape');
+  const pad = fakePad();
+  t.pads.push(pad);
+  input.read(DT, 0);
+  press(pad, 1);
+  const r = input.read(DT, 0);
+  assert.deepEqual([r.back, r.reset], [true, true], 'B is back in menus and reset while driving');
+  assert.equal(input.read(DT, 0).back, false, 'pad only once');
+  press(pad, 1, 0);
+  input.read(DT, 0);
+  for (const code of ['KeyW', 'KeyP', 'Backspace']) {
+    t.down(code);
+    assert.equal(input.read(DT, 0).back, false, code);
+    t.up(code);
+  }
+});

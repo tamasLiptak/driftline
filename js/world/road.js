@@ -1,0 +1,370 @@
+// Road ribbon, practice pad, curbs and the grass shoulder that hides the joint to the terrain.
+import * as THREE from 'three';
+import { skyLight, skyRadiance } from './matte.js';
+
+const SHOULDER = 5;        // m beyond the paved edge
+const CURB_LIFT = 0.035;   // curb crown above the ground
+
+export const isPaved = (s) => s === 'asphalt' || s === 'wet' || s === 'curb';
+
+/** Grid strip: `rows` × `cols` vertices written by put(i, j, out). `closed` joins last row to first. */
+export function strip(rows, cols, closed, put, extra) {
+  const n = rows * cols;
+  const pos = new Float32Array(n * 3);
+  const out = { x: 0, y: 0, z: 0, e: [0, 0, 0, 0] };
+  const ext = extra ? new Float32Array(n * 4) : null;
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0; j < cols; j++) {
+      const k = i * cols + j;
+      put(i, j, out);
+      pos[k * 3] = out.x; pos[k * 3 + 1] = out.y; pos[k * 3 + 2] = out.z;
+      if (ext) ext.set(out.e, k * 4);
+    }
+  }
+  const last = closed ? rows : rows - 1;
+  const idx = new Uint32Array(last * (cols - 1) * 6);
+  let w = 0;
+  for (let i = 0; i < last; i++) {
+    const a = i * cols, b = ((i + 1) % rows) * cols;
+    for (let j = 0; j < cols - 1; j++) {
+      idx[w++] = a + j; idx[w++] = b + j; idx[w++] = a + j + 1;
+      idx[w++] = a + j + 1; idx[w++] = b + j; idx[w++] = b + j + 1;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  if (extra) g.setAttribute(extra, new THREE.BufferAttribute(ext, 4));
+  return g;
+}
+
+/** World-space UVs so every ground mesh shares one texture scale. */
+export function worldUv(g, scale) {
+  const p = g.attributes.position, uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) { uv[i * 2] = p.getX(i) * scale; uv[i * 2 + 1] = p.getZ(i) * scale; }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+
+/** Normals from the track's own height field: smooth and identical on all ground meshes. */
+export function fieldNormals(g, track) {
+  const p = g.attributes.position, n = new Float32Array(p.count * 3), out = { x: 0, y: 1, z: 0 };
+  for (let i = 0; i < p.count; i++) {
+    track.normalAt(p.getX(i), p.getZ(i), out);
+    n[i * 3] = out.x; n[i * 3 + 1] = out.y; n[i * 3 + 2] = out.z;
+  }
+  g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
+  return g;
+}
+
+/**
+ * Asphalt material. Attribute aRoad = (lateral, dist, halfWidth, wet); halfWidth > 500 marks the pad,
+ * where lateral and dist are the distances to the nearest pad edges instead.
+ */
+function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
+  const m = new THREE.MeshStandardMaterial({
+    map: tex.map, normalMap: tex.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.93,
+  });
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uNoise = { value: noise };
+    s.uniforms.uLength = { value: length };
+    s.uniforms.uFinish = { value: finish };
+    s.uniforms.uCenter = { value: center };
+    s.uniforms.uSkyLight = skyLight;
+    s.uniforms.uSkyRadiance = skyRadiance;
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec4 aRoad;
+        varying vec4 vRoad;
+        varying vec3 vWPos;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vRoad = aRoad;
+        vWPos = (modelMatrix * vec4(position, 1.0)).xyz;`);
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D uNoise;
+        uniform float uLength;
+        uniform vec3 uSkyLight, uSkyRadiance;
+        uniform float uFinish, uCenter;
+        varying vec4 vRoad;
+        varying vec3 vWPos;
+        float puddle = 0.0;
+        float wetness = 0.0;
+        // Painted bar of half width w around 0, antialiased and fading out when thinner than a pixel.
+        float bar(float x, float w) {
+          float aa = max(fwidth(x), 1e-4);
+          return (1.0 - smoothstep(w - aa * 0.7, w + aa * 0.7, abs(x))) * min(1.0, 2.0 * w / aa);
+        }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec4 nA = texture2D(uNoise, vWPos.xz * 0.011);
+        vec4 nB = texture2D(uNoise, vWPos.xz * 0.071);
+        vec4 nC = texture2D(uNoise, vWPos.xz * 0.31);
+        diffuseColor.rgb *= 0.62 + 0.42 * nA.r + 0.22 * nB.g;
+        float paint = 0.0;
+        vec3 paintColor = vec3(0.80, 0.79, 0.75);
+        if (vRoad.z < 500.0) {
+          float lat = vRoad.x, hw = vRoad.z;
+          float d = vRoad.y > uLength * 0.5 ? vRoad.y - uLength : vRoad.y;
+          // Rubbered-in driving line and slightly lighter, dusty edges.
+          float groove = exp(-pow((abs(lat) - hw * 0.26) / (hw * 0.30), 2.0));
+          diffuseColor.rgb *= mix(1.05, 0.74, groove * (0.55 + 0.45 * nB.r));
+          diffuseColor.rgb *= 1.0 + 0.22 * smoothstep(hw - 1.1, hw, abs(lat));
+          // Long construction seam.
+          diffuseColor.rgb *= 1.0 - 0.45 * bar(lat + 0.12 * (nB.b - 0.5), 0.018);
+          paint = bar(abs(lat) - (hw - 0.42), 0.075);
+          // Start line: three rows of checks, and a bar in front of the grid boxes.
+          float inside = 1.0 - step(hw - 0.36, abs(lat));
+          if (abs(d) < 1.4) {
+            float band = bar(d, 0.75) * inside;
+            vec2 q = vec2(lat, d + 0.75) / 0.5;
+            vec2 fw = max(fwidth(q), vec2(1e-3));
+            vec2 tri = (abs(fract((q - 0.5 * fw) * 0.5) - 0.5) - abs(fract((q + 0.5 * fw) * 0.5) - 0.5)) / (0.5 * fw);
+            float chk = 0.5 - 0.5 * tri.x * tri.y;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), band * 0.85);
+            paint = max(paint * (1.0 - band), band * chk);
+          }
+          // Finish line of a pass: one band of checks.
+          float df = d - uFinish;
+          if (abs(df) < 1.4) {
+            float band = bar(df, 0.75) * inside;
+            vec2 q = vec2(lat, df + 0.75) / 0.5;
+            vec2 fw = max(fwidth(q), vec2(1e-3));
+            vec2 tri = (abs(fract((q - 0.5 * fw) * 0.5) - 0.5) - abs(fract((q + 0.5 * fw) * 0.5) - 0.5)) / (0.5 * fw);
+            float chk = 0.5 - 0.5 * tri.x * tri.y;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), band * 0.85);
+            paint = max(paint * (1.0 - band), band * chk);
+          }
+          // Mountain road: dashed centre line.
+          paint = max(paint, uCenter * bar(lat, 0.06) * step(fract(d / 12.0), 0.45) * step(2.0, abs(df)) * step(2.0, abs(d)));
+          float box = bar(d + 7.0, 0.07) * (1.0 - step(1.35, abs(abs(lat) - hw * 0.42)));
+          box = max(box, bar(abs(abs(lat) - hw * 0.42) - 1.35, 0.05) * step(-8.6, d) * step(d, -7.0));
+          paint = max(paint, box);
+        } else if (vRoad.z < 2000.0) {
+          // Practice pad: border line, two circles joined into a figure eight, parking bays.
+          vec2 p = vRoad.xy, half2 = vec2(vRoad.z - 1000.0, vRoad.w < -0.5 ? -vRoad.w - 1.0 : 40.0);
+          float edge = min(half2.x - abs(p.x), half2.y - abs(p.y));
+          paint = bar(edge - 1.0, 0.08);
+          vec2 c = half2.x > half2.y ? vec2(abs(p.x) - 17.0, p.y) : vec2(p.x, abs(p.y) - 17.0);
+          float r = length(c);
+          paint = max(paint, bar(r - 16.0, 0.07) * step(0.35, fract(atan(c.y, c.x) * 16.0 / 6.2832 * 1.0)));
+          paint = max(paint, bar(r - 0.5, 0.06));
+          diffuseColor.rgb *= 0.95 + 0.1 * nB.r;
+        }
+        paint *= 0.62 + 0.38 * smoothstep(0.25, 0.6, nC.r + 0.25 * nB.b);
+        diffuseColor.rgb = mix(diffuseColor.rgb, paintColor, paint * 0.9);
+        wetness = clamp(vRoad.w, 0.0, 1.0);
+        wetness = smoothstep(0.15, 0.75, wetness + (nB.r - 0.5) * 0.7 * (1.0 - abs(wetness * 2.0 - 1.0)));
+        puddle = wetness * smoothstep(0.47, 0.60, nB.g * 0.62 + nA.b * 0.38 + 0.05 * (nC.g - 0.5));
+        diffuseColor.rgb *= mix(1.0, 0.40, wetness) * mix(1.0, 0.72, puddle);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.6, paint * 0.8);
+        roughnessFactor = mix(roughnessFactor, 0.27, wetness);
+        roughnessFactor = mix(roughnessFactor, 0.045, puddle);`)
+      // Dry asphalt is too rough to mirror anything: constant sky light replaces two costly lookups.
+      .replace('#include <lights_fragment_maps>', `
+        if (wetness > 0.01) {
+          #include <lights_fragment_maps>
+        } else {
+          iblIrradiance += uSkyLight;
+          radiance += uSkyRadiance;
+        }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        normal = normalize(mix(normal, nonPerturbedNormal, max(wetness * 0.55, puddle * 0.97)));`);
+  };
+  m.customProgramCacheKey = () => 'driftline-asphalt';
+  return m;
+}
+
+function curbTexture() {
+  const c = document.createElement('canvas');
+  c.width = 8; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#e4dfd4'; g.fillRect(0, 0, 8, 256);
+  g.fillStyle = '#b3201d'; g.fillRect(0, 0, 8, 128);
+  g.fillStyle = 'rgba(30,25,20,0.35)';
+  g.fillRect(0, 0, 8, 3); g.fillRect(0, 127, 8, 3);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Inner and outer offset of the curb beyond each side of every track point, or null. */
+function scanCurbs(track) {
+  const n = track.points.length;
+  const sides = [new Array(n).fill(null), new Array(n).fill(null)];
+  track.points.forEach((p, i) => {
+    for (let s = 0; s < 2; s++) {
+      const dir = s ? -1 : 1, half = p.width / 2;
+      let a = null, b = null;
+      for (let o = -1.5; o <= 3; o += 0.1) {
+        const l = (half + o) * dir;
+        if (track.surfaceAt(p.x + p.nx * l, p.z + p.nz * l) === 'curb') { if (a === null) a = o; b = o; }
+      }
+      if (a !== null && b - a > 0.15) sides[s][i] = [a - 0.05, b + 0.05];
+    }
+  });
+  return sides;
+}
+
+/** Build all paved surfaces. Returns the meshes, disposables and helpers the terrain needs. */
+export function createRoad(scene, track, tex, shoulderMaterial, shoulderAttr) {
+  const pts = track.points, n = pts.length, closed = track.closed;
+  const group = new THREE.Group();
+  const open = !closed;
+  const mat = open
+    ? asphaltMaterial(tex.asphalt, tex.noise, 1e6, track.length - track.startDist, 1)
+    : asphaltMaterial(tex.asphalt, tex.noise, track.length);
+  const trash = [mat];
+  const add = (g, m, order, shadow = true) => {
+    const mesh = new THREE.Mesh(g, m);
+    mesh.receiveShadow = shadow;
+    mesh.renderOrder = order;
+    group.add(mesh);
+    trash.push(g);
+    return mesh;
+  };
+
+  // Wetness along the track, blurred so the dry line fades over a few metres.
+  const wet = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let w = 0, c = 0;
+    for (let k = -5; k <= 5; k++) {
+      const j = closed ? (i + k + n) % n : Math.min(n - 1, Math.max(0, i + k));
+      w += pts[j].surface === 'wet' ? 1 : 0;
+      c++;
+    }
+    wet[i] = w / c;
+  }
+
+  // Split the ribbon into chunks for frustum culling.
+  const COLS = 13, CHUNK = 120;
+  mat.polygonOffset = true;
+  mat.polygonOffsetFactor = -2;
+  mat.polygonOffsetUnits = -2;
+  const segs = closed ? n : n - 1;
+  for (let start = 0; start < segs; start += CHUNK) {
+    const rows = Math.min(CHUNK, segs - start) + 1;
+    const g = strip(rows, COLS, false, (i, j, o) => {
+      const p = pts[(start + i) % n];
+      const lat = (j / (COLS - 1) * 2 - 1) * (p.width / 2 + 0.04);
+      o.x = p.x + p.nx * lat; o.z = p.z + p.nz * lat;
+      o.y = track.heightAt(o.x, o.z);
+      o.e[0] = lat;
+      o.e[1] = open ? p.dist - track.startDist : start + i >= n ? track.length : p.dist;
+      o.e[2] = p.width / 2;
+      o.e[3] = wet[(start + i) % n];
+    }, 'aRoad');
+    add(fieldNormals(worldUv(g, 0.55), track), mat, -1);
+  }
+
+  // Flat paved rectangles: the practice pad with its markings, and the way from the road to the pad.
+  const flats = [track.pad, track.entrance].filter(Boolean);
+  const flatMat = asphaltMaterial(tex.asphalt, tex.noise, track.length);
+  flatMat.polygonOffset = true;
+  flatMat.polygonOffsetFactor = -1;
+  flatMat.polygonOffsetUnits = -1;
+  trash.push(flatMat);
+  for (const r of flats) {
+    const w = r.maxX - r.minX, d = r.maxZ - r.minZ, marked = r === track.pad;
+    const cx = (r.minX + r.maxX) / 2, cz = (r.minZ + r.maxZ) / 2;
+    const rows = Math.ceil(d / 2) + 1, cols = Math.ceil(w / 2) + 1;
+    const g = strip(rows, cols, false, (i, j, o) => {
+      o.x = r.minX + (j / (cols - 1)) * w;
+      o.z = r.minZ + (i / (rows - 1)) * d;
+      o.y = track.heightAt(o.x, o.z);
+      o.e[0] = o.x - cx; o.e[1] = o.z - cz; o.e[2] = marked ? 1000 + w / 2 : 3000; o.e[3] = -1 - d / 2;
+    }, 'aRoad');
+    add(fieldNormals(worldUv(g, 0.55), track), flatMat, -1);
+  }
+
+  // Curbs: raised profile with a steep inner and outer flank.
+  const curbs = scanCurbs(track);
+  const curbTex = curbTexture();
+  const curbMat = new THREE.MeshStandardMaterial({ map: curbTex, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  trash.push(curbMat, curbTex);
+  const PROFILE = [[0, 0.004], [0.12, 0.6], [0.3, 1], [0.7, 1], [0.9, 0.7], [1, -0.4]];
+  for (let s = 0; s < 2; s++) {
+    const side = curbs[s], dir = s ? -1 : 1;
+    let first = 0;
+    if (closed) { while (first < n && side[first]) first++; if (first === n) first = 0; }
+    let run = [];
+    const flush = () => {
+      if (run.length >= 4) {
+        const list = run;
+        const g = strip(list.length, PROFILE.length, false, (i, j, o) => {
+          const p = pts[list[i]];
+          const [a, b] = side[list[i]];
+          const taper = Math.min(1, Math.min(i, list.length - 1 - i) / 4);
+          const [u, h] = PROFILE[dir > 0 ? j : PROFILE.length - 1 - j];
+          const l = (p.width / 2 + a + (b - a) * u) * dir;
+          o.x = p.x + p.nx * l; o.z = p.z + p.nz * l;
+          o.y = track.heightAt(o.x, o.z) + 0.004 + h * CURB_LIFT * taper;
+          o.e[0] = u; o.e[1] = list[0] <= list[i] ? list[i] - list[0] : list[i] + n - list[0];
+        }, 'aTmp');
+        const e = g.attributes.aTmp, uv = new Float32Array(e.count * 2);
+        for (let k = 0; k < e.count; k++) { uv[k * 2] = e.getX(k); uv[k * 2 + 1] = e.getY(k) / 3; }
+        g.deleteAttribute('aTmp');
+        g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        g.computeVertexNormals();
+        add(g, curbMat, -2);
+      }
+      run = [];
+    };
+    for (let k = 0; k < n; k++) {
+      const i = (first + k) % n;
+      if (side[i]) run.push(i); else flush();
+    }
+    flush();
+  }
+
+  // Shoulders: same material as the terrain, following the height field at 1 m resolution.
+  const OFF = [0, 0.5, 1.2, 2.2, 3.6, SHOULDER];
+  const shoulderY = (x, z, j) => {
+    const h = track.heightAt(x, z);
+    if (j > 0 && isPaved(track.surfaceAt(x, z))) return h - 0.1;
+    return h + (j === 0 ? -0.03 : j === OFF.length - 1 ? -0.14 : 0.03);
+  };
+  const putAttr = (g) => { shoulderAttr(g); worldUv(g, 0.25); fieldNormals(g, track); return g; };
+  for (let s = 0; s < 2; s++) {
+    const dir = s ? -1 : 1;
+    const g = strip(n, OFF.length, closed, (i, j, o) => {
+      const p = pts[i], c = curbs[s][i];
+      const k = dir > 0 ? j : OFF.length - 1 - j;
+      const l = (p.width / 2 + (c ? Math.max(0, c[1] - 0.04) : 0) + OFF[k]) * dir;
+      o.x = p.x + p.nx * l; o.z = p.z + p.nz * l;
+      o.y = shoulderY(o.x, o.z, k);
+    });
+    add(putAttr(g), shoulderMaterial, 0);
+  }
+  for (const pad of flats) {
+    // Ring around each flat, same trick. Entries are [x, z, outward angle], direction = (sin, cos).
+    const ring = [], H = Math.PI / 2;
+    const corner = (x, z, from) => { for (let k = 0; k <= 4; k++) ring.push([x, z, from - (k / 4) * H]); };
+    const edge = (x1, z1, x2, z2, angle) => {
+      const m = Math.ceil(Math.hypot(x2 - x1, z2 - z1) / 2);
+      for (let k = 1; k < m; k++) ring.push([x1 + (x2 - x1) * k / m, z1 + (z2 - z1) * k / m, angle]);
+    };
+    corner(pad.maxX, pad.minZ, 2 * H);
+    edge(pad.maxX, pad.minZ, pad.maxX, pad.maxZ, H);
+    corner(pad.maxX, pad.maxZ, H);
+    edge(pad.maxX, pad.maxZ, pad.minX, pad.maxZ, 0);
+    corner(pad.minX, pad.maxZ, 0);
+    edge(pad.minX, pad.maxZ, pad.minX, pad.minZ, -H);
+    corner(pad.minX, pad.minZ, -H);
+    edge(pad.minX, pad.minZ, pad.maxX, pad.minZ, 2 * H);
+    const g = strip(ring.length, OFF.length, true, (i, j, o) => {
+      const [x, z, angle] = ring[i];
+      o.x = x + Math.sin(angle) * OFF[j]; o.z = z + Math.cos(angle) * OFF[j];
+      o.y = shoulderY(o.x, o.z, j);
+    });
+    add(putAttr(g), shoulderMaterial, 0);
+  }
+
+  scene.add(group);
+  return {
+    group, curbs,
+    dispose() { scene.remove(group); for (const t of trash) t.dispose(); },
+  };
+}
