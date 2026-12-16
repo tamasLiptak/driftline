@@ -1,0 +1,38 @@
+# DRIFTLINE
+
+For any game-development task, load the `router` skill first and follow the skill it points to.
+
+## Project skills
+
+`.claude/skills/` holds 32 skills plus the router from
+[awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills)
+(Apache-2.0, commit `70affc7`, see `LICENSE-gamedev-skills` and `NOTICE-gamedev-skills`).
+Only the parts that fit this game were copied:
+
+- three.js and browser: `threejs-scene-setup`, `threejs-materials-lighting`, `threejs-gltf-loading`, `web-game-playtest`
+- Disciplines: `game-visuals`, `create-game-assets`, `game-feel`, `camera-systems`, `input-systems`,
+  `physics-tuning`, `level-design`, `game-ui-ux`, `audio-design`, `shader-programming`,
+  `procedural-gen`, `save-systems`, `performance-optimization`
+- Godot 4 (planned port after the web version): `godot-csharp`, `godot-nodes-scenes`,
+  `godot-signals-groups`, `godot-3d-essentials`, `godot-physics`, `godot-ui-control`,
+  `godot-animation`, `godot-shaders`, `godot-resources`, `godot-audio`, `godot-multiplayer`, `godot-export`
+- Shipping and docs: `game-docs`, `itch-publish`, `steam-publish`
+
+Left out on purpose: Unity, Unreal, Roblox, other engines, 2D and genre guides, AI opponents
+(the game has none), `game-loop`, `prototype-fast`, `game-jam`. Copy more folders from the
+repository's `skills/` tree into `.claude/skills/` if a later task needs them.
+
+## Project rules the skills do not know
+
+- Plain ES modules, no build step. three.js r170 is vendored in `vendor/` through the import map in
+  `index.html`. Keep r170 unless a migration is asked for; skill examples use newer releases and CDNs.
+- `js/physics/*` holds the approved driving feel. Do not change it. If drift does not beat grip,
+  change the track layout first.
+- All visuals are generated in code. No real brands, logos, car model names or track names.
+- Interfaces between modules are in `CONTRACT.md`. Keep it up to date.
+- Tests: `npm test` (Node `node --test`). Dev server: `npm start` on port 5174
+  (Claude preview config "driftline" in the parent folder's `.claude/launch.json`).
+- Browser debugging goes through `window.DRIFTLINE` (`start`, `hold`, `await autopilot()`, `sim`,
+  `camera`, `info`). See `README.md`.
+- Performance budget: median and p95 at most 7 ms per frame at 1920x1080 on an RTX 4060.
+- Every push to `main` updates GitHub Pages: https://tamasliptak.github.io/driftline/
