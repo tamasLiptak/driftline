@@ -4,7 +4,7 @@ A 3D drift racing game for the browser. Race the clock: clean drifts charge a bo
 hit loses what the current drift has earned. Everything is generated in code, there is no
 build step and there are no asset files.
 
-**Status:** phase 3. Two cars, three tracks, a cockpit view with hand-over-hand steering, and a full
+**Status:** phase 3. Two cars (a lowered street-drift Kaido 86 and a pro-drift widebody Brawler V8), three tracks, a cockpit view with hand-over-hand steering, and a full
 menu: title screen, track choice, car turntable, pause and result. Best times are saved per track and mode.
 Post effects (bloom, colour grade, speed blur, GTAO on High) on every track; Settings has a Graphics
 tier Low / Medium / High (default Medium, which keeps every track under 7 ms per frame on an RTX 4060).

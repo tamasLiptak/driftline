@@ -143,6 +143,10 @@ The clock starts when the car first crosses the start line.
 export function createCarView(scene, spec, opts?: { color?: string }): {
   group, eye: {x,y,z} /* driver's eye, car space */, update(car, dt), setVisible(v),
   setView(mode) /* fits cabin, lining, arms and gauges to the camera */, setHoodView(on) /* old name */, dispose() };
+// js/car/stance.js: pure data. The view lowers the body by drop, pushes each wheel out by spacer and tilts it by
+// camber (front, rear). A bump stop lifts body and eye when a tire would rise more than 12 mm into its arch.
+export const STANCE: { [carId]: { drop: number /* m */, spacer: [front, rear] /* m per side */, camber: [front, rear] /* rad */ } };
+export function stanceOf(id): STANCE[id] /* the Kaido's for an unknown id */;
 export function createWorld(scene, track, opts?: { quality?: 'low'|'medium'|'high' }): {
   update(dt, focus: {x,y,z}), dispose() };                       // lights, sky, fog, road, walls, scenery; shadows follow focus
 export function createChaseCamera(camera): {

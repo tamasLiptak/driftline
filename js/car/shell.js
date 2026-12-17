@@ -144,7 +144,7 @@ export class Body {
     let v = (1 - f) * this.side(y) + f * (o.nz > 0 ? this.front(y) : this.rear(y));
     for (const z of [d.axle, -d.axle]) {
       const r = Math.hypot(o.z - z, y - d.wheelY) - d.arch;
-      if (r < 0.3) v -= (1 - f) * (z > 0 ? d.flare[0] : d.flare[1]) * Math.exp(-Math.pow(Math.max(0, r) / d.flareWidth, 2));
+      if (r < 0.45) v -= (1 - f) * (z > 0 ? d.flare[0] : d.flare[1]) * Math.exp(-Math.pow(Math.max(0, r) / d.flareWidth, 2));
     }
     return v;
   }

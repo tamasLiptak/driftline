@@ -1,8 +1,8 @@
 // Assembles the body of one car from analytic surfaces, patches and small solid parts.
 import * as THREE from 'three';
-import { Body, Bucket, buildCabin, roundBox } from './shell.js';
+import { ATLAS, Body, Bucket, buildCabin, roundBox } from './shell.js';
 import { DESIGNS } from './designs.js';
-import { paintTexture, ART } from './paint.js';
+import { paintTexture, ART, KAIDO_DECALS } from './paint.js';
 import { interiorTextures, metricUv } from './interiorTextures.js';
 
 /** Boxes that close the car from below and behind the wheels. */
@@ -93,12 +93,59 @@ function exhaust(chrome, dark, x, y, z, r) {
   return new THREE.Vector3(x, y, z);
 }
 
+/** Bullet mirrors: painted half-egg housing, glass in a dark bezel facing back, slim arm down to the door. */
 function mirrors(paint, glass, dark, body, x, y, z, w, h) {
   for (const s of [1, -1]) {
-    paint.add(plainUv(roundBox(w, h, 0.1, 0.04, 4), body).rotateY(-0.12 * s).translate(x * s, y, z));
-    glass.add(new THREE.PlaneGeometry(w * 0.82, h * 0.74).rotateY(Math.PI - 0.12 * s).translate(x * s, y, z - 0.053));
-    dark.add(roundBox(0.1, 0.03, 0.05, 0.012, 2).rotateZ(0.35 * s).translate((x - w / 2 - 0.02) * s, y - h * 0.36, z + 0.005));
+    const at = (g) => g.rotateY(-0.12 * s).translate(x * s, y, z);
+    paint.add(at(plainUv(new THREE.SphereGeometry(1, 20, 12, 0, Math.PI).scale(w / 2, h / 2, 0.085), body)));
+    dark.add(at(new THREE.RingGeometry(0.9, 1, 24).rotateY(Math.PI).scale(w / 2, h / 2, 1).translate(0, 0, -0.001)));
+    glass.add(at(new THREE.CircleGeometry(0.9, 24).rotateY(Math.PI).scale(w / 2, h / 2, 1).translate(0, 0, -0.004)));
+    dark.add(roundBox(0.1, 0.018, 0.03, 0.008, 2).rotateZ(0.45 * s).translate((x - w / 2 - 0.02) * s, y - h * 0.42, z + 0.03));
   }
+}
+
+/** Door handle on both flanks at (z, y): dark recess with a slim lever, set on the skin. */
+function doorHandles(dark, chrome, body, z, y, len) {
+  const s = body.outline.sAtZ(z), p = body.wall(s, y, 0, new THREE.Vector3()), n = body.wallNormal(s, y, new THREE.Vector3());
+  const yaw = Math.atan2(-n.z, n.x);
+  dark.add(roundBox(0.012, 0.036, len + 0.02, 0.008, 2).rotateY(yaw).translate(p.x, p.y, p.z), true);
+  chrome.add(roundBox(0.016, 0.014, len, 0.006, 2).rotateY(yaw).translate(p.x + n.x * 0.006, p.y + 0.006, p.z + n.z * 0.006), true);
+}
+
+/** Atlas rect [x, y, w, h] in px to a UV at (u, v) inside it, v = 0 at the bottom. */
+const rectUv = (r, u, v) => [(r[0] + r[2] * u) / ATLAS.w, 1 - (r[1] + r[3] * (1 - v)) / ATLAS.h];
+
+/** Sticker on both flanks between z0 > z1 and y0 < y1, mapped to atlas rect `r`; the right copy is flipped so text reads. */
+function decal(paint, body, z0, z1, y0, y1, r) {
+  const s0 = body.outline.sAtZ(z0), s1 = body.outline.sAtZ(z1);
+  for (const k of [1, -1]) {
+    const g = body.patch([[s0, y0], [s1, y0], [s1, y1], [s0, y1]], 0.003, { nu: 10, nv: 4 }), uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, ...rectUv(r, k > 0 ? uv.getX(i) : 1 - uv.getX(i), uv.getY(i)));
+    if (k < 0) {
+      const p = g.attributes.position, n = g.attributes.normal, idx = g.index.array;
+      for (let i = 0; i < p.count; i++) { p.setX(i, -p.getX(i)); n.setX(i, -n.getX(i)); }
+      for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
+    }
+    paint.add(g);
+  }
+}
+
+/** Windscreen banner: strip over the top of the screen between heights t0..t1 and columns ±iMax, mapped to atlas rect `r`. */
+function banner(paint, cabin, t0, t1, iMax, r) {
+  const b = new Bucket(), p = new THREE.Vector3(), a = new THREE.Vector3(), c = new THREE.Vector3(), e = new THREE.Vector3(), NI = 48, NT = 3;
+  for (let ii = 0; ii <= NI; ii++) {
+    for (let j = 0; j <= NT; j++) {
+      const i = -iMax + 2 * iMax * ii / NI, t = t0 + (t1 - t0) * j / NT;
+      cabin.point(i + 0.5, t, a); cabin.point(i - 0.5, t, c); a.sub(c);
+      cabin.point(i, t + 0.01, e); cabin.point(i, t - 0.01, c); e.sub(c);
+      a.cross(e).normalize();
+      if (a.z < 0) a.negate();
+      cabin.point(i, t, p).addScaledVector(a, 0.003);
+      b.vert(p.x, p.y, p.z, a.x, a.y, a.z, ...rectUv(r, ii / NI, j / NT));
+    }
+  }
+  for (let ii = 0; ii < NI; ii++) for (let j = 0; j < NT; j++) { const q = ii * (NT + 1) + j, w = q + NT + 1; b.quad(q, w, w + 1, q + 1); }
+  paint.add(b.build());
 }
 
 /** Flat paint colour: point all UVs of `g` at one clean atlas spot. */
@@ -106,6 +153,156 @@ function plainUv(g, body) {
   const [u, v] = body.uvTop(0.58, 1.5), a = g.attributes.uv;
   for (let i = 0; i < a.count; i++) a.setXY(i, u, v);
   return g;
+}
+
+/** Grid of cols × rows vertices from f(u, v) → [x, y, z, nx, ny, nz]; faces turned toward the given normals. */
+function proGrid(cols, rows, f) {
+  const b = new Bucket();
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { const u = i / (cols - 1), v = j / (rows - 1); b.vert(...f(u, v), u, v); }
+  const p = (k) => new THREE.Vector3(b.p[k * 3], b.p[k * 3 + 1], b.p[k * 3 + 2]), o = p(0);
+  const out = p(rows).sub(o).cross(p(rows + 1).sub(o)).dot(new THREE.Vector3(b.n[0], b.n[1], b.n[2])) > 0;
+  for (let i = 0; i < cols - 1; i++) {
+    for (let j = 0; j < rows - 1; j++) { const a = i * rows + j, c = a + rows; if (out) b.quad(a, c, c + 1, a + 1); else b.quad(a, a + 1, c + 1, c); }
+  }
+  return b.build();
+}
+
+/**
+ * Closed convex section swept along a path and capped: at(i, j) → [x, y, z] for step i < n and corner j < m.
+ * Normals are smooth; repeat a corner to keep that edge sharp.
+ */
+function proSweep(n, m, at) {
+  const P = [], I = [], V = (k) => new THREE.Vector3(P[k * 3], P[k * 3 + 1], P[k * 3 + 2]);
+  const ring = (i) => { const c = new THREE.Vector3(); for (let j = 0; j < m; j++) c.add(new THREE.Vector3(...at(i, j))); return c.divideScalar(m); };
+  const tri = (a, b, c, ref) => { const o = V(a), q = V(b).sub(o).cross(V(c).sub(o)); I.push(...(q.dot(ref) >= 0 ? [a, b, c] : [a, c, b])); };
+  for (let i = 0; i < n; i++) for (let j = 0; j <= m; j++) P.push(...at(i, j % m));
+  for (let i = 0; i < n - 1; i++) {
+    const c = ring(i);
+    for (let j = 0; j < m; j++) {
+      const a = i * (m + 1) + j, b = a + m + 1, ref = V(a).sub(c);
+      tri(a, b, b + 1, ref); tri(a, b + 1, a + 1, ref);
+    }
+  }
+  for (const i of [0, n - 1]) {
+    const c = ring(i), ref = c.clone().sub(ring(i ? n - 2 : 1)), base = P.length / 3;
+    P.push(c.x, c.y, c.z);
+    for (let j = 0; j < m; j++) P.push(...at(i, j));
+    for (let j = 0; j < m; j++) tri(base, base + 1 + j, base + 1 + (j + 1) % m, ref);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setIndex(I);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** UV rect [u0, v0, u1, v1] of a cell of the sticker sheet (ART.proSheet). */
+function proCell(name) {
+  const [x, y, w, h] = ART.proSheet.cells[name], S = 1024;
+  return [x / S, 1 - (y + h) / S, (x + w) / S, 1 - y / S];
+}
+
+/** Point the UVs of bucket `b` from vertex `from` on at a sheet cell; `mirrored` flips u on the right-hand copy (second half). */
+function proRemap(b, from, cell, mirrored) {
+  const [u0, v0, u1, v1] = proCell(cell), half = from + (b.size - from) / 2;
+  for (let i = from; i < b.size; i++) {
+    const u = mirrored && i >= half ? 1 - b.uv[i * 2] : b.uv[i * 2];
+    b.uv[i * 2] = u0 + (u1 - u0) * u;
+    b.uv[i * 2 + 1] = v0 + (v1 - v0) * b.uv[i * 2 + 1];
+  }
+}
+
+/**
+ * Brawler stickers share the plate material: the first sticker patch makes the sheet its map, the plate itself is
+ * one of the cells. Flank stickers span z0 (front) to z1 and y0 to y1 on both sides; the right side reads forward too.
+ */
+function proSticker(k, cell, z0, z1, y0, y1) {
+  const b = k.out.plate, from = b.size, s0 = k.body.outline.sAtZ(z0), s1 = k.body.outline.sAtZ(z1);
+  k.patch('plate', 'proSheet', [[s0, y0], [s1, y0], [s1, y1], [s0, y1]], 0.003, { nu: 10 });
+  proRemap(b, from, cell, true);
+}
+
+/** Sticker lying on the bonnet across the centre line, read from the front: x ±w/2, from z0 (front edge) back to z1. */
+function proTopSticker(k, cell, w, z0, z1) {
+  const { body, out } = k, from = out.plate.size, h = 0.005, n = new THREE.Vector3();
+  out.plate.add(proGrid(9, 7, (u, v) => {
+    const x = u * w - w / 2, z = z0 + (z1 - z0) * v;
+    n.set(body.topAt(x - h, z) - body.topAt(x + h, z), 2 * h, body.topAt(x, z - h) - body.topAt(x, z + h)).normalize();
+    return [x, body.topAt(x, z) + 0.003, z, n.x, n.y, n.z];
+  }));
+  proRemap(out.plate, from, cell, false);
+}
+
+/** Sun strip across the top of the windscreen, read from the front. Uses the glasshouse surface, built once more. */
+function proBanner(k) {
+  const cab = k.cabin, I = cab.pillarA[0] - 2, [a, b, c, n] = [0, 0, 0, 0].map(() => new THREE.Vector3());
+  const from = k.out.plate.size;
+  k.out.plate.add(proGrid(24, 3, (u, v) => {
+    const i = (u * 2 - 1) * I, t = 0.81 + 0.1 * v;
+    cab.point(i + 0.5, t, a).sub(cab.point(i - 0.5, t, b));
+    n.subVectors(cab.point(i, t + 0.01, b), cab.point(i, t - 0.01, c)).cross(a).normalize();
+    if (n.z < 0) n.negate();
+    cab.point(i, t, a).addScaledVector(n, 0.004);
+    return [a.x, a.y, a.z, n.x, n.y, n.z];
+  }));
+  proRemap(k.out.plate, from, 'banner', false);
+}
+
+/** Bolt-on fender over the arch at axle `z`: a lip around the opening and a ring of rivets on the flare. */
+function proFender(k, z) {
+  const { body, d, out } = k, p = new THREE.Vector3(), n = new THREE.Vector3();
+  const a0 = Math.asin((d.sill - 0.01 - d.wheelY) / d.arch), span = Math.PI - 2 * a0;
+  const at = (a, r, off) => {
+    const zz = z + Math.cos(a) * (d.arch + r), y = d.wheelY + Math.sin(a) * (d.arch + r);
+    return body.wall(body.outline.sAtZ(zz), y, off, p).toArray();
+  };
+  // Lip section [radial, outward]: upright inner face, rounded crest, sloping back onto the flare.
+  const sec = [[0.002, -0.006], [0.002, 0.026], [0.002, 0.026], [0.01, 0.036], [0.026, 0.036], [0.07, 0.008], [0.08, -0.006], [0.08, -0.006]];
+  out.trim.add(proSweep(40, sec.length, (i, j) => at(a0 + span * i / 39, ...sec[j])), true);
+  const dome = new THREE.SphereGeometry(0.011, 10, 4, 0, Math.PI * 2, 0, Math.PI / 2), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion();
+  for (let r = 0; r < 9; r++) {
+    const a = a0 + 0.12 + (span - 0.24) * r / 8, zz = z + Math.cos(a) * (d.arch + 0.105), y = d.wheelY + Math.sin(a) * (d.arch + 0.105), s = body.outline.sAtZ(zz);
+    body.wall(s, y, 0.001, p); body.wallNormal(s, y, n);
+    out.chrome.add(dome.clone().applyQuaternion(q.setFromUnitVectors(up, n)).translate(p.x, p.y, p.z), true);
+  }
+  dome.dispose();
+}
+
+/** Big wing on two swan-neck stands, with end plates and a gurney flap; end plates carry stickers. */
+function proWing(k) {
+  const { body, out } = k, span = 1.68, chord = 0.32, aoa = 0.2, zLE = -2.2, yLE = 1.3, K = 12;
+  // Inverted cambered section, trailing edge up: [z, y] from the trailing edge over the top to the nose and back below.
+  const foil = [];
+  for (const side of [1, -1]) {
+    for (let k2 = 0; k2 <= K; k2++) {
+      const t = side > 0 ? K - k2 : k2, x = (1 - Math.cos(Math.PI * t / K)) / 2;
+      if (side < 0 && (t === 0 || t === K)) continue;
+      const yt = 0.6 * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1036 * x ** 4) * chord;
+      const py = -0.045 * chord * 4 * x * (1 - x) + side * yt, px = x * chord;
+      foil.push([zLE - px * Math.cos(aoa) + py * Math.sin(aoa), yLE + py * Math.cos(aoa) + px * Math.sin(aoa)]);
+    }
+  }
+  out.gloss.add(proSweep(2, foil.length, (i, j) => [span / 2 * (i ? -1 : 1), foil[j][1], foil[j][0]]));
+  const te = [zLE - chord * Math.cos(aoa), yLE + chord * Math.sin(aoa)];
+  out.gloss.add(roundBox(span, 0.03, 0.006, 0.002, 1).translate(0, te[1] + 0.012, te[0] + 0.004));
+  // End plates, with a sticker on the outer face.
+  const zc = zLE - chord / 2, yc = yLE + 0.01;
+  out.gloss.add(roundBox(0.012, 0.2, 0.4, 0.012, 2).rotateX(-0.08).translate(span / 2 + 0.006, yc, zc - 0.01), true);
+  const from = out.plate.size;
+  out.plate.add(new THREE.PlaneGeometry(0.22, 0.11).rotateY(Math.PI / 2).rotateX(-0.08).translate(span / 2 + 0.014, yc, zc - 0.01), true);
+  proRemap(out.plate, from, 'arcline', true);
+  // Swan necks: rise from the deck lid, arc over the wing and hold it from above.
+  const x = 0.4, foot = body.topAt(x, -2.2), N = 28, tan = new THREE.Vector3(), nrm = new THREE.Vector3();
+  const path = new THREE.CatmullRomCurve3([[x, foot - 0.03, -2.19], [x, 1.16, -2.17], [x, 1.37, -2.2], [x, 1.44, -2.28], [x, 1.41, -2.36], [x, 1.33, -2.38]]
+    .map(([a, b, c]) => new THREE.Vector3(a, b, c)));
+  const pts = path.getSpacedPoints(N - 1), sec = [[-0.007, -1], [-0.007, -1], [0.007, -1], [0.007, -1], [0.007, 1], [0.007, 1], [-0.007, 1], [-0.007, 1]];
+  out.trim.add(proSweep(N, sec.length, (i, j) => {
+    path.getTangentAt(i / (N - 1), tan);
+    nrm.set(0, -tan.z, tan.y).normalize();
+    const half = 0.03 - 0.008 * i / (N - 1), [dx, s] = sec[j];
+    return [pts[i].x + dx, pts[i].y + nrm.y * half * s, pts[i].z + nrm.z * half * s];
+  }), true);
+  out.trim.add(roundBox(0.05, 0.012, 0.11, 0.004, 1).translate(x, foot - 0.002, -2.2), true);
 }
 
 const BUILD = {
@@ -117,21 +314,25 @@ const BUILD = {
     k.patch('head', 'kaidoHead', [[0.435, 0.56], [0.835, 0.56], [0.835, 0.685], [0.435, 0.685]], 0.008, { nu: 20 });
     k.patch('grille', 'grille', [[0, 0.225], [0.5, 0.225], [0.46, 0.335], [0, 0.335]], 0.004, { rep: [5, 1.1] });
     k.patch('lampAmber', null, [[0.56, 0.4], [0.72, 0.4], [0.72, 0.45], [0.56, 0.45]], 0.004);
-    out.trim.add(body.sweep(0, 1.02, [[0.035, 0.172], [0.04, 0.188], [0.0, 0.21], [-0.1, 0.2], [-0.1, 0.172]], { taper: 0.12 }), true);
+    // Street kit: deep front lip with a flat blade, wide side skirts, ducktail.
+    out.trim.add(body.sweep(0, 1.04, [[0.06, 0.142], [0.066, 0.156], [0.03, 0.19], [0.0, 0.215], [-0.1, 0.205], [-0.1, 0.142]], { taper: 0.16 }), true);
     out.trim.add(body.sweep(0, 0.98, [[0.012, 0.352], [0.014, 0.372], [-0.02, 0.378], [-0.02, 0.346]], { taper: 0.04 }), true);
-    // Side skirts.
-    const s0 = body.outline.sAtZ(d.axle - d.arch - 0.03), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.03), L = body.outline.length;
-    out.trim.add(body.sweep(s0, s1, [[0.018, 0.165], [0.026, 0.2], [0.0, 0.255], [-0.06, 0.255], [-0.06, 0.165]], { taper: 0.1 }), true);
+    const s0 = body.outline.sAtZ(d.axle - d.arch - 0.02), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.02), L = body.outline.length;
+    out.trim.add(body.sweep(s0, s1, [[0.03, 0.142], [0.042, 0.158], [0.036, 0.2], [0.0, 0.255], [-0.06, 0.255], [-0.06, 0.142]], { taper: 0.08 }), true);
     // Rear: wide lamps with a plate panel between them.
     k.patch('trim', null, [[0, 0.585], [0.83, 0.585], [0.83, 0.745], [0, 0.745]], 0.002, { rear: true, nu: 20 });
     k.patch('tail', 'kaidoTail', [[0.335, 0.6], [0.815, 0.6], [0.815, 0.73], [0.335, 0.73]], 0.007, { rear: true, nu: 20 });
     k.patch('reverse', null, [[0.235, 0.612], [0.318, 0.612], [0.318, 0.718], [0.235, 0.718]], 0.007, { rear: true });
     k.plate('86-DRFT', 0.665, -1, 0.34, 0.11);
     out.trim.add(body.sweep(L - 0.96, L, [[0.012, 0.355], [0.014, 0.378], [-0.02, 0.384], [-0.02, 0.35]], { taper: 0.04 }), true);
-    // Ducktail: rises from the hatch edge.
-    out.paint.add(plainUv(body.sweep(L - 0.8, L, [[-0.075, 0.84], [-0.035, 0.925], [-0.05, 0.931], [-0.24, 0.886]], { taper: 0, follow: false }), body), true);
-    mirrors(out.paint, out.mirror, out.trim, body, 0.885, 0.955, 0.42, 0.17, 0.115);
-    for (const s of [1, -1]) out.trim.add(roundBox(0.018, 0.028, 0.15, 0.008, 2).translate(0.822 * s, 0.74, -0.4));
+    // Ducktail: kicks up from the hatch edge.
+    out.paint.add(plainUv(body.sweep(L - 0.8, L, [[-0.075, 0.84], [-0.022, 0.94], [-0.038, 0.947], [-0.26, 0.886]], { taper: 0, follow: false }), body), true);
+    mirrors(out.paint, out.mirror, out.trim, body, 0.875, 0.955, 0.42, 0.15, 0.095);
+    doorHandles(out.dark, out.chrome, body, -0.4, 0.74, 0.12);
+    // Stickers: windscreen banner, one on each front wing and rear quarter.
+    banner(out.sticker, k.cabin, 0.8, 0.925, 80, KAIDO_DECALS.banner);
+    decal(out.paint, body, 1.2, 0.86, 0.67, 0.73, KAIDO_DECALS.wing);
+    decal(out.paint, body, -0.62, -0.92, 0.64, 0.7, KAIDO_DECALS.quarter);
     // Wipers.
     for (const x of [0.28, -0.26]) out.trim.add(roundBox(0.5, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.905, 0.73));
     return [exhaust(out.chrome, out.dark, 0.48, 0.235, -2.16, 0.042)];
@@ -145,22 +346,37 @@ const BUILD = {
     out.chrome.add(body.sweep(0, 0.88, [[0.014, 0.722], [0.018, 0.733], [0.0, 0.74], [-0.02, 0.73]], { taper: 0.03 }), true);
     k.patch('grille', 'grille', [[0, 0.255], [0.62, 0.255], [0.56, 0.4], [0, 0.4]], 0.004, { nu: 18, rep: [5, 1.3] });
     k.patch('lampAmber', null, [[0.95, 0.46], [1.06, 0.46], [1.06, 0.49], [0.95, 0.49]], 0.004);
-    out.trim.add(body.sweep(0, 1.14, [[0.07, 0.168], [0.075, 0.182], [0.0, 0.205], [-0.1, 0.2], [-0.1, 0.168]], { taper: 0.2 }), true);
-    const s0 = body.outline.sAtZ(d.axle - d.arch - 0.03), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.03), L = body.outline.length;
-    out.trim.add(body.sweep(s0, s1, [[0.03, 0.165], [0.042, 0.195], [0.0, 0.27], [-0.06, 0.27], [-0.06, 0.165]], { taper: 0.12 }), true);
-    // Rear: full-width dark panel, three upright lamps per side, diffuser, twin pipes.
+    // Pro-drift kit: flat splitter well out in front, canards on the bumper corners, wide fenders, wing, diffuser.
+    out.trim.add(body.sweep(0, 1.22, [[0.065, 0.148], [0.065, 0.162], [-0.1, 0.162], [-0.1, 0.148]], { taper: 0.25, follow: false }), true);
+    out.trim.add(body.sweep(0, 1.1, [[0.02, 0.162], [0.026, 0.178], [0.0, 0.2], [-0.1, 0.2], [-0.1, 0.162]], { taper: 0.2 }), true);
+    out.gloss.add(body.sweep(0.9, 1.12, [[0.05, 0.33], [0.05, 0.338], [-0.02, 0.36], [-0.02, 0.33]], { taper: 0.08 }), true);
+    for (const z of [d.axle, -d.axle]) proFender(k, z);
+    const s0 = body.outline.sAtZ(d.axle - d.arch - 0.03), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.03);
+    out.trim.add(body.sweep(s0, s1, [[0.03, 0.165], [0.05, 0.19], [0.0, 0.27], [-0.06, 0.27], [-0.06, 0.165]], { taper: 0.12 }), true);
+    // Rear: full-width dark panel, three upright lamps per side, twin pipes.
     k.patch('trim', null, [[0, 0.655], [0.88, 0.665], [0.88, 0.868], [0, 0.872]], 0.003, { rear: true, nu: 24 });
     k.patch('tail', 'brawlerTail', [[0.36, 0.672], [0.86, 0.676], [0.86, 0.858], [0.36, 0.862]], 0.008, { rear: true, nu: 20 });
     k.patch('reverse', null, [[0.46, 0.585], [0.6, 0.585], [0.6, 0.607], [0.46, 0.607]], 0.008, { rear: true });
-    k.plate('V8-DRFT', 0.48, -1, 0.36, 0.115);
+    // Diffuser: dark panel, a ramp rising to the rear and seven deep fins under it.
+    const zR = d.outline[d.outline.length - 1][1];
     k.patch('trim', null, [[0, 0.205], [0.72, 0.205], [0.62, 0.385], [0, 0.385]], 0.003, { rear: true, nu: 18 });
-    for (const x of [0.12, 0.3]) for (const s of [1, -1]) out.trim.add(roundBox(0.012, 0.15, 0.2, 0.004, 2).translate(x * s, 0.255, d.outline[d.outline.length - 1][1] + 0.1));
-    // Deck spoiler on two feet.
-    const zW = -2.36, yW = 1.085;
-    for (const s of [1, -1]) out.trim.add(roundBox(0.04, 0.12, 0.13, 0.012, 2).translate(0.56 * s, yW - 0.055, zW + 0.04));
-    out.gloss.add(roundBox(1.56, 0.026, 0.21, 0.012, 3).rotateX(0.14).translate(0, yW, zW + 0.01));
-    for (const s of [1, -1]) out.gloss.add(roundBox(0.02, 0.075, 0.23, 0.009, 2).rotateX(0.14).translate(0.78 * s, yW + 0.008, zW + 0.01));
-    mirrors(out.paint, out.mirror, out.trim, body, 0.985, 1.03, 0.1, 0.19, 0.12);
+    out.gloss.add(new THREE.BoxGeometry(0.98, 0.01, 0.42).rotateX(0.28).translate(0, 0.205, zR + 0.06));
+    const fin = new THREE.Shape([[zR + 0.26, 0.15], [zR - 0.09, 0.15], [zR - 0.09, 0.27], [zR + 0.26, 0.17]].map(([a, b]) => new THREE.Vector2(a, b)));
+    const fins = new THREE.ExtrudeGeometry(fin, { depth: 0.012, bevelEnabled: false }).rotateY(-Math.PI / 2);
+    for (const x of [0, 0.16, -0.16, 0.32, -0.32, 0.46, -0.46]) out.gloss.add(fins.clone().translate(x + 0.006, 0, 0));
+    fins.dispose();
+    proWing(k);
+    // Stickers: plate, race number on doors and bonnet, sponsors, windscreen banner.
+    proSticker(k, 'number', 0.2, -0.27, 0.44, 0.8);
+    out.plate.add(new THREE.PlaneGeometry(0.36, 0.115).rotateY(Math.PI).translate(0, 0.48, body.wall(body.outline.length, 0.48, 0.014, new THREE.Vector3()).z));
+    proRemap(out.plate, out.plate.size - 4, 'plate', false);
+    proSticker(k, 'torqwerk', 0.42, -0.12, 0.83, 0.9);
+    proSticker(k, 'sideways', 0.38, -0.3, 0.29, 0.355);
+    proSticker(k, 'moonshift', -1.92, -2.25, 0.54, 0.6);
+    proTopSticker(k, 'number', 0.42, 2.04, 1.69);
+    proTopSticker(k, 'hexgrip', 0.62, 1.0, 0.88);
+    proBanner(k);
+    mirrors(out.paint, out.mirror, out.trim, body, 0.975, 1.02, 0.1, 0.16, 0.1);
     for (const s of [1, -1]) out.trim.add(roundBox(0.02, 0.03, 0.17, 0.009, 2).translate(0.915 * s, 0.8, -0.6));
     for (const x of [0.32, -0.28]) out.trim.add(roundBox(0.54, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.975, 0.54));
     return [exhaust(out.chrome, out.dark, 0.52, 0.3, -2.47, 0.052), exhaust(out.chrome, out.dark, -0.52, 0.3, -2.47, 0.052)];
@@ -175,7 +391,7 @@ export function buildModel(spec, color) {
   const id = DESIGNS[spec.id] ? spec.id : 'kaido86';
   const d = DESIGNS[id];
   const body = new Body(d);
-  const names = ['paint', 'trim', 'gloss', 'dark', 'chrome', 'mirror', 'grille', 'head', 'tail', 'reverse', 'lampAmber', 'plate', 'cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage'];
+  const names = ['paint', 'trim', 'gloss', 'dark', 'chrome', 'mirror', 'grille', 'head', 'tail', 'reverse', 'lampAmber', 'plate', 'sticker', 'cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage'];
   const out = Object.fromEntries(names.map((n) => [n, new Bucket()]));
   const textures = [], extra = [];
   const art = (name, ...args) => { const t = ART[name](...args); textures.push(t); return t; };
@@ -191,7 +407,7 @@ export function buildModel(spec, color) {
   const seat = interior(out, body, cabin, d, id);
 
   const kit = {
-    body, d, out,
+    body, d, out, cabin,
     patch(bucket, artName, corners, off, { rear = false, nu, rep } = {}) {
       const g = body.patch(corners, off, { rear, nu });
       if (artName && bucket !== 'grille') tex[bucket] ??= art(artName);
@@ -236,6 +452,7 @@ export function buildModel(spec, color) {
     tail: tailMat, reverse: reverseMat,
     lampAmber: M(S, { color: '#e07a16', emissive: '#a34a00', emissiveIntensity: 0.25, roughness: 0.3 }),
     plate: M(S, { map: tex.plate, roughness: 0.5 }),
+    sticker: paint,   // painted parts the cockpit lining must not copy (it would cover the windscreen banner)
     glass: M(S, { color: '#0a0d0f', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.4, side: THREE.FrontSide, depthWrite: false }),
     interior: M(S, { color: '#1c1d20', map: interiorTextures().leather, roughness: 0.75, envMapIntensity: 0.4, side: THREE.DoubleSide }),
     seatCloth: M(S, { color: id === 'kaido86' ? '#3b3e45' : '#2a2c31', map: interiorTextures().cloth, roughness: 0.95, envMapIntensity: 0.3 }),

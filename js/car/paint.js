@@ -12,6 +12,9 @@ function canvasTexture(w, h, draw) {
   return t;
 }
 
+/** Kaido sticker art in the unused strip of the plan view (|x| > 0.86), [x, y, w, h] in atlas px. */
+export const KAIDO_DECALS = { banner: [0, 964, 704, 56], wing: [720, 964, 320, 56], quarter: [1056, 964, 280, 56] };
+
 /** Full-colour paint map for one car. Flank on top (arc length × height), plan view below (z × |x|). */
 export function paintTexture(body, id, color) {
   const d = body.d, L = body.outline.length;
@@ -55,32 +58,62 @@ export function paintTexture(body, id, color) {
       gap([[tx(-2.06), ty(0)], [tx(-2.05), ty(0.62)], [tx(-1.98), ty(0.68)], [tx(-1.5), ty(0.74)]]);
       // Bonnet vents.
       for (let k = 0; k < 4; k++) line([[tx(1.2 + k * 0.035), ty(0.44)], [tx(1.2 + k * 0.035), ty(0.58)]], 7, black);
+      // Stickers (invented names), each on its own backing so they read on any paint colour.
+      const text = (s, x, y, size, fill, sx = 1, font = 'italic 900') => {
+        g.save(); g.translate(x, y); g.scale(sx, 1); g.font = `${font} ${size}px "Arial Black", Arial, sans-serif`;
+        g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = fill; g.fillText(s, 0, 0); g.restore();
+      };
+      let [x, y, w, h] = KAIDO_DECALS.banner;
+      const band = g.createLinearGradient(0, y, 0, y + h);
+      band.addColorStop(0, '#1a2440'); band.addColorStop(1, '#070a14');
+      g.fillStyle = band; g.fillRect(x, y, w, h);
+      g.fillStyle = '#c8241c'; g.fillRect(x, y + h - 7, w, 4);
+      text('SIDEWAYS  SOCIETY', x + w / 2, y + h / 2 - 2, 38, '#f2f2ee', 1.12);
+      [x, y, w, h] = KAIDO_DECALS.wing;
+      g.fillStyle = '#0e0f11'; round(g, x + 2, y + 6, w - 4, h - 12, 8); g.fill();
+      g.fillStyle = '#c8241c'; g.beginPath(); g.moveTo(x + 2, y + 6); g.lineTo(x + 70, y + 6); g.lineTo(x + 50, y + h - 6); g.lineTo(x + 2, y + h - 6); g.fill();
+      text('86', x + 32, y + h / 2, 26, '#ffffff');
+      text('KAIDO WORKS', x + 186, y + h / 2, 28, '#f2f2ee', 0.95);
+      [x, y, w, h] = KAIDO_DECALS.quarter;
+      g.fillStyle = '#f2f2ee'; round(g, x + 2, y + 8, w - 4, h - 16, 6); g.fill();
+      g.fillStyle = '#0e0f11'; round(g, x + 6, y + 12, w - 12, h - 24, 4); g.fill();
+      for (let k = 0; k < 6; k++) for (let j = 0; j < 2; j++) if ((k + j) % 2 === 0) g.fillRect(x + 10 + k * 7, y + 14 + j * 14, 7, 14);
+      text('NIGHT  RUN  CLUB', x + 160, y + h / 2, 22, '#f2f2ee', 0.95);
     } else {
-      const stripe = '#0d0e10';
-      g.fillStyle = stripe;
-      // Twin stripes over bonnet, roof and deck, continuing down nose and tail.
-      g.fillRect(0, ty(0.07), ATLAS.w, ty(0.27) - ty(0.07));
-      g.fillRect(0, ty(0.295), ATLAS.w, ty(0.31) - ty(0.295));
-      for (const a of [0, 1]) {
-        const at = (s) => (a ? ATLAS.w - px(s) : px(s));
-        const bar = (s0, s1) => g.fillRect(Math.min(at(s0), at(s1)), 0, Math.abs(at(s1) - at(s0)), ATLAS.split);
-        bar(0.07, 0.27); bar(0.295, 0.31);
+      // Pro-drift livery in black and white over the base colour, so it reads on any paint. Race numbers and
+      // sponsors are stickers (ART.proSheet): the atlas is shared by both mirrored halves, text would read backwards.
+      const black = '#0d0e10', white = '#f3f2ee';
+      const poly = (pts, style) => { g.fillStyle = style; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); };
+      // Flank: black lower body that kicks up behind the door, a white flash and a thin pinstripe above its edge.
+      const edge = [[2.6, 0.4], [0.75, 0.37], [-0.5, 0.39], [-0.9, 0.62], [-1.05, 0.68], [-2.6, 0.64]];
+      const run = (dy) => edge.map(([z, y]) => [z > 2.3 ? 0 : z < -2.4 ? ATLAS.w : side(z), py(y + dy)]);
+      poly([...run(0), [ATLAS.w, ATLAS.split], [0, ATLAS.split]], black);
+      poly([...run(0.035), ...run(0.075).reverse()], white);
+      line(run(0.1), 4, black);
+      // Nose and tail faces: black up to the lamp line.
+      g.fillStyle = black;
+      g.fillRect(0, py(0.5), px(0.6), ATLAS.split - py(0.5));
+      g.fillRect(ATLAS.w - px(0.75), py(0.56), px(0.75), ATLAS.split - py(0.56));
+      // Bolt-on fenders: seam around each arch.
+      for (const z of [d.axle, -d.axle]) {
+        const r = arch + 0.13, pts = [];
+        for (let k = 0; k <= 32; k++) { const a = -0.3 + k / 32 * (Math.PI + 0.6); pts.push([side(z + Math.cos(a) * r), py(d.wheelY + Math.sin(a) * r)]); }
+        gap(pts, 3);
       }
-      // Dark rocker.
-      g.fillRect(0, py(0.265), ATLAS.w, ATLAS.split - py(0.265));
-      line([[side(sF), py(0.27)], [side(sR), py(0.27)]], 3, 'rgba(255,255,255,0.25)');
-      // Doors are long, the rear quarter carries a scoop.
+      // Long doors; bonnet, cowl and deck lid.
       gap([[side(0.60), py(0.9)], [side(0.63), py(0.55)], [side(0.58), py(0.28)], [side(-0.62), py(0.28)], [side(-0.74), py(0.45)], [side(-0.76), py(0.95)]]);
-      gap([[px(0.8), py(0.505)], [side(d.axle + arch), py(0.52)]], 4);
-      gap([[ATLAS.w - px(0.0), py(0.595)], [ATLAS.w - px(0.9), py(0.6)], [side(-d.axle - arch), py(0.62)]], 4);
+      gap([[px(0.8), py(0.505)], [side(d.axle + arch + 0.13), py(0.52)]], 4);
+      gap([[ATLAS.w - px(0.0), py(0.595)], [ATLAS.w - px(0.9), py(0.6)], [side(-d.axle - arch - 0.13), py(0.62)]], 4);
       gap([[tx(2.22), ty(0)], [tx(2.2), ty(0.6)], [tx(2.1), ty(0.74)], [tx(0.80), ty(0.80)], [tx(0.70), ty(0.74)], [tx(0.76), ty(0)]]);
-      g.fillStyle = stripe;
-      g.fillRect(tx(0.74), ty(0), tx(0.55) - tx(0.74), ty(0.72) - ty(0));
       gap([[tx(-2.15), ty(0)], [tx(-2.12), ty(0.72)], [tx(-2.36), ty(0.74)], [tx(-2.4), ty(0)]]);
-      // Bonnet scoop mouths.
+      // Plan view: black cowl and glasshouse, white pinstripes along the bonnet, scoop mouths.
+      g.fillStyle = black;
+      g.fillRect(tx(0.74), ty(0), tx(0.55) - tx(0.74), ty(0.72) - ty(0));
+      g.fillRect(tx(0.36), ty(0) - 3, tx(-1.86) - tx(0.36), ty(0.78) - ty(0) + 3);
+      g.fillStyle = white;
+      g.fillRect(tx(2.15), ty(0.25), tx(0.82) - tx(2.15), ty(0.27) - ty(0.25));
       g.fillStyle = '#060607';
       g.beginPath(); g.roundRect(tx(1.62), ty(0.33), tx(1.38) - tx(1.62), ty(0.46) - ty(0.33), 12); g.fill();
-      gap([[side(-1.0), py(0.8)], [side(-1.0), py(0.72)], [side(-0.86), py(0.68)], [side(-0.84), py(0.84)], [side(-1.0), py(0.8)]], 3);
     }
     // Road grime and shade toward the sills.
     const shade = g.createLinearGradient(0, py(0.42), 0, ATLAS.split);
@@ -93,13 +126,134 @@ export function paintTexture(body, id, color) {
 
 const round = (g, x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
 
-/** Reflector lamp: chrome bowl, bright centre, fine ribs. */
+/** Reflector lamp: faceted chrome bowl, projector lens in the middle, lens gloss on top. */
 function bowl(g, x, y, r, warm = 1) {
   let k = g.createRadialGradient(x, y, r * 0.05, x, y, r);
   k.addColorStop(0, '#ffffff'); k.addColorStop(0.22, warm ? '#fff3d6' : '#e8f1ff'); k.addColorStop(0.45, '#b9c0c6');
   k.addColorStop(0.75, '#5b6166'); k.addColorStop(0.93, '#d5d9dc'); k.addColorStop(1, '#1b1d20');
   g.fillStyle = k;
   g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  // Reflector facets: rings and rays.
+  g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.clip();
+  g.strokeStyle = 'rgba(20,24,28,0.35)'; g.lineWidth = 1.5;
+  for (const f of [0.5, 0.68, 0.84]) { g.beginPath(); g.arc(x, y, r * f, 0, 7); g.stroke(); }
+  for (let a = 0; a < 16; a++) { const c = Math.cos(a / 16 * Math.PI * 2), s = Math.sin(a / 16 * Math.PI * 2); g.beginPath(); g.moveTo(x + c * r * 0.5, y + s * r * 0.5); g.lineTo(x + c * r, y + s * r); g.stroke(); }
+  g.restore();
+  // Projector: black barrel, chrome ring, glass lens with a bright core.
+  const p = r * 0.42;
+  g.fillStyle = '#0d0f12'; g.beginPath(); g.arc(x, y, p * 1.18, 0, 7); g.fill();
+  g.strokeStyle = '#e4e8eb'; g.lineWidth = Math.max(2, p * 0.12); g.beginPath(); g.arc(x, y, p * 1.05, 0, 7); g.stroke();
+  k = g.createRadialGradient(x - p * 0.25, y - p * 0.3, p * 0.05, x, y, p);
+  k.addColorStop(0, '#ffffff'); k.addColorStop(0.35, warm ? '#fff6e2' : '#eef5ff'); k.addColorStop(0.8, warm ? '#9aa6b4' : '#8ea4c4'); k.addColorStop(1, '#2a3440');
+  g.fillStyle = k; g.beginPath(); g.arc(x, y, p, 0, 7); g.fill();
+  // Outer lens gloss.
+  g.fillStyle = 'rgba(255,255,255,0.22)';
+  g.beginPath(); g.ellipse(x - r * 0.3, y - r * 0.45, r * 0.55, r * 0.16, -0.5, 0, 7); g.fill();
+}
+
+/** Lamp chamber: dark frame, chrome inner rim, coloured lens with flutes; `glow` draws only the lit lens. */
+function chamber(g, x, y, w, h, color, glow) {
+  if (!glow) {
+    g.fillStyle = '#2a2d31'; round(g, x - 4, y - 4, w + 8, h + 8, 10); g.fill();
+    g.fillStyle = '#8e959b'; round(g, x, y, w, h, 8); g.fill();
+  }
+  const k = g.createRadialGradient(x + w / 2, y + h / 2, 4, x + w / 2, y + h / 2, Math.max(w, h) * 0.62);
+  k.addColorStop(0, glow ? '#ff6a48' : color[0]); k.addColorStop(0.55, glow ? '#f01408' : color[1]); k.addColorStop(1, glow ? '#6e0402' : color[2]);
+  g.fillStyle = k; round(g, x + 4, y + 4, w - 8, h - 8, 6); g.fill();
+  if (glow) return;
+  // Inner reflector ring and flutes.
+  g.strokeStyle = 'rgba(255,160,140,0.35)'; g.lineWidth = 3;
+  g.beginPath(); g.ellipse(x + w / 2, y + h / 2, w * 0.3, h * 0.3, 0, 0, 7); g.stroke();
+  g.strokeStyle = 'rgba(0,0,0,0.22)'; g.lineWidth = 2;
+  for (let xx = x + 10; xx < x + w - 6; xx += 9) { g.beginPath(); g.moveTo(xx, y + 6); g.lineTo(xx, y + h - 6); g.stroke(); }
+  g.fillStyle = 'rgba(255,255,255,0.16)'; round(g, x + 8, y + 8, w - 16, h * 0.18, 4); g.fill();
+}
+
+// Tail lamp chambers: [x, width] on the Kaido, [y, height] per Brawler lamp.
+const KAIDO_TAIL = [[16, 86], [110, 86], [204, 176]];
+const BRAWLER_TAIL = [[30, 92], [130, 96]];
+
+/** Cells of the Brawler sticker sheet, [x, y, w, h] in pixels; model.js maps the sticker UVs onto them. */
+const PRO_CELLS = {
+  number: [8, 8, 488, 400], plate: [512, 8, 288, 108], hexgrip: [512, 132, 504, 96], torqwerk: [512, 244, 504, 104],
+  sideways: [512, 364, 504, 104], arcline: [8, 424, 400, 200], moonshift: [424, 484, 592, 120], banner: [8, 640, 1008, 72],
+};
+
+/** Text squeezed to `maxW`, drawn from the left at baseline `y`. */
+function proText(g, text, x, y, maxW, font, style) {
+  g.font = font; g.fillStyle = style;
+  const s = Math.min(1, maxW / g.measureText(text).width);
+  g.save(); g.translate(x, y); g.scale(s, 1); g.fillText(text, 0, 0); g.restore();
+}
+
+/** Draws the sticker sheet: every sticker has its own background, so it reads on any paint colour. */
+function proDraw(g, w, h) {
+  const C = PRO_CELLS, HEAVY = '"Arial Black", Impact, sans-serif', NARROW = '"Arial Narrow", Arial, sans-serif';
+  g.fillStyle = '#808080'; g.fillRect(0, 0, w, h);
+  g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+  // Race number board.
+  let [x, y, cw, ch] = C.number;
+  g.fillStyle = '#f4f3ef'; g.fillRect(x, y, cw, ch);
+  g.strokeStyle = '#0d0e10'; g.lineWidth = 14; round(g, x + 16, y + 16, cw - 32, ch - 32, 30); g.stroke();
+  g.textAlign = 'center';
+  g.font = `italic 900 300px ${HEAVY}`; g.fillStyle = '#c2181b'; g.fillText('27', x + cw / 2 + 12, y + ch - 78);
+  g.fillStyle = '#0d0e10'; g.fillText('27', x + cw / 2, y + ch - 88);
+  g.textAlign = 'left';
+  // Number plate, as ART.plate draws it.
+  [x, y, cw, ch] = C.plate;
+  g.fillStyle = '#e9e6dc'; g.fillRect(x, y, cw, ch);
+  g.strokeStyle = '#23262a'; g.lineWidth = 4.5; round(g, x + 6, y + 6, cw - 12, ch - 12, 7); g.stroke();
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#1c2a44'; g.font = `bold 63px ${NARROW}`; g.fillText('V8-DRFT', x + cw / 2, y + ch / 2 + 4);
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  // HEXGRIP tyres: black, yellow hexagons.
+  [x, y, cw, ch] = C.hexgrip;
+  g.fillStyle = '#111214'; g.fillRect(x, y, cw, ch);
+  const hex = (cx, cy, r) => { g.beginPath(); for (let k = 0; k < 6; k++) g.lineTo(cx + r * Math.cos(k * Math.PI / 3), cy + r * Math.sin(k * Math.PI / 3)); g.closePath(); };
+  g.fillStyle = '#f2c20f'; hex(x + 52, y + ch / 2, 34); g.fill();
+  g.fillStyle = '#111214'; hex(x + 52, y + ch / 2, 17); g.fill();
+  proText(g, 'HEXGRIP', x + 100, y + 70, 300, `italic 900 64px ${HEAVY}`, '#ffffff');
+  proText(g, 'TYRES', x + 410, y + 66, 80, `bold 34px ${NARROW}`, '#f2c20f');
+  // TORQWERK: white, red gear.
+  [x, y, cw, ch] = C.torqwerk;
+  g.fillStyle = '#f4f3ef'; g.fillRect(x, y, cw, ch);
+  g.fillStyle = '#c2181b';
+  for (let k = 0; k < 10; k++) { g.save(); g.translate(x + 56, y + ch / 2); g.rotate(k * Math.PI / 5); g.fillRect(-7, -42, 14, 16); g.restore(); }
+  g.beginPath(); g.arc(x + 56, y + ch / 2, 30, 0, 7); g.fill();
+  g.fillStyle = '#f4f3ef'; g.beginPath(); g.arc(x + 56, y + ch / 2, 12, 0, 7); g.fill();
+  proText(g, 'TORQWERK', x + 112, y + 76, 376, `900 70px ${HEAVY}`, '#0d0e10');
+  // SIDEWAYS FUEL: dark with an orange flame drop and an orange bar.
+  [x, y, cw, ch] = C.sideways;
+  g.fillStyle = '#16181c'; g.fillRect(x, y, cw, ch);
+  const fuel = g.createLinearGradient(0, y, 0, y + ch);
+  fuel.addColorStop(0, '#ffb21e'); fuel.addColorStop(1, '#e2461a');
+  g.fillStyle = fuel;
+  g.beginPath(); g.moveTo(x + 48, y + 12); g.bezierCurveTo(x + 86, y + 50, x + 82, y + 92, x + 48, y + 92); g.bezierCurveTo(x + 14, y + 92, x + 10, y + 50, x + 48, y + 12); g.fill();
+  g.fillRect(x + 96, y + ch - 18, cw - 112, 8);
+  proText(g, 'SIDEWAYS', x + 96, y + 66, 270, `italic 900 56px ${HEAVY}`, '#ffffff');
+  proText(g, 'FUEL', x + 376, y + 66, 116, `italic 900 56px ${HEAVY}`, fuel);
+  // ARCLINE brakes: blue, white arc (end plates of the wing).
+  [x, y, cw, ch] = C.arcline;
+  g.fillStyle = '#1546a8'; g.fillRect(x, y, cw, ch);
+  g.strokeStyle = '#ffffff'; g.lineWidth = 12;
+  g.beginPath(); g.arc(x + cw / 2, y + ch + 90, 210, Math.PI * 1.22, Math.PI * 1.78); g.stroke();
+  g.textAlign = 'center';
+  g.font = `italic 900 80px ${HEAVY}`; g.fillStyle = '#ffffff'; g.fillText('ARCLINE', x + cw / 2, y + 140, cw - 40);
+  g.font = `bold 34px ${NARROW}`; g.fillStyle = '#9fc2ff'; g.fillText('B R A K E S', x + cw / 2, y + 182);
+  g.textAlign = 'left';
+  // MOONSHIFT: violet-black, crescent.
+  [x, y, cw, ch] = C.moonshift;
+  g.fillStyle = '#1b1426'; g.fillRect(x, y, cw, ch);
+  g.fillStyle = '#e9e1ff'; g.beginPath(); g.arc(x + 62, y + ch / 2, 40, 0, 7); g.fill();
+  g.fillStyle = '#1b1426'; g.beginPath(); g.arc(x + 80, y + ch / 2 - 12, 36, 0, 7); g.fill();
+  proText(g, 'MOONSHIFT', x + 118, y + 84, 450, `italic 900 72px ${HEAVY}`, '#e9e1ff');
+  // Windscreen banner.
+  [x, y, cw, ch] = C.banner;
+  g.fillStyle = '#0d0e10'; g.fillRect(x, y, cw, ch);
+  g.fillStyle = '#c2181b'; g.fillRect(x, y + ch - 10, cw, 10);
+  g.textAlign = 'center'; g.font = `italic 900 52px ${HEAVY}`; g.fillStyle = '#ffffff';
+  g.fillText('D R I F T L I N E', x + cw / 2, y + 52);
+  g.textAlign = 'left';
 }
 
 /** Textures for patches; drawn once per car type. All are used as colour and as emission map. */
@@ -111,11 +265,17 @@ export const ART = {
     k.addColorStop(0, '#f4f6f7'); k.addColorStop(0.5, '#8e969c'); k.addColorStop(1, '#eef1f2');
     g.fillStyle = k; round(g, 26, 30, 306, h - 60, 10); g.fill();
     bowl(g, 180, h / 2, 88);
-    g.fillStyle = 'rgba(40,46,52,0.28)';
-    for (let x = 30; x < 330; x += 13) g.fillRect(x, 30, 3, h - 60);
-    g.fillStyle = '#e8821e'; round(g, 362, 22, 136, h - 44, 12); g.fill();
+    // Clear lens flutes over the reflector, a light bar under it.
+    g.fillStyle = 'rgba(40,46,52,0.16)';
+    for (let x = 30; x < 330; x += 13) g.fillRect(x, 30, 2, h - 60);
+    g.fillStyle = '#f4f8ff'; round(g, 40, h - 50, 280, 9, 4); g.fill();
+    g.fillStyle = '#5a3008'; round(g, 362, 22, 136, h - 44, 12); g.fill();
+    const a = g.createLinearGradient(0, 22, 0, h - 22);
+    a.addColorStop(0, '#f5a04a'); a.addColorStop(0.5, '#e07612'); a.addColorStop(1, '#f39a3c');
+    g.fillStyle = a; round(g, 368, 28, 124, h - 56, 9); g.fill();
     g.fillStyle = 'rgba(90,30,0,0.35)';
-    for (let y = 30; y < h - 30; y += 14) g.fillRect(364, y, 132, 4);
+    for (let y = 34; y < h - 30; y += 12) g.fillRect(370, y, 120, 3);
+    g.fillStyle = 'rgba(255,255,255,0.18)'; round(g, 374, 32, 112, 22, 6); g.fill();
   }),
   brawlerHead: () => canvasTexture(512, 256, (g, w, h) => {
     g.fillStyle = '#08090a'; g.fillRect(0, 0, w, h);
@@ -124,12 +284,15 @@ export const ART = {
       bowl(g, x, h / 2, 82, 0);
     }
   }),
+  /** Woven diamond mesh: wires lit on top, shaded below, black behind. Tiles in both directions. */
   grille: () => canvasTexture(256, 128, (g, w, h) => {
-    g.fillStyle = '#050506'; g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#2b2e32'; g.lineWidth = 3;
-    for (let y = 0; y <= h; y += 16) {
-      for (let x = (y / 16) % 2 ? 0 : 11; x < w + 22; x += 22) {
-        g.beginPath(); g.moveTo(x - 11, y); g.lineTo(x - 5, y - 8); g.lineTo(x + 5, y - 8); g.lineTo(x + 11, y); g.lineTo(x + 5, y + 8); g.lineTo(x - 5, y + 8); g.closePath(); g.stroke();
+    g.fillStyle = '#030304'; g.fillRect(0, 0, w, h);
+    const P = 32;
+    for (const [lw, style, dy] of [[5, '#0b0c0d', 2], [3.2, '#3a3e43', 0], [1.2, '#6b7177', -1]]) {
+      g.strokeStyle = style; g.lineWidth = lw;
+      for (let k = -h; k <= w + h; k += P) {
+        g.beginPath(); g.moveTo(k, dy); g.lineTo(k + h, h + dy); g.stroke();
+        g.beginPath(); g.moveTo(k, h + dy); g.lineTo(k + h, dy); g.stroke();
       }
     }
   }),
@@ -137,44 +300,32 @@ export const ART = {
     g.fillStyle = '#060607'; g.fillRect(0, 0, w, h);
     for (let y = 8; y < h; y += 22) { g.fillStyle = '#34383d'; g.fillRect(0, y, w, 7); g.fillStyle = '#16181a'; g.fillRect(0, y + 7, w, 5); }
   }),
+  // Kaido tail, u = 0 at the inner end: two small red chambers, a big red one, amber outside.
   kaidoTail: () => canvasTexture(512, 192, (g, w, h) => {
     g.fillStyle = '#0c0d0e'; g.fillRect(0, 0, w, h);
-    // u = 0 is the inner end. Red, red, amber outside.
-    const cell = (x, ww, c, hi) => {
-      g.fillStyle = c; round(g, x, 16, ww, h - 32, 8); g.fill();
-      g.strokeStyle = hi; g.lineWidth = 2.5;
-      for (let y = 26; y < h - 20; y += 12) { g.beginPath(); g.moveTo(x + 8, y); g.lineTo(x + ww - 8, y); g.stroke(); }
-    };
-    cell(16, 190, '#a80d0d', 'rgba(255,90,80,0.5)');
-    cell(212, 170, '#c01010', 'rgba(255,110,90,0.5)');
-    cell(388, 108, '#c9640f', 'rgba(255,190,90,0.5)');
+    const RED = ['#d4221a', '#a80d0d', '#5c0404'];
+    for (const [x, ww] of KAIDO_TAIL) chamber(g, x, 20, ww, h - 40, RED);
+    chamber(g, 392, 20, 104, h - 40, ['#f39a3c', '#c9640f', '#6a3004']);
   }),
   kaidoTailGlow: () => canvasTexture(512, 192, (g, w, h) => {
     g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
-    for (const [x, ww] of [[16, 190], [212, 170]]) {
-      const k = g.createRadialGradient(x + ww / 2, h / 2, 8, x + ww / 2, h / 2, ww * 0.62);
-      k.addColorStop(0, '#ff5a3c'); k.addColorStop(0.5, '#f01408'); k.addColorStop(1, '#7c0502');
-      g.fillStyle = k; round(g, x, 16, ww, h - 32, 8); g.fill();
-    }
+    for (const [x, ww] of KAIDO_TAIL) chamber(g, x, 20, ww, h - 40, null, true);
   }),
   brawlerTail: () => canvasTexture(512, 256, (g, w, h) => {
     g.fillStyle = '#070809'; g.fillRect(0, 0, w, h);
+    // Three upright lamps, each split into an upper and a lower chamber.
     for (let k = 0; k < 3; k++) {
       const x = 60 + k * 145;
       g.fillStyle = '#42474c'; round(g, x - 6, 24, 112, h - 48, 16); g.fill();
-      g.fillStyle = '#a50b0b'; round(g, x, 30, 100, h - 60, 12); g.fill();
-      g.fillStyle = 'rgba(255,120,100,0.28)';
-      for (let y = 40; y < h - 40; y += 14) g.fillRect(x + 8, y, 84, 4);
+      for (const [y, hh] of BRAWLER_TAIL) chamber(g, x, y, 100, hh, ['#d4221a', '#a50b0b', '#560303']);
     }
   }),
   brawlerTailGlow: () => canvasTexture(512, 256, (g, w, h) => {
     g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
-    for (let k = 0; k < 3; k++) {
-      const x = 60 + k * 145, f = g.createLinearGradient(0, 30, 0, h - 30);
-      f.addColorStop(0, '#b00a04'); f.addColorStop(0.5, '#ff4a30'); f.addColorStop(1, '#b00a04');
-      g.fillStyle = f; round(g, x, 30, 100, h - 60, 12); g.fill();
-    }
+    for (let k = 0; k < 3; k++) for (const [y, hh] of BRAWLER_TAIL) chamber(g, 60 + k * 145, y, 100, hh, null, true);
   }),
+  /** Brawler livery sticker sheet (1024²): race number, plate and invented sponsors; `cells` are [x, y, w, h] in pixels. */
+  proSheet: Object.assign(() => canvasTexture(1024, 1024, proDraw), { cells: PRO_CELLS }),
   plate: (text) => canvasTexture(256, 96, (g, w, h) => {
     g.fillStyle = '#e9e6dc'; round(g, 0, 0, w, h, 8); g.fill();
     g.strokeStyle = '#23262a'; g.lineWidth = 4; round(g, 5, 5, w - 10, h - 10, 6); g.stroke();

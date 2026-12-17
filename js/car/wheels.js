@@ -16,11 +16,45 @@ function tireGeometry(r, w, rim) {
     pts.push([r + 0.001, a - 0.0005], [r - 0.006, a + 0.001], [r - 0.006, b - 0.001], [r + 0.001, b + 0.0005]);
   }
   pts.push([r, h * 0.74], [r - 0.006, h * 0.84], [rim + wall * 0.84, h * 0.96], [rim + wall * 0.55, h], [rim + wall * 0.18, h * 0.97], [rim - 0.004, h * 0.82]);
-  return latheX(pts, 48);
+  const g = latheX(pts, 64);
+  // Outer sidewall: v runs with the radius over the lettering band, everything else samples the plain bottom rows.
+  const p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const rad = Math.hypot(p.getY(i), p.getZ(i)), side = p.getX(i) > h * 0.8 && rad < r - 0.005;
+    uv.setY(i, side ? 0.08 + 0.9 * (rad - rim) / wall : 0.98);
+  }
+  return g;
 }
 
-/** One spoke as a bevelled extrusion in the wheel plane, from the hub to the rim. */
-function spoke(inner, outer, wIn, wOut, depth, split) {
+/** Raised sidewall lettering: invented tire name and the size code, twice around. u runs around, v outward. */
+function sidewallTexture(r, w, rim, name) {
+  const c = document.createElement('canvas');
+  c.width = 2048; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#17181a'; g.fillRect(0, 0, c.width, c.height);
+  const inch = Math.round(rim * 2 / 0.0254), size = `${Math.round(w * 200) * 5}/${Math.round((r - rim) / w * 20) * 5}R${inch}`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const k of [0, 1]) {
+    const x0 = k * 1024;
+    g.fillStyle = '#cfcfc9'; g.font = 'bold 46px "Arial Black", Arial, sans-serif';
+    g.fillText(name, x0 + 380, 62);
+    g.fillStyle = '#7d7f81'; g.font = 'bold 28px Arial, sans-serif';
+    g.fillText(size, x0 + 760, 64);
+    g.fillText('MAX PSI 50', x0 + 925, 64);
+  }
+  // Mirror: u runs clockwise seen from outside.
+  const m = document.createElement('canvas');
+  m.width = c.width; m.height = c.height;
+  const mg = m.getContext('2d');
+  mg.translate(c.width, 0); mg.scale(-1, 1); mg.drawImage(c, 0, 0);
+  const t = new THREE.CanvasTexture(m);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** One spoke as a bevelled extrusion in the wheel plane, from the hub to the rim; `concave` sinks the hub end. */
+function spoke(inner, outer, wIn, wOut, depth, split, concave) {
   const s = new THREE.Shape();
   s.moveTo(-wIn, inner);
   s.lineTo(-wOut, outer);
@@ -36,12 +70,17 @@ function spoke(inner, outer, wIn, wOut, depth, split) {
     s.holes.push(hole);
   }
   // Extrudes along +Z; turn that to +X.
-  return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 2, steps: 1 }).rotateY(Math.PI / 2);
+  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 2, steps: 1 }).rotateY(Math.PI / 2);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) - concave * Math.max(0, outer - p.getY(i)) / (outer - inner));
+  g.computeVertexNormals();
+  return g;
 }
 
+// rim: rim radius / tire radius. lipW: visible width of the stepped outer lip. concave: hub sinks this far behind the lip.
 const STYLE = {
-  kaido86: { rim: 0.655, spokes: 8, wIn: 0.016, wOut: 0.024, dish: 0.045, split: false, color: '#c9ccd0', lip: '#e6e8ea', rough: 0.28 },
-  brawlerV8: { rim: 0.72, spokes: 5, wIn: 0.03, wOut: 0.056, dish: 0.035, split: true, color: '#24272b', lip: '#8d9399', rough: 0.34 },
+  kaido86: { rim: 0.72, spokes: 6, wIn: 0.018, wOut: 0.03, dish: 0.05, lipW: 0.026, concave: 0.012, split: false, color: '#9a7a3c', lip: '#e6e8ea', rough: 0.3, tire: 'DRIFTLINE GRIP 200' },
+  brawlerV8: { rim: 0.78, spokes: 5, wIn: 0.03, wOut: 0.06, dish: 0.035, lipW: 0.012, concave: 0.02, split: true, color: '#24272b', lip: '#8d9399', rough: 0.34, tire: 'DRIFTLINE GRIP 240' },
 };
 
 /**
@@ -50,31 +89,38 @@ const STYLE = {
  */
 export function createWheels(design, id) {
   const st = STYLE[id] ?? STYLE.kaido86;
-  const r = design.wheelY, w = design.tireWidth, rim = r * st.rim, h = w / 2, face = h * 0.8 - st.dish;
+  const r = design.wheelY, w = design.tireWidth, rim = r * st.rim, h = w / 2, face = h * 0.8 - st.dish, inRim = rim - st.lipW;
 
-  const rubber = new THREE.MeshStandardMaterial({ color: '#17181a', roughness: 0.82, envMapIntensity: 0.7 });
+  const wallTex = sidewallTexture(r, w, rim, st.tire);
+  const rubber = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.82, envMapIntensity: 0.7 });
   // Near-black metal reflects next to nothing, so one material also covers the dark barrel.
   const metal = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.92, roughness: st.rough, side: THREE.DoubleSide });
   const red = new THREE.MeshStandardMaterial({ color: id === 'kaido86' ? '#b5281f' : '#d6a21a', roughness: 0.3 });
 
   const tire = tireGeometry(r, w, rim);
-  // Polished barrel from the outer lip inward to the spoke face, dark behind it.
-  const lip = latheX([[rim + 0.004, h * 0.86], [rim + 0.006, h * 0.8], [rim - 0.008, h * 0.76], [rim - 0.012, face]].reverse(), 48);
-  const barrel = latheX([[rim - 0.014, face], [rim - 0.02, -h * 0.8]].reverse(), 36);
+  // Polished stepped lip from the outer edge down to the spoke face, dark barrel behind it.
+  const lip = latheX([[rim + 0.004, h * 0.86], [rim + 0.006, h * 0.8], [rim - 0.006, h * 0.77], [inRim + 0.002, face + 0.004], [inRim - 0.004, face]].reverse(), 64);
+  const barrel = latheX([[inRim - 0.006, face], [rim - 0.02, -h * 0.8]].reverse(), 36);
 
-  const face3d = new Bucket();
+  const face3d = new Bucket(), hub = face - st.concave;
   for (let k = 0; k < st.spokes; k++) {
-    face3d.add(spoke(0.035, rim - 0.008, st.wIn, st.wOut, 0.016, st.split).translate(face - 0.02, 0, 0).rotateX(k / st.spokes * Math.PI * 2));
+    face3d.add(spoke(0.035, inRim - 0.004, st.wIn, st.wOut, 0.016, st.split, st.concave).translate(face - 0.02, 0, 0).rotateX(k / st.spokes * Math.PI * 2));
   }
-  face3d.add(latheX([[0.058, face - 0.03], [0.056, face + 0.006], [0.03, face + 0.012], [0.026, face + 0.02], [0.0001, face + 0.022]], 24));
+  face3d.add(latheX([[0.058, hub - 0.03], [0.056, hub + 0.006], [0.03, hub + 0.012], [0.026, hub + 0.02], [0.0001, hub + 0.022]], 24));
   for (let k = 0; k < 5; k++) {
     const a = (k + 0.5) / 5 * Math.PI * 2;
-    face3d.add(new THREE.CylinderGeometry(0.007, 0.007, 0.018, 6).rotateZ(-Math.PI / 2).translate(face + 0.012, Math.cos(a) * 0.043, Math.sin(a) * 0.043));
+    face3d.add(new THREE.CylinderGeometry(0.007, 0.007, 0.018, 6).rotateZ(-Math.PI / 2).translate(hub + 0.012, Math.cos(a) * 0.043, Math.sin(a) * 0.043));
+  }
+  // Rivets around the lip step, as on a two-piece rim.
+  for (let k = 0; k < 24; k++) {
+    const a = k / 24 * Math.PI * 2, rr = inRim + 0.006;
+    face3d.add(new THREE.SphereGeometry(0.0035, 6, 4).translate(face + 0.006, Math.cos(a) * rr, Math.sin(a) * rr));
   }
   const spokes = face3d.build();
-  const disc = latheX([[0.05, face - 0.065], [rim * 0.8, face - 0.065], [rim * 0.8, face - 0.045], [0.05, face - 0.045]], 36);
+  const discX = hub - 0.05;
+  const disc = latheX([[0.05, discX - 0.02], [rim * 0.8, discX - 0.02], [rim * 0.8, discX], [0.05, discX]], 36);
   const backing = latheX([[rim - 0.02, -h * 0.5], [0.001, -h * 0.5]].reverse(), 24);
-  const caliper = roundBox(0.06, rim * 0.95, rim * 0.34, 0.018, 3).translate(face - 0.06, 0, -rim * 0.66);
+  const caliper = roundBox(0.05, rim * 0.95, rim * 0.34, 0.016, 3).translate(discX - 0.008, 0, -rim * 0.66);
   const parts = new Bucket(), colors = [], c = new THREE.Color();
   for (const [g, tint] of [[lip, st.lip], [barrel, '#0b0b0c'], [spokes, st.color], [disc, '#75797d'], [backing, '#0b0b0c']]) {
     const n = g.attributes.position.count;
@@ -99,6 +145,6 @@ export function createWheels(design, id) {
       root.add(flip);
       return { root, spin };
     },
-    dispose() { for (const g of geos) g.dispose(); for (const m of mats) m.dispose(); },
+    dispose() { for (const g of geos) g.dispose(); for (const m of mats) m.dispose(); wallTex.dispose(); },
   };
 }

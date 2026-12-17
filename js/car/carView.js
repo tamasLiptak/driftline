@@ -3,10 +3,11 @@ import * as THREE from 'three';
 import { buildModel } from './model.js';
 import { createWheels } from './wheels.js';
 import { createCockpit } from './cockpit.js';
+import { stanceOf } from './stance.js';
 
 const DEFAULT_COLOR = { kaido86: '#e8e4da', brawlerV8: '#c2181b' };
-const CAMBER = [0.045, 0.045, 0.02, 0.02];   // rad, tops lean in
 const LEAN_MAX = 0.02;                       // rad of extra body lean on top of the simulated one
+const TUCK = 0.012;                          // m a compressed tire may rise into its arch before the body rides up
 // Headlamps in body space (x of the right-hand lamp is mirrored), and their light: candela, range, cone.
 const LAMPS = { kaido86: [0.6, 0.62, 1.98], brawlerV8: [0.66, 0.64, 2.25] };
 const BEAM = { intensity: 260, distance: 90, angle: 0.42, penumbra: 0.55, decay: 1.6 };
@@ -78,10 +79,11 @@ export function createCarView(scene, spec, { color } = {}) {
   const model = buildModel(spec, color ?? DEFAULT_COLOR[spec.id] ?? '#c9ccd0');
   const wheelSet = createWheels(model.design, model.id);
   const group = new THREE.Group(), lean = new THREE.Group();
-  const rest = spec.restHeight ?? 0.5;
+  const rest = spec.restHeight ?? 0.5, stance = stanceOf(model.id), drop = stance.drop;
   // Body space starts midway between the axles, the CarState at the center of mass.
   const back = spec.axleFront !== undefined ? spec.axleFront - spec.wheelbase / 2 : 0;
-  lean.position.set(0, -rest, back);
+  // Lowered: the body sits `drop` below the simulated ride height, the wheels stay where the physics puts them.
+  lean.position.set(0, -rest - drop, back);
   lean.add(model.group);
   group.add(lean);
   const cockpit = createCockpit(model.seat, spec);
@@ -89,7 +91,7 @@ export function createCarView(scene, spec, { color } = {}) {
   cockpit.setActive(false);
   // Driver's eye in car space (+x left, +y up, +z forward, from the center of mass).
   const s = model.group.scale, e = model.seat.eye;
-  const eye = new THREE.Vector3(e.x * s.x, e.y * s.y - rest, e.z * s.z + back);
+  const eye = new THREE.Vector3(e.x * s.x, e.y * s.y - rest - drop, e.z * s.z + back), eyeY = eye.y;
   // Planes of the cockpit cut-away box with outward normals: paint inside all six is not drawn.
   const c = model.seat.cutaway;
   const clipLocal = [[1, 0, 0, -c.x], [-1, 0, 0, -c.x], [0, 1, 0, -c.y1], [0, -1, 0, c.y0], [0, 0, 1, -c.z1], [0, 0, -1, c.z0]]
@@ -97,13 +99,14 @@ export function createCarView(scene, spec, { color } = {}) {
   const clipWorld = clipLocal.map((p) => p.clone());
   let clipping = false;
 
-  const wheelScale = (spec.wheelRadius ?? model.design.wheelY) / model.design.wheelY;
-  const wheels = [1, -1, 1, -1].map((side) => {
-    const w = wheelSet.make(side);
+  const d = model.design, wheelScale = (spec.wheelRadius ?? d.wheelY) / d.wheelY, tireR = d.wheelY * wheelScale / s.y;
+  // Wheels 0 and 1 are the front axle. Spacers push them out, camber tilts the tops in.
+  const wheels = [1, -1, 1, -1].map((side, i) => {
+    const w = wheelSet.make(side), axle = i < 2 ? 0 : 1;
     w.root.scale.setScalar(wheelScale);
     w.root.rotation.order = 'YZX';
     group.add(w.root);
-    return { ...w, side };
+    return { ...w, side, spacer: side * stance.spacer[axle], camber: side * stance.camber[axle] };
   });
 
   const blobTex = shadowTexture();
@@ -145,7 +148,7 @@ export function createCarView(scene, spec, { color } = {}) {
 
   scene.add(group);
 
-  const inv = new THREE.Quaternion(), v = new THREE.Vector3();
+  const inv = new THREE.Quaternion(), v = new THREE.Vector3(), leanInv = new THREE.Matrix4();
   let time = 0, burn = 0, roll = 0, pitch = 0, brake = 0, lastF = 0, lastL = 0, primed = false;
 
   return {
@@ -157,16 +160,13 @@ export function createCarView(scene, spec, { color } = {}) {
       group.position.set(car.pos.x, car.pos.y, car.pos.z);
       group.quaternion.set(car.quat.x, car.quat.y, car.quat.z, car.quat.w);
       cockpit.update(car, dt);
-      if (clipping) {
-        group.updateMatrixWorld(true);
-        for (let i = 0; i < 6; i++) clipWorld[i].copy(clipLocal[i]).applyMatrix4(model.group.matrixWorld);
-      }
       inv.copy(group.quaternion).invert();
       for (let i = 0; i < 4; i++) {
         const c = car.wheels[i], w = wheels[i];
         w.root.position.copy(v.set(c.pos.x - car.pos.x, c.pos.y - car.pos.y, c.pos.z - car.pos.z).applyQuaternion(inv));
+        w.root.position.x += w.spacer;
         // steer is + to the right, a turn about +Y goes to the left.
-        w.root.rotation.set(0, -c.steer, CAMBER[i] * w.side);
+        w.root.rotation.set(0, -c.steer, w.camber);
         w.spin.rotation.x = (c.spin % (Math.PI * 2)) * w.side;
       }
 
@@ -188,6 +188,25 @@ export function createCarView(scene, spec, { color } = {}) {
         time += dt;
         const want = car.boosting || 0;
         burn += (want - burn) * (1 - Math.exp(-(want > burn ? 22 : 12) * dt));
+      }
+      // Bump stop: where a compressed wheel would tuck deeper than TUCK into its arch, the lowered body rides up.
+      lean.position.y = -rest - drop;
+      lean.updateMatrix();
+      leanInv.copy(lean.matrix).invert();
+      let lift = 0;
+      for (let i = 0; i < 4; i++) {
+        v.copy(wheels[i].root.position).applyMatrix4(leanInv).divide(s);
+        // Only a wheel pushed up counts; a hanging wheel never lifts the body.
+        lift = Math.max(lift, Math.hypot(v.z - (i < 2 ? d.axle : -d.axle), Math.max(0, v.y - d.wheelY)) + tireR - d.arch - TUCK);
+      }
+      // At most back to stock height: in a drift the outer wheel may tuck, the car stays low.
+      lift = Math.min(lift, drop / s.y);
+      lean.position.y += lift * s.y;
+      eye.y = eyeY + lift * s.y;
+      // The cockpit cut-away box follows the body after lean and lift are set.
+      if (clipping) {
+        group.updateMatrixWorld(true);
+        for (let i = 0; i < 6; i++) clipWorld[i].copy(clipLocal[i]).applyMatrix4(model.group.matrixWorld);
       }
       // The brake key doubles as reverse, so it only lights the lamps while it slows the car down.
       const reversing = car.gear < 0;

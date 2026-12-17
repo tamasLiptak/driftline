@@ -26,10 +26,10 @@ export const DESIGNS = {
     },
   },
 
-  /** Wide muscle coupe: long bonnet, short deck, low glasshouse set far back, strong hips. */
+  /** Wide muscle coupe built as a pro-drift widebody: long bonnet, short deck, low glasshouse set far back. */
   brawlerV8: {
     size: { length: 4.8, width: 1.92, height: 1.36, wheelbase: 2.72, trackWidth: 1.6, wheelRadius: 0.34 },
-    halfWidth: 0.96, axle: 1.36, wheelY: 0.34, arch: 0.402, sill: 0.2, tireWidth: 0.27,
+    halfWidth: 0.96, axle: 1.36, wheelY: 0.34, arch: 0.42, sill: 0.2, tireWidth: 0.27,
     outline: [[0, 2.34], [0.42, 2.33], [0.7, 2.285], [0.85, 2.17], [0.91, 1.88], [0.932, 1.36], [0.912, 0.5], [0.908, 0], [0.932, -0.8], [0.955, -1.36], [0.938, -1.9], [0.9, -2.2], [0.8, -2.375], [0.46, -2.445], [0, -2.46]],
     topY: [[-2.46, 0.965], [-2.3, 1.0], [-1.7, 1.01], [-1.0, 0.975], [0, 0.95], [0.5, 0.95], [0.75, 0.945], [1.5, 0.905], [2.1, 0.84], [2.34, 0.785]],
     crown: 0.035, shoulder: [0.075, 0.05, 0.03],
@@ -37,7 +37,8 @@ export const DESIGNS = {
     side: [[0.18, 0.075], [0.28, 0.03], [0.4, 0.018], [0.55, 0.024], [0.68, 0.006], [0.74, 0], [0.8, 0.004], [0.9, 0.03], [1.02, 0.075]],
     front: [[0.18, 0.12], [0.22, 0.03], [0.28, 0.004], [0.46, 0], [0.5, 0.02], [0.53, 0.06], [0.58, 0.07], [0.7, 0.058], [0.735, 0.014], [0.76, 0.004], [0.8, 0.02]],
     rear: [[0.18, 0.16], [0.26, 0.04], [0.36, 0.004], [0.54, 0], [0.58, 0.014], [0.61, 0.05], [0.66, 0.056], [0.86, 0.05], [0.89, 0.016], [0.92, 0], [1.0, 0.01]],
-    flare: [0.026, 0.034], flareWidth: 0.1,
+    // Bolted-on wide fenders: the arches reach over wheels set out by the stance spacers.
+    flare: [0.06, 0.07], flareWidth: 0.14,
     cabin: {
       base: { front: 0.6, a: [0.77, 0.33], c: [0.765, -1.82], rear: -2.12, bow: 0.03 },
       top: { front: -0.2, a: [0.585, -0.31], c: [0.56, -1.2], rear: -1.32, bow: 0.02 },
