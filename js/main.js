@@ -25,8 +25,17 @@ import { createHud } from './ui/hud.js';
 import { createMenu } from './ui/menu.js';
 import { createSave } from './save.js';
 import { createAttract } from './menu/attract.js';
+import { shareShadowDepth, revealAll, lightCount } from './fx/warmup.js';
 
 const { buildTrack } = trackModule;
+
+// Boot screen (index.html, js/boot.js): every file is loaded at this point. Let the step label paint before
+// the first track is built, which holds the main thread for a moment.
+const boot = window.DRIFTLINE_BOOT;
+/** Resolves after the browser has painted once. */
+const nextPaint = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+boot?.step('Building track', 0.72);
+await nextPaint();
 const MAX_STEPS = 12;          // per frame; below 10 fps the game slows down instead of jumping
 const FLIP_RESET_TIME = 2;     // s on the roof or side before the automatic reset
 const RESULT_DELAY = 1.6;      // s between crossing the finish and the result screen
@@ -46,6 +55,17 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping; // applied once, by the Outp
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.localClippingEnabled = true; // the cockpit cuts the body skin away inside the cabin
+// Draw order exactly as three.js' painterSortStable / reversePainterSortStable, but the comparators return
+// -1, 0 or 1: a fractional depth difference handed back to Array.prototype.sort lands on the heap, every
+// comparison of every frame.
+const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+renderer.setOpaqueSort((a, b) => (a.groupOrder !== b.groupOrder ? order(a.groupOrder, b.groupOrder)
+  : a.renderOrder !== b.renderOrder ? order(a.renderOrder, b.renderOrder)
+    : a.material.id !== b.material.id ? order(a.material.id, b.material.id)
+      : a.z !== b.z ? order(a.z, b.z) : order(a.id, b.id)));
+renderer.setTransparentSort((a, b) => (a.groupOrder !== b.groupOrder ? order(a.groupOrder, b.groupOrder)
+  : a.renderOrder !== b.renderOrder ? order(a.renderOrder, b.renderOrder)
+    : a.z !== b.z ? order(b.z, a.z) : order(a.id, b.id)));
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1500);
@@ -81,6 +101,8 @@ const defOf = (id) => TRACK_DEFS.find((d) => d.id === id) ?? TRACK_DEFS[0];
 let track = null, world = null, race = null, hud = null;
 
 let worldTier = null; // graphics tier the current world was built with
+/** Paused, held and loading show a still frame: it is drawn once, then only again when this is set. */
+let redraw = true;
 const kindOf = (def) => def.kind ?? 'circuit';
 /** True if the loaded world was built for another scenery quality than the saved tier asks for. */
 function worldOutdated() {
@@ -101,6 +123,7 @@ function loadTrack(id, force = false) {
   trackCache.set(def.id, track);
   worldTier = save.get().graphics;
   world = createWorld(scene, track, { quality: worldTier });
+  shareShadowDepth(scene);
   post?.setGrade(moodOf(world.mood ?? track.mood).grade);
   audio.setEnvironment(SOUND_ENVIRONMENT[def.id] ?? 'open');
   race = createRace(track);
@@ -170,6 +193,7 @@ function useView(carId) {
   if (v) v.setLook(buildOf(carId), specOf(carId));
   else {
     v = createCarView(scene, specOf(carId), { build: buildOf(carId) });
+    shareShadowDepth(v.group);
     views.set(carId, v);
     v.setVisible(true);
     v.compile(renderer, camera); // flame shaders now, not at the first nitro
@@ -181,6 +205,7 @@ function useView(carId) {
 /** Camera view on the car model and the matching listener position (cockpit sound inside). */
 function showView(mode) {
   game.view.setView(mode);
+  game.viewMode = mode;
   audio.setView(mode === 'cockpit' ? 'cockpit' : 'outside');
 }
 
@@ -286,6 +311,7 @@ function enterShowroom() {
 function pause() {
   if (game.state !== 'run') return;
   game.state = 'paused';
+  redraw = true;
   audio.suspend();
   menu.showPause({ trackName: track.def.name, mode: game.config.mode, carName: cars[0].spec.name });
 }
@@ -353,7 +379,7 @@ const menu = createMenu(ui, {
     onFov(deg) {
       chase.fov = deg;
       save.set({ fov: chase.fov });
-      if (game.state === 'paused') { chase.snap(shownCar(), track); }
+      if (game.state === 'paused') { chase.snap(shownCar(), track); redraw = true; }
     },
     graphics: () => post?.tier ?? save.get().graphics,
     /** Master volume 0..1, saved. */
@@ -372,15 +398,19 @@ const menu = createMenu(ui, {
     audio.unlock();
     showroom?.pause();
     const other = track.def.id !== defOf(config.trackId).id;
-    if (other || worldOutdated()) {
+    const rebuild = other || worldOutdated();
+    // A car seen for the first time brings its own materials: compile them behind the note as well.
+    const newCar = !views.has(specOf(config.carId ?? game.config.carId).id);
+    if (rebuild || newCar) {
       // Another track, or the graphics tier asks for other scenery: build it now, never mid-race.
       game.state = 'loading';
       menu.loading(`Loading ${defOf(config.trackId).name}`);
       await frames();          // let the note paint before the build blocks the page
-      loadTrack(config.trackId, !other);
+      if (rebuild) loadTrack(config.trackId, !other);
+      startRun(config);
+      await warmUp();          // every shader of the race, in parallel where the driver can
       menu.loading(null);
-    }
-    startRun(config);
+    } else startRun(config);
     game.attractReady = false;
     toRun();
     // The window may have lost focus while the track was building: start paused then.
@@ -589,6 +619,7 @@ function resize() {
   post?.setSize(w, h, renderer.getPixelRatio());
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  redraw = true; // a resized canvas is blank
 }
 window.addEventListener('resize', resize);
 resize();
@@ -638,7 +669,14 @@ function frame(now) {
     while (game.acc >= DT) { game.acc -= DT; autoStep(); }
   }
   if (game.state === 'showroom' && showroom) showroom.render(dt);
-  else present(game.state === 'paused' || game.state === 'held' || game.state === 'loading' ? 0 : dt);
+  else if (game.state !== 'paused' && game.state !== 'held' && game.state !== 'loading') present(dt);
+  else if (redraw) {
+    // A still frame stays on the canvas: drawing it again every frame would only make garbage
+    // (three.js allocates a little per draw call) and heat. A loading frame is not drawn at all,
+    // so warmUp() compiles behind the loading screen without the loop compiling the same programs.
+    redraw = false;
+    if (game.state !== 'loading') present(0);
+  }
   workMs += (performance.now() - t0 - workMs) * 0.05;
 }
 
@@ -660,6 +698,37 @@ function present(dt) {
       cockpit: !filming && chase.mode === 'cockpit',
     });
   } else renderer.render(scene, camera);
+}
+
+/**
+ * Compile every program the loaded scene can need, behind the boot or loading screen, so no race frame
+ * compiles one: the scene in parallel where the driver can (post.compileScene), then one frame outside and
+ * one in the cockpit (it clips the body paint) with every hidden effect shown and nothing culled: smoke,
+ * sparks, skid marks, flames, far scenery and their shadows. The light count stays as it is. Those frames
+ * stay behind the screen; the next real frame replaces them.
+ * @param {boolean} [wait] false: no parallel compile, only the warm-up frames (synchronous callers)
+ */
+async function warmUp(wait = true) {
+  if (!game.view) return;
+  if (wait) {
+    try { await (post ? post.compileScene(scene, camera) : renderer.compileAsync(scene, camera)); }
+    catch { /* no parallel compile: the frames below compile */ }
+  }
+  const view = game.view, mode = game.viewMode ?? 'chase';
+  const others = new Set([...views.values()].filter((v) => v !== view).map((v) => v.group));
+  const lights = lightCount(scene);
+  for (const warm of mode === 'cockpit' ? ['chase', 'cockpit'] : ['cockpit', mode]) {
+    view.setView(warm);
+    const undo = revealAll([scene], (o) => others.has(o));
+    try {
+      if (lightCount(scene) !== lights) continue; // would build programs for a light count the race never has
+      const cockpit = warm === 'cockpit';
+      if (post) post.render(scene, camera, { speed01: 1, boost: 1, nitro: 1, cockpit });
+      else renderer.render(scene, camera);
+    } finally { undo(); }
+  }
+  view.setView(mode);
+  redraw = true;
 }
 
 /** Top speed in the top gear at the redline, m/s: the speed blur's 100 %. */
@@ -685,7 +754,12 @@ import('./game/autopilot.js')
 game.state = 'menu';
 enterAttract();
 menu.showTitle();
+// Compile the scene's shaders behind the boot screen, in parallel where the driver can, so the first frames do not.
+boot?.step('Preparing shaders', 0.88);
+await nextPaint();
+await warmUp(); // the title drive, and with it the race shaders of this track and car
 requestAnimationFrame((t) => { last = t; frame(t); });
+frames().then(() => boot?.done());
 
 /** Controls for DRIFTLINE.sim() from the autopilot, if it is loaded: DRIFTLINE.sim(200, DRIFTLINE.autopilot()). */
 async function autopilotControls(options = {}) {
@@ -730,15 +804,17 @@ window.DRIFTLINE = {
   /** Race at once, without the menu. config: { trackId, carId, mode, manual }, all optional. */
   start(config = {}) {
     const id = config.trackId ? defOf(config.trackId).id : track.def.id;
+    const fresh = id !== track.def.id || worldOutdated() || !views.has(specOf(config.carId ?? game.config.carId).id);
     if (id !== track.def.id) loadTrack(id);
     else if (worldOutdated()) loadTrack(id, true); // the graphics tier changed since this world was built
     menu.hide();
     showroom?.pause();
     startRun({ ...game.config, ...config, trackId: track.def.id });
+    if (fresh) warmUp(false); // synchronous: compiles now, not in the first frames of the run
     game.attractReady = false;
     toRun();
   },
-  hold() { game.state = 'held'; },     // stop the live loop so sim() has full control
+  hold() { game.state = 'held'; redraw = true; },     // stop the live loop so sim() has full control
   /** Back to the live loop after hold(). */
   run() { if (game.state === 'held') toRun(); },
   restart, respawn,

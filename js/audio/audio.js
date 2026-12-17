@@ -813,8 +813,10 @@ export function createAudio(opts = {}) {
   // --- tires ---------------------------------------------------------------------------------
   const mix = { dry: 0, wet: 0, gravel: 0, grass: 0, wetRoll: 0, gravelRoll: 0, grassRoll: 0 };
 
+  const ROLL = { wet: 'wetRoll', gravel: 'gravelRoll', grass: 'grassRoll' }; // no key built per wheel and frame
+
   function updateTires(car, speed01, dt) {
-    for (const k of Object.keys(mix)) mix[k] = 0;
+    mix.dry = mix.wet = mix.gravel = mix.grass = mix.wetRoll = mix.gravelRoll = mix.grassRoll = 0;
     const share = (car.spec?.mass || 1300) * 9.81 / 4;
     let loadSum = 0;
     for (const w of car.wheels ?? []) {
@@ -824,7 +826,7 @@ export function createAudio(opts = {}) {
       const kind = ROAD[w.surface] ?? 'dry';
       const loud = slide * Math.sqrt(load) / 4;
       mix[kind] += loud;
-      if (kind !== 'dry') mix[`${kind}Roll`] += 0.25;
+      if (kind !== 'dry') mix[ROLL[kind] ?? `${kind}Roll`] += 0.25;
       if (kind === 'dry') loadSum += load * loud;
     }
     // Two sliding rear wheels already are a full drift.

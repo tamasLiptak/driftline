@@ -378,6 +378,8 @@ export function createPost(renderer, { tier = 'high' } = {}): {
                                           // nitro 0..1 (enveloped): pincushion edge stretch + chromatic fringe inside the
                                           // blur pass, at any speed; cockpit x 0.25; none on Low (LOW_DISTORTION = false)
                                           // scene/camera may change every call; grade overrides for this frame
+  compileScene(scene, camera),            // Promise: renderer.compileAsync against the scene pass target (the
+                                          // half-float, untonemapped programs render() really uses)
   sceneInfo: { calls, triangles },        // of the scene pass alone (renderer.info only sees the last quad)
   sizes, passes, debug,                   // debugging
   dispose() };
@@ -420,6 +422,14 @@ Low / Medium / High (left/right on keyboard and pad, like the other toggles).
   { speed01: speed / top speed in top gear at the redline, boost: car.boosting, cockpit })`,
   calls `post.setGrade(moodOf(world.mood).grade)` after each track load and `post.setSize` on every
   resize, including the automatic resolution scaler.
+- Pause, hold and loading draw nothing new: the last frame stays (redrawn once after a resize, a pause
+  or a field-of-view change), so a frozen frame costs no render and allocates nothing.
+- After a track load or car change, behind the loading screen, `warmUp()` (main.js) calls
+  `post.compileScene` and then draws one chase and one cockpit frame with every hidden effect shown and
+  nothing culled (`revealAll`, js/fx/warmup.js), so no race frame compiles a shader. The light count
+  stays as it is. `shareShadowDepth(root)` (js/fx/warmup.js) gives instanced and skinned shadow casters
+  one shared depth material per kind, so the shadow pass does not rebuild three's depth program each draw.
+- The renderer uses its own opaque and transparent sort (same order as three's, integer results).
 - `createWorld(scene, track, { quality: save.get().graphics })`. A tier change applies the effects
   at once and the scenery at the next start (only when `sceneryQuality(kind, tier)` differs; circuits
   stay 'medium'), using `sceneryQuality` from `js/world/quality.js`.
@@ -550,3 +560,10 @@ showroom.focused       // the current part
 save.get().volume      // 0..1, default 0.8; main.js applies it with audio.setVolume
 save.get().hudMap, .hudGauge  // 0.8..1.5, default 1; main.js sets the CSS variables --hud-map / --hud-gauge on <html>
 ```
+
+## Boot screen (2026-12-17)
+
+`index.html` paints `#boot` (logo, progress bar, step label) before any module loads. `js/boot.js` (a classic script)
+fills the bar from fetched files and exposes `window.DRIFTLINE_BOOT = { step(label, at 0..1), done() }`, and shows
+start errors on the screen. `js/main.js` reports "Building track" and "Preparing shaders" (it pre-compiles the
+scene through `warmUp()`, see Main and showroom) and calls `done()` after the first frames; the screen fades out and is removed.

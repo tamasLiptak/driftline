@@ -24,8 +24,17 @@ function tex(c, { repeat = false, srgb = true, aniso = 4 } = {}) {
   return t;
 }
 
+// The atlases never change: drawn on the first track load, reused by later ones (new textures each time,
+// the world disposes them as before).
+let retainingPixels = null, plantPixels = null;
+
 /** Retaining walls, three looks in one atlas (rows): concrete blocks, shotcrete with drains, stone masonry. */
 function retainingTexture() {
+  retainingPixels ??= drawRetaining();
+  return tex(retainingPixels);
+}
+
+function drawRetaining() {
   const [c, g] = canvas(256, 768);
   const rnd = seeded(303);
   const img = g.createImageData(256, 768);
@@ -59,12 +68,25 @@ function retainingTexture() {
     }
   }
   g.putImageData(img, 0, 0);
-  return tex(c);
+  return c;
 }
 
 /** Plants atlas, 2 x 2: fern, grass tuft, bush leaves, bamboo leaves. Transparent ground. */
 function plantTexture() {
-  const S = 512, H = S / 2;
+  const S = 512;
+  plantPixels ??= drawPlants(S);
+  const t = new THREE.DataTexture(plantPixels, S, S);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
+function drawPlants(S) {
+  const H = S / 2;
   const [c, g] = canvas(S, S);
   const rnd = seeded(404);
   const leaf = (x, y, a, len, w, hue, light) => {
@@ -105,14 +127,7 @@ function plantTexture() {
   for (let i = 0; i < img.data.length; i += 4) {
     if (img.data[i + 3] < 8) { img.data[i] = 50; img.data[i + 1] = 66; img.data[i + 2] = 34; }
   }
-  const t = new THREE.DataTexture(new Uint8Array(img.data.buffer), S, S);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.generateMipmaps = true;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.magFilter = THREE.LinearFilter;
-  t.anisotropy = 4;
-  t.needsUpdate = true;
-  return t;
+  return new Uint8Array(img.data.buffer);
 }
 
 /** Sign atlas, 4 x 2 cells of 128 px: chevron, 4 warning signs, 3 distance plates (+ spare). */

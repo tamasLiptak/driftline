@@ -5,6 +5,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DRIFTLINE</title>
   <link rel="icon" href="data:,">
+  <!-- Boot screen: painted before any script or font arrives. Its bar sweep is a transform animation, so it keeps
+       moving while the main thread is busy building the first track. js/boot.js drives the progress; main.js ends it. -->
+  <style>
+    #boot { position: fixed; inset: 0; z-index: 50; display: grid; align-content: end; padding: 0 6vw 9vh;
+      background: radial-gradient(120% 90% at 70% 30%, #1a1f29, #0b0d12 70%); color: #f3f1ea;
+      font-family: "Barlow Condensed", Bahnschrift, "Roboto Condensed", "Segoe UI", system-ui, sans-serif;
+      transition: opacity 0.45s ease, visibility 0s linear 0.45s; }
+    #boot.is-done { opacity: 0; visibility: hidden; }
+    .boot-word { font-style: italic; font-weight: 900; font-size: clamp(3.2rem, 9vw, 7.5rem); line-height: 0.85; letter-spacing: 0.01em; }
+    .boot-word span { font-weight: 700; color: rgb(243 241 234 / 0.82); }
+    .boot-accent { width: 4.5rem; height: 0.32rem; margin: 1.1rem 0 3.2rem; background: #ff3d8b; }
+    .boot-track { position: relative; height: 2px; overflow: hidden; background: rgb(255 255 255 / 0.14); }
+    .boot-fill { position: absolute; inset: 0; background: #f3f1ea; transform-origin: 0 50%; transform: scaleX(0.04);
+      transition: transform 0.35s ease-out; }
+    .boot-sweep { position: absolute; inset: 0 auto 0 0; width: 22%;
+      background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.55), transparent);
+      animation: boot-sweep 1.3s linear infinite; }
+    @keyframes boot-sweep { from { transform: translateX(-100%); } to { transform: translateX(460%); } }
+    .boot-row { display: flex; justify-content: space-between; margin-top: 0.8rem; font-weight: 600; font-size: 0.8rem; line-height: 1;
+      letter-spacing: 0.22em; text-transform: uppercase; color: rgb(243 241 234 / 0.72); }
+    @media (prefers-reduced-motion: reduce) { .boot-sweep { display: none; } #boot, .boot-fill { transition: none; } }
+  </style>
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/hud.css">
   <link rel="stylesheet" href="css/menu.css">
@@ -13,6 +35,13 @@
   </script>
 </head>
 <body>
+  <div id="boot" role="status" aria-live="polite">
+    <div class="boot-word">DRIFT<span>LINE</span></div>
+    <div class="boot-accent"></div>
+    <div class="boot-track"><div class="boot-fill"></div><div class="boot-sweep"></div></div>
+    <div class="boot-row"><span class="boot-step">Loading</span><span class="boot-pct">0 %</span></div>
+  </div>
+  <script src="js/boot.js"></script>
   <canvas id="game" aria-label="DRIFTLINE game view"></canvas>
   <div id="ui"></div>
   <noscript>DRIFTLINE needs JavaScript and WebGL.</noscript>

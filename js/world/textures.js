@@ -13,7 +13,17 @@ function finish(tex, srgb, aniso = 4) {
   return tex;
 }
 
-/** Tangent-space normal map from a tiling height field. */
+// Pixels by generator and size. Drawing them is a good part of a world build (about a quarter second per
+// track load); they never change, so later loads reuse them. Only canvases and pixel arrays are kept (a few MB):
+// every call still returns new THREE textures, which the world disposes as before.
+const sources = new Map();
+function source(key, draw) {
+  let s = sources.get(key);
+  if (s === undefined) { s = draw(); sources.set(key, s); }
+  return s;
+}
+
+/** Tangent-space normal map pixels (RGBA) from a tiling height field. */
 function normalsFrom(height, size, strength) {
   const data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
@@ -28,11 +38,19 @@ function normalsFrom(height, size, strength) {
       data[i + 3] = 255;
     }
   }
-  return finish(new THREE.DataTexture(data, size, size), false, 2);
+  return data;
 }
 
 /** Asphalt: colour with stones and fine cracks, plus a matching normal map. */
 export function asphaltTextures(size = 512) {
+  const { canvas, normals } = source(`asphalt:${size}`, () => drawAsphalt(size));
+  return {
+    map: finish(new THREE.CanvasTexture(canvas), true, 6),
+    normalMap: finish(new THREE.DataTexture(normals, size, size), false, 2),
+  };
+}
+
+function drawAsphalt(size) {
   const rnd = seeded(11);
   const height = new Float32Array(size * size);
   const canvas = document.createElement('canvas');
@@ -55,11 +73,15 @@ export function asphaltTextures(size = 512) {
     }
   }
   ctx.putImageData(img, 0, 0);
-  return { map: finish(new THREE.CanvasTexture(canvas), true, 6), normalMap: normalsFrom(height, size, 1.3) };
+  return { canvas, normals: normalsFrom(height, size, 1.3) };
 }
 
 /** Soft tiling RGBA noise: four independent fbm fields. */
 export function noiseTexture(size = 256) {
+  return finish(new THREE.DataTexture(source(`noise:${size}`, () => drawNoise(size)), size, size), false, 1);
+}
+
+function drawNoise(size) {
   const data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -70,11 +92,15 @@ export function noiseTexture(size = 256) {
       }
     }
   }
-  return finish(new THREE.DataTexture(data, size, size), false, 1);
+  return data;
 }
 
 /** Grass (short, mown, with blades) as a colour map. */
 export function grassTexture(size = 512) {
+  return finish(new THREE.CanvasTexture(source(`grass:${size}`, () => drawGrass(size))), true);
+}
+
+function drawGrass(size) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
@@ -101,11 +127,15 @@ export function grassTexture(size = 512) {
       }
     }
   }
-  return finish(new THREE.CanvasTexture(canvas), true);
+  return canvas;
 }
 
 /** Loose gravel as a colour map. */
 export function gravelTexture(size = 256) {
+  return finish(new THREE.CanvasTexture(source(`gravel:${size}`, () => drawGravel(size))), true);
+}
+
+function drawGravel(size) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
@@ -125,11 +155,15 @@ export function gravelTexture(size = 256) {
       }
     }
   }
-  return finish(new THREE.CanvasTexture(canvas), true);
+  return canvas;
 }
 
 /** Cast concrete with stains and form marks. */
 export function concreteTexture(size = 256) {
+  return finish(new THREE.CanvasTexture(source(`concrete:${size}`, () => drawConcrete(size))), true);
+}
+
+function drawConcrete(size) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
@@ -144,11 +178,15 @@ export function concreteTexture(size = 256) {
     }
   }
   ctx.putImageData(img, 0, 0);
-  return finish(new THREE.CanvasTexture(canvas), true);
+  return canvas;
 }
 
 /** Weathered rock: layered bands, cracks and moss in the seams. */
 export function rockTexture(size = 256) {
+  return finish(new THREE.CanvasTexture(source(`rock:${size}`, () => drawRock(size))), true);
+}
+
+function drawRock(size) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
@@ -170,7 +208,7 @@ export function rockTexture(size = 256) {
     }
   }
   ctx.putImageData(img, 0, 0);
-  return finish(new THREE.CanvasTexture(canvas), true);
+  return canvas;
 }
 
 /** Half size in pixels of the bark patch at the texture origin. */
@@ -178,6 +216,13 @@ export const BARK = 14;
 
 /** Cluster of leaves on transparent ground, used on many small cards per tree. */
 export function leafTexture(conifer = false, size = 256) {
+  const tex = new THREE.DataTexture(source(`leaf:${conifer}:${size}`, () => drawLeaves(conifer, size)), size, size);
+  finish(tex, true, 4);
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+function drawLeaves(conifer, size) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
@@ -206,8 +251,5 @@ export function leafTexture(conifer = false, size = 256) {
   for (let i = 0; i < img.data.length; i += 4) {
     if (img.data[i + 3] < 8) { img.data[i] = conifer ? 46 : 78; img.data[i + 1] = conifer ? 62 : 92; img.data[i + 2] = 38; }
   }
-  const tex = new THREE.DataTexture(new Uint8Array(img.data.buffer), size, size);
-  finish(tex, true, 4);
-  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
+  return new Uint8Array(img.data.buffer);
 }

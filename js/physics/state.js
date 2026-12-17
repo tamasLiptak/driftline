@@ -96,7 +96,8 @@ export function placeWheels(car) {
 export function cleanZeros(o) {
   for (const key in o) {
     const v = o[key];
-    if (typeof v === 'number') o[key] = v + 0;
+    // v + 0 only changes -0 (to 0); writing every other number back would only put garbage on the heap.
+    if (typeof v === 'number') { if (v === 0) o[key] = 0; }
     else if (key !== 'spec' && v !== null && typeof v === 'object') cleanZeros(v);
   }
 }

@@ -876,14 +876,19 @@ export function createMenu(root, o) {
   let padTimer = 0;
   let padRepeat = { dir: null, time: 0 };
   let lastPoll = 0;
+  const NO_PADS = [], padSets = [new Set(), new Set()], padFresh = [];
+  let padFlip = 0;
   function pollPad() {
     if (!visible) return;
     padTimer = requestAnimationFrame(pollPad);
     const now = performance.now(), dt = Math.min(0.1, (now - lastPoll) / 1000);
     lastPoll = now;
-    let pads = [];
-    try { pads = navigator.getGamepads?.() ?? []; } catch { /* blocked by a permissions policy */ }
-    const down = new Set();
+    let pads = NO_PADS;
+    try { pads = navigator.getGamepads?.() ?? NO_PADS; } catch { /* blocked by a permissions policy */ }
+    // Two sets take turns (this poll and the last), so polling every frame makes no garbage.
+    const down = padSets[padFlip];
+    padFlip ^= 1;
+    down.clear();
     let dir = null;
     for (const pad of pads) {
       if (!pad?.connected) continue;
@@ -896,7 +901,9 @@ export function createMenu(root, o) {
     else if (down.has(PAD.left)) dir = 'left';
     else if (down.has(PAD.right)) dir = 'right';
     const baseline = !padHeld;
-    const fresh = baseline ? [] : [...down].filter((i) => !padHeld.has(i));
+    const fresh = padFresh;
+    fresh.length = 0;
+    if (!baseline) for (const i of down) if (!padHeld.has(i)) fresh.push(i);
     padHeld = down;
     if (baseline) { padRepeat = { dir, time: Infinity }; return; } // a direction held on open waits for release
     // Direction with repeat.

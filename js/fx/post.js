@@ -476,6 +476,22 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
       composer.render(0);
     },
 
+    /**
+     * Compile the programs of `scene` for the scene pass, in parallel where the driver can
+     * (renderer.compileAsync). The scene pass renders into a linear half-float target, so its programs
+     * differ from those for the canvas (tone mapping, colour space): compiling without that target would
+     * build programs the frame never uses.
+     */
+    compileScene(scene, camera) {
+      const prev = renderer.getRenderTarget();
+      renderer.setRenderTarget(scenePass.target);
+      try {
+        return renderer.compileAsync(scene, camera);
+      } finally {
+        renderer.setRenderTarget(prev);
+      }
+    },
+
     /** Draw calls and triangles of the last scene pass alone (renderer.info counts the last quad only). */
     get sceneInfo() { return { ...scenePass.stats }; },
 

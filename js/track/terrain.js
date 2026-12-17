@@ -43,6 +43,19 @@ export function bakeTerrain(line, bounds, flats, flatHeight, tilt = null) {
   const t0x = line.x[1] - line.x[0], t0z = line.z[1] - line.z[0], t0 = Math.hypot(t0x, t0z);
   const t1x = line.x[n1] - line.x[n1 - 1], t1z = line.z[n1] - line.z[n1 - 1], t1 = Math.hypot(t1x, t1z);
 
+  // The tilt ramp of each sample, worked out once: smoothstep(se + from, se + from + ramp, v) with the same
+  // operations in the same order as before, so the baked grid stays bit-identical.
+  const rampFrom = tilt ? new Float64Array(m) : null, rampSpan = tilt ? new Float64Array(m) : null;
+  if (tilt) {
+    for (let k = 0; k < m; k++) {
+      const a = se[k] + tilt.from, b = se[k] + tilt.from + tilt.ramp;
+      rampFrom[k] = a;
+      rampSpan[k] = b - a;
+    }
+  }
+  const tiltA = tilt ? tilt.a : 0, tiltB = tilt ? tilt.b : 0;
+  const CORE2 = CORE * CORE;
+
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
       const x = x0 + i * CELL, z = z0 + j * CELL;
@@ -60,11 +73,13 @@ export function bakeTerrain(line, bounds, flats, flatHeight, tilt = null) {
           for (let k = 0; k < m; k++) {
             const beyond = k < ends ? before : k >= m - ends ? after : 0;
             const dx = x - sx[k], dz = z - sz[k];
-            const q = 1 / (dx * dx + dz * dz + CORE * CORE);
+            const q = 1 / (dx * dx + dz * dz + CORE2);
             const w = q * q * q;
             const lat = dx * lx[k] + dz * lz[k];
-            const out = smoothstep(se[k] + tilt.from, se[k] + tilt.from + tilt.ramp, Math.sqrt(lat * lat + beyond * beyond));
-            sum += w * (sy[k] + sb[k] * Math.max(-BANK_REACH, Math.min(BANK_REACH, lat)) + out * (tilt.a * dx + tilt.b * dz));
+            // smoothstep, inlined (this loop runs a few hundred million times on a long pass)
+            const t = Math.max(0, Math.min(1, (Math.sqrt(lat * lat + beyond * beyond) - rampFrom[k]) / rampSpan[k]));
+            const out = t * t * (3 - 2 * t);
+            sum += w * (sy[k] + sb[k] * Math.max(-BANK_REACH, Math.min(BANK_REACH, lat)) + out * (tiltA * dx + tiltB * dz));
             wsum += w;
           }
         } else for (let k = 0; k < m; k++) {

@@ -37,13 +37,19 @@ export function scatter(parent, parts, items, { cast = true, receive = true, cel
     }
   }
   return {
+    // Runs every frame for every cell: plain loops and Math.sqrt (Math.hypot boxes its result on the heap).
     update(focus) {
-      for (const l of lod) {
-        const d = Math.hypot(l.c.x - focus.x, l.c.z - focus.z) - l.r;
+      const fx = focus.x, fz = focus.z;
+      for (let i = 0; i < lod.length; i++) {
+        const l = lod[i], dx = l.c.x - fx, dz = l.c.z - fz;
+        const d = Math.sqrt(dx * dx + dz * dz) - l.r;
         // A little hysteresis, so cells do not flicker at the border.
         if (d < l.at) l.mesh.geometry = l.near; else if (d > l.at + 7) l.mesh.geometry = l.far;
       }
-      for (const h of hide) h.mesh.visible = Math.hypot(h.c.x - focus.x, h.c.z - focus.z) - h.r < hideAt;
+      for (let i = 0; i < hide.length; i++) {
+        const h = hide[i], dx = h.c.x - fx, dz = h.c.z - fz;
+        h.mesh.visible = Math.sqrt(dx * dx + dz * dz) - h.r < hideAt;
+      }
     },
     dispose() { for (const m of meshes) { m.removeFromParent(); m.dispose(); } },
   };

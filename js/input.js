@@ -62,6 +62,7 @@ export function createInput(target = window) {
   const held = new Set();
   const edges = new Set();
   const padStates = new Map(); // pad index -> { pressed: boolean[], analog: number[] }
+  const padSeen = new Set();   // pollPads() scratch, kept so polling makes no garbage
   let steer = 0;
   let lastDir = 0;        // most recently pressed direction
   let countering = false; // moving from one side to the other without a stop in the center
@@ -110,9 +111,14 @@ export function createInput(target = window) {
   const listeners = { keydown: onKeyDown, keyup: onKeyUp, blur: release, visibilitychange: release };
   for (const [type, fn] of Object.entries(listeners)) target.addEventListener(type, fn);
 
+  // Read six times per frame: Set.forEach with one fixed callback makes no iterator garbage.
+  let probe = '', probeHit = false;
+  const probeCode = (code) => { if (HELD_KEYS[code] === probe) probeHit = true; };
   function isHeld(action) {
-    for (const code of held) if (HELD_KEYS[code] === action) return true;
-    return false;
+    probe = action;
+    probeHit = false;
+    held.forEach(probeCode);
+    return probeHit;
   }
 
   function updateSteer(dt, speed) {
@@ -140,7 +146,8 @@ export function createInput(target = window) {
     let pads = [];
     try { pads = nav?.getGamepads?.() ?? []; } catch { /* blocked by a permissions policy */ }
 
-    const seen = new Set();
+    const seen = padSeen;
+    seen.clear();
     let current = null;
     for (const pad of pads) {
       if (!pad || !pad.connected) continue;
