@@ -14,7 +14,10 @@ registerHooks({
   },
 });
 
-const { GRAPHICS, passesFor, speedBlurAmount, createPost, capBloomInput, BLOOM_MAX } = await import('../js/fx/post.js');
+const {
+  GRAPHICS, passesFor, speedBlurAmount, createPost, capBloomInput, BLOOM_MAX,
+  distortUv, distortionAmount, LOW_DISTORTION,
+} = await import('../js/fx/post.js');
 const { UnrealBloomPass } = await import('../vendor/addons/postprocessing/UnrealBloomPass.js');
 const { MOODS } = await import('../js/world/moods.js');
 
@@ -79,4 +82,62 @@ test('bloom input is capped so a point highlight on clear coat cannot bloom into
   assert.ok(BLOOM_MAX > 4.5 && BLOOM_MAX < 13, `cap ${BLOOM_MAX}: above lamp heads (about 4), at most the day sun disc (about 12)`);
   assert.equal(hp.defines.BLOOM_MAX, BLOOM_MAX.toFixed(1));
   bloom.dispose();
+});
+
+test('post: distortUv keeps the centre and stays inside the frame', () => {
+  const aspect = 16 / 9;
+  assert.deepEqual(distortUv([0.5, 0.5], 1, aspect), [0.5, 0.5]);
+  for (const amount of [0, 0.35, 1]) {
+    for (let i = 0; i <= 20; i++) {
+      for (let j = 0; j <= 20; j++) {
+        const uv = [i / 20, j / 20];
+        const [x, y] = distortUv(uv, amount, aspect);
+        assert.ok(x >= 0 && x <= 1 && y >= 0 && y <= 1, `distortUv([${uv}], ${amount}) = [${x}, ${y}]`);
+        if (amount === 0) assert.deepEqual([x, y], uv, 'amount 0 is the identity');
+      }
+    }
+  }
+  // Pincushion sampling: corners sample closer to the centre, so the edges look stretched outward.
+  const dist = ([x, y]) => Math.hypot((x - 0.5) * aspect, y - 0.5);
+  for (const corner of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    assert.ok(dist(distortUv(corner, 1, aspect)) < dist(corner) - 0.02, `corner ${corner} moves in`);
+    assert.ok(dist(distortUv(corner, 1, aspect)) < dist(distortUv(corner, 0.35, aspect)));
+  }
+  // The centre barely moves, the stretch grows with the radius, and the picture never folds over.
+  const near = [0.55, 0.5];
+  assert.ok(Math.abs(distortUv(near, 1, aspect)[0] - near[0]) < 0.002, 'centre stays still');
+  let last = -1;
+  for (let i = 0; i <= 100; i++) {
+    const x = 0.5 + i / 200;
+    const r = distortUv([x, 0.5 + i / 200], 1, aspect);
+    const d = dist(r);
+    assert.ok(d > last, 'monotonic along a ray');
+    last = d;
+  }
+  for (const bad of [NaN, -1, 5]) {
+    const [x, y] = distortUv([0.1, 0.9], bad, aspect);
+    assert.ok(Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1, `amount ${bad}`);
+  }
+});
+
+test('post: nitro amount reaches the shader only on blur-capable tiers, scaled by 0.25 in the cockpit', () => {
+  for (const tier of ['medium', 'high']) {
+    assert.equal(distortionAmount(0, false, tier), 0);
+    assert.equal(distortionAmount(1, false, tier), 1);
+    assert.equal(distortionAmount(0.35, false, tier), 0.35);
+    assert.ok(Math.abs(distortionAmount(1, true, tier) - 0.25) < 1e-9);
+    assert.ok(Math.abs(distortionAmount(0.4, true, tier) - 0.1) < 1e-9);
+  }
+  // Low has no blur pass; it gets the distortion only if the measured cost allowed it (see post.js).
+  assert.equal(typeof LOW_DISTORTION, 'boolean');
+  assert.equal(distortionAmount(1, false, 'low'), LOW_DISTORTION ? 1 : 0);
+  assert.equal(distortionAmount(1, true, 'low'), LOW_DISTORTION ? 0.25 : 0);
+  // The default tier is medium.
+  assert.equal(distortionAmount(0.5, false), 0.5);
+  for (const n of [-1, 2, NaN, Infinity]) {
+    for (const c of [false, true]) {
+      const v = distortionAmount(n, c, 'medium');
+      assert.ok(Number.isFinite(v) && v >= 0 && v <= 1, `distortionAmount(${n}, ${c}) = ${v}`);
+    }
+  }
 });

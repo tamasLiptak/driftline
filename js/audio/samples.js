@@ -1,5 +1,5 @@
 // Recorded sounds (audio/*.wav, see audio/CREDITS.md). Loaded once per audio context; any that fail to
-// load are simply missing, and the synthesized sound plays alone.
+// load are simply missing, and the synthesized stand-in plays instead.
 
 /** Recordings by key: file and what is known about them. */
 export const SAMPLES = {
@@ -7,6 +7,20 @@ export const SAMPLES = {
   engineFour: { url: 'audio/engine-four.wav', rpm: 5220 },
   /** Tire squeal, 3 s, squeal pitch about 474 Hz. Not seamless: play it in short overlapping grains. */
   tireSqueal: { url: 'audio/tire-squeal.wav', pitch: 474 },
+  /** Second tire squeal, 1 s, squeal pitch about 531 Hz, quieter by RMS than the first (gain evens it out). */
+  tireSqueal2: { url: 'audio/tire-squeal-2.wav', pitch: 531, gain: 1.27 },
+  /** Nitro ignition: steam valve "pssht", 0.87 s, almost all energy above 4 kHz. */
+  nitroIgnite: { url: 'audio/nitro-ignite.wav' },
+  /** Nitro end: shorter steam release "pfff", 0.6 s. Pitched down and darker it is the turbo blow-off. */
+  nitroEnd: { url: 'audio/nitro-end.wav' },
+  /** Handbrake recorded inside a car: ratchet pull in [start s, length s], then a softer release click. */
+  handbrake: { url: 'audio/handbrake.wav', pull: [0, 0.34], release: [0.36, 0.24] },
+  /** Gear lever clunk recorded inside a car, 0.39 s, low (centroid about 250 Hz). */
+  shifter: { url: 'audio/shifter.wav' },
+  /** Metal thud, 0.4 s, mid-heavy (400-2500 Hz); a synthesized low thump goes under it. */
+  thud: { url: 'audio/thud.wav' },
+  /** Low flame roar, seamless 2.5 s loop, almost all energy below 150 Hz. Optional layer under the nitro hiss. */
+  fireRoar: { url: 'audio/fire-roar.wav' },
 };
 
 /**

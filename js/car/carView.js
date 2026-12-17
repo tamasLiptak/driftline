@@ -4,6 +4,7 @@ import { buildModel } from './model.js';
 import { createWheels } from './wheels.js';
 import { createCockpit } from './cockpit.js';
 import { stanceOf } from './stance.js';
+import { createFlames } from './flames.js';
 
 const DEFAULT_COLOR = { kaido86: '#e8e4da', brawlerV8: '#c2181b' };
 const LEAN_MAX = 0.02;                       // rad of extra body lean on top of the simulated one
@@ -12,45 +13,6 @@ const TUCK = 0.012;                          // m a compressed tire may rise int
 const LAMPS = { kaido86: [0.6, 0.62, 1.98], brawlerV8: [0.66, 0.64, 2.25] };
 const BEAM = { intensity: 260, distance: 90, angle: 0.42, penumbra: 0.55, decay: 1.6 };
 const LENS_OFF = 0.55, LENS_ON = 3.2;
-
-const FLAME_VERT = /* glsl */`
-  uniform float uPower;
-  uniform float uTime;
-  varying vec2 vQ;
-  void main() {
-    // Quad stretched along local -Z, turned around that axis toward the camera.
-    float len = 0.25 + 0.75 * uPower;
-    vec4 a = modelViewMatrix * vec4(0.0, 0.0, 0.02, 1.0);
-    vec4 b = modelViewMatrix * vec4(0.0, 0.0, -len, 1.0);
-    vec2 d = b.xy - a.xy;
-    float l = length(d);
-    d = l > 1e-4 ? d / l : vec2(0.0, 1.0);
-    // Seen end-on the flame still needs a body.
-    float wide = 0.085 + 0.035 * uPower;
-    vec4 p = mix(a, b, uv.x);
-    p.xy += vec2(-d.y, d.x) * (uv.y - 0.5) * 2.0 * wide + d * (uv.x - 0.35) * wide * 1.2;
-    vQ = uv;
-    gl_Position = projectionMatrix * p;
-  }
-`;
-const FLAME_FRAG = /* glsl */`
-  uniform float uPower;
-  uniform float uTime;
-  uniform float uSeed;
-  varying vec2 vQ;
-  float h(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
-  float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
-  void main() {
-    float t = vQ.x, y = (vQ.y - 0.5) * 2.0;
-    float w = n(vec2(t * 4.0 - uTime * 26.0 + uSeed, y * 2.0 + uSeed));
-    float body = (1.0 - smoothstep(0.0, 0.25 + 0.65 * (1.0 - t), abs(y) + (w - 0.5) * 0.5 * t));
-    float a = body * smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.45 + 0.35 * w, 1.0, t));
-    float core = a * (1.0 - smoothstep(0.1, 0.5, t)) * (1.0 - abs(y));
-    vec3 c = mix(vec3(1.0, 0.32, 0.05), vec3(0.22, 0.42, 1.0), smoothstep(0.65, 0.1, t)) * a * 1.1 + vec3(0.9, 0.95, 1.0) * core * 1.5;
-    gl_FragColor = vec4(c * uPower * (0.8 + 0.4 * n(vec2(uTime * 40.0, uSeed))), 1.0);
-  }
-`;
 
 function shadowTexture() {
   const c = document.createElement('canvas');
@@ -118,21 +80,8 @@ export function createCarView(scene, spec, { color } = {}) {
   blob.renderOrder = 4;
   group.add(blob);
 
-  const flameGeo = new THREE.PlaneGeometry(1, 1);
-  const flames = model.tips.map((tip, i) => {
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: FLAME_VERT, fragmentShader: FLAME_FRAG,
-      uniforms: { uPower: { value: 0 }, uTime: { value: 0 }, uSeed: { value: i * 7.3 } },
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-    });
-    const m = new THREE.Mesh(flameGeo, mat);
-    m.position.copy(tip);
-    m.frustumCulled = false;
-    m.visible = false;
-    m.renderOrder = 22;
-    model.group.add(m);
-    return m;
-  });
+  // Exhaust flames, embers and their glow light (js/car/flames.js): the light exists from now on.
+  const exhaust = createFlames(model.tips, model.group, { light: true });
 
   // Headlights: always in the scene so switching them never changes the shaders; off = intensity 0.
   const [lx, ly, lz] = LAMPS[model.id] ?? LAMPS.kaido86;
@@ -149,7 +98,7 @@ export function createCarView(scene, spec, { color } = {}) {
   scene.add(group);
 
   const inv = new THREE.Quaternion(), v = new THREE.Vector3(), leanInv = new THREE.Matrix4();
-  let time = 0, burn = 0, roll = 0, pitch = 0, brake = 0, lastF = 0, lastL = 0, primed = false;
+  let roll = 0, pitch = 0, brake = 0, lastF = 0, lastL = 0, primed = false;
 
   return {
     group,
@@ -185,10 +134,9 @@ export function createCarView(scene, spec, { color } = {}) {
         lean.rotation.set(pitch, 0, roll);
         blob.material.opacity += ((hold ? 1 : 0) - blob.material.opacity) * Math.min(1, 10 * dt);
 
-        time += dt;
-        const want = car.boosting || 0;
-        burn += (want - burn) * (1 - Math.exp(-(want > burn ? 22 : 12) * dt));
       }
+      // The nitro flame follows car.boosting; dt = 0 freezes it.
+      exhaust.update(dt, car.boosting || 0);
       // Bump stop: where a compressed wheel would tuck deeper than TUCK into its arch, the lowered body rides up.
       lean.position.y = -rest - drop;
       lean.updateMatrix();
@@ -214,14 +162,21 @@ export function createCarView(scene, spec, { color } = {}) {
       brake += (on - brake) * (dt > 0 ? 1 - Math.exp(-28 * dt) : 1);
       model.tail.emissiveIntensity = 0.3 + 3.2 * brake;
       model.reverse.emissiveIntensity = reversing ? 1.6 : 0;
-      for (const f of flames) {
-        f.visible = burn > 0.02;
-        f.material.uniforms.uPower.value = burn;
-        f.material.uniforms.uTime.value = time;
-      }
     },
 
     setVisible(on) { group.visible = on; },
+
+    /** One lift-off pop flame on every exhaust tip (a backfire event), intensity 0..1. */
+    flare(intensity, first = false) { exhaust.flare(intensity, first); },
+
+    /** Put out flames, pops and embers at once (restart, respawn, car change). */
+    resetFx() { exhaust.reset(); },
+
+    /** Compile the flame shaders now, so the first nitro or pop never hitches. Call once after building. */
+    compile(renderer, camera) { exhaust.compile(renderer, camera); },
+
+    /** Flames, embers and their light (debugging). */
+    flames: exhaust,
 
     /** Low beams: two spot lights and glowing lenses. */
     setHeadlights(on) {
@@ -244,6 +199,7 @@ export function createCarView(scene, spec, { color } = {}) {
       model.cabin.visible = view !== 'hood';
       model.inner.visible = view === 'cockpit';
       cockpit.setActive(view === 'cockpit');
+      exhaust.setHidden(view === 'cockpit');
       clipping = view === 'cockpit';
       model.paint.clippingPlanes = clipping ? clipWorld : null;
       model.paint.clipIntersection = true;
@@ -258,8 +214,7 @@ export function createCarView(scene, spec, { color } = {}) {
       cockpit.dispose();
       wheelSet.dispose();
       blob.geometry.dispose(); blob.material.dispose(); blobTex.dispose();
-      flameGeo.dispose();
-      for (const f of flames) f.material.dispose();
+      exhaust.dispose();
     },
   };
 }

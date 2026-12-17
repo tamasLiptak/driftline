@@ -142,7 +142,19 @@ The clock starts when the car first crosses the start line.
 ```js
 export function createCarView(scene, spec, opts?: { color?: string }): {
   group, eye: {x,y,z} /* driver's eye, car space */, update(car, dt), setVisible(v),
-  setView(mode) /* fits cabin, lining, arms and gauges to the camera */, setHoodView(on) /* old name */, dispose() };
+  setView(mode) /* fits cabin, lining, arms and gauges to the camera */, setHoodView(on) /* old name */, dispose(),
+  flare(intensity 0..1) /* one pop flame on every tip */, resetFx() /* clears flames and embers */,
+  compile(renderer, camera) /* flame shaders up front; main.js calls it once per new view */ };
+// js/car/flames.js: layered nitro (blue, shock diamonds) and pop (orange) flames, 24 embers per car, one PointLight per car
+// that always exists (intensity 0 when idle, so the light count never changes). Hidden in the cockpit view.
+export function createFlames(tips, parent, { light = true } = {}): { update(dt, nitroPower), flare(intensity), reset(),
+  compile(renderer, camera), dispose(), light, pools, setHidden(on) };
+export function flameLook(kind: 'nitro'|'pop', t): { length, width, glow, core, edge };
+// js/car/backfire.js: exhaust pops after a throttle lift; one event drives the flame and the bang.
+export function createBackfire(spec, seed = 1): { update(car, dt): Array<{ kind: 'pop', intensity }>, reset() };
+// js/fx/nitro.js: nitro envelope (distortion amount) and moments for the nitro sounds. A gap under REIGNITE_GAP (0.6 s)
+// resumes without a new kick; running dry while the key is held is 'empty'.
+export function createNitro(): { update(firing, held, bar, dt): { amount 0..1, moment: null|'start'|'resume'|'end'|'empty' }, reset() };
 // js/car/stance.js: pure data. The view lowers the body by drop, pushes each wheel out by spacer and tilts it by
 // camber (front, rear). A bump stop lifts body and eye when a tire would rise more than 12 mm into its arch.
 export const STANCE: { [carId]: { drop: number /* m */, spacer: [front, rear] /* m per side */, camber: [front, rear] /* rad */ } };
@@ -191,8 +203,12 @@ export function createAudio(opts?: { context?: BaseAudioContext /* offline tests
   sfx(name: 'wall'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click', intensity = 1),
   setVolume(v 0..1), suspend(), resume(),
   setEnvironment(kind: 'open'|'forest'|'rock'|'stands'),  // reverb surroundings; unknown -> 'open'; remembered before unlock()
+  pop(intensity 0..1),              // one exhaust pop (from js/car/backfire.js); no-op before unlock or without an engine
+  nitro(moment: 'start'|'resume'|'end'|'empty'),          // nitro sounds (from js/fx/nitro.js); the burn loop follows car.boosting
+  setView(kind: 'outside'|'cockpit'),                     // interior sound, 150 ms crossfade; remembered before unlock()
+  setParts({ turbo?: boolean, intake?: 'stock'|'cold-air', flutter?: boolean }),  // prepared engine parts, off by default
   loaded(): Promise<{[key]: AudioBuffer}>,                 // the recordings that loaded ({} before unlock() or if none did)
-  debug: { graph, habit, env } };                          // debug and offline tests only
+  debug: { graph, habit, env, counts } };                  // debug and offline tests only
 
 // Pure helpers, tested in tests/tires.test.mjs:
 export function createHabituation(opts?): { step(slip 0..1, slipAngle rad, dt), level /* 1..0.5 */, bright /* 1..0.55 */, amount };
@@ -202,11 +218,14 @@ export function makeImpulse(kind, sampleRate, random?): [Float32Array, Float32Ar
 ```
 Everything is a safe no-op before `unlock()`.
 
-Engine voice (`js/audio/engine.js`, used by audio.js): `createEngineVoice(ac, dest, noise, spec, samples = {}) -> { update(car, dt), stop(), setSamples(samples) }`.
+Engine voice (`js/audio/engine.js`, used by audio.js): `createEngineVoice(ac, dest, noise, spec /* .parts optional */, samples = {}) -> { update(car, dt), stop(), setSamples(samples), pop(intensity), setParts(parts) }`.
+It no longer schedules lift-off pops itself: they come from `js/car/backfire.js` through `audio.pop`. Shifts and the limiter only tick quietly.
+While `car.boosting` the engine is 2-3 dB louder and rougher. Turbo (spool whine, blow-off, optional flutter) and cold-air intake are built only when fitted.
 The four-cylinder voice adds the recorded `samples.engineFour` loop (playbackRate = rpm / 5220), faded in from 3500 to 4800 rpm.
 
 Recordings (`js/audio/samples.js`, files in `audio/`, credits in `audio/CREDITS.md`):
-`loadSamples(ac)` fetches and decodes `SAMPLES` (`engineFour`, `tireSqueal`) once after unlock; a file
+`loadSamples(ac)` fetches and decodes `SAMPLES` (`engineFour`, `tireSqueal`, `tireSqueal2`, `nitroIgnite`, `nitroEnd`,
+`handbrake`, `shifter`, `thud`, `fireRoar`) once after unlock; a file
 that fails to load is just missing and the synthesized sound plays alone. The engine gets them through
 `createEngineVoice(ac, dest, noise, spec, samples)` and, when loading finishes later, `voice.setSamples(samples)`.
 
@@ -220,6 +239,11 @@ steady drift the squeal settles 6 dB lower and darker within about 3 s; a change
 Reverb: one ConvolverNode fed by the loops (0.6) and sfx (1.0) buses through a 180 Hz highpass, returning
 into the volume stage. Impulses are generated in code (stereo, 1.0-1.6 s) and swapped on change with a short
 duck. `js/main.js` sets it per track: proving-ground 'open', redline-circuit 'stands', kurogane-pass 'rock'.
+
+Car sounds (2026-12-17): cockpit view (engine lowpass and cabin boom, quieter duller tires, louder mechanics), curb rumble
+(`CURB_STRIPE` = 1.5 m), gear whine (`whinePitch(car)`), handbrake pull and release (rate-limited), shifter clunk on `shift`,
+landing thud, suspension bottoming and soft cockpit bumps. Every sound has a synthesized fallback. Offline tests use the
+pure-JS renderer in `tests/helpers/webaudio.mjs`.
 
 ## HUD: `js/ui/hud.js` (menu: see Phase 3, `js/ui/menu.js`)
 
@@ -343,7 +367,9 @@ export function createPost(renderer, { tier = 'high' } = {}): {
   setTier(t),                             // at once; passes only switch enabled, nothing compiles
   setGrade(grade),                        // Mood.grade
   setSize(w, h, pixelRatio),              // CSS size + renderer pixel ratio; call on every resize
-  render(scene, camera, { speed01 = 0, boost = 0, cockpit = false, grade? } = {}),
+  render(scene, camera, { speed01 = 0, boost = 0, cockpit = false, grade?, nitro = 0 } = {}),
+                                          // nitro 0..1 (enveloped): pincushion edge stretch + chromatic fringe inside the
+                                          // blur pass, at any speed; cockpit x 0.25; none on Low (LOW_DISTORTION = false)
                                           // scene/camera may change every call; grade overrides for this frame
   sceneInfo: { calls, triangles },        // of the scene pass alone (renderer.info only sees the last quad)
   sizes, passes, debug,                   // debugging

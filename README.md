@@ -2,7 +2,7 @@
 
 A 3D drift racing game for the browser. Race the clock: clean drifts charge a boost, a wall
 hit loses what the current drift has earned. Everything is generated in code, there is no
-build step, and the only asset files are two recorded sounds in `audio/`.
+build step, and the only asset files are recorded sounds in `audio/`.
 
 **Status:** phase 3. Two cars (a lowered street-drift Kaido 86 and a pro-drift widebody Brawler V8), three tracks, a cockpit view with hand-over-hand steering, and a full
 menu: title screen, track choice, car turntable, pause and result. Best times are saved per track and mode.
@@ -66,8 +66,10 @@ DRIFTLINE.sim(3, { throttle: 1 });             // simulate 3 s at once
 DRIFTLINE.sim(60, await DRIFTLINE.autopilot()); // let the autopilot drive
 DRIFTLINE.camera('cockpit', 100);
 DRIFTLINE.info();
+DRIFTLINE.parts({ turbo: true, intake: 'cold-air' }); // hear the prepared engine parts
 ```
 
 ## Sound credits
 
-Two recordings (engine loop, tire squeal) from OpenGameArt under CC-BY 3.0, see [`audio/CREDITS.md`](audio/CREDITS.md). Every other sound is synthesized in code.
+Recordings from OpenGameArt under CC0 and CC-BY 3.0 (engine loop, two tire squeals, nitro hisses, handbrake, shifter,
+thud, fire roar), see [`audio/CREDITS.md`](audio/CREDITS.md). Every other sound is synthesized in code.

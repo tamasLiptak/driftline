@@ -1,6 +1,7 @@
 // DRIFTLINE post effects: scene -> ambient occlusion -> bloom -> colour grade + vignette -> speed blur
-// -> tone mapping. One instance draws every track and the showroom; the graphics tier only switches
-// passes on and off, it never builds or compiles anything after the first frame.
+// and nitro distortion (one pass) -> tone mapping. One instance draws every track and the showroom;
+// the graphics tier only switches passes on and off, it never builds or compiles anything after the
+// first frame.
 //
 // The scene is drawn into its own 4x MSAA half-float target with a depth texture. GTAO reads that
 // depth (normals come from the depth too), so it needs no second scene pass and sees exactly what was
@@ -74,6 +75,54 @@ export function speedBlurAmount(speed01, boost, cockpit) {
   return cockpit ? amount * BLUR_COCKPIT : amount;
 }
 
+// --- nitro distortion -----------------------------------------------------------------------------
+// The picture "sucks forward": edges are magnified outward. Sampling moves toward the centre by
+// DISTORT_MAX * amount * r², r = distance from the centre with the corner at 1. The centre stays still,
+// every sample stays inside the frame (the factor is in [1 - DISTORT_MAX, 1]), and with DISTORT_MAX
+// below 1/3 the mapping never folds over. It lives in the speed blur shader: no extra pass on Medium/High.
+const DISTORT_MAX = 0.2;     // share of the corner radius pulled in at amount 1 (the ignition kick)
+const FRINGE = 0.12;         // red and blue use the warp ±12 %, at the edges only
+const DISTORT_COCKPIT = 0.25;
+
+/**
+ * Low has no blur pass, and gets no distortion. Measured 2026-12-17 on an RTX 4060 at 1920x1080, pixel
+ * ratio 1, nitro burning and pops firing, readPixels sync, 2 x 600 frames: the blur pass run as a
+ * distortion-only pass (1 tap + 2 fringe taps) raised Low's mean frame time by 0.24 and 0.21 ms
+ * (3.77 -> 4.01, 3.48 -> 3.69 ms), above the 0.15 ms allowed. Low must stay the cheapest tier.
+ * Set this to true to give Low the same distortion-only pass (the code path exists and is compiled).
+ */
+export const LOW_DISTORTION = false;
+
+/**
+ * Where the shader samples for a screen uv, pure (the shader does the same for green).
+ * @param {[number, number]} uv 0..1
+ * @param {number} amount 0..1 distortion (after the cockpit scale)
+ * @param {number} aspect width / height
+ * @returns {[number, number]}
+ */
+export function distortUv([x, y], amount, aspect = 16 / 9) {
+  const a = aspect > 0 && Number.isFinite(aspect) ? aspect : 16 / 9;
+  const k = DISTORT_MAX * clamp01(amount);
+  if (k === 0) return [x, y];
+  const dx = x - 0.5, dy = y - 0.5;
+  const r2 = Math.min(1, ((dx * a) ** 2 + dy * dy) / (0.25 * a * a + 0.25));
+  const f = 1 - k * r2;
+  return [0.5 + dx * f, 0.5 + dy * f];
+}
+
+/**
+ * Distortion strength that reaches the shader, 0..1: the enveloped nitro amount (js/fx/nitro.js), a quarter
+ * in the cockpit, nothing on Low unless LOW_DISTORTION.
+ * @param {number} nitro 0..1
+ * @param {boolean} cockpit
+ * @param {'low'|'medium'|'high'} [tier]
+ */
+export function distortionAmount(nitro, cockpit, tier = 'medium') {
+  if (tierOf(tier) === 'low' && !LOW_DISTORTION) return 0;
+  const v = clamp01(nitro);
+  return cockpit ? v * DISTORT_COCKPIT : v;
+}
+
 // --- tuning ---------------------------------------------------------------------------------------
 const SAMPLES = 4;          // MSAA of the scene target
 const AO_SCALE = 0.5;       // GTAO and its denoise run at this fraction of the screen
@@ -131,25 +180,45 @@ const SpeedBlurShader = {
   uniforms: {
     tDiffuse: { value: null },
     amount: { value: 0 },
+    distort: { value: 0 },   // DISTORT_MAX * distortionAmount
     center: { value: new THREE.Vector2(0.5, 0.5) },
     aspect: { value: 16 / 9 },
   },
   vertexShader: CopyShader.vertexShader,
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse;
-    uniform float amount, aspect;
+    uniform float amount, distort, aspect;
     uniform vec2 center;
     varying vec2 vUv;
     void main() {
       vec2 d = vUv - center;
-      // Sharp in the middle where the road is, streaks toward the edges.
-      float mask = smoothstep(0.22, 0.85, length(d * vec2(aspect, 1.0)) / aspect * 1.6);
-      vec2 stepUv = d * (${BLUR_REACH.toFixed(4)} * amount * mask / float(TAPS));
-      // Interleaved gradient noise shifts the taps per pixel: no visible copies, only fine grain.
-      float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-      vec3 sum = vec3(0.0);
-      for (int i = 0; i < TAPS; i++) sum += texture2D(tDiffuse, vUv - stepUv * (float(i) + jitter)).rgb;
-      gl_FragColor = vec4(sum / float(TAPS), 1.0);
+      // Nitro pull (distortUv in JS): sample toward the centre, more with the radius, corner r2 = 1.
+      vec2 da = d * vec2(aspect, 1.0);
+      float r2 = min(1.0, dot(da, da) / (0.25 * aspect * aspect + 0.25));
+      float warp = distort * r2;
+      vec2 uv = center + d * (1.0 - warp);
+      vec3 c;
+      if (amount > 0.002) {
+        // Sharp in the middle where the road is, streaks toward the edges.
+        float mask = smoothstep(0.22, 0.85, length(da) / aspect * 1.6);
+        vec2 stepUv = d * (${BLUR_REACH.toFixed(4)} * amount * mask / float(TAPS));
+        // Interleaved gradient noise shifts the taps per pixel: no visible copies, only fine grain.
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        vec3 sum = vec3(0.0);
+        for (int i = 0; i < TAPS; i++) sum += texture2D(tDiffuse, uv - stepUv * (float(i) + jitter)).rgb;
+        c = sum / float(TAPS);
+      } else {
+        c = texture2D(tDiffuse, uv).rgb;
+      }
+      if (distort > 0.0) {
+        vec3 base = amount > 0.002 ? texture2D(tDiffuse, uv).rgb : c;
+        // Chromatic fringe at the edges: red pulled in further, blue less; the blurred picture keeps it.
+        float f = ${FRINGE.toFixed(3)} * warp * smoothstep(0.25, 1.0, r2);
+        c.r += texture2D(tDiffuse, center + d * (1.0 - warp - f)).r - base.r;
+        c.b += texture2D(tDiffuse, center + d * (1.0 - warp + f)).b - base.b;
+        c = max(c, vec3(0.0));
+      }
+      gl_FragColor = vec4(c, 1.0);
     }`,
 };
 
@@ -384,13 +453,17 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
      * Draw a frame. scene and camera may change from call to call (race, attract, showroom).
      * opts.grade overrides the grade for this frame (the showroom has its own).
      */
-    render(scene, camera, { speed01 = 0, boost = 0, cockpit = false, grade: frameGrade = null } = {}) {
+    render(scene, camera, { speed01 = 0, boost = 0, cockpit = false, grade: frameGrade = null, nitro = 0 } = {}) {
       scenePass.scene = scene;
       scenePass.camera = camera;
       applyGrade(frameGrade ?? chosen);
-      const amount = speedBlurAmount(speed01, boost, cockpit);
+      // The blur pass draws the speed blur (blur tiers only) and the nitro distortion (any speed).
+      const amount = blurAllowed ? speedBlurAmount(speed01, boost, cockpit) : 0;
+      const warp = distortionAmount(nitro, cockpit, current);
       blur.uniforms.amount.value = amount;
-      blur.enabled = blurAllowed && amount > 0.002;
+      blur.uniforms.distort.value = warp > 0.002 ? DISTORT_MAX * warp : 0;
+      const blurOn = amount > 0.002 || warp > 0.002;
+      blur.enabled = blurOn;
       if (!warmed) {
         // First frame: every pass once, so a later tier switch or speed blur does not compile mid-race.
         warmed = true;
@@ -398,7 +471,7 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
         scenePass.needsSwap = false;
         composer.render(0);
         applyTier();
-        blur.enabled = blurAllowed && amount > 0.002;
+        blur.enabled = blurOn;
       }
       composer.render(0);
     },

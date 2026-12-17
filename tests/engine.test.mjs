@@ -149,3 +149,112 @@ test('layerMix: recording dominates at high rpm under load, ducked on the overru
     assert.ok(pow > 0.63 && pow < 1.6, `${rpm}: ${pow}`);
   }
 });
+
+// ---- Offline renders of the voice (tests/helpers/webaudio.mjs stands in for OfflineAudioContext) ----
+import { createEngineVoice } from '../js/audio/engine.js';
+import { TestAudioContext, seeded, withRandom, diff, peak, db, nanCount, onsets, peakFrequency } from './helpers/webaudio.mjs';
+
+const FRAME = 768 / SR; // six render blocks, about one 60 Hz frame
+const FOUR_SPEC = { id: 'kaido86', redline: 7600, powerKw: 125 };
+const V8_SPEC = { id: 'brawlerV8', redline: 6500, powerKw: 338 };
+
+/**
+ * Render one engine voice straight into the destination.
+ * script(t, car, voice) runs before every frame; random replaces Math.random for the whole run.
+ */
+function renderVoice({ spec = FOUR_SPEC, seconds = 2, random = () => 0.9999, script, samples = {}, setup } = {}) {
+  return withRandom(random, () => {
+    const ac = new TestAudioContext({ sampleRate: SR });
+    const noise = ac.createBuffer(1, SR * 3, SR);
+    const r = seeded(9), d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = r() * 2 - 1;
+    const voice = createEngineVoice(ac, ac.destination, noise, spec, samples);
+    setup?.(voice);
+    const car = { rpm: 0.3, throttle: 0, gear: 3, boosting: 0 };
+    for (let k = 0; k < Math.round(seconds / FRAME); k++) {
+      script?.(k * FRAME, car, voice);
+      voice.update(car, FRAME);
+      ac.advance(FRAME);
+    }
+    return ac.output;
+  });
+}
+
+/** Full throttle at high rpm for 0.5 s, then a lift with falling rpm. */
+const liftScript = (t, car) => {
+  if (t < 0.5) { car.throttle = 1; car.rpm = 0.85; } else { car.throttle = 0; car.rpm = Math.max(0.45, 0.85 - (t - 0.5) * 0.25); }
+};
+
+test('engine: lift-off pops come only from voice.pop', () => {
+  // With Math.random at 0 every chance-based pop would fire; at 0.9999 none would.
+  const always = renderVoice({ script: liftScript, random: () => 0 });
+  const never = renderVoice({ script: liftScript, random: () => 0.9999 });
+  assert.equal(nanCount(always), 0);
+  assert.ok(peak(diff(always, never)) < 1e-6, `the engine popped by itself: ${peak(diff(always, never))}`);
+
+  const popped = renderVoice({ script: (t, car, v) => { liftScript(t, car); if (Math.abs(t - 1.0) < FRAME / 2) v.pop(1); } });
+  const d = diff(popped, never);
+  const on = onsets(d, SR, 0.02, { gap: 0.08, decay: 0.01 });
+  assert.equal(on.length, 1, `onsets ${on}`);
+  const callAt = Math.round(1.0 / FRAME) * FRAME;
+  assert.ok(on[0] >= callAt - 1e-6 && on[0] - callAt <= 0.02, `onset ${on[0]} vs call ${callAt}`);
+});
+
+for (const spec of [FOUR_SPEC, V8_SPEC]) {
+  test(`engine: shift and limiter give only a quiet tick (${spec.id})`, () => {
+    const script = (t, car) => {
+      car.throttle = 1;
+      if (t < 1.2) { car.gear = 2; car.rpm = Math.min(0.995, 0.6 + t * 0.6); } // into the limiter
+      else { car.gear = 3; car.rpm = 0.62; }                                       // upshift
+    };
+    const ticks = renderVoice({ spec, script, random: () => 0 });
+    const none = renderVoice({ spec, script, random: () => 0.9999 });
+    const p = peak(diff(ticks, none));
+    assert.ok(p > 0.001, `no tick at all: ${p}`);
+    assert.ok(p <= 0.08, `tick too loud: ${p}`);
+  });
+
+  test(`engine: boosting raises level 2-3 dB, no NaN, peak at or below 0.95 (${spec.id})`, () => {
+    const steady = (boosting) => (t, car) => { car.throttle = 1; car.rpm = 0.7; car.gear = 3; car.boosting = boosting; };
+    const off = renderVoice({ spec, script: steady(0) });
+    const on = renderVoice({ spec, script: steady(1) });
+    const gain = db(rms(on, SR, 2 * SR - 1)) - db(rms(off, SR, 2 * SR - 1));
+    assert.equal(nanCount(on), 0);
+    assert.ok(gain >= 2 && gain <= 3, `boost gain ${gain.toFixed(2)} dB`);
+    assert.ok(peak(on) <= 0.95, `peak ${peak(on)}`);
+  });
+}
+
+test('engine: turbo off is bit-identical to no parts; turbo on adds a whine whose pitch rises with spool', () => {
+  const pull = (t, car) => { car.throttle = 1; car.rpm = 0.8; car.gear = 3; };
+  const plain = renderVoice({ script: pull });
+  const off = renderVoice({ spec: { ...FOUR_SPEC, parts: { turbo: false, intake: 'stock' } }, script: pull });
+  const offLater = renderVoice({ script: pull, setup: (v) => v.setParts({ turbo: false, intake: 'stock' }) });
+  assert.ok(plain.every((v, i) => v === off[i]), 'spec.parts off changes the sound');
+  assert.ok(plain.every((v, i) => v === offLater[i]), 'setParts off changes the sound');
+
+  const on = renderVoice({ script: pull, setup: (v) => v.setParts({ turbo: true }) });
+  const whine = diff(on, plain);
+  assert.equal(nanCount(whine), 0);
+  const early = peakFrequency(whine, SR, 800, 14000, Math.round(0.05 * SR), 8192);
+  const late = peakFrequency(whine, SR, 800, 14000, Math.round(1.6 * SR), 8192);
+  assert.ok(late > early * 1.25, `whine pitch ${early.toFixed(0)} -> ${late.toFixed(0)} Hz`);
+  assert.ok(rms(whine, Math.round(1.6 * SR), Math.round(1.8 * SR)) > rms(whine, Math.round(0.05 * SR), Math.round(0.25 * SR)), 'whine grows with spool');
+  assert.ok(peak(whine) <= 0.1, `whine peak ${peak(whine)}`);
+});
+
+test('engine: turbo blows off on a lift at high spool; cold-air intake is louder under load', () => {
+  const pullLift = (t, car) => { car.gear = 3; if (t < 1.8) { car.throttle = 1; car.rpm = 0.85; } else { car.throttle = 0; car.rpm = 0.7; } };
+  const plain = renderVoice({ script: pullLift, seconds: 2.4 });
+  const turbo = renderVoice({ script: pullLift, seconds: 2.4, setup: (v) => v.setParts({ turbo: true }) });
+  const d = diff(turbo, plain);
+  const before = rms(d, Math.round(1.5 * SR), Math.round(1.8 * SR)), after = rms(d, Math.round(1.85 * SR), Math.round(2.15 * SR));
+  assert.ok(after > before * 1.5, `blow-off ${db(after).toFixed(1)} vs whine ${db(before).toFixed(1)} dB`);
+  assert.equal(nanCount(turbo), 0);
+
+  const pull = (t, car) => { car.throttle = 1; car.rpm = 0.7; car.gear = 3; };
+  const stock = renderVoice({ script: pull });
+  const cold = renderVoice({ script: pull, setup: (v) => v.setParts({ intake: 'cold-air' }) });
+  assert.ok(rms(diff(cold, stock), SR, 2 * SR - 1) > 0.005, 'cold-air intake sounds different');
+  assert.ok(peak(cold) <= 0.95 && nanCount(cold) === 0);
+});

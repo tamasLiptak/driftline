@@ -9,6 +9,8 @@ import * as trackModule from './track/buildTrack.js'; // namespace import: track
 import { createDrift } from './game/drift.js';
 import { createRace } from './game/race.js';
 import { createCarView } from './car/carView.js';
+import { createBackfire } from './car/backfire.js';
+import { createNitro } from './fx/nitro.js';
 import { createWorld } from './world/world.js';
 import { moodOf } from './world/moods.js';
 import { sceneryQuality } from './world/quality.js';
@@ -124,6 +126,9 @@ const game = {
   finished: false, finishTimer: 0, lapSum: 0, result: null,
 };
 const views = new Map(); // car views by id; only the current one is visible
+/** Exhaust pops of the driven car (flame + bang) and the nitro envelope (distortion + nitro sounds). */
+let backfire = null;
+const nitroFx = createNitro();
 
 loadTrack(game.config.trackId);
 hud = createHud(ui, track);
@@ -151,9 +156,17 @@ function useView(carId) {
   if (!v) {
     v = createCarView(scene, CAR_SPECS[carId], { color: COLORS[carId] });
     views.set(carId, v);
+    v.setVisible(true);
+    v.compile(renderer, camera); // flame shaders now, not at the first nitro
   }
   v.setVisible(true);
   return v;
+}
+
+/** Camera view on the car model and the matching listener position (cockpit sound inside). */
+function showView(mode) {
+  game.view.setView(mode);
+  audio.setView(mode === 'cockpit' ? 'cockpit' : 'outside');
 }
 
 /** Put the configured car at the spawn and clear everything left over from the last run. */
@@ -162,6 +175,7 @@ function setupCar(config) {
   const spec = CAR_SPECS[game.config.carId] ?? CAR_SPECS.kaido86;
   game.view = useView(spec.id);
   chase.eye = game.view.eye;
+  if (backfire?.spec !== spec) backfire = { spec, ...createBackfire(spec) };
   if (cars[0]?.spec !== spec) {
     cars[0] = createCar(spec, game.config.mode, track.spawn);
     pose.car = createCar(spec, game.config.mode, track.spawn); // drawing copy, never simulated
@@ -192,7 +206,12 @@ function clearMotion() {
   fx.clear();
   hud?.clear();
   chase.snap(cars[0], track);
-  game.view?.setView(chase.mode);
+  // Title and result film the car from outside, whatever the player's camera is.
+  if (game.view) showView(game.state === 'attract' || game.state === 'result' ? 'chase' : chase.mode);
+  game.view?.resetFx();
+  backfire?.reset();
+  nitroFx.reset();
+  game.nitro = 0;
   game.acc = 0;
   game.shift = 0;
   poseBeforeStep();
@@ -225,7 +244,7 @@ function enterAttract() {
   audio.resume();              // menu clicks after a pause
   if (from === 'showroom' && game.attractReady) return; // the drive just went on hold behind the turntable
   setupCar({});
-  game.view.setView('chase');
+  showView('chase');
   driveBackground();
   game.attractReady = true;
 }
@@ -366,7 +385,7 @@ function showResult() {
   game.state = 'result';
   hud.setVisible(false);
   audio.stopEngine();
-  game.view.setView('chase');  // filmed from outside: no cockpit cut-away
+  showView('chase');           // filmed from outside: no cockpit cut-away
   driveBackground({ cool: true });
   menu.showResult(game.result);
 }
@@ -392,7 +411,15 @@ function step(controls, quiet = false) {
     else if (e.type === 'shift') audio.sfx('shift');
     else if (e.type === 'land') audio.sfx('land', Math.min(1, e.impact / 6));
   }
+  // Pops after a lift: one event drives both the flame and the bang, so they always agree.
+  for (const e of backfire ? backfire.update(car, DT) : []) {
+    game.view.flare(e.intensity, e.first);
+    if (!quiet) audio.pop(e.intensity, (game.stepInFrame ?? 0) * DT, e.first);
+  }
   const d = drift.update(car, events, !!controls.boost, DT);
+  const n = nitroFx.update(car.boosting > 0, !!controls.boost, drift.boost, DT);
+  game.nitro = n.amount;
+  if (n.moment && !quiet) audio.nitro(n.moment);
   if (d && !quiet) {
     hud.onDriftEvent(d);
     if (d.type === 'end' && d.reason === 'clean' && d.gained > 0) audio.sfx('bank');
@@ -432,6 +459,10 @@ function autoStep() {
     drift.reset();
     race.reset();
     fx.clear();
+    game.view.resetFx();
+    backfire?.reset();
+    nitroFx.reset();
+    game.nitro = 0;
     attract.restarted(cars[0]);
     poseBeforeStep();
   }
@@ -517,7 +548,7 @@ function frame(now) {
     if (controls.restart) restart();
     else if (controls.reset) respawn();
     if (controls.camera) {
-      game.view.setView(chase.cycle());
+      showView(chase.cycle());
       hud.notice(VIEW_NAMES[chase.mode] ?? chase.mode, 'C or D-pad up: next camera');
       save.set({ camera: chase.mode });
     }
@@ -527,7 +558,8 @@ function frame(now) {
     }
     if (game.state === 'run') {
       game.acc += dt;
-      while (game.acc >= DT) { game.acc -= DT; step(controls); }
+      game.stepInFrame = 0;
+      while (game.acc >= DT) { game.acc -= DT; step(controls); game.stepInFrame++; }
       audio.update(cars[0], dt);
       if (game.finished && (game.finishTimer -= dt) <= 0) showResult();
     }
@@ -554,6 +586,7 @@ function present(dt) {
     post.render(scene, camera, {
       speed01: car.speed / topSpeed(car.spec),
       boost: car.boosting ?? 0,
+      nitro: filming ? 0 : game.nitro ?? 0, // the title and result backgrounds stay calm
       cockpit: !filming && chase.mode === 'cockpit',
     });
   } else renderer.render(scene, camera);
@@ -648,10 +681,12 @@ window.DRIFTLINE = {
   /** End the race now with a made-up time, to check the result flow. */
   finish(time = 100) { if (game.state === 'run' || game.state === 'held') finishRace({ type: 'finish', time, bestLap: race.bestLap }); },
   autopilot: autopilotControls,
+  /** Hear prepared engine parts before customization exists: { turbo: boolean, intake: 'stock'|'cold-air' }. */
+  parts(parts = {}) { audio.setParts(parts); return parts; },
   /** Switch the camera without the keyboard, e.g. while held. */
   camera(mode, fov = chase.fov) {
     chase.mode = mode; chase.fov = fov;
-    game.view.setView(chase.mode);
+    showView(chase.mode);
     chase.snap(shownCar(), track);
     present(0);
     return chase.mode;
