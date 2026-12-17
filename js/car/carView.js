@@ -5,6 +5,7 @@ import { createWheels } from './wheels.js';
 import { createCockpit } from './cockpit.js';
 import { stanceOf } from './stance.js';
 import { createFlames } from './flames.js';
+import { PAINTS, cleanBuild } from './build.js';
 
 const DEFAULT_COLOR = { kaido86: '#e8e4da', brawlerV8: '#c2181b' };
 const LEAN_MAX = 0.02;                       // rad of extra body lean on top of the simulated one
@@ -13,6 +14,8 @@ const TUCK = 0.012;                          // m a compressed tire may rise int
 const LAMPS = { kaido86: [0.6, 0.62, 1.98], brawlerV8: [0.66, 0.64, 2.25] };
 const BEAM = { intensity: 260, distance: 90, angle: 0.42, penumbra: 0.55, decay: 1.6 };
 const LENS_OFF = 0.55, LENS_ON = 3.2;
+/** m of extra body drop with coilovers (build.suspension === 'coilover'), on top of the stance drop. */
+export const COILOVER_DROP = 0.015;
 
 function shadowTexture() {
   const c = document.createElement('canvas');
@@ -35,13 +38,18 @@ function shadowTexture() {
 /**
  * @param {THREE.Scene} scene
  * @param {object} spec CarSpec
- * @param {{color?: string}} [opts]
+ * @param {{build?: object, color?: string}} [opts] build (js/car/build.js) sets paint, livery, wheels and ride height;
+ *   without one, `color` paints the stock car (older callers).
  */
-export function createCarView(scene, spec, { color } = {}) {
-  const model = buildModel(spec, color ?? DEFAULT_COLOR[spec.id] ?? '#c9ccd0');
-  const wheelSet = createWheels(model.design, model.id);
+export function createCarView(scene, spec, { build, color } = {}) {
+  let look = build ? cleanBuild(spec.id, build) : null;
+  const model = buildModel(spec, look ? PAINTS[look.paint].hex : color ?? DEFAULT_COLOR[spec.id] ?? '#c9ccd0', look ? look.livery : true);
+  const wheelSet = createWheels(model.design, model.id, look ?? {});
   const group = new THREE.Group(), lean = new THREE.Group();
-  const rest = spec.restHeight ?? 0.5, stance = stanceOf(model.id), drop = stance.drop;
+  let rest = spec.restHeight ?? 0.5;
+  const stance = stanceOf(model.id);
+  const dropOf = (b) => stance.drop + (b?.suspension === 'coilover' ? COILOVER_DROP : 0);
+  let drop = dropOf(look);
   // Body space starts midway between the axles, the CarState at the center of mass.
   const back = spec.axleFront !== undefined ? spec.axleFront - spec.wheelbase / 2 : 0;
   // Lowered: the body sits `drop` below the simulated ride height, the wheels stay where the physics puts them.
@@ -53,7 +61,8 @@ export function createCarView(scene, spec, { color } = {}) {
   cockpit.setActive(false);
   // Driver's eye in car space (+x left, +y up, +z forward, from the center of mass).
   const s = model.group.scale, e = model.seat.eye;
-  const eye = new THREE.Vector3(e.x * s.x, e.y * s.y - rest - drop, e.z * s.z + back), eyeY = eye.y;
+  const eye = new THREE.Vector3(e.x * s.x, e.y * s.y - rest - drop, e.z * s.z + back);
+  let eyeY = eye.y;
   // Planes of the cockpit cut-away box with outward normals: paint inside all six is not drawn.
   const c = model.seat.cutaway;
   const clipLocal = [[1, 0, 0, -c.x], [-1, 0, 0, -c.x], [0, 1, 0, -c.y1], [0, -1, 0, c.y0], [0, 0, 1, -c.z1], [0, 0, -1, c.z0]]
@@ -165,6 +174,40 @@ export function createCarView(scene, spec, { color } = {}) {
     },
 
     setVisible(on) { group.visible = on; },
+
+    /**
+     * Show a build (js/car/build.js): paint colour and livery redrawn into the same texture, rim swapped in place,
+     * coilover drop. Only textures, geometry, colours and visibility change, so nothing recompiles.
+     * Does nothing when the look is the same as now. `carSpec`: the spec the car now drives with (js/physics/specs.js
+     * buildSpec); its ride height (the coilover lowers it) moves the body so body and physics agree.
+     * @returns {boolean} whether anything changed
+     */
+    setLook(next, carSpec) {
+      const b = cleanBuild(spec.id, next);
+      const rest2 = carSpec?.restHeight ?? rest, raised = rest2 !== rest;
+      if (raised) {
+        const d = rest - rest2;
+        eyeY += d; eye.y += d; lean.position.y += d; blob.position.y += d;
+        rest = rest2;
+      }
+      const painted = model.setPaint(PAINTS[b.paint].hex, b.livery);
+      const rims = wheelSet.setLook(b);
+      const d2 = dropOf(b), lowered = d2 !== drop;
+      if (lowered) {
+        eyeY += drop - d2;
+        eye.y += drop - d2;
+        lean.position.y += drop - d2;
+        drop = d2;
+      }
+      look = b;
+      return painted || rims || lowered || raised;
+    },
+
+    /** The build on show (a copy), or null for a car made with a plain colour. */
+    get look() { return look ? { ...look } : null; },
+
+    /** Wheel set (debugging and checks). */
+    wheels: wheelSet,
 
     /** One lift-off pop flame on every exhaust tip (a backfire event), intensity 0..1. */
     flare(intensity, first = false) { exhaust.flare(intensity, first); },

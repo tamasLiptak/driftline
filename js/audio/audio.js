@@ -3,7 +3,8 @@
 // gear whine and curb knocks -> loops bus; one-shots -> sfx bus (mechanical ones through their own cockpit
 // gain); both -> volume -> limiter -> soft ceiling -> speakers. Both buses also feed one convolution
 // reverb (impulse generated in code, chosen by setEnvironment) that returns into volume.
-import { createEngineVoice } from './engine.js';
+// The garage preview (preview()) has its own engine voice on its own dry bus straight into volume.
+import { createEngineVoice, engineProfile } from './engine.js';
 import { loadSamples, SAMPLES } from './samples.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -189,6 +190,34 @@ export function makeImpulse(kind, sampleRate, random = seededRandom(7)) {
   return channels;
 }
 
+/**
+ * Garage preview: one rev blip of `length` s, its level against the race engine (about -4.5 dB, it is a menu),
+ * scheduled in steps of `step` s; `release` is the fade at its end, `cut` the fade of stopPreview() (gone
+ * in 50 ms); `spoolUp` (faster turbo spool lag) and `whine` (+6 dB turbo whine) make the turbo heard in a
+ * short blip; `top` is the highest rpm (share of the redline), reached at `peak` s and held until `lift` s.
+ */
+export const PREVIEW = Object.freeze({
+  length: 1.2, level: 0.6, step: 1 / 60, fadeAt: 1.1, release: 0.04, cut: 0.006,
+  spoolUp: 0.1, whine: 2, top: 0.72, press: 0.08, peak: 0.38, lift: 0.55,
+});
+
+/**
+ * The scripted rev of the preview at `t` s: blip from idle to about 70 % and back.
+ * @param {number} t
+ * @param {number} idle01 idle as a share of the redline
+ * @returns {{ rpm: number, throttle: number }} rpm as 0..1 of the redline, like CarState.rpm
+ */
+export function previewRev(t, idle01) {
+  const { top, press, peak, lift } = PREVIEW;
+  if (t < press) return { rpm: idle01, throttle: 0 };
+  if (t < lift) {
+    const x = clamp01((t - press) / (peak - press));
+    return { rpm: idle01 + (top - idle01) * (1 - (1 - x) ** 2), throttle: 1 };
+  }
+  const x = clamp01((t - lift) / 0.5);
+  return { rpm: idle01 + (top - idle01) * (1 - x) ** 2, throttle: 0 };
+}
+
 const CURVE = 33;
 const FADE_IN = Float32Array.from({ length: CURVE }, (_, i) => Math.sin(Math.PI / 2 * i / (CURVE - 1)));
 const FADE_OUT = Float32Array.from({ length: CURVE }, (_, i) => Math.cos(Math.PI / 2 * i / (CURVE - 1)));
@@ -211,6 +240,8 @@ export function createAudio(opts = {}) {
   let envKind = 'open', envTimer = 0;
   let view = 'outside';  // 'outside' | 'cockpit'
   let parts = {};        // engine parts, see setParts()
+  let preview = null;    // garage preview: { voice, bus, end }
+  const previewVoices = new Set(); // preview voices not stopped yet (one at most)
   const habit = createHabituation();
   const lastPlayed = {};
   const rand = seededRandom(17); // variation of the newer sounds, kept off Math.random
@@ -425,6 +456,53 @@ export function createAudio(opts = {}) {
     if (wantedSpec && !engine && running()) {
       engine = createEngineVoice(ac, g.engineIn, g.noise, wantedSpec, samples);
       engine.setParts?.(parts);
+    }
+  }
+
+  // --- garage preview ----------------------------------------------------------------------------
+  /** Stop a preview voice and free its bus once it is silent. */
+  function dropPreview(p) {
+    if (!previewVoices.has(p)) return;
+    previewVoices.delete(p);
+    p.voice.stop();
+    if (ac !== opts.context) setTimeout(() => p.bus.disconnect(), 500);
+  }
+
+  /** Silence the running preview within 50 ms (stopPreview, startEngine, stopEngine, suspend). */
+  function stopPreview() {
+    for (const p of previewVoices) if (p !== preview) dropPreview(p); // ended on their own
+    const p = preview;
+    if (!p) return;
+    preview = null;
+    clearTimeout(p.timer);
+    const param = p.bus.gain, t = ac.currentTime;
+    if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(t);
+    else { const v = param.value; param.cancelScheduledValues(t); param.setValueAtTime(v, t); }
+    param.setTargetAtTime(0, t, PREVIEW.cut);
+    dropPreview(p);
+  }
+
+  /** One scripted rev blip through its own engine voice; replaces a running preview. */
+  function startPreview(spec, want) {
+    stopPreview();
+    const t0 = ac.currentTime;
+    const bus = gain(0, g.master);
+    bus.gain.setValueAtTime(PREVIEW.level, t0);
+    bus.gain.setTargetAtTime(0, t0 + PREVIEW.fadeAt, PREVIEW.release);
+    const voice = createEngineVoice(ac, bus, g.noise, spec, samples, { spoolUp: PREVIEW.spoolUp, whine: PREVIEW.whine });
+    voice.setParts({ turbo: !!want?.turbo, intake: want?.intake === 'cold-air' ? 'cold-air' : 'stock', flutter: !!want?.flutter });
+    // Engine state the voice reads; gear stays put (neutral), so no shift cut.
+    const idle01 = engineProfile(spec).idle / (spec?.redline || 7000);
+    const car = { rpm: idle01, throttle: 0, gear: 0, boosting: 0 };
+    for (let k = 0, t = 0; t <= PREVIEW.length + 1e-9; k++, t = k * PREVIEW.step) {
+      Object.assign(car, previewRev(t, idle01));
+      voice.update(car, PREVIEW.step, t0 + t);
+    }
+    const p = { voice, bus, end: t0 + PREVIEW.length, timer: 0 };
+    preview = p;
+    previewVoices.add(p);
+    if (ac !== opts.context) {
+      p.timer = setTimeout(() => { if (preview === p) preview = null; dropPreview(p); }, (PREVIEW.length + 0.4) * 1000);
     }
   }
 
@@ -887,19 +965,41 @@ export function createAudio(opts = {}) {
      * squeal grains per recording, nitro moments played).
      */
     get debug() {
-      return { graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts };
+      const previewing = !!preview && ac.currentTime < preview.end;
+      return { graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, previewing, previewVoices: previewVoices.size };
     },
 
-    /** Engine on; replaces a running one. Remembered if called before unlock(). */
-    startEngine(spec) {
+    /**
+     * Engine on; replaces a running one and stops a garage preview. Remembered if called before unlock().
+     * `parts` (optional, js/car/build.js audioParts(build)): fitted like setParts(); without them the parts
+     * stay as they were.
+     */
+    startEngine(spec, parts) {
       audio.stopEngine();
+      if (parts) audio.setParts(parts);
       Object.assign(drive, { burn: 0, curbPhase: 0.999, lastGear: null, whineCut: 0, hbUp: false, hbPlayed: false, comp: null });
       wantedSpec = spec;
       ensureEngine();
     },
 
-    /** Engine off, together with tires, wind, the nitro burn and any nitro one-shot still ringing. */
+    /**
+     * Garage preview: one rev blip idle -> about 70 % -> idle in about 1.2 s, through its own engine voice
+     * at a menu level, with the given parts ({ turbo, intake }, as audioParts(build)). Replaces a running
+     * preview; never touches the race engine. Does nothing before unlock() or while suspended.
+     */
+    preview(spec, parts) {
+      if (!g || !running() || !spec) return;
+      startPreview(spec, parts);
+    },
+
+    /** Stop the garage preview: silent within 50 ms. */
+    stopPreview() {
+      if (g) stopPreview();
+    },
+
+    /** Engine off (and a garage preview), together with tires, wind, the nitro burn and any nitro one-shot still ringing. */
     stopEngine() {
+      if (g) stopPreview();
       wantedSpec = null;
       engine?.stop();
       engine = null;
@@ -987,6 +1087,7 @@ export function createAudio(opts = {}) {
       if (paused) return;
       paused = true;
       if (!ac) return;
+      stopPreview();
       muteLoops();
       set(g.master.gain, 0, 0.015);
       pauseTimer = setTimeout(() => ac.suspend().catch(() => {}), 90);

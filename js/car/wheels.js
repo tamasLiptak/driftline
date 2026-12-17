@@ -1,6 +1,7 @@
 // Tires, spoked rims, brake discs and calipers. Outer face points to +X.
 import * as THREE from 'three';
 import { Bucket, roundBox } from './shell.js';
+import { WHEEL_COLORS } from './build.js';
 
 /** Lathe around the X axis from [radius, x] pairs with ascending x for outward faces. */
 function latheX(pts, seg) {
@@ -53,8 +54,11 @@ function sidewallTexture(r, w, rim, name) {
   return t;
 }
 
-/** One spoke as a bevelled extrusion in the wheel plane, from the hub to the rim; `concave` sinks the hub end. */
-function spoke(inner, outer, wIn, wOut, depth, split, concave) {
+/**
+ * One spoke as a bevelled extrusion in the wheel plane, from the hub to the rim; `concave` sinks the hub end,
+ * `twist` turns the rim end this many radians about the axle (slanted spokes for the mesh design).
+ */
+function spoke(inner, outer, wIn, wOut, depth, split, concave, twist = 0) {
   const s = new THREE.Shape();
   s.moveTo(-wIn, inner);
   s.lineTo(-wOut, outer);
@@ -72,7 +76,15 @@ function spoke(inner, outer, wIn, wOut, depth, split, concave) {
   // Extrudes along +Z; turn that to +X.
   const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 2, steps: 1 }).rotateY(Math.PI / 2);
   const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) - concave * Math.max(0, outer - p.getY(i)) / (outer - inner));
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i), z = p.getZ(i);
+    p.setX(i, p.getX(i) - concave * Math.max(0, outer - y) / (outer - inner));
+    if (twist) {
+      const a = twist * Math.min(1, Math.max(0, (y - inner) / (outer - inner))), c = Math.cos(a), sn = Math.sin(a);
+      p.setY(i, y * c - z * sn);
+      p.setZ(i, y * sn + z * c);
+    }
+  }
   g.computeVertexNormals();
   return g;
 }
@@ -84,27 +96,41 @@ const STYLE = {
 };
 
 /**
- * Shared wheel geometry and materials for one car.
- * @returns {{ make(side: 1|-1): {root, spin}, dispose() }}
+ * Garage rim designs, shared by both cars at each car's own rim size (STYLE[id].rim). Same parameters as STYLE,
+ * plus twist (rad, slanted spokes), cross (a second spoke set slanted the other way), rivets (two-piece lip) and
+ * lip (lip colour; null = the finish colour, one-piece look). The spoke face takes the WHEEL_COLORS finish.
  */
-export function createWheels(design, id) {
-  const st = STYLE[id] ?? STYLE.kaido86;
+export const WHEEL_PRESETS = Object.freeze({
+  six: Object.freeze({ spokes: 6, wIn: 0.034, wOut: 0.022, dish: 0.03, lipW: 0.016, concave: 0.026, split: false, twist: 0, cross: false, rivets: false, lip: null, rough: 0.32 }),
+  split: Object.freeze({ spokes: 5, wIn: 0.026, wOut: 0.056, dish: 0.04, lipW: 0.02, concave: 0.016, split: true, twist: 0, cross: false, rivets: true, lip: '#e6e8ea', rough: 0.3 }),
+  mesh: Object.freeze({ spokes: 12, wIn: 0.0065, wOut: 0.009, dish: 0.035, lipW: 0.03, concave: 0.008, split: false, twist: 0.8, cross: true, rivets: true, lip: '#e6e8ea', rough: 0.28 }),
+  dish: Object.freeze({ spokes: 5, wIn: 0.022, wOut: 0.036, dish: 0.058, lipW: 0.05, concave: 0, split: false, twist: 0, cross: false, rivets: true, lip: '#e6e8ea', rough: 0.26 }),
+});
+
+/** The rim parameters and colours a look stands for: 'stock' (or an unknown id) is the car's own rim and colour. */
+export function wheelStyle(id, { wheel = 'stock', wheelColor = 0 } = {}) {
+  const st = STYLE[id] ?? STYLE.kaido86, p = WHEEL_PRESETS[wheel];
+  if (!p) return { key: 'stock', ...st, twist: 0, cross: false, rivets: true };
+  const finish = WHEEL_COLORS[wheelColor] ?? WHEEL_COLORS[0];
+  return { key: `${wheel}:${finish.id}`, ...p, rim: st.rim, tire: st.tire, color: finish.hex, lip: p.lip ?? finish.hex };
+}
+
+/**
+ * Rim (lip, barrel, spokes, hub, disc, backing; vertex colours) and caliper geometry of one rim style `st`
+ * (from wheelStyle) for `design`. Pure three.js, no canvas.
+ * @returns {{ rim: THREE.BufferGeometry, caliper: THREE.BufferGeometry }}
+ */
+export function rimGeometry(design, st) {
   const r = design.wheelY, w = design.tireWidth, rim = r * st.rim, h = w / 2, face = h * 0.8 - st.dish, inRim = rim - st.lipW;
-
-  const wallTex = sidewallTexture(r, w, rim, st.tire);
-  const rubber = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.82, envMapIntensity: 0.7 });
-  // Near-black metal reflects next to nothing, so one material also covers the dark barrel.
-  const metal = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.92, roughness: st.rough, side: THREE.DoubleSide });
-  const red = new THREE.MeshStandardMaterial({ color: id === 'kaido86' ? '#b5281f' : '#d6a21a', roughness: 0.3 });
-
-  const tire = tireGeometry(r, w, rim);
   // Polished stepped lip from the outer edge down to the spoke face, dark barrel behind it.
   const lip = latheX([[rim + 0.004, h * 0.86], [rim + 0.006, h * 0.8], [rim - 0.006, h * 0.77], [inRim + 0.002, face + 0.004], [inRim - 0.004, face]].reverse(), 64);
   const barrel = latheX([[inRim - 0.006, face], [rim - 0.02, -h * 0.8]].reverse(), 36);
 
   const face3d = new Bucket(), hub = face - st.concave;
-  for (let k = 0; k < st.spokes; k++) {
-    face3d.add(spoke(0.035, inRim - 0.004, st.wIn, st.wOut, 0.016, st.split, st.concave).translate(face - 0.02, 0, 0).rotateX(k / st.spokes * Math.PI * 2));
+  for (const tw of st.cross ? [st.twist, -st.twist] : [st.twist ?? 0]) {
+    for (let k = 0; k < st.spokes; k++) {
+      face3d.add(spoke(0.035, inRim - 0.004, st.wIn, st.wOut, 0.016, st.split, st.concave, tw).translate(face - 0.02, 0, 0).rotateX(k / st.spokes * Math.PI * 2));
+    }
   }
   face3d.add(latheX([[0.058, hub - 0.03], [0.056, hub + 0.006], [0.03, hub + 0.012], [0.026, hub + 0.02], [0.0001, hub + 0.022]], 24));
   for (let k = 0; k < 5; k++) {
@@ -112,9 +138,11 @@ export function createWheels(design, id) {
     face3d.add(new THREE.CylinderGeometry(0.007, 0.007, 0.018, 6).rotateZ(-Math.PI / 2).translate(hub + 0.012, Math.cos(a) * 0.043, Math.sin(a) * 0.043));
   }
   // Rivets around the lip step, as on a two-piece rim.
-  for (let k = 0; k < 24; k++) {
-    const a = k / 24 * Math.PI * 2, rr = inRim + 0.006;
-    face3d.add(new THREE.SphereGeometry(0.0035, 6, 4).translate(face + 0.006, Math.cos(a) * rr, Math.sin(a) * rr));
+  if (st.rivets !== false) {
+    for (let k = 0; k < 24; k++) {
+      const a = k / 24 * Math.PI * 2, rr = inRim + 0.006;
+      face3d.add(new THREE.SphereGeometry(0.0035, 6, 4).translate(face + 0.006, Math.cos(a) * rr, Math.sin(a) * rr));
+    }
   }
   const spokes = face3d.build();
   const discX = hub - 0.05;
@@ -130,21 +158,63 @@ export function createWheels(design, id) {
   }
   const rimGeo = parts.build();
   rimGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  const geos = [tire, rimGeo, caliper], mats = [rubber, metal, red];
+  return { rim: rimGeo, caliper };
+}
+
+/**
+ * Shared wheel geometry and materials for one car. `look` picks the rim: { wheel, wheelColor } as in a build;
+ * 'stock' (the default) is the car's own rim and colour.
+ * @returns {{ make(side: 1|-1): {root, spin}, setLook(look): boolean, readonly look: string, dispose() }}
+ */
+export function createWheels(design, id, look = {}) {
+  const base = STYLE[id] ?? STYLE.kaido86;
+  const r = design.wheelY, w = design.tireWidth, rim = r * base.rim;
+
+  const wallTex = sidewallTexture(r, w, rim, base.tire);
+  const rubber = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.82, envMapIntensity: 0.7 });
+  // Near-black metal reflects next to nothing, so one material also covers the dark barrel.
+  const metal = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.92, roughness: base.rough, side: THREE.DoubleSide });
+  const red = new THREE.MeshStandardMaterial({ color: id === 'kaido86' ? '#b5281f' : '#d6a21a', roughness: 0.3 });
+
+  // The tire depends on the rim size only, which every design shares: it never changes.
+  const tire = tireGeometry(r, w, rim);
+  let st = wheelStyle(id, look), parts = rimGeometry(design, st);
+  metal.roughness = st.rough;
+  const rimMeshes = [], caliperMeshes = [];
 
   return {
     /** Wheel for the left (+1) or right (−1) side. Turn `spin` about X to roll it. */
     make(side) {
       const root = new THREE.Group(), flip = new THREE.Group(), spin = new THREE.Group();
-      const mesh = (g, m, parent, cast) => { const o = new THREE.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; o.renderOrder = -5; parent.add(o); };
+      const mesh = (g, m, parent, cast) => { const o = new THREE.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; o.renderOrder = -5; parent.add(o); return o; };
       mesh(tire, rubber, spin, true);
-      mesh(rimGeo, metal, spin, false);
-      mesh(caliper, red, flip, false);
+      rimMeshes.push(mesh(parts.rim, metal, spin, false));
+      caliperMeshes.push(mesh(parts.caliper, red, flip, false));
       if (side < 0) flip.rotation.y = Math.PI;
       flip.add(spin);
       root.add(flip);
       return { root, spin };
     },
-    dispose() { for (const g of geos) g.dispose(); for (const m of mats) m.dispose(); wallTex.dispose(); },
+    /**
+     * Swap the rim design and finish in place: every wheel made so far gets the new geometry, the old one is
+     * disposed. Materials stay (only their roughness changes), so nothing recompiles. Returns false on no change.
+     */
+    setLook(next = {}) {
+      const ns = wheelStyle(id, next);
+      if (ns.key === st.key) return false;
+      const old = parts;
+      st = ns;
+      parts = rimGeometry(design, st);
+      for (const m of rimMeshes) m.geometry = parts.rim;
+      for (const m of caliperMeshes) m.geometry = parts.caliper;
+      metal.roughness = st.rough;
+      old.rim.dispose(); old.caliper.dispose();
+      return true;
+    },
+    /** Key of the rim on now: 'stock' or '<design>:<finish id>'. */
+    get look() { return st.key; },
+    /** Geometries in use (for checks). */
+    get geometries() { return [tire, parts.rim, parts.caliper]; },
+    dispose() { for (const g of [tire, parts.rim, parts.caliper]) g.dispose(); for (const m of [rubber, metal, red]) m.dispose(); wallTex.dispose(); },
   };
 }

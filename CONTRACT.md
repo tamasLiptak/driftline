@@ -436,3 +436,92 @@ bakeCells(parent, material, pieces, { cell, hideAt, order })  // js/world/instan
 
 `createWorld(scene, track, { quality })` maps `quality` through `sceneryQuality(track.def.kind, quality)` and builds
 roadside and vista for passes only.
+
+## Garage (2026-12-17)
+
+Additions for the garage. Where they differ from the sections above, these win.
+Spec `docs/superpowers/specs/2026-12-17-garage-design.md`, plan `docs/superpowers/plans/2026-12-17-garage.md`.
+
+### Build: `js/car/build.js` (pure data)
+
+```js
+// Build = { paint: 0..11, livery: boolean, wheel: 'stock'|'six'|'split'|'mesh'|'dish', wheelColor: 0..2,
+//           turbo: boolean, intake: 'stock'|'cold-air', suspension: 'stock'|'coilover', tires: 'street'|'grip'|'drift' }
+CAR_IDS, PAINTS /* 12 {id,name,hex} */, DEFAULT_PAINT /* per car */, WHEELS, WHEEL_NAMES, WHEEL_COLORS /* 3 */,
+INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BUILD_KEYS, PERFORMANCE_KEYS
+defaultBuild(carId) -> Build                 // today's look and parts
+cleanBuild(carId, raw) -> Build              // field by field, never throws
+isStock(build) -> boolean                    // no performance part (the look does not count)
+recordClass(build) -> 'stock'|'tuned'
+audioParts(build) -> { turbo, intake }
+sameBuild(a, b) -> boolean
+```
+
+### Physics: `js/physics/specs.js`
+
+```js
+buildSpec(id, build?) -> CarSpec   // frozen, memoized; a stock build (or none) returns CAR_SPECS[id] itself
+PART_EFFECTS                       // the tuned numbers per part
+```
+
+The only physics change of the garage: `defineCar` runs again on the raw table with the part
+modifiers. The car step and every other physics file are unchanged. Drift+boost beats grip by more than 0.5 s
+within each checked build (stock, full grip, full drift, drift tires), arcade, every track: `node dev/balance.mjs --build=all`.
+
+### Look: `js/car/*`, `js/menu/showroom.js`
+
+```js
+createCarView(scene, spec, { build?, color? })  // build wins
+carView.setLook(build, carSpec?) -> boolean     // paint, livery, wheels, coilover drop; carSpec = the spec the car drives
+                                                // with (its restHeight places the body); false when nothing changed
+carView.look, carView.wheels
+COILOVER_DROP = 0.015                           // carView.js: extra body drop with the coilover
+createWheels(design, id, { wheel, wheelColor }) // wheels.js; wheelSet.setLook(look) -> boolean, swaps geometry in place
+WHEEL_PRESETS, wheelStyle(id, look), rimGeometry(design, style)
+paintTexture(body, id, color, livery = true), repaintTexture(tex, body, id, color, livery), paintLayers(id, livery)
+buildModel(spec, color, livery = true)          // model.setPaint(hex, livery) -> boolean; model.sticker (hidden with livery off)
+createShowroom(renderer, specs, { colors?, post })
+showroom.show(carId, dir = 1, build?), showroom.setLook(build)
+```
+
+A look change never compiles a shader: material instances, defines and lights stay; only textures, geometries,
+colours and visibility change, and replaced geometries are disposed.
+
+### Save: `js/save.js`
+
+```js
+save.garage(carId) -> Build                     // cleaned copy, default when missing or broken
+save.setGarage(carId, build)                    // cleaned, written at once
+save.best(trackId, mode, cls = 'stock')         // { time, carId } | null
+save.record(trackId, mode, time, carId, cls = 'stock') -> boolean
+RECORD_CLASSES = ['stock', 'tuned']
+// keys `${track}|${mode}|${cls}`; old `${track}|${mode}` keys load as stock; an unknown class never stores
+```
+
+### Audio: `js/audio/audio.js`
+
+```js
+audio.startEngine(spec, parts?)   // parts = audioParts(build), applied like setParts; stops a preview
+audio.preview(spec, parts)        // garage: one rev blip idle -> 72 % -> idle, 1.2 s, own voice, dry (no track reverb)
+audio.stopPreview()               // silent within 50 ms; also run by startEngine, stopEngine and suspend
+PREVIEW, previewRev(t, idle01)    // constants and rpm script of the preview
+```
+
+### Menu: `js/ui/menu.js`
+
+```js
+createMenu(root, { ...,
+  garage?: { get(carId) -> Build, set(carId, build, changed), stats(carId, build) -> Array<{ label, value, delta, bar, stockBar }>,
+             recordClass(build) -> 'Stock'|'Tuned' } })
+// screen 'garage': from the car screen by the Garage button, G or pad Y; back (Esc, pad B) returns to 'cars'.
+// Tabs Paint / Wheels / Parts (Q/E, bumpers). Without o.garage the button is hidden.
+showResult(r)   // r.recordClass ('Stock'|'Tuned') shows beside the record line
+```
+
+### Main
+
+- The race car is `buildSpec(carId, save.garage(carId))`, its view wears the build, the engine gets
+  `audioParts(build)`, and records go to `recordClass(build)`.
+- The garage saves on every change, updates the turntable, and plays `audio.preview` when the engine parts change.
+  Leaving the garage stops the preview.
+- Debug: `DRIFTLINE.build(carId?, patch?)` reads a build, or changes it like the garage does.

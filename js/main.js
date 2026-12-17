@@ -9,6 +9,8 @@ import * as trackModule from './track/buildTrack.js'; // namespace import: track
 import { createDrift } from './game/drift.js';
 import { createRace } from './game/race.js';
 import { createCarView } from './car/carView.js';
+import { buildSpec } from './physics/specs.js';
+import { audioParts, recordClass } from './car/build.js';
 import { createBackfire } from './car/backfire.js';
 import { createNitro } from './fx/nitro.js';
 import { createWorld } from './world/world.js';
@@ -28,7 +30,11 @@ const { buildTrack } = trackModule;
 const MAX_STEPS = 12;          // per frame; below 10 fps the game slows down instead of jumping
 const FLIP_RESET_TIME = 2;     // s on the roof or side before the automatic reset
 const RESULT_DELAY = 1.6;      // s between crossing the finish and the result screen
-const COLORS = { kaido86: '#e8e4da', brawlerV8: '#c2181b' };
+/** The garage build of a car (saved), and the car spec its parts give. */
+const buildOf = (carId) => save.garage(carId);
+const specOf = (carId) => buildSpec(CAR_SPECS[carId] ? carId : 'kaido86', buildOf(carId));
+/** Record class of the configured car: stock and tuned builds keep separate best times. */
+const classOf = (carId = game.config.carId) => recordClass(buildOf(carId));
 const VIEW_NAMES = { chase: 'Chase camera', drift: 'Drift camera', far: 'Far camera', hood: 'Bonnet camera', cockpit: 'Cockpit camera' };
 
 const canvas = document.getElementById('game');
@@ -90,7 +96,7 @@ function loadTrack(id, force = false) {
   post?.setGrade(moodOf(world.mood ?? track.mood).grade);
   audio.setEnvironment(SOUND_ENVIRONMENT[def.id] ?? 'open');
   race = createRace(track);
-  hud?.setTrack(track, { record: save.best(def.id, game.config.mode)?.time ?? null });
+  hud?.setTrack(track, { record: save.best(def.id, game.config.mode, classOf())?.time ?? null });
   fx.clear();
   applyHeadlights();
   game.finished = false;
@@ -132,7 +138,7 @@ const nitroFx = createNitro();
 
 loadTrack(game.config.trackId);
 hud = createHud(ui, track);
-hud.setRecord(save.best(track.def.id, game.config.mode)?.time ?? null);
+hud.setRecord(save.best(track.def.id, game.config.mode, classOf())?.time ?? null);
 
 // The screen shows the car between the last two physics steps, so motion is smooth at any refresh rate.
 const pose = { before: [], after: [], blend: [], car: null };
@@ -149,12 +155,13 @@ function shownCar() {
   return pose.car;
 }
 
-/** Car view for a car id: built once, then shown and hidden. */
+/** Car view for a car id: built once, then shown and hidden. Wears the car's garage build. */
 function useView(carId) {
   for (const [id, v] of views) if (id !== carId) v.setVisible(false);
   let v = views.get(carId);
-  if (!v) {
-    v = createCarView(scene, CAR_SPECS[carId], { color: COLORS[carId] });
+  if (v) v.setLook(buildOf(carId), specOf(carId));
+  else {
+    v = createCarView(scene, specOf(carId), { build: buildOf(carId) });
     views.set(carId, v);
     v.setVisible(true);
     v.compile(renderer, camera); // flame shaders now, not at the first nitro
@@ -172,7 +179,7 @@ function showView(mode) {
 /** Put the configured car at the spawn and clear everything left over from the last run. */
 function setupCar(config) {
   game.config = { ...game.config, ...config };
-  const spec = CAR_SPECS[game.config.carId] ?? CAR_SPECS.kaido86;
+  const spec = specOf(game.config.carId);
   game.view = useView(spec.id);
   chase.eye = game.view.eye;
   if (backfire?.spec !== spec) backfire = { spec, ...createBackfire(spec) };
@@ -197,8 +204,9 @@ function setupCar(config) {
 /** Start a race with this setup on the loaded track. */
 function startRun(config) {
   setupCar(config);
-  hud.setRecord(save.best(track.def.id, game.config.mode)?.time ?? null);
-  audio.startEngine(cars[0].spec);
+  hud.setRecord(save.best(track.def.id, game.config.mode, classOf())?.time ?? null);
+  game.parts = audioParts(buildOf(cars[0].spec.id)); // kept for restarts: the run's parts, not later edits
+  audio.startEngine(cars[0].spec, game.parts);
 }
 
 /** After any teleport: no smoke, no skid strip, no camera swing, no leftover time. */
@@ -255,7 +263,7 @@ let showroomLoading = null;
 function withShowroom(fn) {
   if (showroom) { fn(showroom); return; }
   showroomLoading ??= import('./menu/showroom.js').then(({ createShowroom }) => {
-    showroom = createShowroom(renderer, CAR_SPECS, { colors: COLORS, post });
+    showroom = createShowroom(renderer, CAR_SPECS, { post });
     return showroom;
   });
   showroomLoading.then(fn, (e) => console.error('showroom', e));
@@ -287,6 +295,43 @@ function toRun() {
 }
 
 const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+
+/** Garage screen hooks: the build is saved at once and shown on the turntable. */
+const garageHooks = {
+  get: buildOf,
+  set(carId, build) {
+    const sound = JSON.stringify(audioParts(buildOf(carId)));
+    save.setGarage(carId, build);
+    const saved = buildOf(carId);
+    withShowroom((s) => { if (s.carId === carId) s.setLook(saved); });
+    // The title car behind the turntable is rebuilt with the new parts when the title shows again.
+    if (carId === game.config.carId) game.attractReady = false;
+    // Engine parts changed: a short rev so the player hears them.
+    if (JSON.stringify(audioParts(saved)) !== sound) {
+      audio.unlock();
+      audio.preview(specOf(carId), audioParts(saved));
+    }
+  },
+  stats: garageStats,
+  recordClass: (build) => (recordClass(build) === 'tuned' ? 'Tuned' : 'Stock'),
+};
+
+/** Garage stats panel: the tuned car against the stock one, from the same specs the race uses. */
+function garageStats(carId, build) {
+  const stock = buildSpec(carId), tuned = buildSpec(carId, build);
+  const grip = (s) => 50 * (s.grip[0] + s.grip[1]);                    // 100 = stock tires
+  const ease = (s) => 100 * s.driftEase * s.grip[0] / s.grip[1];       // rear lets go easier: higher
+  const row = (label, f, unit, scale, fmt = (v) => Math.round(v)) => {
+    const v = f(tuned), b = f(stock), d = fmt(v) - fmt(b);
+    return { label, value: `${fmt(v)}${unit}`, delta: d ? `${d > 0 ? '+' : ''}${d}${unit}` : '', bar: Math.min(1, v / scale), stockBar: Math.min(1, b / scale) };
+  };
+  return [
+    row('Power', (s) => s.powerKw, ' kW', 420),
+    row('Grip', grip, '', 120),
+    row('Drift ease', ease, '', 120),
+    row('Weight', (s) => s.mass, ' kg', 2000),
+  ];
+}
 
 const menu = createMenu(ui, {
   tracks: TRACK_DEFS.map(trackCard),
@@ -325,17 +370,20 @@ const menu = createMenu(ui, {
   onResume() { toRun(); },
   onRestart() {
     restart();
-    audio.startEngine(cars[0].spec);
+    audio.startEngine(cars[0].spec, game.parts);
     toRun();
   },
   onQuit() { game.attractReady = false; },
   onScreen(name) {
-    if (name !== 'cars') showroom?.pause();
+    const turntable = name === 'cars' || name === 'garage';
+    if (name !== 'garage') audio.stopPreview();
+    if (!turntable) showroom?.pause();
     if (name === 'title' || name === 'tracks') enterAttract();
-    else if (name === 'cars') enterShowroom();
+    else if (turntable) enterShowroom();
     // settings and controls keep whatever they were opened over
   },
-  onCar(carId) { withShowroom((s) => s.show(carId, 1)); },
+  onCar(carId) { withShowroom((s) => s.show(carId, 1, buildOf(carId))); },
+  garage: garageHooks,
   onSound(name) { audio.sfx(name); },
 });
 
@@ -370,14 +418,17 @@ function finishRace(e) {
   game.finished = true;
   game.finishTimer = RESULT_DELAY;
   const { trackId, mode, carId } = { ...game.config, trackId: track.def.id };
-  const before = save.best(trackId, mode);
-  const newRecord = save.record(trackId, mode, e.time, carId);
+  // The class of the spec the car raced with (a stock build drives CAR_SPECS itself), not of a later edit.
+  const cls = cars[0].spec === CAR_SPECS[cars[0].spec.id] ? 'stock' : 'tuned';
+  const before = save.best(trackId, mode, cls);
+  const newRecord = save.record(trackId, mode, e.time, carId, cls);
   hud.onRaceEvent(e);
   if (newRecord) hud.setRecord(e.time);
   audio.sfx('lap');
   game.result = {
     trackId, trackName: track.def.name, mode, carId, carName: CAR_SPECS[carId].name,
     total: e.time, bestLap: e.bestLap ?? race.bestLap, laps: race.laps ?? lapsOf(), newRecord, record: before,
+    recordClass: cls === 'tuned' ? 'Tuned' : 'Stock',
   };
 }
 
@@ -683,6 +734,11 @@ window.DRIFTLINE = {
   autopilot: autopilotControls,
   /** Hear prepared engine parts before customization exists: { turbo: boolean, intake: 'stock'|'cold-air' }. */
   parts(parts = {}) { audio.setParts(parts); return parts; },
+  /** Garage build of a car (default: the configured one); a patch changes it like the garage does. */
+  build(carId = game.config.carId, patch) {
+    if (patch) garageHooks.set(carId, { ...buildOf(carId), ...patch }, Object.keys(patch)[0]);
+    return buildOf(carId);
+  },
   /** Switch the camera without the keyboard, e.g. while held. */
   camera(mode, fov = chase.fov) {
     chase.mode = mode; chase.fov = fov;

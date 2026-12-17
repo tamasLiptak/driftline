@@ -1,5 +1,5 @@
 // Bench for HUD, start panel, input and sound with fake state, no physics needed.
-// ?scene=menu|tracks|cars|settings|controls|paused|result|idle|drift|full|boost|missed|wrongway (default menu),
+// ?scene=menu|tracks|cars|garage|settings|controls|paused|result|idle|drift|full|boost|missed|wrongway (default menu),
 // &bench=0 hides the bench. The car screen has no turntable here (no 3D), only its panel.
 import { createInput } from '../js/input.js';
 import { createAudio } from '../js/audio/audio.js';
@@ -7,6 +7,7 @@ import { createHud } from '../js/ui/hud.js';
 import { createMenu } from '../js/ui/menu.js';
 import { createSave } from '../js/save.js';
 import { h } from '../js/ui/dom.js';
+import { defaultBuild, cleanBuild, recordClass } from '../js/car/build.js';
 
 const query = new URLSearchParams(location.search);
 const ui = document.getElementById('ui');
@@ -43,7 +44,7 @@ const car = {
 const drift = { active: false, angleDeg: 0, side: 0, time: 0, score: 0, multiplier: 1, pending: 0, boost: 0 };
 const race = { running: true, lap: 1, lapTime: 0, lastLap: null, bestLap: null, nextCheckpoint: 0, missed: false, wrongWay: false, progress: 0 };
 const SCENES = {
-  menu: {}, tracks: {}, cars: {}, settings: {}, controls: {}, result: {},
+  menu: {}, tracks: {}, cars: {}, garage: {}, settings: {}, controls: {}, result: {},
   paused: { car: { speed: 22, rpm: 0.5, gear: 2 }, race: { lap: 2, lapTime: 31.07, lastLap: 72.48, bestLap: 72.48, nextCheckpoint: 4 } },
   idle: {},
   drift: {
@@ -83,6 +84,30 @@ const TRACKS = [
   { id: 'proving-ground', name: 'Proving Ground', kind: 'circuit', laps: 3, mood: 'day', blurb: 'Open test track with a wet bend and a practice pad.', lengthKm: 1.6, outline },
 ];
 let fov = 90;
+
+// Mock garage: builds live in memory only, stats are rough stand-ins for buildSpec().
+const builds = {};
+const mockStats = (carId, b) => {
+  const s = SPECS[carId];
+  const kw = (x) => Math.round(s.powerKw * (1 + (x.turbo ? 0.14 : 0) + (x.intake === 'cold-air' ? 0.04 : 0)));
+  const grip = (x) => 0.55 + (x.tires === 'grip' ? 0.2 : x.tires === 'drift' ? -0.12 : 0) + (x.suspension === 'coilover' ? 0.08 : 0);
+  const ease = (x) => s.driftEase * (x.tires === 'drift' ? 1.12 : x.tires === 'grip' ? 0.85 : 1) * (x.suspension === 'coilover' ? 1.04 : 1);
+  const kg = (x) => s.mass + (x.turbo ? 14 : 0) - (x.suspension === 'coilover' ? 6 : 0);
+  const stock = defaultBuild(carId);
+  const sign = (d, unit) => (d === 0 ? '' : `${d > 0 ? '+' : '−'}${Math.abs(d)}${unit}`);
+  return [
+    { label: 'Power', value: `${kw(b)} kW`, delta: sign(kw(b) - kw(stock), ' kW'), bar: kw(b) / 400, stockBar: kw(stock) / 400 },
+    { label: 'Grip', value: `${Math.round(grip(b) * 10)}/10`, delta: sign(Math.round((grip(b) - grip(stock)) * 10), ''), bar: grip(b), stockBar: grip(stock) },
+    { label: 'Drift ease', value: `${Math.round(Math.min(1, ease(b)) * 10)}/10`, delta: sign(Math.round((Math.min(1, ease(b)) - Math.min(1, ease(stock))) * 10), ''), bar: ease(b), stockBar: ease(stock) },
+    { label: 'Weight', value: `${kg(b).toLocaleString('en-US')} kg`, delta: sign(kg(b) - kg(stock), ' kg'), bar: kg(b) / 1900, stockBar: kg(stock) / 1900 },
+  ];
+};
+const garage = {
+  get: (carId) => ({ ...(builds[carId] ?? defaultBuild(carId)) }),
+  set: (carId, build, changed) => { builds[carId] = cleanBuild(carId, build); console.info('garage.set', carId, changed, JSON.stringify(builds[carId])); },
+  stats: mockStats,
+  recordClass: (b) => (recordClass(b) === 'tuned' ? 'Tuned' : 'Stock'),
+};
 const begin = (config) => {
   console.info('onStart', JSON.stringify(config));
   audio.unlock();
@@ -104,6 +129,8 @@ const panel = createMenu(ui, {
   onQuit: () => console.info('onQuit'),
   onScreen: (name) => console.info('onScreen', name),
   onSound: (name) => audio.sfx(name),
+  onCar: (carId) => console.info('onCar', carId),
+  garage: query.get('garage') === '0' ? undefined : garage, // &garage=0: an old caller without a garage
 });
 
 /** Toy longitudinal model, only so that the instruments and the engine move. */
@@ -200,13 +227,15 @@ bench.append(
   h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: 0.8, 'aria-label': 'Volume', on: { input: (e) => audio.setVolume(Number(e.target.value)) } })
 );
 
-const MENU_SCENES = ['menu', 'tracks', 'cars', 'settings', 'controls', 'paused', 'result'];
+const MENU_SCENES = ['menu', 'tracks', 'cars', 'garage', 'settings', 'controls', 'paused', 'result'];
 if (sceneName === 'menu') panel.showTitle();
 else if (sceneName === 'paused') panel.showPause({ trackName: 'Proving Ground', mode: 'arcade', carName: 'Kaido 86' });
 else if (sceneName === 'result') {
   panel.showResult({ trackId: 'redline-circuit', trackName: 'Redline Circuit', mode: 'arcade', carId: 'kaido86', carName: 'Kaido 86',
-    total: 215.38, bestLap: 70.78, laps: 3, newRecord: true, record: null });
-} else if (MENU_SCENES.includes(sceneName)) panel.show(sceneName);
+    total: 215.38, bestLap: 70.78, laps: 3, newRecord: query.get('record') !== 'old', recordClass: 'Tuned',
+    record: query.get('record') === 'old' ? { time: 212.04, carId: 'brawlerV8' } : null });
+} else if (sceneName === 'garage') { panel.show('cars'); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG' })); }
+else if (MENU_SCENES.includes(sceneName)) panel.show(sceneName);
 hud.setVisible(!MENU_SCENES.includes(sceneName));
 
 let last = performance.now();
@@ -220,4 +249,4 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-window.UI = { input, audio, hud, panel, car, drift, race, createAudio };
+window.UI = { input, audio, hud, panel, car, drift, race, createAudio, garage, builds };

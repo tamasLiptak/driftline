@@ -47,9 +47,9 @@ export function sampleCurve(curve, x) {
   return curve[i] + (curve[i + 1] - curve[i]) * (f - i);
 }
 
-/** All cars, by id. */
-export const CAR_SPECS = {
-  kaido86: defineCar({
+/** Raw tables of all cars, by id: what defineCar() starts from. buildSpec() applies the parts to a copy. */
+const RAW_SPECS = {
+  kaido86: {
     id: 'kaido86', name: 'Kaido 86',
     mass: 980, powerKw: 125, redline: 7600,
     gears: [3.57, 2.18, 1.56, 1.17, 0.87], finalDrive: 4.3, reverseRatio: 3.4,
@@ -61,8 +61,8 @@ export const CAR_SPECS = {
     springFreq: [1.75, 1.8], damping: 0.42, travel: 0.2, antiRoll: [9000, 6000], rollCenter: 0.08,
     grip: [1.0, 1.0], peakSlip: [0.17, 0.13], driftEase: 0.9,
     brakeG: 1.35, brakeBias: 0.64, dragCoef: 0.53, boostFade: [38, 56], // m/s
-  }),
-  brawlerV8: defineCar({
+  },
+  brawlerV8: {
     id: 'brawlerV8', name: 'Brawler V8',
     mass: 1680, powerKw: 338, redline: 6500,
     gears: [3.1, 2.05, 1.48, 1.1, 0.8], finalDrive: 3.5, reverseRatio: 3.0,
@@ -74,8 +74,75 @@ export const CAR_SPECS = {
     springFreq: [1.5, 1.55], damping: 0.36, travel: 0.24, antiRoll: [13000, 8000], rollCenter: 0.08,
     grip: [1.0, 1.0], peakSlip: [0.18, 0.14], driftEase: 0.6,
     brakeG: 1.25, brakeBias: 0.63, dragCoef: 0.74, boostFade: [46, 70], // m/s
-  }),
+  },
 };
+
+/** All cars, by id. */
+export const CAR_SPECS = {
+  kaido86: defineCar(RAW_SPECS.kaido86),
+  brawlerV8: defineCar(RAW_SPECS.brawlerV8),
+};
+
+/**
+ * Garage parts: what each one does to a car's raw table. Light, fixed stages, set with dev/balance.mjs
+ * inside the bounds of docs/superpowers/specs/2026-12-17-garage-design.md section 2.
+ */
+export const PART_EFFECTS = deepFreeze({
+  // Turbo: powerKw factor per car, and a factor per point of torqueCurve (0, 0.1 .. 1 of redline): lag below
+  // 0.4, more from 0.5 up. defineCar() rescales the curve to the new power, so the absolute torque falls below
+  // 0.4 of redline and rises by the power factor from 0.5 up.
+  turbo: { power: { kaido86: 1.18, brawlerV8: 1.11 }, curve: [0.74, 0.76, 0.79, 0.82, 0.85, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05] },
+  intake: { power: 1.03 },
+  coilover: { springFreq: 1.15, damping: 1.1, antiRoll: 1.15, cgHeight: -0.015 }, // factors; cgHeight in m
+  grip: { grip: [1.045, 1.045] }, // [front, rear] factors
+  drift: { grip: [1.03, 0.965] },
+});
+
+function deepFreeze(o) {
+  for (const v of Object.values(o)) if (v && typeof v === 'object' && !Object.isFrozen(v)) deepFreeze(v);
+  return Object.freeze(o);
+}
+
+const tunedSpecs = new Map();
+
+/**
+ * The spec of a car with its garage parts (js/car/build.js). Look fields of the build are ignored.
+ * A stock build (or none) returns CAR_SPECS[id] itself, so specs can be compared by identity.
+ * Tuned specs are deep-frozen, memoized per (id, turbo, intake, suspension, tires), shaped like CAR_SPECS[id].
+ * Unknown part values count as stock.
+ * @param {string} id car id
+ * @param {object} [build] { turbo, intake, suspension, tires }
+ */
+export function buildSpec(id, build) {
+  const stock = CAR_SPECS[id];
+  if (!stock || !build) return stock;
+  const turbo = build.turbo === true, intake = build.intake === 'cold-air', coilover = build.suspension === 'coilover';
+  const tires = build.tires === 'grip' || build.tires === 'drift' ? build.tires : 'street';
+  if (!turbo && !intake && !coilover && tires === 'street') return stock;
+  const key = `${id}|${turbo}|${intake}|${coilover}|${tires}`;
+  let spec = tunedSpecs.get(key);
+  if (spec) return spec;
+
+  const s = structuredClone(RAW_SPECS[id]), P = PART_EFFECTS;
+  let power = 1;
+  if (turbo) {
+    power *= P.turbo.power[id] ?? 1;
+    s.torqueCurve = s.torqueCurve.map((v, i) => v * sampleCurve(P.turbo.curve, i / (s.torqueCurve.length - 1)));
+  }
+  if (intake) power *= P.intake.power;
+  s.powerKw *= power;
+  if (coilover) {
+    s.springFreq = s.springFreq.map((f) => f * P.coilover.springFreq);
+    s.damping *= P.coilover.damping;
+    s.antiRoll = s.antiRoll.map((k) => k * P.coilover.antiRoll);
+    s.cgHeight += P.coilover.cgHeight;
+  }
+  if (tires !== 'street') s.grip = s.grip.map((g, i) => g * P[tires].grip[i]);
+
+  spec = deepFreeze(defineCar(s));
+  tunedSpecs.set(key, spec);
+  return spec;
+}
 
 /** Assist and grip table. Both modes run the same physics, only these numbers differ. */
 export const MODES = {

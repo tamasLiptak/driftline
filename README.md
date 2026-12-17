@@ -5,7 +5,10 @@ hit loses what the current drift has earned. Everything is generated in code, th
 build step, and the only asset files are recorded sounds in `audio/`.
 
 **Status:** phase 3. Two cars (a lowered street-drift Kaido 86 and a pro-drift widebody Brawler V8), three tracks, a cockpit view with hand-over-hand steering, and a full
-menu: title screen, track choice, car turntable, pause and result. Best times are saved per track and mode.
+menu: title screen, track choice, car turntable, garage, pause and result. In the garage (G or pad Y on the car
+screen) each car gets its own saved build: 12 paints, livery on/off, five wheel designs in three finishes, and light
+performance parts (turbo, cold-air intake, coilovers, grip or drift tires). Best times are saved per track, mode and
+class: stock builds and tuned builds keep separate records.
 Post effects (bloom, colour grade, speed blur, GTAO on High) on every track; Settings has a Graphics
 tier Low / Medium / High (default Medium, which keeps every track under 7 ms per frame on an RTX 4060).
 
@@ -50,6 +53,7 @@ Open http://localhost:5174. No `npm install` needed, Three.js is included in `ve
 | `js/car/`, `js/world/`, `js/fx/` | Three.js view |
 | `js/input.js`, `js/audio/`, `js/ui/` | Input, sound, HUD and menus |
 | `js/menu/` | Car turntable and the title-screen background drive |
+| `js/car/build.js` | Garage builds: paints, wheels, parts, repair of saved data |
 | `js/save.js` | Saved settings and best times |
 | `js/main.js` | Wires everything together |
 | `CONTRACT.md` | Interfaces between the modules |
@@ -66,7 +70,8 @@ DRIFTLINE.sim(3, { throttle: 1 });             // simulate 3 s at once
 DRIFTLINE.sim(60, await DRIFTLINE.autopilot()); // let the autopilot drive
 DRIFTLINE.camera('cockpit', 100);
 DRIFTLINE.info();
-DRIFTLINE.parts({ turbo: true, intake: 'cold-air' }); // hear the prepared engine parts
+DRIFTLINE.parts({ turbo: true, intake: 'cold-air' }); // hear the engine parts without changing the build
+DRIFTLINE.build('kaido86', { turbo: true, tires: 'drift' }); // change a garage build (saved)
 ```
 
 ## Sound credits

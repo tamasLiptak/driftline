@@ -49,3 +49,17 @@ for (const def of TRACK_DEFS) {
     });
   }
 }
+
+// Garage parts: drift beats grip within each build. One tuned case here, on the track with the smallest stock
+// margin (Proving Ground); dev/balance.mjs --build=all runs the four builds on every track.
+const FULL_GRIP = { turbo: true, intake: 'cold-air', suspension: 'coilover', tires: 'grip' };
+for (const carId of ['kaido86', 'brawlerV8']) {
+  test(`proving-ground ${carId} full-grip build: drifting with boost beats grip driving in Arcade`, (t) => {
+    const track = tracks['proving-ground'], style = STYLES['proving-ground'];
+    const base = { carId, build: FULL_GRIP, mode: 'arcade', laps: 2, maxTime: 300 };
+    const grip = bestLap(track, base, style.grip), drift = bestLap(track, base, style.drift);
+    assert.ok(grip && drift, `both styles finish a clean run (grip ${!!grip}, drift ${!!drift})`);
+    t.diagnostic(`grip ${grip.lap.toFixed(2)} s, drift and boost ${drift.lap.toFixed(2)} s`);
+    assert.ok(drift.lap < grip.lap - 0.5, `grip ${grip.lap}, drift ${drift.lap}`);
+  });
+}

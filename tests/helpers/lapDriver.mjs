@@ -1,5 +1,6 @@
 // Scripted lap driver on top of the game's autopilot. Test tool only.
-import { DT, CAR_SPECS, createCar, stepCars } from '../../js/physics/car.js';
+import { DT, createCar, stepCars } from '../../js/physics/car.js';
+import { buildSpec } from '../../js/physics/specs.js';
 import { createDrift } from '../../js/game/drift.js';
 import { createRace } from '../../js/game/race.js';
 import { createAutopilot } from '../../js/game/autopilot.js';
@@ -8,13 +9,14 @@ const DEG = Math.PI / 180;
 
 /**
  * Drive laps on a track (a pass: one run from the start line to the finish).
- * @param {object} o { carId, mode, laps, drift: boolean, boost: boolean, lateral, braking, angle, maxTime, trace }
+ * @param {object} o { carId, build, mode, laps, drift: boolean, boost: boolean, lateral, braking, angle, maxTime, trace }
+ *   build = garage parts (js/car/build.js), default stock
  *   drift = throw the car sideways in every real corner, else stay in grip
  * @returns {object} laps (lap or run times; the finish counts as the last lap), finished, total, and counters
  */
 export function driveLaps(track, o) {
   const { carId = 'kaido86', mode = 'arcade', laps = 2, maxTime = 400, trace } = o;
-  const car = createCar(CAR_SPECS[carId], mode, track.spawn);
+  const car = createCar(buildSpec(carId, o.build), mode, track.spawn);
   const drift = createDrift(), race = createRace(track);
   const pilot = createAutopilot(track, o);
   const out = { laps: [], finished: false, total: 0, drifts: 0, clean: 0, walls: 0, spins: 0, banked: 0, boostTime: 0, maxSlip: 0, offRoad: 0, time: 0 };

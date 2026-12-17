@@ -7,6 +7,7 @@ import { createCarView } from '../js/car/carView.js';
 import { createChaseCamera } from '../js/fx/camera.js';
 import { createFx } from '../js/fx/fx.js';
 import { CAR_SPECS } from '../js/physics/specs.js';
+import { defaultBuild, PAINTS, WHEELS, WHEEL_COLORS } from '../js/car/build.js';
 
 const query = new URLSearchParams(location.search);
 
@@ -139,14 +140,14 @@ const worldMs = performance.now() - t0;
 const chase = createChaseCamera(camera);
 const fx = createFx(scene);
 
-const state = { car: null, view: null, id: '', scene: 'drift', t: 0, cam: 'chase', orbit: { yaw: 0.6, pitch: 0.2, dist: 6, aim: 0.6, fov: 40 }, dist: 0, hold: false, opts: {} };
+const state = { car: null, view: null, id: '', scene: 'drift', t: 0, cam: 'chase', orbit: { yaw: 0.6, pitch: 0.2, dist: 6, aim: 0.6, fov: 40 }, dist: 0, hold: false, opts: {}, build: null };
 
 function setCar(id) {
   state.view?.dispose();
   state.id = id;
   const old = state.car;
   state.car = fakeCar(SPECS[id], track);
-  state.view = createCarView(scene, SPECS[id]);
+  state.view = createCarView(scene, SPECS[id], state.build ? { build: state.build } : {});
   if (old) state.car.place(old.pos.x, old.pos.z, old.yaw, old.yaw, 0, 0);
   fx.clear();
 }
@@ -235,6 +236,13 @@ for (const c of ['chase', 'drift', 'far', 'hood', 'cockpit', 'orbit']) button(c,
 button('boost', () => { const o = state.opts.state ??= {}; o.boosting = o.boosting ? 0 : 1; });
 button('brake', () => { const o = state.opts.state ??= {}; o.brake = o.brake ? 0 : 1; });
 button('clear fx', () => fx.clear());
+// Garage look (carView.setLook): each button steps one field of the build.
+const look = (change) => { const b = state.build = { ...(state.build ?? defaultBuild(state.id)) }; change(b); state.view.setLook(b); };
+button('paint', () => look((b) => { b.paint = (b.paint + 1) % PAINTS.length; }));
+button('livery', () => look((b) => { b.livery = !b.livery; }));
+button('rim', () => look((b) => { b.wheel = WHEELS[(WHEELS.indexOf(b.wheel) + 1) % WHEELS.length]; }));
+button('finish', () => look((b) => { b.wheelColor = (b.wheelColor + 1) % WHEEL_COLORS.length; }));
+button('coilover', () => look((b) => { b.suspension = b.suspension === 'coilover' ? 'stock' : 'coilover'; }));
 bar.append(info);
 canvas.addEventListener('pointermove', (e) => {
   if (!e.buttons || state.cam !== 'orbit') return;
@@ -319,6 +327,14 @@ window.VIEW = {
     setCam('cockpit');
     this.run(seconds, 1 / 120);
     return { left: { ...state.view.cockpit?.hands.left }, right: { ...state.view.cockpit?.hands.right } };
+  },
+  /** Garage look: merge `b` into the current build, apply it with carView.setLook and draw. Returns whether it changed. */
+  setLook(b) {
+    state.build = { ...(state.build ?? defaultBuild(state.id)), ...b };
+    const changed = state.view.setLook(state.build);
+    state.view.update(state.car, 0);
+    this.draw();
+    return changed;
   },
   run(s, step = 1 / 60) { for (let k = 0; k < Math.round(s / step); k++) tick(step); this.draw(); },
   draw() { aim(0); world.update(0, state.car.pos); renderer.render(scene, camera); },

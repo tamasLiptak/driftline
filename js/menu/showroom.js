@@ -81,7 +81,7 @@ function studioEnvironment(renderer) {
  * @param {THREE.WebGLRenderer} renderer
  * @param {Record<string, object>} specs CAR_SPECS
  * @param {{colors?: Record<string, string>, post?: object}} [opts] post: draw through these post effects (js/fx/post.js)
- * @returns {{show(carId: string): void, render(dt: number): void, dispose(): void, readonly carId: string|null}}
+ * @returns {{show(carId: string, dir?: number, build?: object): void, setLook(build: object): void, render(dt: number): void, dispose(): void, readonly carId: string|null}}
  */
 export function createShowroom(renderer, specs, { colors = {}, post = null } = {}) {
   const scene = new THREE.Scene();
@@ -138,29 +138,46 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
 
   /** One car on show, plus its mirror image under the floor. Built on first use, then kept. */
   const shown = new Map();
-  function carEntry(id) {
+  function carEntry(id, build) {
     if (shown.has(id)) return shown.get(id);
     const spec = specs[id];
     const holder = new THREE.Group();
     const real = new THREE.Group();
     holder.add(real);
-    const carView = createCarView(real, spec, { color: colors[id] });
+    const carView = createCarView(real, spec, build ? { build } : { color: colors[id] });
     carView.setView('chase');
     if (typeof carView.setHeadlights === 'function') carView.setHeadlights(false);
     const state = createCar(spec, 'arcade', { pos: { x: 0, y: 0, z: 0 }, yaw: 0 });
     carView.update(state, 0);
-    // Mirror: shares geometry and materials, so it costs draw calls only. See-through parts stay out.
-    const mirror = real.clone();
-    mirror.scale.y = -1;
-    const drop = [];
-    mirror.traverse((o) => { if (o.isMesh && (o.material?.transparent || o.material?.blending === THREE.AdditiveBlending)) drop.push(o); });
-    for (const o of drop) o.removeFromParent();
-    holder.add(mirror);
     holder.visible = false;
     scene.add(holder);
-    const entry = { id, holder, view: carView, state };
+    const entry = { id, holder, real, mirror: null, view: carView, state };
+    mirror(entry);
     shown.set(id, entry);
     return entry;
+  }
+
+  /**
+   * (Re)build the mirror image: a clone that shares geometry and materials, so it costs draw calls only.
+   * See-through parts stay out. Rebuilt after a look change, because swapped wheel geometry and hidden stickers
+   * are per mesh.
+   */
+  function mirror(entry) {
+    entry.mirror?.removeFromParent();
+    const m = entry.real.clone();
+    m.scale.y = -1;
+    const drop = [];
+    m.traverse((o) => { if (o.isMesh && (o.material?.transparent || o.material?.blending === THREE.AdditiveBlending)) drop.push(o); });
+    for (const o of drop) o.removeFromParent();
+    entry.holder.add(m);
+    entry.mirror = m;
+  }
+
+  /** Apply a build to a car on the table, at once. */
+  function applyLook(entry, build) {
+    if (!build || !entry.view.setLook(build)) return;
+    entry.view.update(entry.state, 0);
+    mirror(entry);
   }
 
   let currentId = null, leaving = null, slide = 1, slideDir = 1, yaw = -0.6, spinVel = 0;
@@ -196,9 +213,10 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
   return {
     get carId() { return currentId; },
 
-    /** Show a car. A different car slides in from the side it was asked for. */
-    show(carId, dir = 1) {
-      if (!specs[carId] || carId === currentId) return;
+    /** Show a car, with `build` (js/car/build.js) applied if given. A different car slides in from the side it was asked for. */
+    show(carId, dir = 1, build) {
+      if (!specs[carId]) return;
+      if (carId === currentId) { applyLook(shown.get(carId), build); return; }
       if (currentId) {
         if (leaving && leaving.id !== carId) leaving.holder.visible = false;
         leaving = shown.get(currentId);
@@ -206,7 +224,15 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
         slideDir = dir >= 0 ? 1 : -1;
       }
       currentId = carId;
-      carEntry(carId).holder.visible = true;
+      const entry = carEntry(carId, build);
+      applyLook(entry, build);
+      entry.holder.visible = true;
+    },
+
+    /** Apply a build to the car on show, at once (garage preview). */
+    setLook(build) {
+      const entry = currentId && shown.get(currentId);
+      if (entry) applyLook(entry, build);
     },
 
     /** Turn the table and draw. */

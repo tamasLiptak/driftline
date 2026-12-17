@@ -263,9 +263,12 @@ function cached(key, make) {
  * @param {{ engineFour?: AudioBuffer, nitroEnd?: AudioBuffer }} [samples] from loadSamples(); may also come
  *   later via setSamples(). nitroEnd is the turbo blow-off.
  * spec.parts (optional): { turbo?: boolean, intake?: 'stock' | 'cold-air', flutter?: boolean }, see setParts().
- * @returns {{ update(car, dt), pop(intensity), setParts(parts), setSamples(samples), stop() }}
+ * @param {{ spoolUp?: number, whine?: number }} [opts] for the garage preview: spoolUp, turbo spool lag in s
+ *   (default TURBO.spoolUp), shorter so a short rev blip already reaches the whine and the blow-off; whine,
+ *   a factor on the turbo whine level (default 1), so the part is heard in a showroom.
+ * @returns {{ update(car, dt, at?), pop(intensity), setParts(parts), setSamples(samples), stop() }}
  */
-export function createEngineVoice(ac, dest, noise, spec, samples = {}) {
+export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}) {
   const p = engineProfile(spec);
   const redline = spec?.redline || 7000;
   const sr = ac.sampleRate;
@@ -370,6 +373,11 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}) {
   // Parts (prepared for car customization, off by default).
   let parts = { turbo: false, intake: 'stock', flutter: false };
   let turbo = null, spool = 0, intakeLevel = 1, intakeFreq = 1, lastThrottle = 0;
+  const spoolUp = opts?.spoolUp > 0 ? opts.spoolUp : TURBO.spoolUp;
+  const whineLevel = TURBO.level * (opts?.whine > 0 ? opts.whine : 1);
+  // Time of the update() being run: the audio clock, or a later time when update() is scheduled ahead.
+  let clock = null;
+  const now = () => clock ?? ac.currentTime;
   fade.gain.setTargetAtTime(1, ac.currentTime, 0.08);
 
   function firePop(strength, when = 0, rate = 0.85 + Math.random() * 0.35) {
@@ -395,7 +403,7 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}) {
   /** One-shot through `fade`: a buffer (or looped noise) through a filter with an envelope. */
   function shot({ buffer = noise, rate = 1, offset = 0, type = 'lowpass', freq = 2000, to = freq, q = 0.7, level = 0.3, attack = 0.005, length = 0.3 }) {
     if (stopped) return null;
-    const t = ac.currentTime;
+    const t = now();
     const s = ac.createBufferSource();
     s.buffer = buffer;
     s.loop = buffer === noise;
@@ -427,7 +435,7 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}) {
   function surge(strength) {
     const env = shot({ offset: Math.random() * 2, type: 'bandpass', freq: 1100, to: 700, q: 1.3, level: 0.5 * strength, attack: 0.01, length: 0.3 });
     if (!env) return;
-    const t = ac.currentTime;
+    const t = now();
     const chop = ac.createGain(), lfo = ac.createOscillator(), depth = ac.createGain();
     chop.gain.value = 0.5;
     depth.gain.value = 0.5;
@@ -518,10 +526,14 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}) {
       if (intake.Q.value !== q) intake.Q.value = q;
     },
 
-    /** Follow the car. Call once per frame. */
-    update(car, dt) {
+    /**
+     * Follow the car. Call once per frame. `at` (optional, s on the audio clock) schedules this step ahead
+     * instead of now; steps must then come in time order (the garage preview plays a scripted rev this way).
+     */
+    update(car, dt, at) {
       if (stopped) return;
-      const t = ac.currentTime;
+      const t = Number.isFinite(at) && at > ac.currentTime ? at : ac.currentTime;
+      clock = t;
       const rpm01 = clamp01(car.rpm);
       const rpm = Math.max(p.idle, rpm01 * redline);
       const rev = clamp01((rpm - p.idle) / (redline - p.idle));
@@ -589,18 +601,19 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}) {
         const want = load * smoothstep(0.25, 0.85, rev);
         const lifted = throttle < 0.2 && lastThrottle >= 0.2;
         if (lifted && spool > 0.6) { blowOff(spool); spool *= 0.5; }
-        spool += (want - spool) * (1 - Math.exp(-dt / (want > spool ? TURBO.spoolUp : TURBO.spoolDown)));
+        spool += (want - spool) * (1 - Math.exp(-dt / (want > spool ? spoolUp : TURBO.spoolDown)));
         const f = TURBO.pitch[0] + (TURBO.pitch[1] - TURBO.pitch[0]) * spool;
         turbo.sine.frequency.setTargetAtTime(f, t, 0.03);
         turbo.saw.frequency.setTargetAtTime(f, t, 0.03);
         turbo.sawTone.frequency.setTargetAtTime(f * 1.6, t, 0.03);
-        turbo.level.gain.setTargetAtTime(TURBO.level * spool ** 1.5 * (0.3 + 0.7 * load), t, 0.04);
+        turbo.level.gain.setTargetAtTime(whineLevel * spool ** 1.5 * (0.3 + 0.7 * load), t, 0.04);
       }
       // Cold-air intake: a short gulp of air when the throttle snaps open.
       if (parts.intake === 'cold-air' && throttle > 0.6 && lastThrottle < 0.25) {
         shot({ offset: Math.random() * 2, freq: 750, to: 180, q: 1.2, level: 0.35 * (0.5 + 0.5 * rev), attack: 0.012, length: 0.16 });
       }
       lastThrottle = throttle;
+      clock = null;
     },
 
     /** Fade out, stop every source and free all nodes. */

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSave, DEFAULT_GRAPHICS, TRACK_LAYOUTS } from '../js/save.js';
+import { CAR_IDS, defaultBuild } from '../js/car/build.js';
 
 const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS };
 
@@ -151,4 +152,131 @@ test('a new pass record survives a reload', () => {
   const again = createSave(storage);
   assert.deepEqual(again.best('kurogane-pass', 'sim'), { time: 175.5, carId: 'kaido86' });
   assert.equal(again.record('kurogane-pass', 'sim', 176, 'kaido86'), false);
+});
+
+test('records: classes are separate, a tuned time never replaces a stock time and the other way round', () => {
+  const storage = fakeStorage();
+  const save = createSave(storage);
+  assert.equal(save.record('redline-circuit', 'arcade', 90, 'kaido86', 'stock'), true);
+  assert.equal(save.record('redline-circuit', 'arcade', 80, 'brawlerV8', 'tuned'), true);
+  assert.deepEqual(save.best('redline-circuit', 'arcade'), { time: 90, carId: 'kaido86' }, 'stock is the default class');
+  assert.deepEqual(save.best('redline-circuit', 'arcade', 'stock'), { time: 90, carId: 'kaido86' });
+  assert.deepEqual(save.best('redline-circuit', 'arcade', 'tuned'), { time: 80, carId: 'brawlerV8' });
+  // A stock time slower than the tuned best is still a stock record; a tuned time between both is not one.
+  assert.equal(save.record('redline-circuit', 'arcade', 85, 'kaido86'), true);
+  assert.equal(save.record('redline-circuit', 'arcade', 82, 'kaido86', 'tuned'), false);
+  assert.deepEqual(save.best('redline-circuit', 'arcade', 'tuned'), { time: 80, carId: 'brawlerV8' });
+  assert.deepEqual(save.best('redline-circuit', 'arcade', 'stock'), { time: 85, carId: 'kaido86' });
+  const again = createSave(storage);
+  assert.deepEqual(again.best('redline-circuit', 'arcade', 'stock'), { time: 85, carId: 'kaido86' });
+  assert.deepEqual(again.best('redline-circuit', 'arcade', 'tuned'), { time: 80, carId: 'brawlerV8' });
+  assert.equal(again.best('redline-circuit', 'sim', 'tuned'), null);
+  // An unknown class is never stored and never read.
+  assert.equal(save.record('redline-circuit', 'arcade', 10, 'kaido86', 'cheat'), false);
+  assert.equal(save.best('redline-circuit', 'arcade', 'cheat'), null);
+  assert.deepEqual(save.best('redline-circuit', 'arcade', 'stock'), { time: 85, carId: 'kaido86' });
+});
+
+test('records: old track|mode keys load as the stock class, nothing is lost, layouts still count', () => {
+  const old = { camera: 'far', best: {
+    'redline-circuit|arcade': { time: 80, carId: 'kaido86' },
+    'proving-ground|sim': { time: 60, carId: 'brawlerV8', layout: 1 },
+    'kurogane-pass|arcade': { time: 100, carId: 'kaido86' },                // old layout: dropped as before
+    'kurogane-pass|sim': { time: 150, carId: 'kaido86', layout: 2 },
+    'redline-circuit|arcade|tuned': { time: 70, carId: 'brawlerV8' },
+    'redline-circuit|arcade|turbo': { time: 1, carId: 'kaido86' },          // unknown class: dropped
+  } };
+  const storage = fakeStorage({ 'driftline.save': JSON.stringify(old) });
+  const save = createSave(storage);
+  assert.equal(save.get().camera, 'far');
+  assert.deepEqual(save.best('redline-circuit', 'arcade', 'stock'), { time: 80, carId: 'kaido86' });
+  assert.deepEqual(save.best('redline-circuit', 'arcade', 'tuned'), { time: 70, carId: 'brawlerV8' });
+  assert.deepEqual(save.best('proving-ground', 'sim'), { time: 60, carId: 'brawlerV8' });
+  assert.equal(save.best('proving-ground', 'sim', 'tuned'), null);
+  assert.equal(save.best('kurogane-pass', 'arcade'), null);
+  assert.deepEqual(save.best('kurogane-pass', 'sim', 'stock'), { time: 150, carId: 'kaido86' });
+  // After the next write the stored keys carry the class; a reload keeps every record.
+  save.set({ fov: 100 });
+  const keys = Object.keys(JSON.parse(storage.data.get('driftline.save')).best).sort();
+  assert.deepEqual(keys, ['kurogane-pass|sim|stock', 'proving-ground|sim|stock', 'redline-circuit|arcade|stock', 'redline-circuit|arcade|tuned']);
+  const again = createSave(storage);
+  assert.deepEqual(again.best('redline-circuit', 'arcade'), { time: 80, carId: 'kaido86' });
+  assert.deepEqual(again.best('redline-circuit', 'arcade', 'tuned'), { time: 70, carId: 'brawlerV8' });
+  assert.deepEqual(again.best('proving-ground', 'sim'), { time: 60, carId: 'brawlerV8' });
+  // An old key and a new stock key for the same race: the faster one wins.
+  const both = { best: { 'proving-ground|arcade': { time: 50, carId: 'kaido86' }, 'proving-ground|arcade|stock': { time: 55, carId: 'brawlerV8' } } };
+  assert.deepEqual(createSave(fakeStorage({ 'driftline.save': JSON.stringify(both) })).best('proving-ground', 'arcade'), { time: 50, carId: 'kaido86' });
+});
+
+test('garage: default builds on a fresh save, a copy each time', () => {
+  const save = createSave(fakeStorage());
+  for (const id of CAR_IDS) assert.deepEqual(save.garage(id), defaultBuild(id), id);
+  const b = save.garage('kaido86');
+  b.turbo = true;
+  assert.equal(save.garage('kaido86').turbo, false, 'changing the copy changes nothing');
+});
+
+test('garage: setGarage cleans the build, writes at once and survives a reload', () => {
+  const storage = fakeStorage();
+  const save = createSave(storage);
+  const tuned = { ...defaultBuild('brawlerV8'), paint: 5, livery: false, wheel: 'dish', wheelColor: 2, turbo: true, intake: 'cold-air', suspension: 'coilover', tires: 'drift' };
+  save.setGarage('brawlerV8', tuned);
+  assert.ok(storage.data.has('driftline.save'), 'written at once');
+  assert.deepEqual(save.garage('brawlerV8'), tuned);
+  assert.deepEqual(save.garage('kaido86'), defaultBuild('kaido86'), 'the other car keeps its build');
+  const again = createSave(storage);
+  assert.deepEqual(again.garage('brawlerV8'), tuned);
+  assert.deepEqual(again.garage('kaido86'), defaultBuild('kaido86'));
+  // Settings, records and garage do not overwrite each other.
+  again.set({ camera: 'hood' });
+  again.record('proving-ground', 'arcade', 70, 'brawlerV8', 'tuned');
+  const third = createSave(storage);
+  assert.deepEqual(third.garage('brawlerV8'), tuned);
+  assert.equal(third.get().camera, 'hood');
+  assert.deepEqual(third.best('proving-ground', 'arcade', 'tuned'), { time: 70, carId: 'brawlerV8' });
+  // A broken field given to setGarage falls back to the default, field by field.
+  save.setGarage('kaido86', { ...tuned, paint: 99, wheel: 'square' });
+  assert.deepEqual(createSave(storage).garage('kaido86'), { ...tuned, paint: defaultBuild('kaido86').paint, wheel: 'stock' });
+  // The kept build is a copy: changing the object handed in changes nothing.
+  const mine = { ...tuned };
+  save.setGarage('brawlerV8', mine);
+  mine.turbo = false;
+  assert.equal(save.garage('brawlerV8').turbo, true);
+});
+
+test('garage: a broken entry gives the default, field by field', () => {
+  const load = (garage) => createSave(fakeStorage({ 'driftline.save': JSON.stringify({ garage }) }));
+  for (const garage of ['x', 3, null, [1, 2], { kaido86: 'red' }, { kaido86: null }, { kaido86: [true] }]) {
+    const save = load(garage);
+    for (const id of CAR_IDS) assert.deepEqual(save.garage(id), defaultBuild(id), `${JSON.stringify(garage)} ${id}`);
+  }
+  const half = load({ kaido86: { paint: 3, wheel: 'mesh', wheelColor: 7, turbo: 'yes', tires: 'drift', intake: 'ram' } });
+  assert.deepEqual(half.garage('kaido86'), { ...defaultBuild('kaido86'), paint: 3, wheel: 'mesh', tires: 'drift' });
+  assert.deepEqual(half.garage('brawlerV8'), defaultBuild('brawlerV8'));
+  // Unknown cars: the default build, and nothing is stored for them.
+  const storage = fakeStorage();
+  const save = createSave(storage);
+  assert.deepEqual(save.garage('hovercraft'), defaultBuild('hovercraft'));
+  save.setGarage('hovercraft', { turbo: true });
+  const saved = storage.data.has('driftline.save') ? JSON.parse(storage.data.get('driftline.save')) : {};
+  assert.ok(!('hovercraft' in (saved.garage ?? {})));
+});
+
+test('broken storage never throws: garage, setGarage, best and record keep working in memory', () => {
+  const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const full = { getItem: () => null, setItem() { throw new Error('QuotaExceededError'); } };
+  for (const storage of [throwing, full, null, undefined, {}]) {
+    const save = createSave(storage ?? undefined);
+    assert.deepEqual(save.garage('kaido86'), defaultBuild('kaido86'));
+    save.setGarage('kaido86', { ...defaultBuild('kaido86'), turbo: true });
+    assert.equal(save.garage('kaido86').turbo, true);
+    assert.equal(save.record('redline-circuit', 'arcade', 80, 'kaido86', 'tuned'), true);
+    assert.deepEqual(save.best('redline-circuit', 'arcade', 'tuned'), { time: 80, carId: 'kaido86' });
+    assert.equal(save.best('redline-circuit', 'arcade'), null);
+  }
+  // Getters that throw inside a stored build are repaired by cleanBuild.
+  const save = createSave(fakeStorage());
+  const evil = { get turbo() { throw new Error('boom'); }, paint: 4 };
+  save.setGarage('brawlerV8', evil);
+  assert.deepEqual(save.garage('brawlerV8'), { ...defaultBuild('brawlerV8'), paint: 4 });
 });

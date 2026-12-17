@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ATLAS, Body, Bucket, buildCabin, roundBox } from './shell.js';
 import { DESIGNS } from './designs.js';
-import { paintTexture, ART, KAIDO_DECALS } from './paint.js';
+import { paintTexture, repaintTexture, ART, KAIDO_DECALS } from './paint.js';
 import { interiorTextures, metricUv } from './interiorTextures.js';
 
 /** Boxes that close the car from below and behind the wheels. */
@@ -217,27 +217,27 @@ function proRemap(b, from, cell, mirrored) {
  * one of the cells. Flank stickers span z0 (front) to z1 and y0 to y1 on both sides; the right side reads forward too.
  */
 function proSticker(k, cell, z0, z1, y0, y1) {
-  const b = k.out.plate, from = b.size, s0 = k.body.outline.sAtZ(z0), s1 = k.body.outline.sAtZ(z1);
-  k.patch('plate', 'proSheet', [[s0, y0], [s1, y0], [s1, y1], [s0, y1]], 0.003, { nu: 10 });
+  const b = k.out.sticker, from = b.size, s0 = k.body.outline.sAtZ(z0), s1 = k.body.outline.sAtZ(z1);
+  k.patch('sticker', 'proSheet', [[s0, y0], [s1, y0], [s1, y1], [s0, y1]], 0.003, { nu: 10 });
   proRemap(b, from, cell, true);
 }
 
 /** Sticker lying on the bonnet across the centre line, read from the front: x ±w/2, from z0 (front edge) back to z1. */
 function proTopSticker(k, cell, w, z0, z1) {
-  const { body, out } = k, from = out.plate.size, h = 0.005, n = new THREE.Vector3();
-  out.plate.add(proGrid(9, 7, (u, v) => {
+  const { body, out } = k, from = out.sticker.size, h = 0.005, n = new THREE.Vector3();
+  out.sticker.add(proGrid(9, 7, (u, v) => {
     const x = u * w - w / 2, z = z0 + (z1 - z0) * v;
     n.set(body.topAt(x - h, z) - body.topAt(x + h, z), 2 * h, body.topAt(x, z - h) - body.topAt(x, z + h)).normalize();
     return [x, body.topAt(x, z) + 0.003, z, n.x, n.y, n.z];
   }));
-  proRemap(out.plate, from, cell, false);
+  proRemap(out.sticker, from, cell, false);
 }
 
 /** Sun strip across the top of the windscreen, read from the front. Uses the glasshouse surface, built once more. */
 function proBanner(k) {
   const cab = k.cabin, I = cab.pillarA[0] - 2, [a, b, c, n] = [0, 0, 0, 0].map(() => new THREE.Vector3());
-  const from = k.out.plate.size;
-  k.out.plate.add(proGrid(24, 3, (u, v) => {
+  const from = k.out.sticker.size;
+  k.out.sticker.add(proGrid(24, 3, (u, v) => {
     const i = (u * 2 - 1) * I, t = 0.81 + 0.1 * v;
     cab.point(i + 0.5, t, a).sub(cab.point(i - 0.5, t, b));
     n.subVectors(cab.point(i, t + 0.01, b), cab.point(i, t - 0.01, c)).cross(a).normalize();
@@ -245,7 +245,7 @@ function proBanner(k) {
     cab.point(i, t, a).addScaledVector(n, 0.004);
     return [a.x, a.y, a.z, n.x, n.y, n.z];
   }));
-  proRemap(k.out.plate, from, 'banner', false);
+  proRemap(k.out.sticker, from, 'banner', false);
 }
 
 /** Bolt-on fender over the arch at axle `z`: a lip around the opening and a ring of rivets on the flare. */
@@ -288,9 +288,9 @@ function proWing(k) {
   // End plates, with a sticker on the outer face.
   const zc = zLE - chord / 2, yc = yLE + 0.01;
   out.gloss.add(roundBox(0.012, 0.2, 0.4, 0.012, 2).rotateX(-0.08).translate(span / 2 + 0.006, yc, zc - 0.01), true);
-  const from = out.plate.size;
-  out.plate.add(new THREE.PlaneGeometry(0.22, 0.11).rotateY(Math.PI / 2).rotateX(-0.08).translate(span / 2 + 0.014, yc, zc - 0.01), true);
-  proRemap(out.plate, from, 'arcline', true);
+  const from = out.sticker.size;
+  out.sticker.add(new THREE.PlaneGeometry(0.22, 0.11).rotateY(Math.PI / 2).rotateX(-0.08).translate(span / 2 + 0.014, yc, zc - 0.01), true);
+  proRemap(out.sticker, from, 'arcline', true);
   // Swan necks: rise from the deck lid, arc over the wing and hold it from above.
   const x = 0.4, foot = body.topAt(x, -2.2), N = 28, tan = new THREE.Vector3(), nrm = new THREE.Vector3();
   const path = new THREE.CatmullRomCurve3([[x, foot - 0.03, -2.19], [x, 1.16, -2.17], [x, 1.37, -2.2], [x, 1.44, -2.28], [x, 1.41, -2.36], [x, 1.33, -2.38]]
@@ -331,8 +331,8 @@ const BUILD = {
     doorHandles(out.dark, out.chrome, body, -0.4, 0.74, 0.12);
     // Stickers: windscreen banner, one on each front wing and rear quarter.
     banner(out.sticker, k.cabin, 0.8, 0.925, 80, KAIDO_DECALS.banner);
-    decal(out.paint, body, 1.2, 0.86, 0.67, 0.73, KAIDO_DECALS.wing);
-    decal(out.paint, body, -0.62, -0.92, 0.64, 0.7, KAIDO_DECALS.quarter);
+    decal(out.sticker, body, 1.2, 0.86, 0.67, 0.73, KAIDO_DECALS.wing);
+    decal(out.sticker, body, -0.62, -0.92, 0.64, 0.7, KAIDO_DECALS.quarter);
     // Wipers.
     for (const x of [0.28, -0.26]) out.trim.add(roundBox(0.5, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.905, 0.73));
     return [exhaust(out.chrome, out.dark, 0.48, 0.235, -2.16, 0.042)];
@@ -387,7 +387,7 @@ const BUILD = {
  * Build the body of `spec` in body space (y = 0 ground, z = 0 midway between the axles).
  * @returns {{ group, cabin, inner, seat: {eye, wheel}, tail, reverse, tips: THREE.Vector3[], design, dispose() }}
  */
-export function buildModel(spec, color) {
+export function buildModel(spec, color, livery = true) {
   const id = DESIGNS[spec.id] ? spec.id : 'kaido86';
   const d = DESIGNS[id];
   const body = new Body(d);
@@ -432,7 +432,7 @@ export function buildModel(spec, color) {
   };
   const tips = BUILD[id](kit);
 
-  const paintMap = paintTexture(body, id, color);
+  const paintMap = paintTexture(body, id, color, livery);
   textures.push(paintMap);
   const M = (C, o) => { const m = new C(o); extra.push(m); return m; };
   const P = THREE.MeshPhysicalMaterial, S = THREE.MeshStandardMaterial;
@@ -451,8 +451,8 @@ export function buildModel(spec, color) {
     head: M(S, { map: tex.head, emissiveMap: tex.head, emissive: '#fff4dc', emissiveIntensity: 0.55, metalness: 0.2, roughness: 0.2 }),
     tail: tailMat, reverse: reverseMat,
     lampAmber: M(S, { color: '#e07a16', emissive: '#a34a00', emissiveIntensity: 0.25, roughness: 0.3 }),
-    plate: M(S, { map: tex.plate, roughness: 0.5 }),
-    sticker: paint,   // painted parts the cockpit lining must not copy (it would cover the windscreen banner)
+    plate: M(S, { map: tex.plate ?? tex.sticker ?? null, roughness: 0.5 }),
+    sticker: paint,   // livery stickers: Kaido on the paint atlas; the cockpit lining must not copy them (it would cover the windscreen banner)
     glass: M(S, { color: '#0a0d0f', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.4, side: THREE.FrontSide, depthWrite: false }),
     interior: M(S, { color: '#1c1d20', map: interiorTextures().leather, roughness: 0.75, envMapIntensity: 0.4, side: THREE.DoubleSide }),
     seatCloth: M(S, { color: id === 'kaido86' ? '#3b3e45' : '#2a2c31', map: interiorTextures().cloth, roughness: 0.95, envMapIntensity: 0.3 }),
@@ -460,16 +460,19 @@ export function buildModel(spec, color) {
     cage: M(S, { color: id === 'kaido86' ? '#a8251d' : '#3a3e43', roughness: 0.45, metalness: 0.3 }),
   };
 
+  // Brawler stickers sit on the sticker sheet, which the plate material carries: same material, own mesh to hide.
+  if (id === 'brawlerV8') mats.sticker = mats.plate;
   const group = new THREE.Group(), cabinGroup = new THREE.Group();
   group.add(cabinGroup);
   const IN_CABIN = new Set(['cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage']);
   const CAST = new Set(['paint', 'cabinPaint', 'cabinTrim', 'gloss', 'dark', 'glass']);
-  const geos = [], built = {};
+  const geos = [], built = {}, meshes = {};
   for (const [name, b] of Object.entries(out)) {
     if (!b.size) continue;
     const g = b.build(), mesh = new THREE.Mesh(g, mats[name]);
     geos.push(g);
     built[name] = g;
+    meshes[name] = mesh;
     mesh.castShadow = CAST.has(name);
     mesh.receiveShadow = name !== 'glass';
     mesh.renderOrder = name === 'glass' ? 5 : -5;
@@ -487,8 +490,23 @@ export function buildModel(spec, color) {
   const n = d.size;
   group.scale.set((spec.width ?? n.width) / n.width, (spec.height ?? n.height) / n.height, (spec.wheelbase ?? n.wheelbase) / n.wheelbase);
 
+  // Livery off: the sticker mesh is hidden (compiles nothing) and the paint map is drawn without the livery layer.
+  const sticker = meshes.sticker ?? null;
+  if (sticker) sticker.visible = livery !== false;
+  let look = { color, livery: livery !== false };
+
   return {
-    group, cabin: cabinGroup, inner, seat, paint, tail: tailMat, reverse: reverseMat, head: mats.head, tips, design: d, id,
+    group, cabin: cabinGroup, inner, seat, paint, tail: tailMat, reverse: reverseMat, head: mats.head, tips, design: d, id, sticker,
+    /** Repaint in place: same texture and material, only the canvas is redrawn. No-op when nothing changes. */
+    setPaint(c, on = true) {
+      on = on !== false;
+      if (c === look.color && on === look.livery) return false;
+      look = { color: c, livery: on };
+      repaintTexture(paintMap, body, id, c, on);
+      if (sticker) sticker.visible = on;
+      return true;
+    },
+    get look() { return { ...look }; },
     dispose() { for (const x of [...geos, ...extra, ...textures]) x.dispose(); },
   };
 }

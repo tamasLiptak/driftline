@@ -1,8 +1,9 @@
-// DRIFTLINE menu: title, track choice, car choice, settings, controls, pause and result.
+// DRIFTLINE menu: title, track choice, car choice, garage, settings, controls, pause and result.
 // One overlay over the live 3D background. While visible it takes every key press before the
 // game sees it and polls the gamepad itself. Arrow keys / D-pad / left stick move the focus,
 // Enter / A confirms, Esc / B goes one screen back. The mouse hovers and clicks.
 import { h, formatCentis, toCentis } from './dom.js';
+import { PAINTS, WHEELS, WHEEL_NAMES, WHEEL_COLORS, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, defaultBuild } from '../car/build.js';
 
 const PS_PER_KW = 1.35962; // metric horsepower
 
@@ -45,7 +46,28 @@ const CONTROLS = [
   ['Menus: back', ['Esc'], 'B'],
 ];
 
-const PAD = { confirm: 0, back: 1, lb: 4, rb: 5, start: 9, up: 12, down: 13, left: 14, right: 15 };
+const PAD = { confirm: 0, back: 1, y: 3, lb: 4, rb: 5, start: 9, up: 12, down: 13, left: 14, right: 15 };
+
+// Garage: three tabs, each a short list of rows. Left and right change a row's value at once.
+const onOff = (v) => (v ? 'On' : 'Off');
+const indexes = (n) => Array.from({ length: n }, (_, i) => i);
+const GARAGE_TABS = [
+  { id: 'paint', name: 'Paint', rows: [
+    { key: 'paint', label: 'Colour', values: indexes(PAINTS.length), name: (v) => PAINTS[v]?.name ?? '', hex: (v) => PAINTS[v]?.hex },
+    { key: 'livery', label: 'Livery', values: [false, true], name: onOff },
+  ] },
+  { id: 'wheels', name: 'Wheels', rows: [
+    { key: 'wheel', label: 'Design', values: [...WHEELS], name: (v) => WHEEL_NAMES[v] ?? String(v) },
+    { key: 'wheelColor', label: 'Finish', values: indexes(WHEEL_COLORS.length), name: (v) => WHEEL_COLORS[v]?.name ?? '',
+      hex: (v) => WHEEL_COLORS[v]?.hex, hide: (b) => b.wheel === 'stock' },
+  ] },
+  { id: 'parts', name: 'Parts', rows: [
+    { key: 'turbo', label: 'Turbo', values: [false, true], name: (v) => PART_NAMES.turbo[String(v)] },
+    { key: 'intake', label: 'Intake', values: [...INTAKES], name: (v) => PART_NAMES.intake[v] ?? v },
+    { key: 'suspension', label: 'Suspension', values: [...SUSPENSIONS], name: (v) => PART_NAMES.suspension[v] ?? v },
+    { key: 'tires', label: 'Tires', values: [...TIRES], name: (v) => PART_NAMES.tires[v] ?? v },
+  ] },
+];
 const STICK = 0.55;                 // stick deflection that counts as a direction
 const REPEAT_FIRST = 0.38, REPEAT_NEXT = 0.11; // s, held direction on the pad
 
@@ -85,7 +107,8 @@ function outlineSvg(track) {
 /**
  * @param {HTMLElement} root
  * @param {object} o see CONTRACT.md "Menu". Extra, optional: onCar(carId) while the car screen
- *   shows a car, onSound(name) for menu clicks.
+ *   shows a car, onSound(name) for menu clicks, garage = { get(carId), set(carId, build, changed),
+ *   stats(carId, build), recordClass(build) } for the garage screen (no garage without it).
  */
 export function createMenu(root, o) {
   const tracks = o.tracks ?? [];
@@ -185,6 +208,9 @@ export function createMenu(root, o) {
   const summary = h('p.car-summary');
   const gearToggle = segmented('Gearbox', GEARBOXES, () => (picked.manual ? 'manual' : 'auto'), (v) => { picked.manual = v === 'manual'; });
   const raceButton = button('menu-item.menu-main', 'Race', startRace);
+  const garage = o.garage ?? null;
+  const garageButton = button('menu-item.cars-garage', 'Garage', () => openGarage(), { hidden: !garage });
+  let carsFirst = null; // one-shot focus target, e.g. the Garage button when coming back from it
   const carPicker = h('div.car-picker', { tabindex: '0', role: 'group', 'aria-label': 'Car, left and right to change' },
     carTag, carName, carCount);
   const prevCar = button('car-arrow.car-prev', '‹', () => changeCar(-1), { tabindex: '-1', 'aria-label': 'Previous car' });
@@ -197,10 +223,12 @@ export function createMenu(root, o) {
       carLine,
       h('div.stats', null, statRows.map((r) => r.el)),
       h('div.cars-gearbox', null, h('span.field-label', null, 'Gearbox'), gearToggle.el),
+      garageButton,
       raceButton),
     prevCar, nextCar);
   carPicker._lr = (dir) => changeCar(dir);
   raceButton._lr = (dir) => changeCar(dir);
+  garageButton._lr = (dir) => changeCar(dir);
 
   function showCar() {
     const spec = carOf(picked.carId);
@@ -224,6 +252,161 @@ export function createMenu(root, o) {
     picked.carId = cars[(i + dir + cars.length) % cars.length].id;
     sound('click');
     showCar();
+  }
+
+  // --- garage -----------------------------------------------------------------------------------
+  // Every change goes to o.garage.set() at once; there is no confirm step. The turntable stays
+  // visible in the middle: rows on the left, stats on the right.
+  let garageCar = null;   // car id the garage edits
+  let build = null;       // its build, a copy of o.garage.get()
+  let tabIndex = 0;
+
+  function setValue(key, value) {
+    if (!build || build[key] === value) return;
+    build = { ...build, [key]: value };
+    garage?.set?.(garageCar, { ...build }, key);
+    sound('click');
+    refreshGarage();
+  }
+
+  /** One row: label, ‹ value ›, and for colours a strip of swatches. */
+  function optionRow(def) {
+    const value = h('span.gar-value');
+    const step = (dir) => {
+      const n = def.values.length;
+      const i = Math.max(0, def.values.indexOf(build?.[def.key]));
+      setValue(def.key, def.values[(i + dir + n) % n]);
+    };
+    const arrow = (text, dir, label) => {
+      const b = button('gar-arrow', text, () => { step(dir); focusOn(row); }, { tabindex: '-1', 'aria-label': label });
+      b.addEventListener('mousedown', (e) => e.preventDefault()); // the row keeps the focus
+      return b;
+    };
+    const swatches = def.hex ? def.values.map((v) => {
+      const s = h('span.gar-swatch', { title: def.name(v), on: { click: () => { setValue(def.key, v); focusOn(row); } } });
+      s.style.background = def.hex(v);
+      return s;
+    }) : [];
+    const row = h('div.gar-row', { tabindex: '0', role: 'slider', 'aria-label': def.label, 'aria-valuemin': 0, 'aria-valuemax': def.values.length - 1 },
+      h('span.gar-label', null, def.label),
+      h('span.gar-pick', null, arrow('‹', -1, `Previous ${def.label.toLowerCase()}`), value, arrow('›', 1, `Next ${def.label.toLowerCase()}`)),
+      swatches.length ? h('span.gar-swatches', { 'aria-hidden': 'true' }, swatches) : null);
+    row._lr = step;
+    row._confirm = () => step(1); // Enter / A steps forward too
+    row._refresh = () => {
+      const v = build[def.key];
+      const i = def.values.indexOf(v);
+      value.textContent = def.name(v);
+      row.setAttribute('aria-valuenow', String(Math.max(0, i)));
+      row.setAttribute('aria-valuetext', def.name(v));
+      swatches.forEach((s, j) => s.classList.toggle('is-on', j === i));
+      row.hidden = !!def.hide?.(build);
+    };
+    return row;
+  }
+
+  const garageTabs = GARAGE_TABS.map((tab, i) => {
+    const rows = tab.rows.map(optionRow);
+    const reset = button('menu-item.gar-reset', 'Reset to stock', () => resetTab(tab));
+    const pane = h('div.gar-rows', { role: 'tabpanel', 'aria-label': tab.name }, rows, reset);
+    const tabButton = button('seg.gar-tab', tab.name, () => selectTab(i, false), { role: 'tab', 'data-radio': '' });
+    return { ...tab, rowEls: rows, reset, pane, tabButton };
+  });
+  const tabButtons = garageTabs.map((t) => t.tabButton);
+
+  function resetTab(tab) {
+    if (!build) return;
+    const stock = defaultBuild(garageCar);
+    const next = { ...build };
+    for (const r of tab.rows) next[r.key] = stock[r.key];
+    sound('click');
+    if (tab.rows.every((r) => next[r.key] === build[r.key])) return;
+    build = next;
+    garage?.set?.(garageCar, { ...build }, 'reset');
+    refreshGarage();
+  }
+
+  /** @param {boolean} focusRows move the focus to the tab's first row (Q/E, bumpers) */
+  function selectTab(i, focusRows) {
+    const n = garageTabs.length;
+    tabIndex = ((i % n) + n) % n;
+    garageTabs.forEach((t, j) => {
+      t.pane.classList.toggle('is-off', j !== tabIndex); // all panes share one cell: the layout never jumps
+      t.pane.toggleAttribute('inert', j !== tabIndex);
+      t.tabButton.setAttribute('aria-pressed', String(j === tabIndex));
+      t.tabButton.setAttribute('aria-selected', String(j === tabIndex));
+    });
+    sound('click');
+    if (current !== 'garage') return;
+    if (focusRows) focusOn(garageFirst());
+  }
+  const garageFirst = () => garageTabs[tabIndex].rowEls.find((r) => !r.hidden) ?? garageTabs[tabIndex].reset;
+
+  const garageCarName = h('span.screen-step');
+  const statsList = h('div.gar-stats');
+  const classValue = h('span.gar-class');
+  let statEls = [];
+  const garageEl = h('section.screen.screen-garage', { 'aria-label': 'Garage' },
+    h('div.garage-panel', null,
+      h('header.screen-head', null, garageCarName, h('h2', null, 'Garage')),
+      h('div.gar-tabs', { role: 'tablist' }, tabButtons),
+      h('div.gar-panes', null, garageTabs.map((t) => t.pane)),
+      h('p.gar-note', null, 'Changes apply at once. Parts change how the car drives.')),
+    h('aside.garage-stats', { 'aria-label': 'Stats' },
+      h('div.gar-stats-head', null, h('span.field-label', null, 'Stats'), h('span.gar-legend', null, h('i.gar-legend-mark'), 'Stock')),
+      statsList,
+      h('div.gar-class-row', null, h('span.field-label', null, 'Record class'), classValue)));
+
+  function refreshStats() {
+    const list = garage?.stats?.(garageCar, { ...build }) ?? [];
+    if (statEls.length !== list.length) {
+      statEls = list.map(() => {
+        const label = h('span.stat-label'), value = h('span.stat-value'), delta = h('span.gar-delta');
+        const fill = h('span.stat-fill'), mark = h('span.gar-mark');
+        return { el: h('div.gar-stat', null, label, value, delta, h('span.stat-bar.gar-bar', null, fill, mark)), label, value, delta, fill, mark };
+      });
+      statsList.replaceChildren(...statEls.map((s) => s.el));
+    }
+    const clamp = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+    list.forEach((s, i) => {
+      const e = statEls[i];
+      e.label.textContent = s.label ?? '';
+      e.value.textContent = s.value ?? '';
+      e.delta.textContent = s.delta ?? '';
+      e.fill.style.transform = `scaleX(${Math.max(0.03, clamp(s.bar)).toFixed(3)})`;
+      e.mark.style.left = `${(clamp(s.stockBar) * 100).toFixed(1)}%`;
+    });
+    const cls = garage?.recordClass?.({ ...build }) ?? '';
+    classValue.textContent = cls;
+    classValue.classList.toggle('is-tuned', cls === 'Tuned');
+  }
+
+  function refreshGarage() {
+    if (!build) return;
+    for (const t of garageTabs) for (const r of t.rowEls) r._refresh();
+    refreshStats();
+    // A row that just hid (Finish, when the design goes back to Stock) must not keep the focus.
+    if (current === 'garage' && focused()?.hidden) focusOn(garageFirst());
+  }
+
+  function enterGarage() {
+    garageCar = picked.carId;
+    build = { ...defaultBuild(garageCar), ...(garage?.get?.(garageCar) ?? {}) };
+    garageCarName.textContent = carOf(garageCar)?.name ?? '';
+    selectTab(tabIndex, false);
+    refreshGarage();
+  }
+
+  function openGarage() {
+    if (!garage || !visible || current !== 'cars' || !carOf(picked.carId)) return;
+    go('garage');
+  }
+
+  function leaveGarage() {
+    if (stack[stack.length - 1] === 'cars') stack.pop();
+    carsFirst = garageButton;
+    sound('click');
+    show('cars');
   }
 
   // --- settings and controls -------------------------------------------------------------------
@@ -294,14 +477,29 @@ export function createMenu(root, o) {
   const hintSelect = h('span.hint', null, h('kbd', null, 'Enter'), h('span.hint-pad', null, 'A'), ' Select');
   const hintMove = h('span.hint', null, h('kbd', null, '↑↓←→'), ' Move');
   const hintCar = h('span.hint', null, h('kbd', null, '← →'), h('span.hint-pad', null, 'LB RB'), ' Change car');
-  const hints = h('footer.menu-hints', null, hintMove, hintCar, hintSelect, backButton);
+  const hintGarage = h('span.hint', null, h('kbd', null, 'G'), h('span.hint-pad', null, 'Y'), ' Garage');
+  const hintTabs = h('span.hint', null, h('kbd', null, 'Q E'), h('span.hint-pad', null, 'LB RB'), ' Tab');
+  const hintChange = h('span.hint', null, h('kbd', null, '← →'), ' Change');
+  const hints = h('footer.menu-hints', null, hintMove, hintCar, hintTabs, hintChange, hintGarage, hintSelect, backButton);
   const loadingText = h('span');
   const loadingEl = h('div.menu-loading', { hidden: true, role: 'status' }, h('span.loading-spin'), loadingText);
 
   const screens = {
     title: { el: titleEl, rows: () => titleButtons.map((b) => [b]), first: () => titleButtons[0], back: () => {} },
     tracks: { el: tracksEl, rows: () => [modeToggle.buttons, cards], first: () => cards.find((c) => c.dataset.id === picked.trackId) ?? cards[0], enter: refreshCards },
-    cars: { el: carsEl, rows: () => [[carPicker], gearToggle.buttons, [raceButton]], first: () => raceButton, enter: () => { gearToggle.refresh(); showCar(); } },
+    cars: {
+      el: carsEl,
+      rows: () => [[carPicker], gearToggle.buttons, [garageButton], [raceButton]],
+      first: () => { const f = carsFirst ?? raceButton; carsFirst = null; return f; },
+      enter: () => { gearToggle.refresh(); showCar(); },
+    },
+    garage: {
+      el: garageEl,
+      rows: () => [tabButtons, ...garageTabs[tabIndex].rowEls.map((r) => [r]), [garageTabs[tabIndex].reset]],
+      first: garageFirst,
+      enter: enterGarage,
+      back: leaveGarage,
+    },
     settings: { el: settingsEl, rows: () => [[fovInput], graphicsToggle.buttons], first: () => fovInput, enter: () => { fovInput.value = fovNow(); fovValue.textContent = `${fovInput.value}°`; graphicsToggle.refresh(); } },
     controls: { el: controlsEl, rows: () => [[backButton]], first: () => backButton },
     pause: { el: pauseEl, rows: () => pauseButtons.map((b) => [b]), first: () => pauseButtons[0], back: resume },
@@ -340,6 +538,9 @@ export function createMenu(root, o) {
     const top = name === 'title' || name === 'pause' || name === 'result';
     backButton.hidden = top;
     hintCar.hidden = name !== 'cars';
+    hintGarage.hidden = name !== 'cars' || !garage;
+    hintTabs.hidden = name !== 'garage';
+    hintChange.hidden = name !== 'garage';
     hintMove.hidden = name === 'controls';
     hintSelect.hidden = name === 'controls';
     open();
@@ -435,15 +636,20 @@ export function createMenu(root, o) {
 
   function confirm() {
     const active = focused();
-    if (el.contains(active) && active.tagName === 'BUTTON') active.click();
+    if (el.contains(active) && active._confirm) active._confirm();
+    else if (el.contains(active) && active.tagName === 'BUTTON') active.click();
     else if (el.contains(active) && active === carPicker) raceButton.click();
     else focusOn(screens[current]?.first() ?? backButton);
   }
 
-  /** Shoulder buttons: car on the car screen, mode on the track screen. */
+  /** Shoulder buttons (and Q/E in the garage): car on the car screen, tab in the garage, mode on the track screen. */
   function shoulder(step) {
     if (current === 'cars') changeCar(step);
-    else if (current === 'tracks') {
+    else if (current === 'garage') {
+      const onTabs = tabButtons.includes(focused());
+      selectTab(tabIndex + step, !onTabs);
+      if (onTabs) focusOn(tabButtons[tabIndex]);
+    } else if (current === 'tracks') {
       picked.mode = step > 0 ? 'sim' : 'arcade';
       modeToggle.refresh();
       refreshCards();
@@ -467,6 +673,12 @@ export function createMenu(root, o) {
     } else if (e.code === 'KeyP' && current === 'pause' && !e.repeat) {
       e.preventDefault();
       resume();
+    } else if (e.code === 'KeyG' && current === 'cars' && !e.repeat) {
+      e.preventDefault();
+      openGarage();
+    } else if ((e.code === 'KeyQ' || e.code === 'KeyE') && current === 'garage' && !e.repeat) {
+      e.preventDefault();
+      shoulder(e.code === 'KeyE' ? 1 : -1);
     } else if (e.code === 'Space' && (e.repeat || document.activeElement === carPicker)) {
       e.preventDefault(); // the handbrake may still be held when the menu opens
     }
@@ -534,6 +746,7 @@ export function createMenu(root, o) {
       else if (i === PAD.start) { if (current === 'pause') resume(); else confirm(); }
       else if (i === PAD.lb) shoulder(-1);
       else if (i === PAD.rb) shoulder(1);
+      else if (i === PAD.y && current === 'cars') openGarage();
     }
   }
 
@@ -544,22 +757,29 @@ export function createMenu(root, o) {
       pauseInfo.textContent = info ? [info.trackName, info.mode === 'sim' ? 'Sim' : info.mode ? 'Arcade' : '', info.carName].filter(Boolean).join(' · ') : '';
       show('pause');
     },
-    /** @param {{trackId, trackName, mode, carId, carName, total, bestLap, laps, newRecord, record?}} r */
+    /**
+     * @param {{trackId, trackName, mode, carId, carName, total, bestLap, laps, newRecord, record?,
+     *   recordClass?: 'Stock'|'Tuned'}} r recordClass, if given, shows beside the record line
+     */
     showResult(r) {
       result = r;
       stack = [];
       const pass = trackOf(r.trackId)?.kind === 'pass';
+      const cls = r.recordClass ? String(r.recordClass) : '';
+      const clsName = cls && cls[0].toUpperCase() + cls.slice(1).toLowerCase();
+      const classTag = () => clsName && h(clsName === 'Tuned' ? 'span.result-class.is-tuned' : 'span.result-class', null, clsName);
       resultEl.querySelector('.result-track').textContent = `${r.trackName ?? ''} · ${r.mode === 'sim' ? 'Sim' : 'Arcade'}`;
       resTitle.textContent = 'Finish';
       resBadge.hidden = !r.newRecord;
+      resBadge.textContent = clsName ? `New ${clsName.toLowerCase()} record` : 'New record';
       resTotal.textContent = formatTime(r.total);
       const rows = [
         [pass ? 'Run' : 'Laps', pass ? '1' : String(r.laps ?? '')],
         !pass && ['Best lap', formatTime(r.bestLap)],
         ['Car', r.carName ?? ''],
-        !r.newRecord && r.record && ['Record', `${formatTime(r.record.time)} · ${carOf(r.record.carId)?.name ?? ''}`],
+        !r.newRecord && r.record && ['Record', `${formatTime(r.record.time)} · ${carOf(r.record.carId)?.name ?? ''}`, classTag()],
       ].filter(Boolean);
-      resRows.replaceChildren(...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+      resRows.replaceChildren(...rows.flatMap(([k, v, tag]) => [h('dt', null, k), h('dd', null, v, tag)]));
       show('result');
     },
     /** Open a screen directly, e.g. 'tracks'. */

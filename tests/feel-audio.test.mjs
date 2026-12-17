@@ -327,3 +327,142 @@ test('pops: the first bang of a lift is clearly stronger than a normal pop', () 
   assert.ok(db(first) - db(normal) >= 2, `normal ${db(normal).toFixed(1)} dB, first ${db(first).toFixed(1)} dB`);
   assert.ok(car);
 });
+
+// --- garage: engine parts at start and the sound preview ------------------------------------------------
+
+const STOCK = { turbo: false, intake: 'stock' };
+const TURBO = { turbo: true, intake: 'stock' };
+/** A preview run: no race engine, `fn(a)` once at `when` s. Quiet volume keeps the master limiter out of comparisons. */
+const previewRun = (seconds, calls, o = {}) => render({
+  engine: null, seconds, volume: 0.3, ...o,
+  script: (t, c, a) => { for (const [when, fn] of calls) if (Math.abs(t - when) < FRAME / 2) fn(a); },
+});
+
+test('startEngine(spec, parts) fits the parts like setParts; without parts it keeps them as they were', () => {
+  const run = (start) => withRandom(seeded(5), () => {
+    const ac = new TestAudioContext({ sampleRate: SR });
+    const audio = createAudio({ context: ac, samples: {} });
+    audio.unlock();
+    start(audio);
+    const car = makeCar({ rpm: 0.3, throttle: 0 });
+    for (let k = 0; k < Math.round(1.6 / FRAME); k++) {
+      car.throttle = k * FRAME > 0.4 ? 1 : 0;
+      car.rpm = Math.min(0.9, 0.3 + Math.max(0, k * FRAME - 0.4));
+      audio.update(car, FRAME);
+      ac.advance(FRAME);
+    }
+    return { out: ac.output, audio };
+  });
+  const viaStart = run((a) => a.startEngine(SPEC, { turbo: true, intake: 'cold-air' }));
+  const viaSet = run((a) => { a.setParts({ turbo: true, intake: 'cold-air' }); a.startEngine(SPEC); });
+  const stock = run((a) => a.startEngine(SPEC));
+  assert.deepEqual(viaStart.audio.debug.parts, { turbo: true, intake: 'cold-air' });
+  assert.ok(viaStart.out.every((v, i) => v === viaSet.out[i]), 'same sound as setParts() before startEngine()');
+  assert.ok(peak(diff(viaStart.out, stock.out)) > 0.01, 'the parts are heard');
+  // Without parts the earlier ones stay; a later start with stock parts takes them off.
+  const a = createAudio({ context: new TestAudioContext({ sampleRate: SR }), samples: {} });
+  a.unlock();
+  a.startEngine(SPEC, TURBO);
+  a.startEngine(SPEC);
+  assert.equal(a.debug.parts.turbo, true);
+  a.startEngine(SPEC, STOCK);
+  assert.deepEqual(a.debug.parts, STOCK);
+});
+
+test('preview: one rev blip, audible, finite, louder at the top, over within 1.6 s', () => {
+  for (const spec of [CAR_SPECS.kaido86, CAR_SPECS.brawlerV8]) {
+    const { out } = previewRun(2.2, [[0, (a) => a.preview(spec, STOCK)]], { volume: undefined });
+    const name = spec.id;
+    assert.equal(nanCount(out), 0, name);
+    assert.ok(peak(out) <= 0.9, `${name} peak ${peak(out)}`);
+    const idle = db(rms(out, at(0.0), at(0.06))), top = db(rms(out, at(0.35), at(0.6)));
+    assert.ok(top > -35, `${name} top ${top.toFixed(1)} dB`);
+    assert.ok(top > idle + 3, `${name} idle ${idle.toFixed(1)} dB, top ${top.toFixed(1)} dB`);
+    assert.ok(db(rms(out, at(1.6), at(2.2))) < -80, `${name} still sounds after 1.6 s: ${db(rms(out, at(1.6), at(2.2))).toFixed(1)} dB`);
+  }
+});
+
+test('preview: at a menu level, under the race engine at full throttle', () => {
+  const preview = previewRun(1.2, [[0, (a) => a.preview(SPEC, STOCK)]], { volume: undefined }).out;
+  const race = render({ car: makeCar({ rpm: 0.7, throttle: 1, gear: 0 }), seconds: 1.2 }).out;
+  const p = Math.max(...levels(preview, SR, 0.1, 0, at(1.2))), r = Math.max(...levels(race, SR, 0.1, at(0.3), at(1.2)));
+  assert.ok(p < r - 2 && p > r - 18, `preview ${p.toFixed(1)} dB, race ${r.toFixed(1)} dB`);
+});
+
+test('preview: a second preview replaces the first, only one voice plays', () => {
+  const single = previewRun(2.4, [[0.3, (a) => a.preview(SPEC, STOCK)]]);
+  const seen = [];
+  const double = previewRun(2.4, [[0, (a) => a.preview(SPEC, STOCK)], [0.3, (a) => a.preview(SPEC, STOCK)],
+    [0.35, (a) => seen.push(a.debug.previewVoices, a.debug.previewing)]]);
+  assert.deepEqual(seen, [1, true], 'one preview voice');
+  const level = db(rms(single.out, at(0.35), at(1.3)));
+  const rest = db(rms(diff(double.out, single.out), at(0.36), at(1.6)));
+  assert.ok(rest < level - 40, `the first preview still sounds: ${rest.toFixed(1)} dB under a level of ${level.toFixed(1)} dB`);
+  assert.ok(db(rms(double.out, at(1.9), at(2.4))) < -80, 'over within 1.6 s of the second start');
+  assert.equal(nanCount(double.out), 0);
+});
+
+test('preview: stopPreview(), startEngine(), stopEngine() and suspend() silence it within 50 ms', () => {
+  for (const [name, fn] of [
+    ['stopPreview', (a) => a.stopPreview()],
+    ['startEngine', (a) => a.startEngine(SPEC)],
+    ['stopEngine', (a) => a.stopEngine()],
+    ['suspend', (a) => a.suspend()],
+  ]) {
+    const { out, audio } = previewRun(1, [[0, (a) => a.preview(SPEC, TURBO)], [0.4, fn]]);
+    const before = db(rms(out, at(0.3), at(0.4)));
+    const after = db(rms(out, at(0.45), at(1)));
+    assert.ok(before > -45, `${name}: playing before, ${before.toFixed(1)} dB`);
+    assert.ok(after < -80 && after < before - 45, `${name}: ${after.toFixed(1)} dB 50 ms after, ${before.toFixed(1)} dB before`);
+    assert.equal(audio.debug.previewing, false, name);
+  }
+});
+
+test('preview: never touches the race engine', () => {
+  const car = () => makeCar({ rpm: 0.5, throttle: 0.5, gear: 0 });
+  const race = render({ car: car(), seconds: 3 }).out;
+  const both = render({ car: car(), seconds: 3, script: (t, c, a) => { if (Math.abs(t - 0.2) < FRAME / 2) a.preview(CAR_SPECS.brawlerV8, TURBO); } });
+  assert.ok(both.audio.debug.graph.engineIn, 'graph is there');
+  const d = diff(both.out, race);
+  assert.ok(db(rms(d, at(0.3), at(1))) > -50, 'the preview plays over a running engine');
+  assert.ok(db(rms(d, at(2.2), at(3))) < db(rms(race, at(2.2), at(3))) - 40, 'afterwards the race engine is as before');
+  // The race engine keeps following update() after the preview.
+  const louder = render({ car: car(), seconds: 3, script: (t, c, a) => {
+    if (Math.abs(t - 0.2) < FRAME / 2) a.preview(SPEC, STOCK);
+    if (t > 2.2) { c.throttle = 1; c.rpm = 0.8; }
+  } }).out;
+  assert.ok(db(rms(louder, at(2.6), at(3))) > db(rms(race, at(2.6), at(3))) + 1, 'engine still driven by update()');
+});
+
+test('preview: turbo parts are heard (spool whine, blow-off); cold air differs too', () => {
+  const play = (parts) => previewRun(1.8, [[0, (a) => a.preview(SPEC, parts)]]).out;
+  const stock = play(STOCK), turbo = play(TURBO), cold = play({ turbo: false, intake: 'cold-air' });
+  const level = db(rms(stock, 0, at(1.2)));
+  const spool = db(rms(diff(turbo, stock), at(0.3), at(0.55)));
+  const blow = db(rms(diff(turbo, stock), at(0.55), at(0.8)));
+  assert.ok(spool > level - 25, `spool ${spool.toFixed(1)} dB against ${level.toFixed(1)} dB`);
+  assert.ok(blow > level - 12, `blow-off ${blow.toFixed(1)} dB against ${level.toFixed(1)} dB`);
+  // Before the lift the difference is the spool whine: a high tone in the turbo's pitch range.
+  const f = peakFrequency(diff(turbo, stock), SR, 1000, 12000, at(0.35), 8192);
+  assert.ok(f > 1500 && f < 8500, `whine at ${f.toFixed(0)} Hz`);
+  assert.ok(db(rms(diff(cold, stock), 0, at(1.2))) > level - 30, 'cold-air intake is heard');
+  for (const o of [turbo, cold]) {
+    assert.equal(nanCount(o), 0);
+    assert.ok(db(rms(o, at(1.6), at(1.8))) < -80, 'over within 1.6 s');
+  }
+});
+
+test('preview: does nothing before unlock()', () => {
+  const plain = createAudio();
+  plain.preview(SPEC, TURBO);
+  plain.stopPreview();
+  assert.equal(plain.debug.graph, null);
+  assert.equal(plain.debug.previewing, false);
+  const ac = new TestAudioContext({ sampleRate: SR });
+  const audio = createAudio({ context: ac, samples: {} });
+  audio.preview(SPEC, TURBO);
+  audio.unlock();
+  ac.advance(1.5);
+  assert.equal(audio.debug.previewing, false);
+  assert.ok(peak(ac.output) < 1e-6, `peak ${peak(ac.output)}`);
+});

@@ -1,6 +1,8 @@
-// DRIFTLINE saved data: last setup, camera, field of view, graphics tier and best times per track and mode.
+// DRIFTLINE saved data: last setup, camera, field of view, graphics tier, best times per track, mode and
+// record class, and each car's garage build.
 // Pure JS (no DOM): the storage is anything with getItem/setItem. Never throws: a broken or
 // blocked storage just means nothing survives a reload.
+import { CAR_IDS, cleanBuild } from './car/build.js';
 
 const KEY = 'driftline.save';
 const OLD_VIEW_KEY = 'driftline.view'; // phase 1: { mode: camera, fov }
@@ -21,6 +23,8 @@ export const DEFAULT_GRAPHICS = 'medium'; // High (GTAO) goes over the 7 ms budg
  */
 export const TRACK_LAYOUTS = Object.freeze({ 'kurogane-pass': 2 });
 const layoutOf = (trackId) => TRACK_LAYOUTS[trackId] ?? 1;
+/** Record classes (js/car/build.js recordClass): a tuned time never replaces a stock one. */
+export const RECORD_CLASSES = Object.freeze(['stock', 'tuned']);
 
 const DEFAULTS = Object.freeze({ trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS });
 
@@ -47,19 +51,33 @@ function merge(into, patch) {
   return into;
 }
 
+const keyOf = (trackId, mode, cls) => `${trackId}|${mode}|${cls}`;
+
 /**
  * Only well-formed records of the current track layout survive loading. Records from before layouts
- * existed count as layout 1.
+ * existed count as layout 1. Keys from before record classes (`track|mode`) become `track|mode|stock`;
+ * if both forms are there, the faster time wins. Unknown classes are dropped.
  */
 function cleanBest(raw) {
   const out = {};
   if (!isObject(raw)) return out;
   for (const [key, r] of Object.entries(raw)) {
     if (!isObject(r) || !isTime(r.time) || typeof r.carId !== 'string') continue;
+    const [trackId, mode, cls = 'stock', ...rest] = key.split('|');
+    if (mode === undefined || rest.length || !RECORD_CLASSES.includes(cls)) continue;
     const layout = r.layout ?? 1;
-    if (layout !== layoutOf(key.split('|')[0])) continue;
-    out[key] = { time: r.time, carId: r.carId, layout };
+    if (layout !== layoutOf(trackId)) continue;
+    const k = keyOf(trackId, mode, cls);
+    if (out[k] && out[k].time <= r.time) continue;
+    out[k] = { time: r.time, carId: r.carId, layout };
   }
+  return out;
+}
+
+/** One cleaned build per car; a missing or broken entry gives the car's default, field by field. */
+function cleanGarage(raw) {
+  const out = {};
+  for (const id of CAR_IDS) out[id] = cleanBuild(id, isObject(raw) ? raw[id] : undefined);
   return out;
 }
 
@@ -81,10 +99,12 @@ export function createSave(storage = defaultStorage()) {
 
   const settings = { ...DEFAULTS };
   let best = {};
+  let garage = cleanGarage(undefined);
   const saved = read(KEY);
   if (isObject(saved)) {
     merge(settings, saved);
     best = cleanBest(saved.best);
+    garage = cleanGarage(saved.garage);
   } else if (saved === undefined) {
     // No save yet: take over camera and field of view from phase 1. Its fov once was a level 0..3.
     const old = read(OLD_VIEW_KEY);
@@ -92,10 +112,8 @@ export function createSave(storage = defaultStorage()) {
   }
 
   function write() {
-    try { storage?.setItem(KEY, JSON.stringify({ ...settings, best })); } catch { /* private mode or full */ }
+    try { storage?.setItem(KEY, JSON.stringify({ ...settings, best, garage })); } catch { /* private mode or full */ }
   }
-
-  const keyOf = (trackId, mode) => `${trackId}|${mode}`;
 
   return {
     /** Current settings, a fresh copy. */
@@ -107,23 +125,41 @@ export function createSave(storage = defaultStorage()) {
       write();
     },
 
-    /** Best total time on a track in a mode, with the car it was set with. */
-    best(trackId, mode) {
-      const r = best[keyOf(trackId, mode)];
+    /**
+     * Best total time on a track in a mode and record class ('stock' | 'tuned'), with the car it was set
+     * with. An unknown class has no record.
+     * @returns {{ time: number, carId: string } | null}
+     */
+    best(trackId, mode, cls = 'stock') {
+      if (!RECORD_CLASSES.includes(cls)) return null;
+      const r = best[keyOf(trackId, mode, cls)];
       return r ? { time: r.time, carId: r.carId } : null;
     },
 
     /**
-     * Offer a finished run. Stores it and returns true if it beats the best time so far.
+     * Offer a finished run in a record class. Stores it and returns true if it beats the best time of that
+     * class so far. An unknown class is never stored.
      * @returns {boolean}
      */
-    record(trackId, mode, time, carId) {
-      if (!isTime(time)) return false;
-      const key = keyOf(trackId, mode);
+    record(trackId, mode, time, carId, cls = 'stock') {
+      if (!isTime(time) || !RECORD_CLASSES.includes(cls)) return false;
+      const key = keyOf(trackId, mode, cls);
       if (best[key] && best[key].time <= time) return false;
       best[key] = { time, carId: String(carId), layout: layoutOf(trackId) };
       write();
       return true;
+    },
+
+    /** A car's garage build, a cleaned copy (the default when missing or broken). @returns {Build} */
+    garage(carId) {
+      return cleanBuild(carId, garage[carId]);
+    },
+
+    /** Keep a car's build, cleaned field by field, and write it at once. Unknown cars are ignored. */
+    setGarage(carId, build) {
+      if (!CAR_IDS.includes(carId)) return;
+      garage[carId] = cleanBuild(carId, build);
+      write();
     },
   };
 }

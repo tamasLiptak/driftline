@@ -69,6 +69,24 @@ Sign conventions:
 Rule of thumb: change one number, then run the proof (below). Aids belong in `MODES`, car
 character in `CAR_SPECS`.
 
+### Garage parts (`buildSpec`)
+
+The garage's performance parts are the one place where the player changes the physics.
+`buildSpec(id, build)` in `js/physics/specs.js` runs `defineCar` again on a copy of the raw table with
+`PART_EFFECTS` applied. It returns `CAR_SPECS[id]` itself for a stock build. Values as of 2026-12-17:
+
+| Part | Effect |
+|---|---|
+| Turbo | power ×1.18 (Kaido) / ×1.11 (Brawler); torque curve ×0.74–0.85 below 40 % rpm (lag), ×1.05 from 50 % |
+| Cold-air intake | power ×1.03 |
+| Coilover | `springFreq` ×1.15, `damping` ×1.10, `antiRoll` ×1.15, `cgHeight` −0.015 m (the view also drops 0.015 m) |
+| Grip tires | `grip` ×1.045 front and rear |
+| Drift tires | `grip` front ×1.03, rear ×0.965 |
+
+Bounds are in `docs/superpowers/specs/2026-12-17-garage-design.md`. Drift must beat grip within each build:
+`node dev/balance.mjs --build=all` (stock, full-grip, full-drift, drift-tires). The pass is the touchy one:
+neighbouring drift-tire values fail it through a single wall touch, so rerun it after any part change.
+
 ## Diagnose a complaint
 
 | Symptom | First suspects |
@@ -127,7 +145,7 @@ Sources worth reading:
    - surfaces
    - the cost of one car step (under 0.05 ms)
    - full steering versus the best partial input
-2. `node dev/balance.mjs [trackId] [carId]`: grip lap against drift and drift plus boost lap on every track. **Drift must be faster than grip** for both cars. The pass balance is narrow, so rerun it after any layout change.
+2. `node dev/balance.mjs [trackId] [carId] [--build=stock|full-grip|full-drift|drift-tires|all]`: grip lap against drift and drift plus boost lap on every track. **Drift must be faster than grip** for both cars. The pass balance is narrow, so rerun it after any layout change.
 3. In the browser, use `DRIFTLINE.start({ trackId, carId, mode: 'arcade' | 'sim' })`, `await autopilot()`, `sim(s, p)` and `info()` (`slipDeg`, `kmh`). Compare `slipDeg` traces before and after.
 4. Report the numbers: lap times and the clean-drift count. Do not report how it "feels". Only the user can judge feel.
 

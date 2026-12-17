@@ -15,10 +15,30 @@ function canvasTexture(w, h, draw) {
 /** Kaido sticker art in the unused strip of the plan view (|x| > 0.86), [x, y, w, h] in atlas px. */
 export const KAIDO_DECALS = { banner: [0, 964, 704, 56], wing: [720, 964, 320, 56], quarter: [1056, 964, 280, 56] };
 
+/**
+ * Which layers the paint map draws for car `id`, livery on or off. Pure, no canvas.
+ * Panel gaps, vents and the Kaido's black lower body are body style and always stay; the pinstripe, the stickers
+ * and the Brawler's black-and-white livery belong to the livery.
+ */
+export function paintLayers(id, livery = true) {
+  const kaido = id !== 'brawlerV8', on = livery !== false;
+  return { gaps: true, vents: true, twoTone: kaido, pinstripe: on && kaido, stickers: on, flank: on && !kaido };
+}
+
 /** Full-colour paint map for one car. Flank on top (arc length × height), plan view below (z × |x|). */
-export function paintTexture(body, id, color) {
-  const d = body.d, L = body.outline.length;
-  return canvasTexture(ATLAS.w, ATLAS.h, (g) => {
+export function paintTexture(body, id, color, livery = true) {
+  return canvasTexture(ATLAS.w, ATLAS.h, (g) => drawPaint(g, body, id, color, livery));
+}
+
+/** Redraw a map made by paintTexture() in place (same canvas, same texture): new colour, livery on or off. */
+export function repaintTexture(tex, body, id, color, livery = true) {
+  drawPaint(tex.image.getContext('2d'), body, id, color, livery);
+  tex.needsUpdate = true;
+}
+
+function drawPaint(g, body, id, color, livery) {
+  const d = body.d, L = body.outline.length, layer = paintLayers(id, livery);
+  {
     const px = (s) => s / L * ATLAS.w, py = (y) => (ATLAS.yMax - y) / (ATLAS.yMax - ATLAS.yMin) * ATLAS.split;
     const tx = (z) => (body.zMax - z) / (body.zMax - body.zMin) * ATLAS.w, ty = (x) => ATLAS.split + 2 + x / ATLAS.xMax * (ATLAS.h - ATLAS.split - 4);
     const side = (z) => px(body.outline.sAtZ(z));
@@ -44,8 +64,10 @@ export function paintTexture(body, id, color) {
       g.fillRect(0, py(0.475), px(0.93), py(0.36) - py(0.475));
       g.fillRect(ATLAS.w - px(0.95), py(0.48), px(0.95), py(0.36) - py(0.48));
       // Pinstripe above the waist line.
-      g.fillStyle = '#b3261e';
-      g.fillRect(side(d.axle + arch + 0.02), py(0.592), side(-d.axle - arch - 0.02) - side(d.axle + arch + 0.02), 5);
+      if (layer.pinstripe) {
+        g.fillStyle = '#b3261e';
+        g.fillRect(side(d.axle + arch + 0.02), py(0.592), side(-d.axle - arch - 0.02) - side(d.axle + arch + 0.02), 5);
+      }
       // Door, wing and bumper gaps.
       gap([[side(0.71), py(0.86)], [side(0.73), py(0.5)], [side(0.70), py(0.24)], [side(-0.42), py(0.24)], [side(-0.52), py(0.4)], [side(-0.54), py(0.88)]]);
       gap([[px(0), py(0.508)], [side(d.axle + arch), py(0.508)]], 4);
@@ -59,7 +81,8 @@ export function paintTexture(body, id, color) {
       // Bonnet vents.
       for (let k = 0; k < 4; k++) line([[tx(1.2 + k * 0.035), ty(0.44)], [tx(1.2 + k * 0.035), ty(0.58)]], 7, black);
       // Stickers (invented names), each on its own backing so they read on any paint colour.
-      const text = (s, x, y, size, fill, sx = 1, font = 'italic 900') => {
+      if (layer.stickers) {
+      const text =(s, x, y, size, fill, sx = 1, font = 'italic 900') => {
         g.save(); g.translate(x, y); g.scale(sx, 1); g.font = `${font} ${size}px "Arial Black", Arial, sans-serif`;
         g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = fill; g.fillText(s, 0, 0); g.restore();
       };
@@ -79,21 +102,24 @@ export function paintTexture(body, id, color) {
       g.fillStyle = '#0e0f11'; round(g, x + 6, y + 12, w - 12, h - 24, 4); g.fill();
       for (let k = 0; k < 6; k++) for (let j = 0; j < 2; j++) if ((k + j) % 2 === 0) g.fillRect(x + 10 + k * 7, y + 14 + j * 14, 7, 14);
       text('NIGHT  RUN  CLUB', x + 160, y + h / 2, 22, '#f2f2ee', 0.95);
+      }
     } else {
       // Pro-drift livery in black and white over the base colour, so it reads on any paint. Race numbers and
       // sponsors are stickers (ART.proSheet): the atlas is shared by both mirrored halves, text would read backwards.
       const black = '#0d0e10', white = '#f3f2ee';
       const poly = (pts, style) => { g.fillStyle = style; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); };
       // Flank: black lower body that kicks up behind the door, a white flash and a thin pinstripe above its edge.
-      const edge = [[2.6, 0.4], [0.75, 0.37], [-0.5, 0.39], [-0.9, 0.62], [-1.05, 0.68], [-2.6, 0.64]];
-      const run = (dy) => edge.map(([z, y]) => [z > 2.3 ? 0 : z < -2.4 ? ATLAS.w : side(z), py(y + dy)]);
-      poly([...run(0), [ATLAS.w, ATLAS.split], [0, ATLAS.split]], black);
-      poly([...run(0.035), ...run(0.075).reverse()], white);
-      line(run(0.1), 4, black);
-      // Nose and tail faces: black up to the lamp line.
-      g.fillStyle = black;
-      g.fillRect(0, py(0.5), px(0.6), ATLAS.split - py(0.5));
-      g.fillRect(ATLAS.w - px(0.75), py(0.56), px(0.75), ATLAS.split - py(0.56));
+      if (layer.flank) {
+        const edge = [[2.6, 0.4], [0.75, 0.37], [-0.5, 0.39], [-0.9, 0.62], [-1.05, 0.68], [-2.6, 0.64]];
+        const run = (dy) => edge.map(([z, y]) => [z > 2.3 ? 0 : z < -2.4 ? ATLAS.w : side(z), py(y + dy)]);
+        poly([...run(0), [ATLAS.w, ATLAS.split], [0, ATLAS.split]], black);
+        poly([...run(0.035), ...run(0.075).reverse()], white);
+        line(run(0.1), 4, black);
+        // Nose and tail faces: black up to the lamp line.
+        g.fillStyle = black;
+        g.fillRect(0, py(0.5), px(0.6), ATLAS.split - py(0.5));
+        g.fillRect(ATLAS.w - px(0.75), py(0.56), px(0.75), ATLAS.split - py(0.56));
+      }
       // Bolt-on fenders: seam around each arch.
       for (const z of [d.axle, -d.axle]) {
         const r = arch + 0.13, pts = [];
@@ -106,12 +132,14 @@ export function paintTexture(body, id, color) {
       gap([[ATLAS.w - px(0.0), py(0.595)], [ATLAS.w - px(0.9), py(0.6)], [side(-d.axle - arch - 0.13), py(0.62)]], 4);
       gap([[tx(2.22), ty(0)], [tx(2.2), ty(0.6)], [tx(2.1), ty(0.74)], [tx(0.80), ty(0.80)], [tx(0.70), ty(0.74)], [tx(0.76), ty(0)]]);
       gap([[tx(-2.15), ty(0)], [tx(-2.12), ty(0.72)], [tx(-2.36), ty(0.74)], [tx(-2.4), ty(0)]]);
-      // Plan view: black cowl and glasshouse, white pinstripes along the bonnet, scoop mouths.
+      // Plan view: black cowl (a vent, always), black glasshouse and white pinstripes along the bonnet (livery), scoop mouths.
       g.fillStyle = black;
       g.fillRect(tx(0.74), ty(0), tx(0.55) - tx(0.74), ty(0.72) - ty(0));
-      g.fillRect(tx(0.36), ty(0) - 3, tx(-1.86) - tx(0.36), ty(0.78) - ty(0) + 3);
-      g.fillStyle = white;
-      g.fillRect(tx(2.15), ty(0.25), tx(0.82) - tx(2.15), ty(0.27) - ty(0.25));
+      if (layer.flank) {
+        g.fillRect(tx(0.36), ty(0) - 3, tx(-1.86) - tx(0.36), ty(0.78) - ty(0) + 3);
+        g.fillStyle = white;
+        g.fillRect(tx(2.15), ty(0.25), tx(0.82) - tx(2.15), ty(0.27) - ty(0.25));
+      }
       g.fillStyle = '#060607';
       g.beginPath(); g.roundRect(tx(1.62), ty(0.33), tx(1.38) - tx(1.62), ty(0.46) - ty(0.33), 12); g.fill();
     }
@@ -121,7 +149,7 @@ export function paintTexture(body, id, color) {
     shade.addColorStop(1, 'rgba(10,10,10,0.45)');
     g.fillStyle = shade;
     g.fillRect(0, py(0.42), ATLAS.w, ATLAS.split - py(0.42));
-  });
+  }
 }
 
 const round = (g, x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
