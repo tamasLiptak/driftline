@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createSave, DEFAULT_GRAPHICS, TRACK_LAYOUTS } from '../js/save.js';
 import { CAR_IDS, defaultBuild } from '../js/car/build.js';
 
-const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS };
+const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1 };
 
 /** Minimal stand-in for localStorage. */
 function fakeStorage(entries = {}) {
@@ -279,4 +279,30 @@ test('broken storage never throws: garage, setGarage, best and record keep worki
   const evil = { get turbo() { throw new Error('boom'); }, paint: 4 };
   save.setGarage('brawlerV8', evil);
   assert.deepEqual(save.garage('brawlerV8'), { ...defaultBuild('brawlerV8'), paint: 4 });
+});
+
+test('save: master volume 0..1, default 0.8, invalid values ignored', () => {
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const s = createSave(storage);
+  assert.equal(s.get().volume, 0.8);
+  s.set({ volume: 0.456 });
+  assert.equal(s.get().volume, 0.46);
+  for (const volume of [-0.1, 1.2, NaN, '0.5', null]) s.set({ volume });
+  assert.equal(createSave(storage).get().volume, 0.46, 'survives a reload, junk ignored');
+  s.set({ volume: 0 });
+  assert.equal(createSave(storage).get().volume, 0);
+});
+
+test('save: HUD map and gauge size 0.8..1.5, default 1, invalid values ignored', () => {
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const s = createSave(storage);
+  assert.equal(s.get().hudMap, 1);
+  assert.equal(s.get().hudGauge, 1);
+  s.set({ hudMap: 1.25, hudGauge: 0.8 });
+  for (const v of [0.5, 2, NaN, '1.2', null]) s.set({ hudMap: v, hudGauge: v });
+  const again = createSave(storage).get();
+  assert.equal(again.hudMap, 1.25);
+  assert.equal(again.hudGauge, 0.8);
 });

@@ -1,0 +1,185 @@
+/* --- HUD ------------------------------------------------------------------------------- */
+/* Calm race HUD (docs/superpowers/specs/2026-12-17-ui-redesign-design.md): white type straight on the
+   picture with a soft shadow, thin lines, big italic numbers. Colour is an accent only: teal boost,
+   yellow drift points, red shift zone and warnings, violet best. No plates behind text: only the
+   message band, the map disc and a faint darkening behind the gauge. Nothing that changes per frame
+   carries a filter or a shadow that must be repainted with it. */
+.hud {
+  position: absolute;
+  inset: 0;
+  font: 500 clamp(13px, min(1.8vh, 1.27vw), 30px)/1.2 var(--display);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  text-shadow: var(--shadow-text);
+  user-select: none;
+}
+.hud > * { position: absolute; }
+/* An open panel owns the screen. */
+#ui:has(> .menu:not([hidden])) > .hud, #ui:has(> .menu-loading:not([hidden])) > .hud { visibility: hidden; }
+
+.hud-label {
+  display: block;
+  font: 600 max(10px, 0.74em)/1.2 var(--body);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--text);
+  opacity: 0.86;
+}
+
+/* Top left: lap (a pass: distance to the finish), lap times. */
+.hud-laps { top: 1.5em; left: 2em; contain: layout paint; padding: 0.2em 0.4em 0.4em 0; }
+.lap-big { display: flex; align-items: baseline; gap: 0.12em; margin-top: 0.1em; }
+.lap-now { font-size: 4.6em; font-style: italic; font-weight: 800; line-height: 0.9; letter-spacing: -0.01em; }
+.lap-of { font-size: 1.7em; font-style: italic; font-weight: 700; color: var(--dim); }
+.hud-laps dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  align-items: baseline;
+  gap: 0.05em 0.9em;
+  margin: 0.45em 0 0;
+}
+.hud-laps dt { font: 600 max(10px, 0.74em)/1.2 var(--body); letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.86; }
+.hud-laps dd { margin: 0; font-size: 1.2em; font-style: italic; font-weight: 700; }
+.hud-laps dd.is-best { color: var(--best); }
+
+/* Top right: progress big, total time beneath. */
+.hud-race { top: 1.5em; right: 2em; contain: layout paint; padding: 0.2em 0 0.4em 0.4em; text-align: right; }
+.race-big { display: flex; align-items: baseline; justify-content: flex-end; gap: 0.08em; margin-top: 0.1em; }
+.race-pct { font-size: 4.6em; font-style: italic; font-weight: 800; line-height: 0.9; letter-spacing: -0.01em; }
+.race-unit { font-size: 1.7em; font-style: italic; font-weight: 700; color: var(--dim); }
+.race-row { display: flex; align-items: baseline; justify-content: flex-end; gap: 0.75em; margin-top: 0.45em; }
+.race-row .hud-label { display: inline; }
+.race-time { font-size: 1.6em; font-style: italic; font-weight: 700; }
+
+/* Top centre: one band for messages. Blue, translucent, fading out at both ends, hairlines above and below. */
+.hud-band, .hud-drift { left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.hud-band { top: 1.7em; width: 40em; height: 2.75em; contain: strict; }
+.band {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.85em;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, rgb(14 32 70 / 0.6) 24%, rgb(14 32 70 / 0.6) 76%, transparent);
+}
+.band::before, .band::after {
+  content: "";
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.32), transparent);
+}
+.band::before { top: 0; }
+.band::after { bottom: 0; }
+.band strong { font-size: 1.55em; font-style: italic; font-weight: 700; letter-spacing: 0.01em; text-transform: uppercase; }
+.band-detail { font: 500 0.95em/1.2 var(--body); color: var(--dim); white-space: pre; }
+.band-toast.is-bank strong { color: var(--boost); }
+.band-toast.is-lost strong { color: var(--alert); }
+.band-toast.is-best .band-detail { color: var(--best); }
+.has-hint .band-toast { visibility: hidden; }
+.has-hint .band-hint { opacity: 1; }
+.band-hint strong { color: var(--alert); }
+.band-hint::after { background: linear-gradient(90deg, transparent, var(--alert), transparent); height: 2px; }
+
+/* Drift points under the band: plain numbers, the multiplier in yellow. */
+.hud-drift { top: 5.2em; opacity: 0; transition: opacity 0.18s; }
+.hud-drift.is-on { opacity: 1; }
+.drift-pop { text-align: center; transform-origin: 50% 40%; }
+.drift-line { display: flex; align-items: baseline; justify-content: center; gap: 0.35em; }
+.drift-score { font-size: 3em; font-style: italic; font-weight: 800; line-height: 1; }
+.drift-mult { font-size: 1.75em; font-style: italic; font-weight: 700; color: var(--drift); }
+.drift-sub { display: flex; justify-content: center; gap: 1.1em; margin-top: 0.15em; font: 600 0.85em/1.2 var(--body); letter-spacing: 0.04em; }
+.drift-angle { color: var(--dim); }
+.drift-gain { color: var(--pending); }
+
+/* Bottom left: round heading-up map. */
+/* --hud-map (Settings, 0.8..1.5) scales the whole block, its margins included. */
+.hud-map { left: 1.8em; bottom: 1.2em; width: 12.5em; font-size: calc(var(--hud-map, 1) * 1em); }
+.map-disc {
+  position: relative;
+  width: 12.5em;
+  height: 12.5em;
+  border-radius: 50%;
+  overflow: hidden;
+  contain: strict;
+  background: radial-gradient(circle closest-side, rgb(10 16 28 / 0.5), rgb(10 16 28 / 0.66));
+}
+.map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Fade the road into the rim, then a thin white ring. */
+.map-shade {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgb(255 255 255 / 0.82);
+  background: radial-gradient(circle closest-side, transparent 72%, rgb(10 16 28 / 0.7) 100%);
+}
+/* The car: fixed, pointing up, a little below the centre (CAR_Y in js/ui/minimap.js). */
+.map-car {
+  position: absolute;
+  left: 50%;
+  top: 59%;
+  width: 0.95em;
+  height: 1.15em;
+  translate: -50% -50%;
+  background: var(--text);
+  clip-path: polygon(50% 0, 100% 100%, 50% 80%, 0 100%);
+}
+.map-name {
+  margin-top: 0.6em;
+  text-align: center;
+  font: 600 max(10px, 0.74em)/1.2 var(--body);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+/* Bottom right: gauge. SVG in a 232 x 200 unit box; speed and gear are HTML on top. */
+/* --hud-gauge (Settings, 0.8..1.5) scales the gauge like --hud-map scales the map. */
+.hud-gauge {
+  font-size: calc(var(--hud-gauge, 1) * 1em);
+  right: 1.6em;
+  bottom: 1em;
+  width: 16em;
+  height: 13.8em;
+  contain: strict;
+  background: radial-gradient(closest-side at 43% 50%, rgb(0 0 0 / 0.34), rgb(0 0 0 / 0.14) 62%, transparent);
+}
+.g-svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
+.g-live { will-change: transform; } /* own layer: a frame repaints only the fills */
+.g-svg path { fill: none; }
+.g-case { stroke: rgb(0 0 0 / 0.26); stroke-width: 7; }
+.g-line { stroke: rgb(255 255 255 / 0.5); stroke-width: 1.5; }
+.g-redline { stroke: var(--alert); stroke-width: 3; }
+.g-ticks { stroke: var(--text); stroke-width: 1.6; }
+.g-minor { stroke-width: 1; stroke-opacity: 0.7; }
+.g-rpm { stroke: var(--text); stroke-width: 5; }
+.g-zone { stroke: var(--alert); stroke-width: 5; }
+.g-bar-track { stroke: rgb(255 255 255 / 0.18); stroke-width: 5; }
+.g-pending { stroke: var(--pending); stroke-opacity: 0.6; stroke-width: 5; }
+.g-boost { stroke: var(--boost); stroke-width: 5; }
+.is-firing .g-boost { stroke: var(--text); }
+.g-ready { stroke: rgb(255 255 255 / 0.35); stroke-width: 1.5; }
+.is-ready .g-ready { stroke: var(--text); }
+
+:where(.g-svg) text { font-family: var(--display); fill: var(--text); paint-order: stroke; stroke: rgb(0 0 0 / 0.35); stroke-width: 2.5px; }
+.g-num { font-size: 13px; font-style: italic; font-weight: 700; }
+.g-num.is-red { fill: var(--alert); }
+.g-bar-label { font: 600 7.5px var(--body); letter-spacing: 1.6px; text-transform: uppercase; fill: var(--dim); stroke-width: 2px; }
+.g-boost-value { font-size: 12px; font-style: italic; font-weight: 800; fill: var(--boost); }
+
+.g-read, .g-gearbox { position: absolute; left: 43.1%; translate: -50% 0; display: flex; flex-direction: column; align-items: center; }
+.g-read { top: 30%; }
+.g-speed { font-size: 4.3em; font-style: italic; font-weight: 800; line-height: 0.9; letter-spacing: -0.01em; }
+.g-unit { font: 600 max(9px, 0.68em)/1.2 var(--body); letter-spacing: 0.16em; color: var(--dim); }
+.g-gearbox { top: 76%; }
+.g-gear { font-size: 2.1em; font-style: italic; font-weight: 800; line-height: 1; }
+.is-shift .g-gear { color: var(--alert); }
+.g-mode { margin-top: 0.15em; font: 600 max(8px, 0.58em)/1.2 var(--body); letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-drift { transition: none; }
+}

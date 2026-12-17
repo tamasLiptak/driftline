@@ -1,0 +1,96 @@
+/* DRIFTLINE base: fonts, colour tokens, page. css/hud.css styles the race HUD, css/menu.css the menus.
+   Barlow and Barlow Condensed: SIL Open Font License 1.1, see fonts/LICENSE-barlow*.txt. */
+@font-face {
+  font-family: "Barlow";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../fonts/barlow-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../fonts/barlow-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../fonts/barlow-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../fonts/barlow-condensed-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../fonts/barlow-condensed-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../fonts/barlow-condensed-latin-700-italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: italic;
+  font-weight: 800;
+  font-display: swap;
+  src: url("../fonts/barlow-condensed-latin-800-italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: italic;
+  font-weight: 900;
+  font-display: swap;
+  src: url("../fonts/barlow-condensed-latin-900-italic.woff2") format("woff2");
+}
+
+/* DRIFTLINE UI (docs/superpowers/specs/2026-12-17-ui-redesign-design.md): white type on the picture, colour only as
+   an accent. pink = highlight and focus accent, teal-blue = boost, yellow = drift points, red = warning and shift zone,
+   violet = best. */
+:root {
+  --ink: #0d1013;
+  --plate: rgb(13 16 19 / 0.76);
+  --text: #f3f1ea;
+  --dim: #bfc1bd;
+  --line: rgb(243 241 234 / 0.22);
+  --drift: #ffd21f;
+  --boost: #19e6d4;               /* teal */
+  --pending: #b5e3ff;
+  --alert: #ff5a45;
+  --best: #cda6ff;
+  --accent: #ff3d8b;               /* pink highlight */
+  --panel: rgb(10 12 18 / 0.72);    /* dark, semi-transparent menu panel */
+  --panel-line: rgb(255 255 255 / 0.12);
+  --tile: rgb(14 16 22 / 0.78);     /* unselected menu tile */
+  --shadow-text: 0 0.06em 0.35em rgb(0 0 0 / 0.55), 0 0 1.2em rgb(0 0 0 / 0.35);
+  --display: "Barlow Condensed", Bahnschrift, "DIN Alternate", "Roboto Condensed", "Segoe UI", system-ui, sans-serif;
+  --body: "Barlow", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--body);
+}
+#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#ui { position: fixed; inset: 0; pointer-events: none; }
+

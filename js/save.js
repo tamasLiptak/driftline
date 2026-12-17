@@ -26,12 +26,16 @@ const layoutOf = (trackId) => TRACK_LAYOUTS[trackId] ?? 1;
 /** Record classes (js/car/build.js recordClass): a tuned time never replaces a stock one. */
 export const RECORD_CLASSES = Object.freeze(['stock', 'tuned']);
 
-const DEFAULTS = Object.freeze({ trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS });
+const DEFAULTS = Object.freeze({ trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1 });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
 
 /** Per field: is this value acceptable? */
+/** Size of the HUD map and gauge, 0.8..1.5 (Settings). */
+export const HUD_SCALE = Object.freeze({ min: 0.8, max: 1.5 });
+const hudScale = (v) => typeof v === 'number' && Number.isFinite(v) && v >= HUD_SCALE.min && v <= HUD_SCALE.max;
+
 const VALID = {
   trackId: (v) => SAVE_TRACKS.includes(v),
   carId: (v) => SAVE_CARS.includes(v),
@@ -40,13 +44,16 @@ const VALID = {
   camera: (v) => CAMERAS.includes(v),
   fov: (v) => typeof v === 'number' && Number.isFinite(v) && v >= FOV_MIN && v <= FOV_MAX,
   graphics: (v) => SAVE_GRAPHICS.includes(v),
+  volume: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
+  hudMap: (v) => hudScale(v),
+  hudGauge: (v) => hudScale(v),
 };
 
 /** Copy the valid fields of `patch` onto `into`. */
 function merge(into, patch) {
   if (!isObject(patch)) return into;
   for (const key of Object.keys(VALID)) {
-    if (key in patch && VALID[key](patch[key])) into[key] = key === 'fov' ? Math.round(patch[key]) : patch[key];
+    if (key in patch && VALID[key](patch[key])) into[key] = key === 'fov' ? Math.round(patch[key]) : key === 'volume' || key === 'hudMap' || key === 'hudGauge' ? Math.round(patch[key] * 100) / 100 : patch[key];
   }
   return into;
 }

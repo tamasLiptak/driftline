@@ -1,19 +1,51 @@
-// DRIFTLINE HUD: lap times top left, drift readout top center, map bottom left, instruments
-// bottom right. Reads car, drift and race state; writes to the DOM only when a shown value changes.
-// A circuit shows "Lap 2/3" with lap times; a pass shows the run time, progress and the record.
+// DRIFTLINE HUD (docs/superpowers/specs/2026-12-17-ui-redesign-design.md): white type on the picture,
+// thin lines, big numbers, colour only as an accent.
+// Top left: lap (a pass: distance to the finish) and lap times. Top right: progress and total time.
+// Top centre: a band for messages, the drift points beneath. Bottom left: the map. Bottom right: an
+// open rpm arc with speed and gear, the boost bar beside it.
+// Reads car, drift and race state; writes to the DOM only when a shown value changes, at most once
+// per element and frame, and never reads layout in the frame loop.
 import { h, onChange, textSetter, classSetter, formatCentis, toCentis, formatInt } from './dom.js';
 import { createMinimap } from './minimap.js';
 
-const SHIFT_ZONE = 0.9;      // share of redline where the rpm bar turns red
+const SHIFT_ZONE = 0.9;      // share of redline where the red zone starts
 const MIN_BOOST = 10;        // % needed to fire
-const TOAST_MS = 2000;
+const TOAST_MS = 2200;
+const POP_MS = 220;
+const FINISH_CALLS = [500, 100]; // m before the end of a pass
 
 const percent = (v) => Math.min(100, Math.max(0, Number.isFinite(v) ? v : 0));
+const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 
-/** Show the part of a full-width fill between two percentages. Clipping causes no layout. */
-function rangeSetter(el) {
-  const set = onChange((v) => { el.style.clipPath = v; });
-  return (from, to) => set(`inset(0 ${(100 - to).toFixed(1)}% 0 ${from.toFixed(1)}%)`);
+// Gauge geometry in SVG units (viewBox 0 0 232 200). Angles in degrees, clockwise from +x (y points down).
+const C = 100, R = 86;
+const FROM = 150, SWEEP = 240;                  // open at the bottom
+const BAR_X = 213, BAR_TOP = 40, BAR_BOTTOM = 160; // boost bar
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function s(tag, attrs = {}, ...children) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
+  el.append(...children);
+  return el;
+}
+const xy = (deg, r) => {
+  const a = deg * Math.PI / 180;
+  return [C + r * Math.cos(a), C + r * Math.sin(a)];
+};
+const point = (deg, r) => xy(deg, r).map((v) => v.toFixed(2)).join(' ');
+/** Arc path from one angle to another, clockwise. */
+function arc(from, to, r = R) {
+  return `M ${point(from, r)} A ${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${point(to, r)}`;
+}
+/** A path that shows 0..100 % of its length through stroke-dashoffset. */
+function fillPath(cls, d) {
+  return s('path', { class: cls, d, pathLength: 100, 'stroke-dasharray': '100 200', 'stroke-dashoffset': 100 });
+}
+/** Setter for a fill path, in visible steps of half a percent. */
+function fillSetter(el) {
+  const set = onChange((v) => { el.setAttribute('stroke-dashoffset', v); });
+  return (pct) => set((100 - Math.round(percent(pct) * 2) / 2).toFixed(1));
 }
 
 /** What kind of race a track runs: open pass with one run, or a circuit with laps. */
@@ -21,6 +53,65 @@ function raceShape(track) {
   const pass = track?.closed === false || track?.def?.kind === 'pass';
   const laps = track?.laps ?? track?.def?.laps ?? (pass ? 1 : 3);
   return { pass, laps: Math.max(1, laps) };
+}
+
+/**
+ * Gauge: a thin open rpm arc with ticks and numbers in thousands, red from the shift point, and a
+ * slim boost bar. The scale is drawn once per redline into a static SVG; the moving fills sit in a
+ * second SVG, so a frame repaints only them. Speed and gear are HTML for a real text shadow.
+ */
+function createGauge() {
+  const scale = s('g');
+  const fixed = s('svg', { class: 'g-svg', viewBox: '0 0 232 200', 'aria-hidden': 'true' }, scale,
+    s('path', { class: 'g-bar-track', d: `M ${BAR_X} ${BAR_BOTTOM} L ${BAR_X} ${BAR_TOP}` }),
+    s('text', { class: 'g-bar-label', x: BAR_X + 12, y: (BAR_TOP + BAR_BOTTOM) / 2, transform: `rotate(-90 ${BAR_X + 12} ${(BAR_TOP + BAR_BOTTOM) / 2})`, 'text-anchor': 'middle' }, 'Boost'));
+
+  const rpmFill = fillPath('g-rpm', '');
+  const zoneFill = fillPath('g-zone', '');
+  const bar = `M ${BAR_X} ${BAR_BOTTOM} L ${BAR_X} ${BAR_TOP}`;
+  const pendingFill = fillPath('g-pending', bar);
+  const boostFill = fillPath('g-boost', bar);
+  const readyY = BAR_BOTTOM - (BAR_BOTTOM - BAR_TOP) * MIN_BOOST / 100;
+  const boostValue = s('text', { class: 'g-boost-value', x: BAR_X, y: BAR_BOTTOM + 16, 'text-anchor': 'middle' });
+  const live = s('svg', { class: 'g-svg g-live', viewBox: '0 0 232 200', 'aria-hidden': 'true' },
+    rpmFill, zoneFill, pendingFill, boostFill,
+    s('path', { class: 'g-ready', d: `M ${BAR_X - 6} ${readyY} L ${BAR_X + 6} ${readyY}` }),
+    boostValue);
+
+  const speed = h('span.g-speed'), gear = h('span.g-gear'), modeLine = h('span.g-mode');
+  const el = h('div.hud-gauge', { role: 'img', 'aria-label': 'Speed, gear, rpm and boost' },
+    fixed, live,
+    h('div.g-read', null, speed, h('span.g-unit', null, 'km/h')),
+    h('div.g-gearbox', null, gear, modeLine));
+
+  /** Redraw the scale for another engine: ticks every 500 rpm, numbers every 1000. */
+  function setRedline(redline) {
+    const top = Math.max(1, Math.ceil(redline / 1000));
+    const zone = SHIFT_ZONE * redline / 1000;
+    const at = (krpm) => FROM + SWEEP * krpm / top;
+    const minor = [], major = [];
+    const labels = [];
+    for (let j = 0; j <= top * 2; j++) {
+      const deg = at(j / 2);
+      (j % 2 ? minor : major).push(`M ${point(deg, R - 1)} L ${point(deg, j % 2 ? R - 5 : R - 9)}`);
+      if (j % 2 === 0) {
+        const [x, y] = xy(deg, R - 18);
+        labels.push(s('text', { class: j / 2 >= zone ? 'g-num is-red' : 'g-num', x: x.toFixed(1), y: (y + 4).toFixed(1), 'text-anchor': 'middle' }, String(j / 2)));
+      }
+    }
+    scale.replaceChildren(
+      s('path', { class: 'g-case', d: arc(FROM, FROM + SWEEP, R - 2) }),
+      s('path', { class: 'g-line', d: arc(FROM, at(zone)) }),
+      s('path', { class: 'g-redline', d: arc(at(zone), FROM + SWEEP, R - 3) }),
+      s('path', { class: 'g-ticks', d: major.join(' ') }),
+      s('path', { class: 'g-ticks g-minor', d: minor.join(' ') }),
+      ...labels);
+    rpmFill.setAttribute('d', arc(FROM, at(zone)));
+    zoneFill.setAttribute('d', arc(at(zone), FROM + SWEEP));
+    return { zone: zone / top, scale: redline / 1000 / top };
+  }
+
+  return { el, rpmFill, zoneFill, boostFill, pendingFill, boostValue, speed, gear, modeLine, setRedline };
 }
 
 /**
@@ -32,81 +123,111 @@ export function createHud(root, track) {
   let shape = raceShape(track);
   let record = null;   // best total time on this track and mode, shown on a pass
   let runTrack = track;
-  const span = (cls) => h(`span.${cls}`);
+  let liveRace = null; // the race object last seen in update(), for event texts
+  const span = (cls, text) => h(`span.${cls}`, null, text);
 
-  // Lap times.
-  const lap = span('lap-count'), time = h('div.lap-time');
-  const last = h('dd'), best = h('dd'), lastLabel = h('dt', null, 'Last'), bestLabel = h('dt', null, 'Best');
+  // Top left: lap or distance to the finish, lap times.
+  const lapLabel = span('hud-label'), lapNow = span('lap-now'), lapOf = span('lap-of');
+  const lastLabel = h('dt'), last = h('dd'), bestLabel = h('dt'), best = h('dd.is-best');
+  const lastRow = [lastLabel, last];
   const laps = h('div.hud-laps', null,
-    lap, time,
+    lapLabel,
+    h('div.lap-big', null, lapNow, lapOf),
     h('dl', null, lastLabel, last, bestLabel, best));
 
-  // Drift readout.
-  const angle = span('drift-angle'), score = span('drift-score'), mult = span('drift-mult'), gain = h('div.drift-gain');
-  const driftBox = h('div.hud-drift', null, angle, h('div.drift-side', null, h('div.drift-line', null, score, mult), gain));
+  // Top right: progress and total time.
+  const pct = span('race-pct'), time = span('race-time');
+  const raceBox = h('div.hud-race', null,
+    span('hud-label', 'Progress'),
+    h('div.race-big', null, pct, span('race-unit', '%')),
+    h('div.race-row', null, span('hud-label', 'Time'), time));
 
-  // Messages.
-  const toastTitle = h('strong'), toastDetail = span('toast-detail');
-  const toast = h('div.hud-toast', { role: 'status' }, toastTitle, toastDetail);
-  const hintTitle = h('strong'), hintDetail = h('span');
-  const hint = h('div.hud-hint', { role: 'status' }, hintTitle, hintDetail);
+  // Top centre: the message band, drift points beneath.
+  const toastTitle = h('strong'), toastDetail = span('band-detail');
+  const toast = h('div.band.band-toast', { role: 'status' }, toastTitle, toastDetail);
+  const hintTitle = h('strong'), hintDetail = span('band-detail');
+  const hint = h('div.band.band-hint', { role: 'status' }, hintTitle, hintDetail);
+  const bandBox = h('div.hud-band', null, toast, hint);
 
-  // Instruments.
-  const gear = span('dash-gear'), speed = span('dash-speed');
-  const gearbox = h('span'), mode = h('span');
-  const rpmFill = h('div.bar-fill'), boostFill = h('div.bar-fill'), boostPending = h('div.bar-pending');
-  const boostValue = span('boost-value');
-  const rpmBar = h('div.bar.bar-rpm', { style: `--zone: ${SHIFT_ZONE * 100}%` }, rpmFill);
-  const boostRow = h('div.dash-boost', null,
-    h('span', null, 'Boost'),
-    h('div.bar.bar-boost', { style: `--min: ${MIN_BOOST}%` }, boostPending, boostFill),
-    boostValue);
-  const dash = h('div.hud-dash', null,
-    h('div.dash-main', null,
-      gear,
-      h('div.dash-read', null, speed, h('span.dash-unit', null, 'km/h'))),
-    rpmBar, boostRow,
-    h('div.dash-foot', null, mode, gearbox));
+  const score = span('drift-score'), mult = span('drift-mult'), angle = span('drift-angle'), gain = span('drift-gain');
+  const driftPop = h('div.drift-pop', null,
+    h('div.drift-line', null, score, mult),
+    h('div.drift-sub', null, angle, gain));
+  const driftBox = h('div.hud-drift', null, driftPop);
 
-  const el = h('div.hud', null, laps, driftBox, toast, hint, map.el, dash);
+  const g = createGauge();
+  const el = h('div.hud', null, laps, raceBox, bandBox, driftBox, map.el, g.el);
   root.append(el);
-  const labelRows = () => {
-    lastLabel.textContent = shape.pass ? 'Progress' : 'Last';
+
+  function labelRows() {
+    lapLabel.textContent = shape.pass ? 'To finish' : 'Lap';
+    lastLabel.textContent = 'Last';
     bestLabel.textContent = shape.pass ? 'Record' : 'Best';
-  };
+    for (const node of lastRow) node.hidden = shape.pass;
+  }
   labelRows();
 
+  let dial = { zone: SHIFT_ZONE, scale: 1 }; // red zone start and redline as shares of the scale
   const set = {
-    lap: textSetter(lap), last: textSetter(last), best: textSetter(best),
+    lapNow: textSetter(lapNow), lapOf: textSetter(lapOf), last: textSetter(last), best: textSetter(best),
+    pct: textSetter(pct),
     time: onChange((cs) => { time.textContent = formatCentis(cs); }),
     angle: textSetter(angle), mult: textSetter(mult), gain: textSetter(gain),
     score: onChange((n) => { score.textContent = formatInt(n); }),
     drifting: classSetter(driftBox, 'is-on'),
-    gear: textSetter(gear), speed: textSetter(speed), gearbox: textSetter(gearbox), mode: textSetter(mode),
-    shiftNow: classSetter(dash, 'is-shift'),
-    rpm: rangeSetter(rpmFill), boost: rangeSetter(boostFill), pending: rangeSetter(boostPending),
-    boostValue: textSetter(boostValue),
-    boostReady: classSetter(boostRow, 'is-ready'), boosting: classSetter(boostRow, 'is-firing'),
+    gear: textSetter(g.gear), speed: textSetter(g.speed), modeLine: textSetter(g.modeLine),
+    redline: onChange((r) => { dial = g.setRedline(r); }),
+    // One class string for the gauge, so its states cost one write per frame at most.
+    state: onChange((cls) => { g.el.className = cls; }),
+    rpm: fillSetter(g.rpmFill), zone: fillSetter(g.zoneFill),
+    boost: fillSetter(g.boostFill), pending: fillSetter(g.pendingFill),
+    boostValue: textSetter(g.boostValue),
     hint: onChange((key) => {
-      hint.classList.toggle('is-on', key !== '');
-      hint.classList.toggle('is-alert', key === 'wrongWay');
+      bandBox.classList.toggle('has-hint', key !== '');
       if (key === 'wrongWay') { hintTitle.textContent = 'Wrong way'; hintDetail.textContent = 'Turn around'; }
-      if (key === 'missed') { hintTitle.textContent = 'Checkpoint missed'; hintDetail.textContent = 'Drive back to the red marker or reset the car'; }
+      if (key === 'missed') { hintTitle.textContent = 'Checkpoint missed'; hintDetail.textContent = 'Drive back to the marked checkpoint or reset the car'; }
     })
   };
 
   let toastAnimation = null;
+  let popAnimation = null;
   let lastPending = 0;   // what a wall or spin takes away is already gone when its event arrives
   let lastBest = null;
+  let calls = new Set(); // finish calls already made on this run
 
   function showToast(title, detail, kind) {
     toastTitle.textContent = title;
     toastDetail.textContent = detail;
-    toast.className = `hud-toast is-${kind}`;
+    toast.className = `band band-toast is-${kind}`;
     toastAnimation?.cancel();
     toastAnimation = toast.animate([
-      { opacity: 0 }, { opacity: 1, offset: 0.06 }, { opacity: 1, offset: 0.82 }, { opacity: 0 }
+      { opacity: 0 }, { opacity: 1, offset: 0.06 }, { opacity: 1, offset: 0.84 }, { opacity: 0 }
     ], { duration: TOAST_MS });
+  }
+
+  /** Short, small pop of the drift points when a new drift starts. Off with reduced motion. */
+  function popDrift() {
+    if (reducedMotion?.matches || typeof driftPop.animate !== 'function') return;
+    popAnimation?.cancel();
+    popAnimation = driftPop.animate([
+      { transform: 'scale(1.07)' }, { transform: 'scale(1)' }
+    ], { duration: POP_MS, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' });
+  }
+
+  /** Share of the whole race done, 0..1. */
+  function raceDone(race) {
+    if (race.finished) return 1;
+    const length = runTrack.length ?? 0;
+    if (!race.running || !(length > 0)) return 0;
+    const dist = race.progress ?? 0;
+    if (shape.pass) {
+      const start = runTrack.startDist ?? 0;
+      return Math.min(1, Math.max(0, (dist - start) / Math.max(1, length - start)));
+    }
+    // Just over the line the projection can still sit at the end of the last lap.
+    const lapDist = race.nextCheckpoint === 0 && dist > length / 2 ? 0 : dist;
+    const lap = Math.min(race.lap, shape.laps) - 1;
+    return Math.min(1, Math.max(0, (lap * length + lapDist) / (shape.laps * length)));
   }
 
   return {
@@ -115,20 +236,26 @@ export function createHud(root, track) {
 
     /** Refresh all values. Call once per frame. */
     update({ car, drift, race, manual, mode: driveMode }) {
+      liveRace = race;
+      set.redline(car.spec?.redline ?? 7000);
       set.speed(Math.round(Math.abs(car.speed) * 3.6));
       set.gear(car.gear < 0 ? 'R' : car.gear === 0 ? 'N' : car.gear);
-      set.rpm(0, percent(car.rpm * 100));
-      set.shiftNow(manual && car.rpm >= SHIFT_ZONE && car.gear > 0);
-      set.gearbox(manual ? 'Manual' : 'Automatic');
-      set.mode(driveMode === 'sim' ? 'Sim' : 'Arcade');
+      const rpm = percent(car.rpm * 100) / 100;
+      set.rpm(Math.min(rpm, SHIFT_ZONE) / SHIFT_ZONE * 100);
+      set.zone((rpm * dial.scale - dial.zone) / (1 - dial.zone) * 100);
+      set.modeLine(`${driveMode === 'sim' ? 'Sim' : 'Arcade'} · ${manual ? 'Manual' : 'Auto'}`);
 
       const boost = percent(drift.boost);
       const withPending = drift.active ? percent(boost + drift.pending) : boost;
-      set.boost(0, boost);
-      set.pending(boost, withPending);
-      set.boostValue(`${Math.round(boost)}%`);
-      set.boosting(car.boosting > 0.05);
-      set.boostReady(boost >= MIN_BOOST);
+      set.boost(boost);
+      set.pending(withPending);
+      set.boostValue(String(Math.round(boost)));
+      const hot = rpm >= SHIFT_ZONE;
+      set.state('hud-gauge'
+        + (hot ? ' is-hot' : '')
+        + (manual && hot && car.gear > 0 ? ' is-shift' : '')
+        + (boost >= MIN_BOOST ? ' is-ready' : '')
+        + (car.boosting > 0.05 ? ' is-firing' : ''));
 
       set.drifting(drift.active);
       if (drift.active) {
@@ -139,17 +266,26 @@ export function createHud(root, track) {
         set.gain(`+${Math.round(drift.pending)}% boost`);
       }
 
+      const done = raceDone(race);
+      set.pct(String(Math.floor(done * 100)));
+      set.time(toCentis(race.totalTime ?? race.lapTime));
       if (shape.pass) {
-        // Share of the road between the start line and the finish.
-        const start = runTrack.startDist ?? 0, length = runTrack.length ?? 1;
-        const done = race.finished ? 1 : percent(((race.progress ?? 0) - start) / Math.max(1, length - start) * 100) / 100;
-        set.lap('Run');
-        set.time(toCentis(race.totalTime ?? race.lapTime));
-        set.last(`${Math.floor(done * 100)}%`);
+        const left = race.finished ? 0 : Math.max(0, (runTrack.length ?? 0) - Math.max(race.progress ?? 0, runTrack.startDist ?? 0));
+        if (left >= 1000) { set.lapNow((left / 1000).toFixed(1)); set.lapOf('km'); }
+        else { set.lapNow(String(Math.ceil(left / 10) * 10)); set.lapOf('m'); }
         set.best(formatCentis(toCentis(record)));
+        if (race.running && !race.finished) {
+          for (const m of FINISH_CALLS) {
+            if (left <= m && !calls.has(m)) {
+              for (const other of FINISH_CALLS) if (other >= m) calls.add(other);
+              showToast(`${m} m to finish`, '', 'info');
+            }
+          }
+          if (left > FINISH_CALLS[0] + 100) calls.clear(); // a restart or a long reset
+        }
       } else {
-        set.lap(`Lap ${Math.min(race.lap, shape.laps)}/${shape.laps}`);
-        set.time(toCentis(race.lapTime));
+        set.lapNow(String(Math.min(race.lap, shape.laps)));
+        set.lapOf(`/${shape.laps}`);
         set.last(formatCentis(toCentis(race.lastLap)));
         set.best(formatCentis(toCentis(race.bestLap)));
       }
@@ -161,7 +297,7 @@ export function createHud(root, track) {
     /** @param {object|null} e DriftEvent */
     onDriftEvent(e) {
       if (!e) return;
-      if (e.type === 'start') { lastPending = 0; return; }
+      if (e.type === 'start') { lastPending = 0; popDrift(); return; }
       if (e.type !== 'end') return;
       const lost = Math.round(lastPending);
       lastPending = 0;
@@ -178,22 +314,26 @@ export function createHud(root, track) {
     onRaceEvent(e) {
       if (e?.type === 'finish') {
         const fast = record == null || e.time < record; // the first finish is a record too
-        showToast(formatCentis(toCentis(e.time)), fast ? 'Finish, new record' : 'Finish', fast ? 'best' : 'lap');
+        showToast('Finish', `${formatCentis(toCentis(e.time))}${fast ? '  New record' : ''}`, fast ? 'best' : 'info');
         return;
       }
       if (e?.type !== 'lap') return;
-      const delta = lastBest == null ? null : e.time - lastBest;
+      const lap = Math.min(liveRace?.lap ?? 0, shape.laps);
+      const title = lap >= shape.laps ? 'Final lap' : lap > 0 ? `Lap ${lap}/${shape.laps}` : 'Lap';
+      const delta = lastBest == null || e.best ? null : e.time - lastBest;
       const detail = [
-        e.best ? 'Best lap' : 'Lap time',
-        delta == null ? '' : `${delta < 0 ? '−' : '+'}${Math.abs(delta).toFixed(2)} s`
-      ].filter(Boolean).join(', ');
-      showToast(formatCentis(toCentis(e.time)), detail, e.best ? 'best' : 'lap');
+        formatCentis(toCentis(e.time)),
+        e.best ? 'Best lap' : delta == null ? '' : `+${Math.abs(delta).toFixed(2)} s`
+      ].filter(Boolean).join('  ');
+      showToast(title, detail, e.best ? 'best' : 'info');
     },
 
     /** Drop the running message, e.g. after a restart. */
     clear() {
       toastAnimation?.cancel();
+      popAnimation?.cancel();
       lastPending = 0;
+      calls = new Set();
     },
 
     setVisible(v) { el.hidden = !v; },
@@ -213,6 +353,7 @@ export function createHud(root, track) {
       old.dispose();
       labelRows();
       toastAnimation?.cancel();
+      calls = new Set();
     },
 
     /** Best total time to show on a pass, e.g. after the mode changed. */

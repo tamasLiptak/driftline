@@ -1,117 +1,232 @@
-// DRIFTLINE minimap: the track is drawn once to a canvas, the car and the next checkpoint are
-// small elements moved by transform. Top-down, north up: world +x is right, +z is down.
-import { h, onChange, classSetter } from './dom.js';
+// DRIFTLINE map: a round, heading-up window on the road around the car, about 300 m across.
+// The whole road is painted once per track and size into an offscreen canvas. Each frame costs one
+// transform, one drawImage, the brighter road ahead as one short polyline and the next checkpoint
+// tick. The disc, ring, fade and car arrow are static DOM. Nothing here reads layout in the frame
+// loop: the size comes from a ResizeObserver.
+import { h } from './dom.js';
 
-const MARGIN = 10; // css px around the track, room for line width and arrow
+const SPAN = 300;          // m across the disc
+const CAR_Y = 0.59;        // car position as a share of the disc height (below centre: more road ahead)
+const AHEAD = 140;         // m of road ahead drawn brighter
+const AHEAD_STRIDE = 3;    // m between points of that polyline
+const WIDEN = 1.35;        // road drawn this much wider than to scale, for reading
+const MIN_ROAD_PX = 7;     // css px, narrowest drawn road
+const MAX_IMAGE = 4096;    // px, largest side of the painted road
+const YAW_EASE = 0.35;     // share of the heading change taken per frame: steadier in a slide
+
+const ROAD = 'rgb(226 230 236)';
+const WET = 'rgb(150 196 232)';
+const PAD = 'rgb(200 205 212)';
+
+const wrapAngle = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 
 /**
- * @param {object} track needs `points` and `closed`; `pad`, `checkpoints` and `def` are optional
+ * @param {object} track needs `points` and `closed`; `checkpoints`, `pad`, `entrance`, `startDist` and `def` are optional
  * @returns {{ el: HTMLElement, update(car: object, race: object): void, dispose(): void }}
  */
 export function createMinimap(track) {
-  const canvas = h('canvas.map-track', { 'aria-hidden': 'true' });
-  const arrow = h('div.map-car');
-  const target = h('div.map-target');
-  const el = h('div.hud-map', { role: 'img', 'aria-label': 'Track map' }, canvas, target, arrow);
+  const canvas = h('canvas.map-canvas', { 'aria-hidden': 'true' });
+  const disc = h('div.map-disc', null, canvas, h('div.map-shade'), h('div.map-car'));
+  const name = track.def?.name ?? track.name ?? '';
+  const el = h('div.hud-map', { role: 'img', 'aria-label': name ? `Map, ${name}` : 'Map' },
+    disc, h('div.map-name', null, name));
 
-  const { points, pad } = track;
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  const include = (x, z) => {
-    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-    minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
-  };
-  for (const p of points) include(p.x, p.z);
-  if (pad) { include(pad.minX, pad.minZ); include(pad.maxX, pad.maxZ); }
+  const { points, closed } = track;
+  const n = points.length;
+  const step = n > 1 ? (points[1].dist ?? 1) - (points[0].dist ?? 0) || 1 : 1;
+  const checkpoints = track.checkpoints ?? [];
+  // The finish: the start line of a circuit, the end of a pass.
+  const finishAt = closed ? points[0] : points[n - 1];
+  const finishYaw = Math.atan2(finishAt.tx ?? 0, finishAt.tz ?? 1);
+  let sumWidth = 0;
+  for (const p of points) sumWidth += p.width ?? 12;
+  const meanWidth = sumWidth / n;
 
-  let scale = 1, offX = 0, offZ = 0, width = 0, height = 0;
-  const toX = (x) => offX + (x - minX) * scale;
-  const toY = (z) => offZ + (z - minZ) * scale;
+  const g = canvas.getContext('2d');
+  let image = null;           // painted road
+  let imageX = 0, imageZ = 0, imageW = 0, imageH = 0; // world rectangle it covers, m
+  let size = 0, dpr = 1, k = 1; // css px, device px per css px, device px per m
+  let roadW = meanWidth;      // drawn road width, m
+  let colors = { boost: '#19e6d4', alert: '#ff5a45' };
+  let yaw = null;             // eased heading
+  const drawn = { valid: false, x: 0, z: 0, yaw: 0, next: 0, missed: false, progress: 0 }; // what the canvas shows
 
-  function draw() {
-    width = el.clientWidth;
-    height = el.clientHeight;
-    if (!width || !height) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    scale = Math.min((width - 2 * MARGIN) / (maxX - minX || 1), (height - 2 * MARGIN) / (maxZ - minZ || 1));
-    // Sits in the bottom left corner of its box, so it lines up with the screen edge.
-    offX = MARGIN;
-    offZ = height - MARGIN - (maxZ - minZ) * scale;
-
-    const g = canvas.getContext('2d');
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.lineJoin = g.lineCap = 'round';
-    if (pad) {
-      g.fillStyle = 'rgba(13, 16, 19, 0.5)';
-      g.strokeStyle = 'rgba(243, 241, 234, 0.6)';
-      g.lineWidth = 1;
-      const box = [toX(pad.minX), toY(pad.minZ), (pad.maxX - pad.minX) * scale, (pad.maxZ - pad.minZ) * scale];
-      g.fillRect(...box);
-      g.strokeRect(...box);
-    }
-    const line = (color, lineWidth, only) => {
-      g.strokeStyle = color;
-      g.lineWidth = lineWidth;
-      g.beginPath();
-      let pen = false;
-      const n = points.length;
-      for (let i = 0; i <= n; i += 2) {
-        if (i >= n && !track.closed) break;
-        const p = points[i % n];
-        const show = !only || p.surface === only;
-        if (show && pen) g.lineTo(toX(p.x), toY(p.z));
-        else if (show) g.moveTo(toX(p.x), toY(p.z));
-        pen = show;
-      }
-      if (!only && track.closed) g.closePath();
-      g.stroke();
+  function paintRoad() {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    const include = (x, z) => {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
     };
-    line('rgba(13, 16, 19, 0.8)', 8);
-    line('#f3f1ea', 3.5);
-    line('#6fb7de', 3.5, 'wet');
-    // Start line across the road; an open pass also marks its finish.
-    const marks = [points[Math.min(points.length - 1, Math.max(0, Math.round(track.startDist ?? 0)))]];
-    if (track.closed === false) marks.push(points[points.length - 1]);
-    for (const s of marks) {
-      if (!s || !Number.isFinite(s.nx)) continue;
-      const x = toX(s.x), y = toY(s.z);
-      for (const [color, lineWidth] of [['#0d1013', 5], ['#f3f1ea', 2.5]]) {
-        g.strokeStyle = color;
-        g.lineWidth = lineWidth;
-        g.lineCap = 'butt';
-        g.beginPath();
-        g.moveTo(x - s.nx * 7, y - s.nz * 7);
-        g.lineTo(x + s.nx * 7, y + s.nz * 7);
-        g.stroke();
-      }
+    for (const p of points) include(p.x, p.z);
+    for (const r of [track.pad, track.entrance]) if (r) { include(r.minX, r.minZ); include(r.maxX, r.maxZ); }
+    const margin = roadW + 4;
+    minX -= margin; minZ -= margin; maxX += margin; maxZ += margin;
+    const kk = Math.min(k, MAX_IMAGE / Math.max(maxX - minX, maxZ - minZ));
+    const c = document.createElement('canvas');
+    c.width = Math.ceil((maxX - minX) * kk);
+    c.height = Math.ceil((maxZ - minZ) * kk);
+    const p2 = c.getContext('2d');
+    p2.setTransform(kk, 0, 0, kk, -minX * kk, -minZ * kk);
+    p2.fillStyle = PAD;
+    for (const r of [track.pad, track.entrance]) if (r) p2.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
+    // Opaque strokes, so the overlapping round joins of the chunks never show; the map draws the
+    // whole image translucent instead.
+    p2.lineJoin = p2.lineCap = 'round';
+    const scale = roadW / meanWidth;
+    const chunk = (from, to, color, factor) => {
+      let w = 0;
+      for (let i = from; i <= to; i++) w += points[i % n].width ?? meanWidth;
+      p2.strokeStyle = color;
+      p2.lineWidth = w / (to - from + 1) * scale * factor;
+      p2.beginPath();
+      for (let i = from; i <= to; i++) p2.lineTo(points[i % n].x, points[i % n].z);
+      p2.stroke();
+    };
+    const CHUNK = 24;
+    const last = closed ? n : n - 1;
+    for (let i = 0; i < last; i += CHUNK) chunk(i, Math.min(i + CHUNK, last), ROAD, 1);
+    // Wet stretches in a cool tint, a little narrower so the road edge stays one colour.
+    for (let i = 0; i < n; i++) {
+      if (points[i].surface !== 'wet') continue;
+      let j = i;
+      while (j + 1 < n && points[j + 1].surface === 'wet') j++;
+      chunk(Math.max(0, i - 1), Math.min(last, j + 1), WET, 0.7);
+      i = j;
     }
+    // A pass: thin start line.
+    if (!closed) {
+      const s = points[Math.min(n - 1, Math.max(0, Math.round((track.startDist ?? 0) / step)))];
+      const half = roadW / 2 + 1;
+      p2.strokeStyle = 'rgb(255 255 255)';
+      p2.lineCap = 'butt';
+      p2.lineWidth = 1.6 / kk * dpr;
+      p2.beginPath();
+      p2.moveTo(s.x - s.nx * half, s.z - s.nz * half);
+      p2.lineTo(s.x + s.nx * half, s.z + s.nz * half);
+      p2.stroke();
+    }
+    image = c;
+    imageX = minX; imageZ = minZ; imageW = maxX - minX; imageH = maxZ - minZ;
   }
 
-  const move = (node) => onChange((value) => { node.style.transform = value; });
-  const moveArrow = move(arrow), moveTarget = move(target);
-  const showTarget = classSetter(target, 'is-on');
-  const setMissed = classSetter(target, 'is-missed');
-  const half = (v) => Math.round(v * 2) / 2;
-  const place = (x, z) => `translate(${half(Math.min(width, Math.max(0, toX(x))))}px, ${half(Math.min(height, Math.max(0, toY(z))))}px)`;
+  function resize() {
+    const css = disc.clientWidth;
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    if (!css || (css === size && ratio === dpr && image)) return;
+    size = css;
+    dpr = ratio;
+    canvas.width = canvas.height = Math.round(size * dpr);
+    k = canvas.width / SPAN;
+    roadW = Math.max(meanWidth * WIDEN, MIN_ROAD_PX * dpr / k);
+    const style = getComputedStyle(el);
+    colors = {
+      boost: style.getPropertyValue('--boost').trim() || colors.boost,
+      alert: style.getPropertyValue('--alert').trim() || colors.alert
+    };
+    paintRoad();
+    drawn.valid = false;
+  }
 
-  const observer = new ResizeObserver(draw); // also fires once when first laid out
-  observer.observe(el);
+  const observer = new ResizeObserver(resize); // also fires once when first laid out
+  observer.observe(disc);
+
+  /** A line across the road at a point with heading `along`, in the current world transform. */
+  function across(x, z, along, half) {
+    const nx = Math.cos(along), nz = -Math.sin(along);
+    g.beginPath();
+    g.moveTo(x - nx * half, z - nz * half);
+    g.lineTo(x + nx * half, z + nz * half);
+    g.stroke();
+  }
+
+  function chequer(x, z, along) {
+    const half = roadW / 2 + 1, cells = 6, cell = 2 * half / cells;
+    g.save();
+    g.translate(x, z);
+    g.rotate(-along);
+    g.fillStyle = 'rgb(255 255 255)';
+    g.fillRect(-half, -cell, 2 * half, 2 * cell);
+    g.fillStyle = 'rgb(16 18 24)';
+    for (let i = 0; i < cells; i++) g.fillRect(-half + i * cell, i % 2 ? -cell : 0, cell, cell);
+    g.restore();
+  }
 
   return {
     el,
     update(car, race) {
-      if (!width) return;
-      // Forward (sin yaw, cos yaw) in x/z, the arrow graphic points up (-z).
-      const turn = Math.round((Math.PI - car.yaw) * 180 / Math.PI / 2) * 2;
-      moveArrow(`${place(car.pos.x, car.pos.z)} rotate(${turn}deg)`);
-      const next = track.checkpoints?.[race?.nextCheckpoint];
-      showTarget(!!next);
-      if (next) moveTarget(place(next.x, next.z));
-      setMissed(!!race?.missed);
+      if (!image) return;
+      const target = car.yaw;
+      yaw = yaw === null ? target : yaw + wrapAngle(target - yaw) * YAW_EASE;
+      const x = car.pos.x, z = car.pos.z;
+      const progress = race?.progress ?? null;
+      const next = race?.nextCheckpoint ?? -1;
+      const missed = !!race?.missed;
+      if (drawn.valid && drawn.x === x && drawn.z === z && drawn.yaw === yaw && drawn.next === next
+        && drawn.missed === missed && drawn.progress === progress) return;
+      drawn.valid = true; drawn.x = x; drawn.z = z; drawn.yaw = yaw; drawn.next = next; drawn.missed = missed; drawn.progress = progress;
+
+      const W = canvas.width, cx = W / 2, cy = W * CAR_Y;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, W, W);
+      // Heading up: the car's forward (sin yaw, cos yaw) in x/z maps to screen up.
+      const phi = yaw - Math.PI;
+      const a = Math.cos(phi) * k, b = Math.sin(phi) * k;
+      g.setTransform(a, b, -b, a, cx - (a * x - b * z), cy - (b * x + a * z));
+      const px = dpr / k; // one css px in m
+
+      g.globalAlpha = 0.5;
+      g.drawImage(image, imageX, imageZ, imageW, imageH);
+      g.globalAlpha = 1;
+
+      // The road ahead, brighter.
+      if (progress !== null && Number.isFinite(progress)) {
+        const i0 = Math.round(progress / step), stride = Math.max(1, Math.round(AHEAD_STRIDE / step));
+        g.strokeStyle = 'rgb(255 255 255 / 0.85)';
+        g.lineWidth = roadW;
+        g.lineJoin = g.lineCap = 'round';
+        g.beginPath();
+        for (let j = 0; j <= AHEAD / step; j += stride) {
+          const i = i0 + j;
+          if (!closed && i >= n) { g.lineTo(points[n - 1].x, points[n - 1].z); break; }
+          const p = points[((i % n) + n) % n];
+          g.lineTo(p.x, p.z);
+        }
+        g.stroke();
+      }
+
+      const reach = SPAN * 0.75;
+      if (Math.abs(finishAt.x - x) < reach && Math.abs(finishAt.z - z) < reach) chequer(finishAt.x, finishAt.z, finishYaw);
+
+      // Next checkpoint: a teal tick across the road, red when one was missed. The finish needs none.
+      const cp = checkpoints[next];
+      if (cp && next !== checkpoints.length - 1) {
+        const along = cp.yaw ?? Math.atan2(cp.tx ?? 0, cp.tz ?? 1);
+        const color = missed ? colors.alert : colors.boost;
+        // Off the disc: a dot on the rim in its direction.
+        const sx = a * (cp.x - x) - b * (cp.z - z), sy = b * (cp.x - x) + a * (cp.z - z);
+        const ox = sx + cx - W / 2, oy = sy + cy - W / 2, out = Math.hypot(ox, oy), rim = W / 2 - 7 * dpr;
+        if (out > rim) {
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.fillStyle = color;
+          g.beginPath();
+          g.arc(W / 2 + ox / out * rim, W / 2 + oy / out * rim, 3.2 * dpr, 0, 2 * Math.PI);
+          g.fill();
+        } else {
+          g.lineCap = 'butt';
+          g.strokeStyle = 'rgb(8 12 20 / 0.7)';
+          g.lineWidth = 5 * px;
+          across(cp.x, cp.z, along, roadW / 2 + 3);
+          g.strokeStyle = color;
+          g.lineWidth = 3 * px;
+          across(cp.x, cp.z, along, roadW / 2 + 2.5);
+        }
+      }
     },
     dispose() {
       observer.disconnect();
+      image = null;
       el.remove();
     }
   };

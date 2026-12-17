@@ -1,6 +1,6 @@
 // Bench for HUD, start panel, input and sound with fake state, no physics needed.
-// ?scene=menu|tracks|cars|garage|settings|controls|paused|result|idle|drift|full|boost|missed|wrongway (default menu),
-// &bench=0 hides the bench. The car screen has no turntable here (no 3D), only its panel.
+// ?scene=menu|tracks|cars|garage|settings|controls|paused|result|loading|idle|drift|full|boost|missed|wrongway (default menu),
+// &bench=0 hides the bench, &from=title opens the garage from the title, &record=old shows a result without a new record. The car screen has no turntable here (no 3D), only its panel.
 import { createInput } from '../js/input.js';
 import { createAudio } from '../js/audio/audio.js';
 import { createHud } from '../js/ui/hud.js';
@@ -44,7 +44,7 @@ const car = {
 const drift = { active: false, angleDeg: 0, side: 0, time: 0, score: 0, multiplier: 1, pending: 0, boost: 0 };
 const race = { running: true, lap: 1, lapTime: 0, lastLap: null, bestLap: null, nextCheckpoint: 0, missed: false, wrongWay: false, progress: 0 };
 const SCENES = {
-  menu: {}, tracks: {}, cars: {}, garage: {}, settings: {}, controls: {}, result: {},
+  menu: {}, tracks: {}, cars: {}, garage: {}, settings: {}, controls: {}, result: {}, loading: {},
   paused: { car: { speed: 22, rpm: 0.5, gear: 2 }, race: { lap: 2, lapTime: 31.07, lastLap: 72.48, bestLap: 72.48, nextCheckpoint: 4 } },
   idle: {},
   drift: {
@@ -107,7 +107,12 @@ const garage = {
   set: (carId, build, changed) => { builds[carId] = cleanBuild(carId, build); console.info('garage.set', carId, changed, JSON.stringify(builds[carId])); },
   stats: mockStats,
   recordClass: (b) => (recordClass(b) === 'tuned' ? 'Tuned' : 'Stock'),
+  /** The real game zooms the turntable camera; here the calls are only logged (window.UI.focusLog). */
+  focus: (part) => { focusLog.push(part); console.info('garage.focus', part); },
 };
+const focusLog = [];
+let volume = 0.8, graphics = 'medium';
+const hudSize = { map: 1, gauge: 1 };
 const begin = (config) => {
   console.info('onStart', JSON.stringify(config));
   audio.unlock();
@@ -124,7 +129,14 @@ const begin = (config) => {
 };
 const panel = createMenu(ui, {
   tracks: TRACKS, cars: SPECS, save: createSave({ getItem: () => null, setItem() {} }), // never touches the game's save
-  view: { min: 80, max: 120, fov: () => fov, onFov: (deg) => { fov = deg; } },
+  view: {
+    min: 80, max: 120, fov: () => fov, onFov: (deg) => { fov = deg; },
+    graphics: () => graphics, onGraphics: (t) => { graphics = t; console.info('onGraphics', t); },
+    volume: () => volume,
+    onVolume: (v) => { volume = v; audio.unlock(); audio.setVolume(v); console.info('onVolume', v); },
+    hud: () => ({ ...hudSize }),
+    onHud: (p) => { Object.assign(hudSize, p); document.documentElement.style.setProperty('--hud-map', hudSize.map); document.documentElement.style.setProperty('--hud-gauge', hudSize.gauge); console.info('onHud', p); },
+  },
   onStart: begin, onResume: () => begin(null), onRestart: () => begin(null),
   onQuit: () => console.info('onQuit'),
   onScreen: (name) => console.info('onScreen', name),
@@ -227,14 +239,19 @@ bench.append(
   h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: 0.8, 'aria-label': 'Volume', on: { input: (e) => audio.setVolume(Number(e.target.value)) } })
 );
 
-const MENU_SCENES = ['menu', 'tracks', 'cars', 'garage', 'settings', 'controls', 'paused', 'result'];
+const MENU_SCENES = ['menu', 'tracks', 'cars', 'garage', 'settings', 'controls', 'paused', 'result', 'loading'];
 if (sceneName === 'menu') panel.showTitle();
+else if (sceneName === 'loading') panel.loading('Building track'); // full-screen note, menu closed
 else if (sceneName === 'paused') panel.showPause({ trackName: 'Proving Ground', mode: 'arcade', carName: 'Kaido 86' });
 else if (sceneName === 'result') {
   panel.showResult({ trackId: 'redline-circuit', trackName: 'Redline Circuit', mode: 'arcade', carId: 'kaido86', carName: 'Kaido 86',
     total: 215.38, bestLap: 70.78, laps: 3, newRecord: query.get('record') !== 'old', recordClass: 'Tuned',
     record: query.get('record') === 'old' ? { time: 212.04, carId: 'brawlerV8' } : null });
-} else if (sceneName === 'garage') { panel.show('cars'); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG' })); }
+} else if (sceneName === 'garage') {
+  // &from=title opens it from the title tile, otherwise from the car screen (G).
+  if (query.get('from') === 'title') { panel.showTitle(); document.querySelector('.title-tile:nth-child(2)')?.click(); }
+  else { panel.show('cars'); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG' })); }
+}
 else if (MENU_SCENES.includes(sceneName)) panel.show(sceneName);
 hud.setVisible(!MENU_SCENES.includes(sceneName));
 
@@ -249,4 +266,4 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-window.UI = { input, audio, hud, panel, car, drift, race, createAudio, garage, builds };
+window.UI = { input, audio, hud, panel, car, drift, race, createAudio, garage, builds, focusLog, get volume() { return volume; } };

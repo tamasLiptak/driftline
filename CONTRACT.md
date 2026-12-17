@@ -28,7 +28,7 @@ Internals are free. Extra fields and exports are fine. Paths are relative to `dr
 | A physics | `js/physics/*`, `tests/physics.test.mjs`, `tests/helpers/flatTrack.mjs` |
 | B track and game | `js/track/*`, `js/game/*`, `tests/track.test.mjs`, `tests/game.test.mjs` |
 | C view | `js/car/*`, `js/world/*`, `js/fx/*`, `dev/view.*` |
-| D input, sound, UI | `js/input.js`, `js/audio/*`, `js/ui/*`, `css/style.css`, `tests/input.test.mjs`, `dev/ui.*` |
+| D input, sound, UI | `js/input.js`, `js/audio/*`, `js/ui/*`, `css/*` (was `css/style.css`), `tests/input.test.mjs`, `dev/ui.*` |
 | Coordinator | everything else |
 
 Never edit a file you do not own. Put requests in your report.
@@ -254,6 +254,13 @@ hud.setTrack(track, { record }?)   // phase 3: switch the minimap and lap displa
 hud.setRecord(time|null)
 // js/ui/startPanel.js was replaced by createMenu (Phase 3).
 ```
+
+UI redesign (2026-12-17, `docs/superpowers/specs/2026-12-17-ui-redesign-design.md`): same API. White type on the
+picture, no plates. Top left lap (pass: distance to finish), top right progress % and time, a message band at the top
+centre (also "500 m / 100 m to finish" on a pass), drift points under it, an open SVG arc gauge with a boost bar at the
+bottom right. `createMinimap(track) -> { el, update(car, race), dispose }` is a round heading-up map of about 300 m,
+the road pre-rendered once per track. Styles: `css/base.css` (font faces for Barlow and Barlow Condensed, OFL, in
+`fonts/`; colour tokens), `css/hud.css`, `css/menu.css`.
 
 
 ## Phase 3: cockpit, tracks and menu (2026-12-15)
@@ -525,3 +532,21 @@ showResult(r)   // r.recordClass ('Stock'|'Tuned') shows beside the record line
 - The garage saves on every change, updates the turntable, and plays `audio.preview` when the engine parts change.
   Leaving the garage stops the preview.
 - Debug: `DRIFTLINE.build(carId?, patch?)` reads a build, or changes it like the garage does.
+
+## UI redesign (2026-12-17)
+
+Spec `docs/superpowers/specs/2026-12-17-ui-redesign-design.md`. Additions to the menu, showroom and save:
+
+```js
+createMenu(root, { ...,
+  view: { ..., volume() -> 0..1, onVolume(v) },     // Settings "Volume" slider, 0-100 % in 5 % steps
+  // and view.hud() -> { map, gauge }, view.onHud({ map?, gauge? }): Settings "Map size" / "Gauge size", 80-150 %
+  garage: { ..., focus?(part) } })                  // the garage zooms the turntable camera to the part being changed
+// The garage is also a title tile; back returns to where it came from. A "Car" row switches the car in the garage.
+// Q/E (and the bumpers) switch the mode on the tracks screen and the tile in the garage.
+showroom.focus(part)   // 'overview' | 'paint' | 'wheel' | 'suspension' | 'engine' | 'rear': the table stops and turns,
+                       // the camera eases there in 0.6 s (cut with reduced motion); 'overview' spins again
+showroom.focused       // the current part
+save.get().volume      // 0..1, default 0.8; main.js applies it with audio.setVolume
+save.get().hudMap, .hudGauge  // 0.8..1.5, default 1; main.js sets the CSS variables --hud-map / --hud-gauge on <html>
+```

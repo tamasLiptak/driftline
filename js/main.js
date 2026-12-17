@@ -62,6 +62,14 @@ chase.fov = saved.fov;
 const fx = createFx(scene);
 const input = createInput(window);
 const audio = createAudio();
+audio.setVolume(save.get().volume);
+/** Map and gauge size from the save, as CSS variables the HUD reads (css/hud.css). */
+function applyHudScale() {
+  const { hudMap, hudGauge } = save.get(), st = document.documentElement.style;
+  st.setProperty('--hud-map', String(hudMap));
+  st.setProperty('--hud-gauge', String(hudGauge));
+}
+applyHudScale();
 const drift = createDrift();
 const attract = createAttract(camera);
 const cars = [];
@@ -313,6 +321,8 @@ const garageHooks = {
     }
   },
   stats: garageStats,
+  /** Zoom the turntable camera to the part being changed ('overview' spins again). */
+  focus(part) { withShowroom((s) => s.focus?.(part)); },
   recordClass: (build) => (recordClass(build) === 'tuned' ? 'Tuned' : 'Stock'),
 };
 
@@ -346,6 +356,15 @@ const menu = createMenu(ui, {
       if (game.state === 'paused') { chase.snap(shownCar(), track); }
     },
     graphics: () => post?.tier ?? save.get().graphics,
+    /** Master volume 0..1, saved. */
+    volume: () => save.get().volume,
+    onVolume(v) { save.set({ volume: v }); audio.setVolume(save.get().volume); },
+    /** HUD map and gauge size, 0.8..1.5 each, saved. */
+    hud: () => ({ map: save.get().hudMap, gauge: save.get().hudGauge }),
+    onHud(patch) {
+      save.set({ ...(patch.map !== undefined && { hudMap: patch.map }), ...(patch.gauge !== undefined && { hudGauge: patch.gauge }) });
+      applyHudScale();
+    },
     onGraphics(tier) { setGraphics(tier); },
   },
   async onStart(config) {
@@ -376,7 +395,7 @@ const menu = createMenu(ui, {
   onQuit() { game.attractReady = false; },
   onScreen(name) {
     const turntable = name === 'cars' || name === 'garage';
-    if (name !== 'garage') audio.stopPreview();
+    if (name !== 'garage') { audio.stopPreview(); showroom?.focus?.('overview'); }
     if (!turntable) showroom?.pause();
     if (name === 'title' || name === 'tracks') enterAttract();
     else if (turntable) enterShowroom();
