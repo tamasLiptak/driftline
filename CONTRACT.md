@@ -183,14 +183,43 @@ export function createInput(target = window): {
 ## Audio: `js/audio/audio.js`
 
 ```js
-export function createAudio(): {
-  unlock(),                         // call from a user gesture
+export function createAudio(opts?: { context?: BaseAudioContext /* offline tests */,
+                                      samples?: object|Promise<object> /* instead of loadSamples(); {} = synth only */ }): {
+  unlock(),                         // call from a user gesture; builds the graph and starts loadSamples() once
   startEngine(spec), stopEngine(),
   update(car, dt),                  // engine, tires, wind, boost from CarState
   sfx(name: 'wall'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click', intensity = 1),
-  setVolume(v 0..1), suspend(), resume() };
+  setVolume(v 0..1), suspend(), resume(),
+  setEnvironment(kind: 'open'|'forest'|'rock'|'stands'),  // reverb surroundings; unknown -> 'open'; remembered before unlock()
+  loaded(): Promise<{[key]: AudioBuffer}>,                 // the recordings that loaded ({} before unlock() or if none did)
+  debug: { graph, habit, env } };                          // debug and offline tests only
+
+// Pure helpers, tested in tests/tires.test.mjs:
+export function createHabituation(opts?): { step(slip 0..1, slipAngle rad, dt), level /* 1..0.5 */, bright /* 1..0.55 */, amount };
+export function createGrainPlan({ duration, edge?, minLen?, maxLen?, maxRate? }, random?): { next(): Grain, restart() };
+export const ENVIRONMENTS: { open, forest, rock, stands };   // { length, rt, predelay, damp, wet, early: [[s, level]], slap? }
+export function makeImpulse(kind, sampleRate, random?): [Float32Array, Float32Array];  // unit energy
 ```
 Everything is a safe no-op before `unlock()`.
+
+Engine voice (`js/audio/engine.js`, used by audio.js): `createEngineVoice(ac, dest, noise, spec, samples = {}) -> { update(car, dt), stop(), setSamples(samples) }`.
+The four-cylinder voice adds the recorded `samples.engineFour` loop (playbackRate = rpm / 5220), faded in from 3500 to 4800 rpm.
+
+Recordings (`js/audio/samples.js`, files in `audio/`, credits in `audio/CREDITS.md`):
+`loadSamples(ac)` fetches and decodes `SAMPLES` (`engineFour`, `tireSqueal`) once after unlock; a file
+that fails to load is just missing and the synthesized sound plays alone. The engine gets them through
+`createEngineVoice(ac, dest, noise, spec, samples)` and, when loading finishes later, `voice.setSamples(samples)`.
+
+Tires: dry slip plays the squeal recording as overlapping grains (random 0.25-0.6 s windows, equal-power
+crossfades of 80-120 ms, per-grain rate and level jitter) over the synthesized rubber scrub; pitch
+(playback rate 0.7-1.3) follows slip, speed and load, a lowpass follows slip and speed. The old narrow-noise
+squeal stays at a quarter level, its tones only play while the recording is missing. Habituation: in a
+steady drift the squeal settles 6 dB lower and darker within about 3 s; a change in slip or slip angle
+(initiation, transition, direction change) brings it back within 0.3 s. Wet, gravel and grass as before.
+
+Reverb: one ConvolverNode fed by the loops (0.6) and sfx (1.0) buses through a 180 Hz highpass, returning
+into the volume stage. Impulses are generated in code (stereo, 1.0-1.6 s) and swapped on change with a short
+duck. `js/main.js` sets it per track: proving-ground 'open', redline-circuit 'stands', kurogane-pass 'rock'.
 
 ## HUD: `js/ui/hud.js` (menu: see Phase 3, `js/ui/menu.js`)
 

@@ -72,6 +72,9 @@ function worldOutdated() {
   return sceneryQuality(kind, worldTier) !== sceneryQuality(kind, tier);
 }
 
+/** Reverb surroundings per track (audio.setEnvironment). The pass runs between rock faces. */
+const SOUND_ENVIRONMENT = { 'proving-ground': 'open', 'redline-circuit': 'stands', 'kurogane-pass': 'rock' };
+
 /** Build (or take from the cache) and show a track. Disposes the old world. force: rebuild the same track. */
 function loadTrack(id, force = false) {
   const def = defOf(id);
@@ -83,6 +86,7 @@ function loadTrack(id, force = false) {
   worldTier = save.get().graphics;
   world = createWorld(scene, track, { quality: worldTier });
   post?.setGrade(moodOf(world.mood ?? track.mood).grade);
+  audio.setEnvironment(SOUND_ENVIRONMENT[def.id] ?? 'open');
   race = createRace(track);
   hud?.setTrack(track, { record: save.best(def.id, game.config.mode)?.time ?? null });
   fx.clear();

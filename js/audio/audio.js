@@ -1,7 +1,9 @@
-// DRIFTLINE audio: everything synthesized with Web Audio. See CONTRACT.md "Audio".
+// DRIFTLINE audio: Web Audio, synthesized plus two recordings (js/audio/samples.js). See CONTRACT.md "Audio".
 // Signal path: engine + tires + wind + boost -> loops bus, one-shots -> sfx bus,
-// both -> volume -> limiter -> soft ceiling -> speakers.
+// both -> volume -> limiter -> soft ceiling -> speakers. Both buses also feed one convolution
+// reverb (impulse generated in code, chosen by setEnvironment) that returns into volume.
 import { createEngineVoice } from './engine.js';
+import { loadSamples } from './samples.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clamp01 = (v) => clamp(Number.isFinite(v) ? v : 0, 0, 1);
@@ -9,9 +11,142 @@ const clamp01 = (v) => clamp(Number.isFinite(v) ? v : 0, 0, 1);
 const LOOP_TIMEOUT = 0.35; // s without update() until engine, tires and wind fade out by themselves
 const MIN_GAP = { wall: 0.07, land: 0.08, shift: 0.05, click: 0.03 };
 const ROAD = { asphalt: 'dry', curb: 'dry', wet: 'wet', gravel: 'gravel', grass: 'grass' };
+const GRAIN_AHEAD = 0.1;   // s of squeal grains scheduled ahead of the audio clock
+const GRAIN_RATE = [0.7, 1.3]; // playback rate range of the squeal recording (before per-grain jitter)
+
+/** Small seeded generator 0..1, so impulse responses come out the same every time. */
+export function seededRandom(seed = 1) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), s | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /**
- * @param {{ context?: BaseAudioContext }} [opts] `context` is for offline rendering in tests
+ * Habituation of the tire squeal: in a long steady drift the ear stops caring, so the squeal
+ * settles about 6 dB lower and darker within ~3 s. Any change in slip or slip angle (initiation,
+ * transition, direction change, near the limit) brings it back within a few tenths of a second.
+ * @returns {{ step(slip: number, angle: number, dt: number): object, level: number, bright: number, amount: number }}
+ */
+export function createHabituation({ floor = 0.5, darken = 0.45, settle = 0.6, recover = 0.1, follow = 0.35 } = {}) {
+  let slow = 0, slowAngle = 0;
+  return {
+    amount: 0,  // 0 fresh .. 1 fully settled
+    level: 1,   // gain factor, 1 .. floor
+    bright: 1,  // lowpass factor, 1 .. 1 - darken
+    step(slip, angle, dt) {
+      const s = clamp01(slip), a = Number.isFinite(angle) ? clamp(angle, -3.2, 3.2) : 0;
+      const d = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1);
+      // Small wobble is still "steady"; only real changes count.
+      const change = Math.max(clamp01((Math.abs(s - slow) - 0.05) * 6), clamp01((Math.abs(a - slowAngle) - 0.06) * 3));
+      const k = 1 - Math.exp(-d / follow);
+      slow += (s - slow) * k;
+      slowAngle += (a - slowAngle) * k;
+      let h = this.amount;
+      if (s < 0.05) h *= Math.exp(-d / 0.6); // not sliding: forget
+      else {
+        h += (1 - h) * (1 - Math.exp(-d / settle)) * (1 - change);
+        h -= h * (1 - Math.exp(-d / recover)) * change;
+      }
+      this.amount = clamp01(h);
+      this.level = 1 - (1 - floor) * this.amount;
+      this.bright = 1 - darken * this.amount;
+      return this;
+    },
+  };
+}
+
+/**
+ * Plan of overlapping grains cut from a recording that is not seamless: each grain is a random
+ * window of 0.25-0.6 s; the next one starts while it fades out (equal-power crossfade 80-120 ms).
+ * @param {{ duration: number, edge?: number, minLen?: number, maxLen?: number, maxRate?: number }} o
+ *   duration of the buffer in s; maxRate: highest playback rate, so a grain never runs off the end
+ * @returns {{ next(): { offset, length, fadeIn, fadeOut, jitter, gain }, restart(): void }}
+ */
+export function createGrainPlan({ duration, edge = 0.02, minLen = 0.25, maxLen = 0.6, maxRate = 1.4 }, random = Math.random) {
+  let fadeIn = 0.03;
+  return {
+    /** After a gap: the next grain fades in quickly instead of crossfading. */
+    restart() { fadeIn = 0.03; },
+    next() {
+      const length = minLen + random() * (maxLen - minLen);
+      const fadeOut = 0.08 + random() * 0.04;
+      const room = Math.max(0, duration - 2 * edge - length * maxRate);
+      const grain = {
+        offset: edge + random() * room, length, fadeIn, fadeOut,
+        jitter: 0.97 + random() * 0.06, // playback rate factor
+        gain: 0.9 + random() * 0.2,
+      };
+      fadeIn = fadeOut;
+      return grain;
+    },
+  };
+}
+
+/**
+ * Acoustic surroundings. rt: s to fall 60 dB; damp: how fast the highs die (forest soaks them up,
+ * rock throws them back); early/slap: discrete reflections [delay s, level]; wet: reverb return.
+ */
+export const ENVIRONMENTS = {
+  open:   { length: 1.0, rt: 0.75, predelay: 0.014, damp: 0.55, wet: 0.07, early: [[0.031, 0.18]] },
+  forest: { length: 1.4, rt: 1.1,  predelay: 0.009, damp: 0.85, wet: 0.11, early: [[0.017, 0.22], [0.029, 0.2], [0.046, 0.16], [0.071, 0.12]] },
+  rock:   { length: 1.6, rt: 1.45, predelay: 0.006, damp: 0.35, wet: 0.15, early: [[0.011, 0.7], [0.019, 0.5], [0.032, 0.55], [0.047, 0.4], [0.066, 0.35], [0.093, 0.25]] },
+  stands: { length: 1.3, rt: 0.95, predelay: 0.011, damp: 0.5,  wet: 0.12, early: [[0.024, 0.25]], slap: [0.112, 0.75] },
+};
+
+/**
+ * Stereo impulse response for an environment: decaying noise whose highs fade faster than its
+ * lows, plus discrete reflections. Normalized to unit energy, so `wet` is the reverb-to-dry ratio.
+ * @returns {[Float32Array, Float32Array]}
+ */
+export function makeImpulse(kind, sampleRate, random = seededRandom(7)) {
+  const e = ENVIRONMENTS[kind] ?? ENVIRONMENTS.open;
+  const n = Math.round(e.length * sampleRate);
+  const pre = Math.round(e.predelay * sampleRate);
+  const fadeFrom = Math.round(n * 0.9);
+  const channels = [0, 1].map((ch) => {
+    const out = new Float32Array(n);
+    let y = 0;
+    for (let i = pre; i < n; i++) {
+      const t = (i - pre) / sampleRate;
+      const a = clamp(0.9 * Math.exp(-t * e.damp * 6), 0.03, 0.9); // one-pole lowpass closing over time
+      y += a * (random() * 2 - 1 - y);
+      const env = Math.exp(-6.91 * t / e.rt) * Math.min(1, t / 0.004);
+      out[i] = y * env / Math.sqrt(a / (2 - a)); // the lowpass loses level; keep the envelope honest
+    }
+    const reflect = (delay, level, len) => {
+      const at = Math.round((delay + ch * 0.0013) * sampleRate), m = Math.round(len * sampleRate);
+      let z = 0;
+      for (let i = 0; i < m && at + i < n; i++) {
+        z += 0.5 * (random() * 2 - 1 - z);
+        out[at + i] += z * level * 1.7 * Math.exp(-i / (m / 4));
+      }
+    };
+    for (const [delay, level] of e.early ?? []) reflect(delay, level, 0.004);
+    if (e.slap) {
+      reflect(e.slap[0], e.slap[1], 0.008);
+      reflect(e.slap[0] * 2, e.slap[1] * 0.4, 0.012);
+    }
+    for (let i = fadeFrom; i < n; i++) out[i] *= (n - i) / (n - fadeFrom);
+    return out;
+  });
+  let energy = 0;
+  for (const c of channels) for (const v of c) energy += v * v;
+  const scale = 1 / Math.sqrt(energy / 2 || 1);
+  for (const c of channels) for (let i = 0; i < c.length; i++) c[i] *= scale;
+  return channels;
+}
+
+const CURVE = 33;
+const FADE_IN = Float32Array.from({ length: CURVE }, (_, i) => Math.sin(Math.PI / 2 * i / (CURVE - 1)));
+const FADE_OUT = Float32Array.from({ length: CURVE }, (_, i) => Math.cos(Math.PI / 2 * i / (CURVE - 1)));
+
+/**
+ * @param {{ context?: BaseAudioContext, samples?: object|Promise<object> }} [opts]
+ *   `context` is for offline rendering in tests; `samples` replaces loadSamples() (tests, or {} for synth only)
  */
 export function createAudio(opts = {}) {
   let ac = null;
@@ -23,6 +158,10 @@ export function createAudio(opts = {}) {
   let engine = null;
   let boostOn = false;
   let wander = 0;        // slow random drift of the screech pitch, -1..1
+  let samples = {};      // recordings once loaded
+  let loading = null;    // Promise of loadSamples()
+  let envKind = 'open', envTimer = 0;
+  const habit = createHabituation();
   const lastPlayed = {};
   const running = () => ac !== null && !paused && (ac === opts.context || ac.state === 'running');
 
@@ -72,14 +211,24 @@ export function createAudio(opts = {}) {
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
 
     const loops = gain(0, master);
-    g = { master, noise, loops, sfx: gain(1.5, master), layers: [] };
+    g = { master, noise, loops, sfx: gain(1.5, master), layers: [], grains: null, envKind: null, impulses: new Map() };
+
+    // Reverb send: both buses -> highpass (keeps engine rumble dry) -> convolver -> return.
+    g.verb = ac.createConvolver();
+    g.verb.normalize = false; // impulses are already unit energy
+    g.verbOut = gain(0, master);
+    g.verb.connect(g.verbOut);
+    const verbIn = filter('highpass', 180, 0.7, g.verb);
+    g.loops.connect(gain(0.6, verbIn));
+    g.sfx.connect(gain(1, verbIn));
+    applyEnvironment();
 
     /**
      * Looped noise through a chain of filters with its own level. A narrow filter lets little of
      * the noise through, so that is evened out here: equal levels are about equally strong.
      */
-    const layer = (filters, offset) => {
-      const level = gain(0, loops);
+    const layer = (filters, offset, out = loops) => {
+      const level = gain(0, out);
       const width = Math.min(...filters.map((f) => (f.type === 'lowpass' ? f.frequency.value * 1.2
         : f.type === 'bandpass' ? f.frequency.value / f.Q.value * 1.57 : Infinity)));
       let to = gain(Math.sqrt(ac.sampleRate / 2 / width), level);
@@ -93,12 +242,14 @@ export function createAudio(opts = {}) {
       return { level: level.gain, filters };
     };
 
-    // Dry tires: a wide rubber scrub plus a narrow squeal made of two noise bands and a weak,
-    // trembling tone. Mostly noise, because a pure tone gets painful in a long drift.
-    g.scrub = layer([filter('bandpass', 420, 0.7)], 0.1);
-    g.squeal = layer([filter('bandpass', 900, 9)], 0.5);
-    g.squealHigh = layer([filter('bandpass', 1950, 8)], 0.9);
-    g.toneLevel = gain(0, loops);
+    // Dry tires, all through one bus: a wide rubber scrub, the recorded squeal in grains (added
+    // once loaded, see setupGrains), and a synthesized squeal of two narrow noise bands and a weak,
+    // trembling tone that only stands in fully while the recording is missing.
+    g.tires = gain(1, loops);
+    g.scrub = layer([filter('bandpass', 420, 0.7)], 0.1, g.tires);
+    g.squeal = layer([filter('bandpass', 900, 9)], 0.5, g.tires);
+    g.squealHigh = layer([filter('bandpass', 1950, 8)], 0.9, g.tires);
+    g.toneLevel = gain(0, g.tires);
     g.layers.push(g.toneLevel);
     const toneCut = filter('lowpass', 2400, 0.5, g.toneLevel);
     g.tones = [1, 1.035].map((ratio) => {
@@ -137,7 +288,95 @@ export function createAudio(opts = {}) {
   }
 
   function ensureEngine() {
-    if (wantedSpec && !engine && running()) engine = createEngineVoice(ac, g.loops, g.noise, wantedSpec);
+    if (wantedSpec && !engine && running()) engine = createEngineVoice(ac, g.loops, g.noise, wantedSpec, samples);
+  }
+
+  // --- recordings and surroundings -------------------------------------------------------------
+  /** Fetch the recordings once; until (or unless) they arrive everything stays synthesized. */
+  function loadOnce() {
+    if (loading) return;
+    loading = Promise.resolve(opts.samples ?? loadSamples(ac))
+      .then((s) => {
+        samples = s && typeof s === 'object' ? s : {};
+        setupGrains();
+        engine?.setSamples?.(samples);
+        return samples;
+      })
+      .catch(() => samples);
+  }
+
+  /** Squeal recording: grains -> highpass -> lowpass (brightness) -> level -> tire bus. */
+  function setupGrains() {
+    const buffer = samples.tireSqueal;
+    if (!g || g.grains || !buffer || !(buffer.duration > 0.8)) return;
+    const level = gain(0, g.tires);
+    const tone = filter('lowpass', 6000, 0.5, level);
+    const input = filter('highpass', 220, 0.6, tone);
+    g.layers.push(level);
+    g.grains = {
+      buffer, level, tone, input, at: 0, active: new Set(),
+      plan: createGrainPlan({ duration: buffer.duration, maxRate: GRAIN_RATE[1] * 1.04 + 0.04 }),
+    };
+  }
+
+  function grain(G, gr, at, rate) {
+    const s = ac.createBufferSource();
+    s.buffer = G.buffer;
+    s.playbackRate.value = rate * gr.jitter;
+    const env = ac.createGain();
+    env.gain.value = 0;
+    env.gain.setValueCurveAtTime(FADE_IN.map((v) => v * gr.gain), at, gr.fadeIn);
+    env.gain.setValueCurveAtTime(FADE_OUT.map((v) => v * gr.gain), at + gr.length - gr.fadeOut, gr.fadeOut);
+    s.connect(env).connect(G.input);
+    s.start(at, gr.offset);
+    s.stop(at + gr.length + 0.01);
+    const voice = { src: s, jitter: gr.jitter };
+    G.active.add(voice);
+    s.onended = () => { G.active.delete(voice); env.disconnect(); };
+  }
+
+  /** Keep the squeal grains coming while the squeal is audible; follow pitch and brightness. */
+  function driveGrains(level, dry, speed01, meanLoad) {
+    const G = g.grains, t = ac.currentTime;
+    const rate = clamp(0.9 + 0.2 * dry + 0.12 * speed01 - 0.08 * (meanLoad - 1) + 0.025 * wander, GRAIN_RATE[0], GRAIN_RATE[1]);
+    set(G.level.gain, level * 0.85);
+    set(G.tone.frequency, (2600 + 4200 * dry + 1800 * speed01) * habit.bright, 0.08);
+    for (const v of G.active) v.src.playbackRate.setTargetAtTime(rate * v.jitter, t, 0.06);
+    if (level < 0.003) return; // silent: let the running grains end, start again when needed
+    if (G.at < t + 0.005) { G.at = t + 0.01; G.plan.restart(); }
+    while (G.at < t + GRAIN_AHEAD) {
+      const gr = G.plan.next();
+      grain(G, gr, G.at, rate);
+      G.at += gr.length - gr.fadeOut;
+    }
+  }
+
+  function impulse(kind) {
+    let buffer = g.impulses.get(kind);
+    if (!buffer) {
+      const [l, r] = makeImpulse(kind, ac.sampleRate);
+      buffer = ac.createBuffer(2, l.length, ac.sampleRate);
+      buffer.copyToChannel(l, 0);
+      buffer.copyToChannel(r, 1);
+      g.impulses.set(kind, buffer);
+    }
+    return buffer;
+  }
+
+  /** Swap the reverb impulse; a running reverb is ducked for the swap so it does not click. */
+  function applyEnvironment() {
+    if (!g || g.envKind === envKind) return;
+    g.envKind = envKind;
+    const swap = () => {
+      g.verb.buffer = impulse(g.envKind);
+      set(g.verbOut.gain, ENVIRONMENTS[g.envKind].wet, 0.12);
+    };
+    clearTimeout(envTimer);
+    if (!g.verb.buffer || ac === opts.context) swap();
+    else {
+      set(g.verbOut.gain, 0, 0.02);
+      envTimer = setTimeout(swap, 120);
+    }
   }
 
   // --- one-shots ---------------------------------------------------------------------------
@@ -221,7 +460,7 @@ export function createAudio(opts = {}) {
   // --- tires ---------------------------------------------------------------------------------
   const mix = { dry: 0, wet: 0, gravel: 0, grass: 0, wetRoll: 0, gravelRoll: 0, grassRoll: 0 };
 
-  function updateTires(car, speed01) {
+  function updateTires(car, speed01, dt) {
     for (const k of Object.keys(mix)) mix[k] = 0;
     const share = (car.spec?.mass || 1300) * 9.81 / 4;
     let loadSum = 0;
@@ -242,11 +481,15 @@ export function createAudio(opts = {}) {
     // More slip pushes the pitch up, more load pulls it down.
     const meanLoad = mix.dry > 0.001 ? loadSum / mix.dry : 1;
     const pitch = 760 + 300 * dry + 130 * speed01 - 110 * (meanLoad - 1) + 45 * wander;
-    const squeal = dry ** 1.5 * (0.55 + 0.45 * Math.min(1, speed01 * 4));
-    set(g.scrub.level, dry * 0.2);
-    set(g.squeal.level, squeal * 0.4);
-    set(g.squealHigh.level, squeal * 0.14);
-    set(g.toneLevel.gain, squeal * 0.1);
+    habit.step(dry, car.slipAngle, dt);
+    const squeal = dry ** 1.5 * (0.55 + 0.45 * Math.min(1, speed01 * 4)) * habit.level;
+    // With the recording the synthesized squeal only adds a little edge; the tones go.
+    const synth = g.grains ? 0.25 : 1;
+    set(g.scrub.level, dry * 0.2 * (0.8 + 0.2 * habit.level));
+    set(g.squeal.level, squeal * 0.4 * synth);
+    set(g.squealHigh.level, squeal * 0.14 * synth * habit.bright);
+    set(g.toneLevel.gain, g.grains ? 0 : squeal * 0.1);
+    if (g.grains) driveGrains(squeal, dry, speed01, meanLoad);
     set(g.squeal.filters[0].frequency, pitch, 0.06);
     set(g.squealHigh.filters[0].frequency, pitch * 2.13, 0.06);
     for (const { param, ratio } of g.tones) set(param, pitch * ratio, 0.06);
@@ -263,7 +506,27 @@ export function createAudio(opts = {}) {
     /** Create or wake up the audio context. Call from a user gesture. */
     unlock() {
       if (!ac && !build()) return;
+      loadOnce();
       audio.resume();
+    },
+
+    /**
+     * Acoustic surroundings for the reverb: 'open' | 'forest' | 'rock' | 'stands' (unknown -> 'open').
+     * Remembered if called before unlock().
+     */
+    setEnvironment(kind) {
+      envKind = Object.hasOwn(ENVIRONMENTS, kind) ? kind : 'open';
+      applyEnvironment();
+    },
+
+    /** Resolves with the recordings that loaded ({} before unlock() or when none did). */
+    loaded() {
+      return loading ?? Promise.resolve({});
+    },
+
+    /** Debug and offline tests only: the node graph (null before unlock()) and the squeal habituation. */
+    get debug() {
+      return { graph: g, habit, env: g?.envKind ?? envKind };
     },
 
     /** Engine on; replaces a running one. Remembered if called before unlock(). */
@@ -296,7 +559,7 @@ export function createAudio(opts = {}) {
 
       engine.update(car, step);
       const speed01 = clamp01((Number.isFinite(car.speed) ? car.speed : 0) / 70);
-      updateTires(car, speed01);
+      updateTires(car, speed01, step);
       set(g.wind.level, speed01 * speed01 * 0.22, 0.1);
       set(g.wind.filters[0].frequency, 320 + 900 * speed01, 0.1);
       set(g.road.level, (car.groundedCount ?? 4) > 0 ? Math.sqrt(speed01) * 0.1 : 0, 0.06);
