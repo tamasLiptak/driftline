@@ -84,6 +84,7 @@ remaining problem. A list of companions in a genre guide is a set of options.
 | Godot double jump | `godot-2d-movement` | `platformer` for jump feel, buffering and coyote time |
 | Unity character falls through a tile floor | `unity-tilemap-2d` | `unity-physics` for body settings and collision layers |
 | Unity enemy or object falls through a 3D floor, or a trigger never fires | `unity-physics` | `physics-tuning` if a fast body tunnels |
+| DRIFTLINE car handling: understeer, spins, drift dies, balance of grip and drift | `vehicle-physics` | `level-design` when the fix is the track layout, `physics-tuning` for timestep issues |
 | One HUD widget, theme or controller focus property | `godot-ui-control` / `roblox-ui` | `game-ui-ux` for a menu stack or design across devices |
 | Camera impact | `game-feel` for shake and hit-stop | `camera-systems` for offset, follow and bounds |
 | “Keep the sparkles, stop the slowdown” | `performance-optimization` to measure the cause | `game-visuals` to preserve the look as effects get cheaper |
@@ -125,7 +126,7 @@ Names only, for hosts that hide or cut descriptions. Open the one that fits by n
   `roblox-characters`, `roblox-physics`, `roblox-datastores`, `roblox-simulator-economy`
 - **Other engines:** `ebitengine-game`, `bevy-ecs`, `defold-core`, `love2d-core`, `pygame-core`
 - **Disciplines:** `game-visuals`, `create-game-assets`, `game-feel`, `camera-systems`,
-  `input-systems`, `physics-tuning`, `level-design`, `game-ui-ux`, `audio-design`,
+  `input-systems`, `physics-tuning`, `vehicle-physics`, `level-design`, `game-ui-ux`, `audio-design`,
   `shader-programming`, `game-ai`, `ai-behavior-trees-utility-ai`, `procedural-gen`,
   `dialogue-systems`, `save-systems`, `performance-optimization`
 - **Genres:** `platformer`, `roguelike`, `rpg`, `fps-shooter`, `tower-defense`, `card-game`,

@@ -22,6 +22,11 @@ Left out on purpose: Unity, Unreal, Roblox, other engines, 2D and genre guides, 
 (the game has none), `game-loop`, `prototype-fast`, `game-jam`. Copy more folders from the
 repository's `skills/` tree into `.claude/skills/` if a later task needs them.
 
+Project-own skill (not from that repository): `vehicle-physics` explains DRIFTLINE's car physics
+(tire, suspension, drivetrain, drift aids, tuning tables, diagnosis, proof by tests and
+`dev/balance.mjs`, Godot port notes). Load it for any handling question. Physics changes still
+need the user's yes. Keep it in step with `js/physics/*`.
+
 ## Project rules the skills do not know
 
 - Plain ES modules, no build step. three.js r170 is vendored in `vendor/` through the import map in
