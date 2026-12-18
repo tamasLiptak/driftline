@@ -8,7 +8,8 @@ build step, and the only asset files are recorded sounds in `audio/` and the UI 
 menu: title screen, track choice, car turntable, garage, pause and result. In the garage (G or pad Y on the car
 screen) each car gets its own saved build: 12 paints, livery on/off, five wheel designs in three finishes, and light
 performance parts (turbo, cold-air intake, coilovers, grip or drift tires). Best times are saved per track, mode and
-class: stock builds and tuned builds keep separate records.
+class: stock builds and tuned builds keep separate records. The record run comes back as a see-through ghost car
+that drives along; the message band shows the gap to it at every checkpoint (Settings: Ghost on/off).
 Post effects (bloom, colour grade, speed blur, GTAO on High) on every track; Settings has a Graphics
 tier Low / Medium / High (default Medium, which keeps every track under 7 ms per frame on an RTX 4060).
 
@@ -72,6 +73,7 @@ DRIFTLINE.camera('cockpit', 100);
 DRIFTLINE.info();
 DRIFTLINE.parts({ turbo: true, intake: 'cold-air' }); // hear the engine parts without changing the build
 DRIFTLINE.build('kaido86', { turbo: true, tires: 'drift' }); // change a garage build (saved)
+DRIFTLINE.ghost();                             // loaded ghost, whether it is drawn, next split
 ```
 
 ## Credits

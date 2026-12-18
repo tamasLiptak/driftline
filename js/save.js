@@ -1,5 +1,5 @@
 // DRIFTLINE saved data: last setup, camera, field of view, graphics tier, best times per track, mode and
-// record class, and each car's garage build.
+// record class, and each car's garage build. Ghosts of record runs live in their own keys (ghost/setGhost).
 // Pure JS (no DOM): the storage is anything with getItem/setItem. Never throws: a broken or
 // blocked storage just means nothing survives a reload.
 import { CAR_IDS, cleanBuild } from './car/build.js';
@@ -26,7 +26,7 @@ const layoutOf = (trackId) => TRACK_LAYOUTS[trackId] ?? 1;
 /** Record classes (js/car/build.js recordClass): a tuned time never replaces a stock one. */
 export const RECORD_CLASSES = Object.freeze(['stock', 'tuned']);
 
-const DEFAULTS = Object.freeze({ trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1 });
+const DEFAULTS = Object.freeze({ trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
@@ -47,6 +47,7 @@ const VALID = {
   volume: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
   hudMap: (v) => hudScale(v),
   hudGauge: (v) => hudScale(v),
+  ghost: (v) => typeof v === 'boolean',
 };
 
 /** Copy the valid fields of `patch` onto `into`. */
@@ -59,6 +60,8 @@ function merge(into, patch) {
 }
 
 const keyOf = (trackId, mode, cls) => `${trackId}|${mode}|${cls}`;
+/** Each ghost (js/game/ghost.js encodeGhost text) has its own key, apart from the main save. */
+const GHOST_KEY = 'driftline.ghost.';
 
 /**
  * Only well-formed records of the current track layout survive loading. Records from before layouts
@@ -167,6 +170,23 @@ export function createSave(storage = defaultStorage()) {
       if (!CAR_IDS.includes(carId)) return;
       garage[carId] = cleanBuild(carId, build);
       write();
+    },
+
+    /** The stored ghost text of a track, mode and record class, or null. Never throws. @returns {string|null} */
+    ghost(trackId, mode, cls) {
+      try {
+        const text = storage?.getItem(GHOST_KEY + keyOf(trackId, mode, cls));
+        return typeof text === 'string' && text !== '' ? text : null;
+      } catch { return null; }
+    },
+
+    /** Store a ghost text. False when it is not a non-empty string or the storage fails (full, blocked). */
+    setGhost(trackId, mode, cls, text) {
+      if (typeof text !== 'string' || text === '') return false;
+      try {
+        storage.setItem(GHOST_KEY + keyOf(trackId, mode, cls), text);
+        return true;
+      } catch { return false; } // no storage, private mode or quota
     },
   };
 }

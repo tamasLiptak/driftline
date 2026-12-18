@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createSave, DEFAULT_GRAPHICS, TRACK_LAYOUTS } from '../js/save.js';
 import { CAR_IDS, defaultBuild } from '../js/car/build.js';
 
-const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1 };
+const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true };
 
 /** Minimal stand-in for localStorage. */
 function fakeStorage(entries = {}) {
@@ -305,4 +305,54 @@ test('save: HUD map and gauge size 0.8..1.5, default 1, invalid values ignored',
   const again = createSave(storage).get();
   assert.equal(again.hudMap, 1.25);
   assert.equal(again.hudGauge, 0.8);
+});
+
+test('save: ghost setting is a boolean, default true, invalid values ignored', () => {
+  const storage = fakeStorage();
+  const s = createSave(storage);
+  assert.equal(s.get().ghost, true);
+  s.set({ ghost: false });
+  for (const ghost of [1, 'true', null, undefined, {}]) s.set({ ghost });
+  assert.equal(s.get().ghost, false);
+  assert.equal(createSave(storage).get().ghost, false, 'survives a reload');
+  s.set({ ghost: true });
+  assert.equal(createSave(storage).get().ghost, true);
+  assert.equal(createSave(fakeStorage({ 'driftline.save': '{"ghost":"off"}' })).get().ghost, true);
+});
+
+test('save: ghosts live in their own key per track|mode|cls, apart from the main save', () => {
+  const storage = fakeStorage();
+  const s = createSave(storage);
+  assert.equal(s.ghost('redline-circuit', 'arcade', 'stock'), null);
+  assert.equal(s.setGhost('redline-circuit', 'arcade', 'stock', 'A'), true);
+  assert.equal(s.setGhost('redline-circuit', 'arcade', 'tuned', 'B'), true);
+  assert.equal(s.setGhost('redline-circuit', 'sim', 'stock', 'C'), true);
+  assert.equal(s.setGhost('kurogane-pass', 'arcade', 'stock', 'D'), true);
+  assert.equal(storage.data.get('driftline.ghost.redline-circuit|arcade|stock'), 'A');
+  assert.equal(s.ghost('redline-circuit', 'arcade', 'stock'), 'A');
+  assert.equal(s.ghost('redline-circuit', 'arcade', 'tuned'), 'B');
+  assert.equal(s.ghost('redline-circuit', 'sim', 'stock'), 'C');
+  assert.equal(s.ghost('kurogane-pass', 'arcade', 'stock'), 'D');
+  assert.equal(s.ghost('kurogane-pass', 'sim', 'stock'), null);
+  assert.equal(createSave(storage).ghost('redline-circuit', 'arcade', 'tuned'), 'B', 'survives a reload');
+  // A new ghost replaces the old one; the main save holds no ghost.
+  assert.equal(s.setGhost('redline-circuit', 'arcade', 'stock', 'A2'), true);
+  assert.equal(s.ghost('redline-circuit', 'arcade', 'stock'), 'A2');
+  s.set({ fov: 100 });
+  assert.ok(!storage.data.get('driftline.save').includes('A2'));
+  // Only non-empty strings are stored.
+  for (const bad of ['', null, undefined, 42, {}]) assert.equal(s.setGhost('proving-ground', 'arcade', 'stock', bad), false);
+  assert.equal(s.ghost('proving-ground', 'arcade', 'stock'), null);
+});
+
+test('save: broken or full storage never throws for ghosts', () => {
+  const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const full = { getItem: () => null, setItem() { throw new Error('QuotaExceededError'); } };
+  for (const storage of [throwing, full, null, {}]) {
+    const s = createSave(storage);
+    assert.equal(s.setGhost('redline-circuit', 'arcade', 'stock', 'text'), false);
+    assert.equal(s.ghost('redline-circuit', 'arcade', 'stock'), null);
+  }
+  const odd = createSave({ getItem: () => 42, setItem() {} });
+  assert.equal(odd.ghost('redline-circuit', 'arcade', 'stock'), null);
 });

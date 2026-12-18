@@ -144,7 +144,8 @@ export function createHud(root, track) {
 
   // Top centre: the message band, drift points beneath.
   const toastTitle = h('strong'), toastDetail = span('band-detail');
-  const toast = h('div.band.band-toast', { role: 'status' }, toastTitle, toastDetail);
+  const toastGap = span('band-gap'); // gap to the ghost: green ahead, red behind
+  const toast = h('div.band.band-toast', { role: 'status' }, toastTitle, toastDetail, toastGap);
   const hintTitle = h('strong'), hintDetail = span('band-detail');
   const hint = h('div.band.band-hint', { role: 'status' }, hintTitle, hintDetail);
   const bandBox = h('div.hud-band', null, toast, hint);
@@ -195,9 +196,12 @@ export function createHud(root, track) {
   let lastBest = null;
   let calls = new Set(); // finish calls already made on this run
 
-  function showToast(title, detail, kind) {
+  /** gap: seconds to the ghost at this event (negative = ahead), or null for none. */
+  function showToast(title, detail, kind, gap = null) {
     toastTitle.textContent = title;
     toastDetail.textContent = detail;
+    toastGap.textContent = gap == null ? '' : `${gap < 0 ? '\u2212' : '+'}${Math.abs(gap).toFixed(2)} s`;
+    toastGap.className = gap == null ? 'band-gap' : `band-gap ${gap < 0 ? 'is-ahead' : 'is-behind'}`;
     toast.className = `band band-toast is-${kind}`;
     toastAnimation?.cancel();
     toastAnimation = toast.animate([
@@ -314,9 +318,11 @@ export function createHud(root, track) {
     onRaceEvent(e) {
       if (e?.type === 'finish') {
         const fast = record == null || e.time < record; // the first finish is a record too
-        showToast('Finish', `${formatCentis(toCentis(e.time))}${fast ? '  New record' : ''}`, fast ? 'best' : 'info');
+        showToast('Finish', `${formatCentis(toCentis(e.time))}${fast ? '  New record' : ''}`, fast ? 'best' : 'info', e.ghostGap ?? null);
         return;
       }
+      // A checkpoint shows only the gap to the ghost, when there is one.
+      if (e?.type === 'checkpoint' && e.ghostGap != null) { showToast('Ghost', '', 'info', e.ghostGap); return; }
       if (e?.type !== 'lap') return;
       const lap = Math.min(liveRace?.lap ?? 0, shape.laps);
       const title = lap >= shape.laps ? 'Final lap' : lap > 0 ? `Lap ${lap}/${shape.laps}` : 'Lap';
@@ -325,7 +331,7 @@ export function createHud(root, track) {
         formatCentis(toCentis(e.time)),
         e.best ? 'Best lap' : delta == null ? '' : `+${Math.abs(delta).toFixed(2)} s`
       ].filter(Boolean).join('  ');
-      showToast(title, detail, e.best ? 'best' : 'info');
+      showToast(title, detail, e.best ? 'best' : 'info', e.ghostGap ?? null);
     },
 
     /** Drop the running message, e.g. after a restart. */

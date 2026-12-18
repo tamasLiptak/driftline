@@ -567,3 +567,26 @@ save.get().hudMap, .hudGauge  // 0.8..1.5, default 1; main.js sets the CSS varia
 fills the bar from fetched files and exposes `window.DRIFTLINE_BOOT = { step(label, at 0..1), done() }`, and shows
 start errors on the screen. `js/main.js` reports "Building track" and "Preparing shaders" (it pre-compiles the
 scene through `warmUp()`, see Main and showroom) and calls `done()` after the first frames; the screen fades out and is removed.
+
+## Ghost car (2026-12-18)
+
+Spec `docs/superpowers/specs/2026-12-18-ghost-design.md`. The best whole run of a track, mode and record class drives along.
+
+```js
+// js/game/ghost.js (pure, no THREE or DOM)
+GHOST_HZ                                  // 20 samples per second of race time
+createRecorder() -> { reset(), sample(car, t), event(t), finish(totalTime, { carId, build }) -> ghost | null }
+encodeGhost(ghost) -> string | null;  decodeGhost(text) -> ghost | null (never throws)
+createGhostPlayer(ghost, { wheelRadius, compression? }) -> { time, splits, carId, build, frame(t, out) }  // out: FRAME_SIZE
+// js/car/ghostView.js
+createGhostView(scene, spec, build) -> { group, update(car, dt, cameraPosition), setVisible(on), setLook(build), opacity, dispose() }
+ghostOpacity(distance)                    // 0 within 6 m of the camera, up to 0.35 at 10 m
+// js/save.js
+save.ghost(trackId, mode, cls) -> string | null;  save.setGhost(trackId, mode, cls, text) -> boolean
+save.get().ghost                          // setting, default true
+```
+
+main.js records every run (`sample` each step, `event` at checkpoint, lap and finish) and saves the ghost when the finish
+is a new record (key `driftline.ghost.<track>|<mode>|<cls>`). A run loads the ghost only if its time matches the saved
+record. Race events carry `ghostGap` (s, negative = ahead) for the HUD band. Menu: `view.ghost()`, `view.onGhost(on)`.
+Debug: `DRIFTLINE.ghost()`.

@@ -26,6 +26,9 @@ import { createMenu } from './ui/menu.js';
 import { createSave } from './save.js';
 import { createAttract } from './menu/attract.js';
 import { shareShadowDepth, revealAll, lightCount } from './fx/warmup.js';
+import { FRAME_SIZE } from './physics/frame.js';
+import { createRecorder, encodeGhost, decodeGhost, createGhostPlayer } from './game/ghost.js';
+import { createGhostView } from './car/ghostView.js';
 
 const { buildTrack } = trackModule;
 
@@ -234,11 +237,81 @@ function setupCar(config) {
   clearMotion();
 }
 
+// --- ghost: the best whole run of this track, mode and class drives along (docs/superpowers/specs/2026-12-18-ghost-design.md)
+const ghost = {
+  recorder: createRecorder(),
+  player: null,                // createGhostPlayer of the loaded ghost, or null
+  view: null, viewKey: '',     // ghost car view, kept while the same car and look are needed
+  car: null,                   // dummy car the player writes into (never simulated)
+  frame: new Array(FRAME_SIZE),
+  split: 0,                    // index of the next race event to compare with the ghost
+  ready: true,                 // false while a new ghost car's shaders compile: it stays hidden until then
+};
+
+/** Load the ghost for the run that starts now (or none), and start recording this run. */
+function setupGhost() {
+  ghost.recorder.reset();
+  ghost.split = 0;
+  ghost.player = null;
+  const cls = classOf();
+  const best = save.best(track.def.id, game.config.mode, cls);
+  const data = save.get().ghost !== false && best ? decodeGhost(save.ghost(track.def.id, game.config.mode, cls)) : null;
+  // Only the ghost of the saved record: an older one (other layout, lost save) is ignored.
+  if (!data || Math.abs(data.time - best.time) > 0.001) { ghost.view?.setVisible(false); return; }
+  const id = CAR_SPECS[data.carId] ? data.carId : 'kaido86';
+  const spec = buildSpec(id, data.build) ?? CAR_SPECS[id];
+  const key = `${id}|${JSON.stringify(data.build ?? null)}`;
+  if (ghost.viewKey !== key) {
+    const same = ghost.view && ghost.viewKey.split('|')[0] === id;
+    if (same) ghost.view.setLook(data.build);
+    else {
+      ghost.view?.dispose();
+      ghost.view = createGhostView(scene, spec, data.build);
+      ghost.car = null;
+    }
+    ghost.viewKey = key;
+    // A ghost car seen for the first time brings its own materials: compile them now, in parallel where the
+    // driver can, so its first appearance does not. It starts beside the player, faded out, anyway.
+    ghost.view.setVisible(true);
+    ghost.view.group.visible = true;
+    ghost.ready = false;
+    let compiling = null;
+    try { compiling = post ? post.compileScene(scene, camera) : renderer.compileAsync(scene, camera); } catch { /* the first frame compiles */ }
+    const view = ghost.view;
+    Promise.resolve(compiling).catch(() => {}).then(() => { if (ghost.view === view) ghost.ready = true; });
+  }
+  if (ghost.car?.spec !== spec) ghost.car = createCar(spec, game.config.mode, track.spawn);
+  // Wheels at their static compression, so the ghost sits at the same height as a parked car.
+  const compression = spec.staticLoad?.map((l, i) => l / spec.springK[i] / spec.travel);
+  ghost.player = createGhostPlayer(data, { wheelRadius: spec.wheelRadius, ...(compression && { compression }) });
+  ghost.view.setVisible(true);
+}
+
+/** Draw the ghost at the current race time (run and pause only). */
+function updateGhost(dt) {
+  if (!ghost.view) return;
+  const on = !!ghost.player && ghost.ready && (game.state === 'run' || game.state === 'paused' || game.state === 'held');
+  ghost.view.setVisible(on);
+  if (!on) return;
+  ghost.player.frame(race.totalTime, ghost.frame);
+  applyFrame(ghost.car, ghost.frame);
+  ghost.view.update(ghost.car, dt, camera.position);
+}
+
+/** A race event of the player: record its time, and give it the gap to the ghost's same event. */
+function ghostSplit(e, time) {
+  ghost.recorder.event(time);
+  const splits = ghost.player?.splits;
+  if (splits && ghost.split < splits.length) e.ghostGap = time - splits[ghost.split];
+  ghost.split++;
+}
+
 /** Start a race with this setup on the loaded track. */
 function startRun(config) {
   setupCar(config);
   hud.setRecord(save.best(track.def.id, game.config.mode, classOf())?.time ?? null);
   game.parts = audioParts(buildOf(cars[0].spec.id)); // kept for restarts: the run's parts, not later edits
+  setupGhost();
   audio.startEngine(cars[0].spec, game.parts);
 }
 
@@ -271,6 +344,7 @@ function restart() {
   game.finished = false;
   game.finishTimer = 0;
   game.lapSum = 0;
+  setupGhost();                 // fresh recording, split count from 0, and the ghost of a record just set
   clearMotion();
 }
 
@@ -382,6 +456,9 @@ const menu = createMenu(ui, {
       if (game.state === 'paused') { chase.snap(shownCar(), track); redraw = true; }
     },
     graphics: () => post?.tier ?? save.get().graphics,
+    /** Ghost of the best run on or off, saved. Off hides it at once; on brings it back at the next start. */
+    ghost: () => save.get().ghost !== false,
+    onGhost(on) { save.set({ ghost: !!on }); if (!on) { ghost.player = null; ghost.view?.setVisible(false); redraw = true; } },
     /** Master volume 0..1, saved. */
     volume: () => save.get().volume,
     onVolume(v) { save.set({ volume: v }); audio.setVolume(save.get().volume); },
@@ -471,6 +548,11 @@ function finishRace(e) {
   const cls = cars[0].spec === CAR_SPECS[cars[0].spec.id] ? 'stock' : 'tuned';
   const before = save.best(trackId, mode, cls);
   const newRecord = save.record(trackId, mode, e.time, carId, cls);
+  ghostSplit(e, e.time);
+  if (newRecord) {
+    const run = ghost.recorder.finish(e.time, { carId: cars[0].spec.id, build: buildOf(cars[0].spec.id) }); // the look; a paint-only build keeps the stock spec
+    save.setGhost(trackId, mode, cls, encodeGhost(run)); // false when storage is full: the record stays, without a ghost
+  }
   hud.onRaceEvent(e);
   if (newRecord) hud.setRecord(e.time);
   audio.sfx('lap');
@@ -526,6 +608,8 @@ function step(controls, quiet = false) {
     else if (d.type === 'end' && d.reason !== 'clean') audio.sfx('lost');
   }
   const r = race.update(car, DT);
+  if (!quiet && race.running && !game.finished) ghost.recorder.sample(car, race.totalTime);
+  if (r && !quiet && (r.type === 'checkpoint' || r.type === 'lap') && !game.finished) ghostSplit(r, race.totalTime);
   if (r && !quiet) {
     if (r.type === 'finish') finishRace(r);
     else if (r.type === 'lap' && typeof race.finished !== 'boolean') {
@@ -688,6 +772,7 @@ function present(dt) {
   if (dt > 0) fx.update(car, dt, camera);
   if (filming) attract.update(car, dt);
   else if (dt > 0) chase.update(car, dt, track);
+  updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
   world.update(dt, car.pos);
   if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode });
   if (post) {
@@ -813,6 +898,12 @@ window.DRIFTLINE = {
     if (fresh) warmUp(false); // synchronous: compiles now, not in the first frames of the run
     game.attractReady = false;
     toRun();
+  },
+  /** Ghost state: loaded run, its time and splits, whether it is drawn, the next split index. */
+  ghost() {
+    return { loaded: !!ghost.player, time: ghost.player?.time ?? null, splits: ghost.player?.splits.length ?? 0, drawn: !!ghost.view?.group.visible,
+      opacity: ghost.view?.opacity ?? 0, at: ghost.car ? [ghost.car.pos.x, ghost.car.pos.z] : null, nextSplit: ghost.split,
+      group: ghost.view ? [...ghost.view.group.position.toArray(), ghost.view.group.parent === scene, ghost.view.group.children.length] : null };
   },
   hold() { game.state = 'held'; redraw = true; },     // stop the live loop so sim() has full control
   /** Back to the live loop after hold(). */

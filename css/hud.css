@@ -80,6 +80,11 @@
 .band-toast.is-bank strong { color: var(--boost); }
 .band-toast.is-lost strong { color: var(--alert); }
 .band-toast.is-best .band-detail { color: var(--best); }
+/* Gap to the ghost (js/ui/hud.js showToast): green when ahead, red when behind. */
+.band-gap { font-size: 1.25em; font-style: italic; font-weight: 800; }
+.band-gap:empty { display: none; }
+.band-gap.is-ahead { color: #4fe08a; }
+.band-gap.is-behind { color: var(--alert); }
 .has-hint .band-toast { visibility: hidden; }
 .has-hint .band-hint { opacity: 1; }
 .band-hint strong { color: var(--alert); }

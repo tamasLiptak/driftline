@@ -137,6 +137,7 @@ function outlineSvg(track) {
  *   shows a car, onSound(name) for menu clicks, garage = { get(carId), set(carId, build, changed),
  *   stats(carId, build), recordClass(build), focus?(part) } for the garage screen (no garage without it),
  *   view.volume() -> 0..1 and view.onVolume(v) for the Volume row (hidden without onVolume);
+ *   view.ghost() -> boolean and view.onGhost(on) for the Ghost toggle (hidden without onGhost);
  *   view.hud() -> { map, gauge } (0.8..1.5) and view.onHud({ map?, gauge? }) for the HUD size rows (hidden without onHud).
  */
 export function createMenu(root, o) {
@@ -201,7 +202,7 @@ export function createMenu(root, o) {
   const titleButtons = [
     titleTile('race', 'Race', 'Pick a track and a car, then drive.', () => go('tracks')),
     titleGarage,
-    titleTile('settings', 'Settings', 'Field of view, graphics, volume and HUD size.', () => go('settings')),
+    titleTile('settings', 'Settings', 'Field of view, graphics, volume, ghost and HUD size.', () => go('settings')),
     titleTile('controls', 'Controls', 'Keyboard and gamepad layout.', () => go('controls')),
   ];
   const titleEl = h('section.screen.screen-title', { 'aria-label': 'Title' },
@@ -562,6 +563,11 @@ export function createMenu(root, o) {
   const mapSize = hudSlider('map', 'Map size');
   const gaugeSize = hudSlider('gauge', 'Gauge size');
   // Left and right on the focused tier pick the next one, like the other toggles.
+  // Ghost of the best run, on or off (view.ghost() / view.onGhost(on)); hidden without onGhost.
+  const ghostToggle = segmented('Ghost', [['on', 'On', 'Your best run of this track, mode and class drives along.'], ['off', 'Off', 'No ghost.']],
+    () => (view.ghost?.() === false ? 'off' : 'on'), (v) => view.onGhost?.(v === 'on'));
+  const ghostSetting = h('div.setting.setting-ghost', { hidden: !view.onGhost },
+    h('div.setting-head', null, h('span.setting-label', null, 'Ghost')), ghostToggle.el);
   const graphicsToggle = segmented('Graphics', GRAPHICS, () => view.graphics?.() ?? 'medium', (v) => view.onGraphics?.(v));
   const volumeSetting = h('div.setting.setting-volume', { hidden: !view.onVolume },
     h('div.setting-head', null, h('span.setting-label', null, 'Volume'), volumeValue),
@@ -579,6 +585,7 @@ export function createMenu(root, o) {
         graphicsToggle.el,
         h('p.setting-note', null, 'Effects change at once. Roadside detail on the pass changes at the next start.')),
       volumeSetting,
+      ghostSetting,
       mapSize.el,
       gaugeSize.el));
 
@@ -658,13 +665,14 @@ export function createMenu(root, o) {
     },
     settings: {
       el: settingsEl,
-      rows: () => [[fovInput], graphicsToggle.buttons, [volumeInput], [mapSize.input], [gaugeSize.input]],
+      rows: () => [[fovInput], graphicsToggle.buttons, [volumeInput], ...(view.onGhost ? [ghostToggle.buttons] : []), [mapSize.input], [gaugeSize.input]],
       first: () => fovInput,
       enter: () => {
         fovInput.value = fovNow(); fovValue.textContent = `${fovInput.value}°`; fillRange(fovInput);
         volumeInput.value = volumeNow(); volumeValue.textContent = `${volumeInput.value} %`; fillRange(volumeInput);
         mapSize.refresh(); gaugeSize.refresh();
         graphicsToggle.refresh();
+        ghostToggle.refresh();
       },
     },
     controls: { el: controlsEl, rows: () => [[backButton]], first: () => backButton },
