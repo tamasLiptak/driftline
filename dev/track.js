@@ -1,5 +1,7 @@
 // Track test bench: one track and its world, a car driven by the autopilot, the chase camera.
 // ?track=<id>&car=<id>&quality=<low|medium|high>&cam=<mode>. window.TRACKDEV for scripted checks.
+// &mood=day|afternoon|dusk overrides the light; &zones=1 paints the drift zone gates (js/world/zoneMarks.js) from
+// the start, TRACKDEV.zones() paints them later (program check).
 import * as THREE from 'three';
 import { TRACK_DEFS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
@@ -10,6 +12,7 @@ import { createRace } from '../js/game/race.js';
 import { createAutopilot } from '../js/game/autopilot.js';
 import { createCarView } from '../js/car/carView.js';
 import { createChaseCamera } from '../js/fx/camera.js';
+import { createZoneMarks } from '../js/world/zoneMarks.js';
 
 const query = new URLSearchParams(location.search);
 const def = TRACK_DEFS.find((d) => d.id === query.get('track')) ?? TRACK_DEFS[0];
@@ -30,9 +33,24 @@ scene.userData.renderer = renderer;
 let t0 = performance.now();
 const track = buildTrack(def);
 const buildMs = performance.now() - t0;
+if (query.get('mood')) track.mood = query.get('mood');
 t0 = performance.now();
 let world = createWorld(scene, track, { quality: query.get('quality') ?? 'medium' });
 const worldMs = performance.now() - t0;
+
+/** Zones of this track: js/game/zones.js when it loads, else the four tightest corners. */
+async function findZones() {
+  try {
+    const { trackZones } = await import('../js/game/zones.js');
+    const list = trackZones(track);
+    if (list?.length) return list;
+  } catch (err) { console.warn('zones.js', err); }
+  return [...track.corners].sort((a, b) => a.radius - b.radius).slice(0, 4)
+    .map((c, i) => ({ id: `z${i}`, name: `Zone ${i + 1}`, start: Math.max(track.closed ? 0 : track.startDist + 30, c.from - 10), end: Math.min(track.length - 5, c.to + 5) }))
+    .map((z) => ({ ...z, length: z.end - z.start })).filter((z) => z.length > 0).sort((a, b) => a.start - b.start);
+}
+const zoneList = await findZones();
+let zoneMarks = query.get('zones') === '1' ? createZoneMarks(scene, track, zoneList) : null;
 
 const spec = CAR_SPECS[carId];
 const car = createCar(spec, 'arcade', track.spawn);
@@ -120,6 +138,16 @@ const pct = (list, q) => {
 window.TRACKDEV = {
   THREE, scene, camera, renderer, track, car, race, chase, state, view,
   get world() { return world; },
+  zoneList,
+  get zoneMarks() { return zoneMarks; },
+  /** (Re)paint the zone gates, draw one frame; program count before and after. */
+  zones(list = zoneList) {
+    const before = renderer.info.programs.length;
+    zoneMarks?.dispose();
+    zoneMarks = createZoneMarks(scene, track, list);
+    renderer.render(scene, camera);
+    return { programsBefore: before, programsAfter: renderer.info.programs.length, triangles: zoneMarks.mesh ? zoneMarks.mesh.geometry.attributes.position.count / 3 : 0 };
+  },
   /** Frame times of the live loop (rAF deltas), last `n` frames. */
   info(n = 180) {
     const f = state.frames.slice(-n);

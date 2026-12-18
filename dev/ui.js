@@ -1,6 +1,6 @@
 // Bench for HUD, start panel, input and sound with fake state, no physics needed.
 // ?scene=menu|tracks|cars|garage|settings|controls|paused|result|loading|idle|drift|full|boost|missed|wrongway (default menu),
-// &bench=0 hides the bench, &from=title opens the garage from the title, &record=old shows a result without a new record. The car screen has no turntable here (no 3D), only its panel.
+// &bench=0 hides the bench, &zones=1 adds drift zones (map, result; scene=zones has them always), &zone=enter|S|A|B|C|none|wall|race fires a zone message, &from=title opens the garage from the title, &record=old shows a result without a new record. The car screen has no turntable here (no 3D), only its panel.
 import { createInput } from '../js/input.js';
 import { createAudio } from '../js/audio/audio.js';
 import { createHud } from '../js/ui/hud.js';
@@ -34,6 +34,14 @@ function fakeTrack() {
   return { points, closed: true, length: n, checkpoints, pad: { minX: -60, maxX: 40, minZ: -45, maxZ: 45 } };
 }
 const track = fakeTrack();
+// Hand-made drift zones on the fake loop (js/game/zones.js finds the real ones).
+const ZONES = [
+  { id: 'z1', name: 'Hairpin', start: 600, end: 720, length: 120 },
+  { id: 'z2', name: 'Lake bend', start: 900, end: 990, length: 90 },
+  { id: 'z3', name: 'Back esses', start: 1180, end: 1290, length: 110 },
+  { id: 'z4', name: 'Chapel left', start: 120, end: 200, length: 80 },
+];
+const zoneExit = (grade, points, o = {}) => ({ type: 'zone-exit', zone: ZONES[0], grade, points, coverage: 0.8, wall: false, ...o });
 
 // --- fake state ------------------------------------------------------------------------------
 const wheel = () => ({ grounded: true, load: 2400, surface: 'asphalt', slip: 0, locked: false });
@@ -58,6 +66,11 @@ const SCENES = {
     race: { lap: 12, lapTime: 743.21, lastLap: 672.48, bestLap: 671.9, nextCheckpoint: 5 }
   },
   boost: { car: { speed: 54, rpm: 0.93, gear: 5, boosting: 1 }, drift: { boost: 63 }, race: { lap: 3, lapTime: 8.4, lastLap: 71.02, bestLap: 71.02, nextCheckpoint: 1 } },
+  zones: {
+    car: { speed: 27.2, rpm: 0.82, gear: 3 },
+    drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, pending: 22, boost: 41 },
+    race: { lap: 2, lapTime: 43.21, lastLap: 72.48, bestLap: 71.9, nextCheckpoint: 5 }
+  },
   missed: { car: { speed: 31, rpm: 0.6, gear: 3 }, drift: { boost: 7 }, race: { lapTime: 52.3, nextCheckpoint: 3, missed: true } },
   wrongway: { car: { speed: 12, rpm: 0.4, gear: 2 }, drift: { boost: 18 }, race: { lapTime: 20.1, nextCheckpoint: 3, wrongWay: true } }
 };
@@ -69,7 +82,8 @@ Object.assign(race, scene.race);
 
 const input = createInput(window);
 const audio = createAudio();
-const hud = createHud(ui, track);
+const withZones = sceneName === 'zones' || query.get('zones') === '1';
+const hud = createHud(ui, track, withZones ? { zones: ZONES } : undefined);
 let options = { mode: 'arcade', manual: query.get('manual') === '1' };
 let live = false;       // driving the fake car with the keyboard
 let along = 620;        // m along the fake track
@@ -235,6 +249,14 @@ bench.append(
   button('spin', () => hud.onDriftEvent({ type: 'end', reason: 'spin', score: 4250, gained: 0 })),
   button('best lap', () => hud.onRaceEvent({ type: 'lap', time: 71.02, best: true })),
   button('lap', () => hud.onRaceEvent({ type: 'lap', time: 73.5, best: false })),
+  h('p', null, 'Drift zones'),
+  button('enter', () => hud.onZoneEvent({ type: 'zone-enter', zone: ZONES[0] })),
+  ...['S', 'A', 'B', 'C'].map((g) => button(g, () => hud.onZoneEvent(zoneExit(g, { S: 6120, A: 2340, B: 1210, C: 380 }[g])))),
+  button('none', () => hud.onZoneEvent(zoneExit(null, 0, { coverage: 0 }))),
+  button('wall', () => hud.onZoneEvent(zoneExit('C', 1860, { wall: true }))),
+  button('bank + A', () => { hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250, gained: 22 }); hud.onZoneEvent(zoneExit('A', 2340)); }),
+  button('A + bank', () => { hud.onZoneEvent(zoneExit('A', 2340)); hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250, gained: 22 }); }),
+  button('A + lap', () => { hud.onZoneEvent(zoneExit('A', 2340)); hud.onRaceEvent({ type: 'lap', time: 73.5, best: false }); }),
   h('p', null, 'Volume'),
   h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: 0.8, 'aria-label': 'Volume', on: { input: (e) => audio.setVolume(Number(e.target.value)) } })
 );
@@ -246,7 +268,18 @@ else if (sceneName === 'paused') panel.showPause({ trackName: 'Proving Ground', 
 else if (sceneName === 'result') {
   panel.showResult({ trackId: 'redline-circuit', trackName: 'Redline Circuit', mode: 'arcade', carId: 'kaido86', carName: 'Kaido 86',
     total: 215.38, bestLap: 70.78, laps: 3, newRecord: query.get('record') !== 'old', recordClass: 'Tuned',
-    record: query.get('record') === 'old' ? { time: 212.04, carId: 'brawlerV8' } : null });
+    record: query.get('record') === 'old' ? { time: 212.04, carId: 'brawlerV8' } : null,
+    ...(withZones ? {
+      zoneGrade: 'A',
+      zones: [
+        { name: 'Turn 1', grade: 'B', best: 'A', newBest: false },
+        { name: 'Lake bend', grade: 'S', best: 'S', newBest: true },
+        { name: 'Hairpin', grade: 'A', best: 'S', newBest: false },
+        { name: 'Back esses', grade: 'C', best: 'B', newBest: false },
+        { name: 'Old bridge', grade: null, best: null, newBest: false },
+        { name: 'Last corner', grade: 'A', best: 'A', newBest: true },
+      ],
+    } : {}) });
 } else if (sceneName === 'garage') {
   // &from=title opens it from the title tile, otherwise from the car screen (G).
   if (query.get('from') === 'title') { panel.showTitle(); document.querySelector('.title-tile:nth-child(2)')?.click(); }
@@ -254,6 +287,16 @@ else if (sceneName === 'result') {
 }
 else if (MENU_SCENES.includes(sceneName)) panel.show(sceneName);
 hud.setVisible(!MENU_SCENES.includes(sceneName));
+
+// &zone=...: one zone message at load, for screenshots.
+const zoneArg = query.get('zone');
+if (zoneArg) setTimeout(() => {
+  if (zoneArg === 'enter') hud.onZoneEvent({ type: 'zone-enter', zone: ZONES[0] });
+  else if (zoneArg === 'none') hud.onZoneEvent(zoneExit(null, 0, { coverage: 0 }));
+  else if (zoneArg === 'wall') hud.onZoneEvent(zoneExit('C', 1860, { wall: true }));
+  else if (zoneArg === 'race') { hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250, gained: 22 }); hud.onZoneEvent(zoneExit('A', 2340)); }
+  else hud.onZoneEvent(zoneExit(zoneArg, { S: 6120, A: 2340, B: 1210, C: 380 }[zoneArg] ?? 0));
+}, 300);
 
 let last = performance.now();
 function frame(now) {
@@ -266,4 +309,4 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-window.UI = { input, audio, hud, panel, car, drift, race, createAudio, garage, builds, focusLog, get volume() { return volume; } };
+window.UI = { input, audio, hud, panel, ZONES, zoneExit, car, drift, race, createAudio, garage, builds, focusLog, get volume() { return volume; } };

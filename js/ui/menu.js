@@ -5,6 +5,7 @@
 // Look (docs/superpowers/specs/2026-12-17-ui-redesign-design.md): a dark panel on the left with
 // names and values, big square tiles at the bottom, one line of key hints at the bottom edge.
 import { h, formatCentis, toCentis } from './dom.js';
+import { gradeTone } from './hud.js';
 import { PAINTS, WHEELS, WHEEL_NAMES, WHEEL_COLORS, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, defaultBuild } from '../car/build.js';
 
 const PS_PER_KW = 1.35962; // metric horsepower
@@ -620,9 +621,17 @@ export function createMenu(root, o) {
     button('menu-item', 'Choose track', () => { stack = ['title']; current = null; go('tracks'); }), // back from tracks leads to the title, never to the old result
     button('menu-item', 'Main menu', quit),
   ];
+  // Drift zones of the run (showResult r.zones): overall grade big, one row per zone.
+  const resZoneGrade = h('span.zones-grade'), resZoneList = h('ol.zones-list');
+  const resZones = h('section.result-zones', { 'aria-label': 'Drift zones' },
+    h('div.zones-head', null, h('span.section-label', null, 'Drift zones'), resZoneGrade), resZoneList);
+  // Time and rows on the left, zones beside them when there is room (css/menu.css .result-body).
   const resPanel = h('div.side-panel.panel.panel-narrow.result-panel', null,
-    h('div.result-time', null, h('span.section-label', null, 'Total time'), resTotal, h('div.result-tags', null, resClass, resBadge)),
-    resRows,
+    h('div.result-body', null,
+      h('div.result-main', null,
+        h('div.result-time', null, h('span.section-label', null, 'Total time'), resTotal, h('div.result-tags', null, resClass, resBadge)),
+        resRows),
+      resZones),
     h('nav.menu-list', null, resultButtons));
   const resultEl = h('section.screen.screen-panel.screen-result', { 'aria-label': 'Result' },
     h('header.screen-head', null, h('span.screen-step.result-track'), resTitle), resPanel);
@@ -942,7 +951,9 @@ export function createMenu(root, o) {
     },
     /**
      * @param {{trackId, trackName, mode, carId, carName, total, bestLap, laps, newRecord, record?,
-     *   recordClass?: 'Stock'|'Tuned'}} r recordClass, if given, shows as a badge beside the time
+     *   recordClass?: 'Stock'|'Tuned', zones?: Array<{name: string, grade: string|null, best: string|null,
+     *   newBest: boolean}>, zoneGrade?: string|null}} r recordClass, if given, shows as a badge beside the
+     *   time; zones, if given and not empty, adds a "Drift zones" block with zoneGrade as the overall grade
      */
     showResult(r) {
       result = r;
@@ -969,6 +980,21 @@ export function createMenu(root, o) {
         !r.newRecord && r.record && ['Record', `${formatTime(r.record.time)} · ${carOf(r.record.carId)?.name ?? ''}`, classTag()],
       ].filter(Boolean);
       resRows.replaceChildren(...rows.flatMap(([k, v, tag]) => [h('dt', null, k), h('dd', null, v, tag)]));
+      // Drift zones: absent on an old caller, then the block stays hidden.
+      const zones = Array.isArray(r.zones) ? r.zones : null;
+      resZones.hidden = !zones?.length;
+      resPanel.classList.toggle('has-zones', !!zones?.length);
+      if (zones?.length) {
+        const letter = (g) => (gradeTone(g) === 'none' ? '–' : gradeTone(g).toUpperCase());
+        resZoneGrade.textContent = letter(r.zoneGrade);
+        resZoneGrade.className = `zones-grade is-grade-${gradeTone(r.zoneGrade)}`;
+        resZoneGrade.setAttribute('aria-label', r.zoneGrade ? `Overall grade ${letter(r.zoneGrade)}` : 'No overall grade');
+        resZoneList.replaceChildren(...zones.map((z) => h('li.zone-row', null,
+          h('span.zone-name', null, z.name ?? ''),
+          z.newBest ? h('span.zone-new', null, 'New best')
+            : z.best ? h('span.zone-best', null, `Best ${letter(z.best)}`) : h('span.zone-best'),
+          h(`span.zone-grade.is-grade-${gradeTone(z.grade)}`, null, letter(z.grade)))));
+      }
       show('result');
     },
     /** Open a screen directly, e.g. 'tracks'. */

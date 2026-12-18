@@ -1,8 +1,9 @@
 // DRIFTLINE saved data: last setup, camera, field of view, graphics tier, best times per track, mode and
-// record class, and each car's garage build. Ghosts of record runs live in their own keys (ghost/setGhost).
+// record class, each car's garage build and the best drift-zone grades. Ghosts of record runs live in their own keys (ghost/setGhost).
 // Pure JS (no DOM): the storage is anything with getItem/setItem. Never throws: a broken or
 // blocked storage just means nothing survives a reload.
 import { CAR_IDS, cleanBuild } from './car/build.js';
+import { GRADES } from './game/zones.js';
 
 const KEY = 'driftline.save';
 const OLD_VIEW_KEY = 'driftline.view'; // phase 1: { mode: camera, fov }
@@ -84,6 +85,28 @@ function cleanBest(raw) {
   return out;
 }
 
+/** Zone ids are `${trackId}:${corner index}` (js/game/zones.js trackZones). */
+const isZoneId = (trackId, id) => typeof id === 'string' && id.startsWith(`${trackId}:`) && /^\d{1,3}$/.test(id.slice(trackId.length + 1));
+const zoneKeyValid = (trackId, mode, cls) => SAVE_TRACKS.includes(trackId) && MODES.includes(mode) && RECORD_CLASSES.includes(cls);
+
+/**
+ * Best zone grades per `track|mode|cls`: { layout, grades: { zoneId: grade } }. Only known tracks, modes,
+ * classes and grades, well-formed zone ids and the current track layout survive; empty entries are dropped.
+ */
+function cleanZones(raw) {
+  const out = {};
+  if (!isObject(raw)) return out;
+  for (const [key, r] of Object.entries(raw)) {
+    const [trackId, mode, cls, ...rest] = key.split('|');
+    if (rest.length || !zoneKeyValid(trackId, mode, cls) || !isObject(r) || !isObject(r.grades)) continue;
+    if ((r.layout ?? 1) !== layoutOf(trackId)) continue;
+    const grades = {};
+    for (const [id, g] of Object.entries(r.grades)) if (isZoneId(trackId, id) && GRADES.includes(g)) grades[id] = g;
+    if (Object.keys(grades).length) out[key] = { layout: layoutOf(trackId), grades };
+  }
+  return out;
+}
+
 /** One cleaned build per car; a missing or broken entry gives the car's default, field by field. */
 function cleanGarage(raw) {
   const out = {};
@@ -110,11 +133,13 @@ export function createSave(storage = defaultStorage()) {
   const settings = { ...DEFAULTS };
   let best = {};
   let garage = cleanGarage(undefined);
+  let zones = {};
   const saved = read(KEY);
   if (isObject(saved)) {
     merge(settings, saved);
     best = cleanBest(saved.best);
     garage = cleanGarage(saved.garage);
+    zones = cleanZones(saved.zones);
   } else if (saved === undefined) {
     // No save yet: take over camera and field of view from phase 1. Its fov once was a level 0..3.
     const old = read(OLD_VIEW_KEY);
@@ -122,7 +147,7 @@ export function createSave(storage = defaultStorage()) {
   }
 
   function write() {
-    try { storage?.setItem(KEY, JSON.stringify({ ...settings, best, garage })); } catch { /* private mode or full */ }
+    try { storage?.setItem(KEY, JSON.stringify({ ...settings, best, garage, zones })); } catch { /* private mode or full */ }
   }
 
   return {
@@ -170,6 +195,31 @@ export function createSave(storage = defaultStorage()) {
       if (!CAR_IDS.includes(carId)) return;
       garage[carId] = cleanBuild(carId, build);
       write();
+    },
+
+    /**
+     * Best drift-zone grades of a track, mode and record class, a fresh copy. Never throws.
+     * @returns {{ [zoneId: string]: 'S'|'A'|'B'|'C' }}
+     */
+    zoneBest(trackId, mode, cls = 'stock') {
+      const r = zones[keyOf(trackId, mode, cls)];
+      return r ? { ...r.grades } : {};
+    },
+
+    /**
+     * Offer a zone grade. Stores it and returns true only if it beats the saved one (S is best).
+     * Unknown tracks, modes, classes, grades or malformed zone ids are never stored.
+     * @returns {boolean}
+     */
+    setZoneBest(trackId, mode, cls, zoneId, grade) {
+      if (!zoneKeyValid(trackId, mode, cls) || !isZoneId(trackId, zoneId) || !GRADES.includes(grade)) return false;
+      const key = keyOf(trackId, mode, cls);
+      const r = zones[key] ?? (zones[key] = { layout: layoutOf(trackId), grades: {} });
+      const old = r.grades[zoneId];
+      if (old !== undefined && GRADES.indexOf(old) <= GRADES.indexOf(grade)) return false;
+      r.grades[zoneId] = grade;
+      write();
+      return true;
     },
 
     /** The stored ghost text of a track, mode and record class, or null. Never throws. @returns {string|null} */

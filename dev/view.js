@@ -1,6 +1,8 @@
 // View test bench: both cars in a faked drift, without physics.
 // ?track=fake uses the small oval below, otherwise the real test track is loaded.
 // Buttons switch car, scene and camera. window.VIEW offers the same for scripted checks.
+// &mood=day|afternoon|dusk overrides the track's light; &zones=1 paints drift zone gates (js/world/zoneMarks.js)
+// on the tightest corners, VIEW.zones(list) repaints them with hand-made zones.
 import * as THREE from 'three';
 import { createWorld } from '../js/world/world.js';
 import { createCarView } from '../js/car/carView.js';
@@ -8,6 +10,7 @@ import { createChaseCamera } from '../js/fx/camera.js';
 import { createFx } from '../js/fx/fx.js';
 import { CAR_SPECS } from '../js/physics/specs.js';
 import { defaultBuild, PAINTS, WHEELS, WHEEL_COLORS } from '../js/car/build.js';
+import { createZoneMarks } from '../js/world/zoneMarks.js';
 
 const query = new URLSearchParams(location.search);
 
@@ -134,9 +137,22 @@ else {
   const [{ buildTrack }, { TRACK_DEFS }] = await Promise.all([import('../js/track/buildTrack.js'), import('../js/track/trackDefs.js')]);
   track = buildTrack(TRACK_DEFS.find((d) => d.id === (query.get('track') ?? 'proving-ground')) ?? TRACK_DEFS[0]);
 }
+if (query.get('mood')) track.mood = query.get('mood');
 const t0 = performance.now();
 const world = createWorld(scene, track, { quality: query.get('quality') ?? 'medium' });
 const worldMs = performance.now() - t0;
+/** Stand-in zones: the four tightest corners of a real track, 10 m of lead before the arc. */
+function handZones() {
+  const names = track.def?.corners ?? [];
+  return [...(track.corners ?? [])].sort((a, b) => a.radius - b.radius).slice(0, 4)
+    .map((c, i) => {
+      const start = Math.max(track.closed ? 0 : (track.startDist ?? 0) + 30, c.from - 10), end = Math.min(track.length - 5, c.to + 5);
+      const m = track.pointAt((c.from + c.to) / 2);
+      const near = names.reduce((best, d) => (!best || Math.hypot(d.x - m.x, d.z - m.z) < Math.hypot(best.x - m.x, best.z - m.z) ? d : best), null);
+      return { id: `z${i}`, name: near?.name ?? `Zone ${i + 1}`, start, end, length: end - start };
+    }).filter((z) => z.end > z.start).sort((a, b) => a.start - b.start);
+}
+let zoneMarks = query.get('zones') === '1' ? createZoneMarks(scene, track, handZones()) : null;
 const chase = createChaseCamera(camera);
 const fx = createFx(scene);
 
@@ -296,6 +312,16 @@ function SWEEP(t) {
 window.VIEW = {
   THREE, scene, camera, renderer, track, world, fx, chase, state, worldMs, setCar, setScene, setCam, tick,
   orbit(o) { Object.assign(state.orbit, o); setCam('orbit'); this.draw(); },
+  handZones,
+  /** Repaint the zone gates (default: the stand-in zones). Returns the zones and the program count before and after one frame. */
+  zones(list = handZones()) {
+    const before = renderer.info.programs.length;
+    zoneMarks?.dispose();
+    zoneMarks = createZoneMarks(scene, track, list);
+    this.draw();
+    return { zones: list, programsBefore: before, programsAfter: renderer.info.programs.length, mesh: !!zoneMarks.mesh };
+  },
+  get zoneMarks() { return zoneMarks; },
   look(from, to, fov = 55) {
     state.cam = 'free';
     state.view.setHoodView(false);

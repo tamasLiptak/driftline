@@ -29,14 +29,17 @@ import { shareShadowDepth, revealAll, lightCount } from './fx/warmup.js';
 import { FRAME_SIZE } from './physics/frame.js';
 import { createRecorder, encodeGhost, decodeGhost, createGhostPlayer } from './game/ghost.js';
 import { createGhostView } from './car/ghostView.js';
+import { trackZones, createZoneJudge } from './game/zones.js';
+import { createZoneMarks } from './world/zoneMarks.js';
 
 const { buildTrack } = trackModule;
 
 // Boot screen (index.html, js/boot.js): every file is loaded at this point. Let the step label paint before
 // the first track is built, which holds the main thread for a moment.
 const boot = window.DRIFTLINE_BOOT;
-/** Resolves after the browser has painted once. */
-const nextPaint = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+/** Resolves after the browser has painted once (or after 120 ms in a hidden tab). */
+// A background tab gets no animation frames: then go on after a short timeout instead of waiting until it is shown.
+const nextPaint = () => new Promise((done) => { requestAnimationFrame(() => setTimeout(done, 0)); setTimeout(done, 120); });
 boot?.step('Building track', 0.72);
 await nextPaint();
 const MAX_STEPS = 12;          // per frame; below 10 fps the game slows down instead of jumping
@@ -102,6 +105,8 @@ const inputs = [{ throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0, shift
 const trackCache = new Map();
 const defOf = (id) => TRACK_DEFS.find((d) => d.id === id) ?? TRACK_DEFS[0];
 let track = null, world = null, race = null, hud = null;
+/** Drift zones of the loaded track (docs/superpowers/specs/2026-12-18-drift-zones-design.md). */
+let zones = [], zoneJudge = null, zoneMarks = null;
 
 let worldTier = null; // graphics tier the current world was built with
 /** Paused, held and loading show a still frame: it is drawn once, then only again when this is set. */
@@ -130,7 +135,11 @@ function loadTrack(id, force = false) {
   post?.setGrade(moodOf(world.mood ?? track.mood).grade);
   audio.setEnvironment(SOUND_ENVIRONMENT[def.id] ?? 'open');
   race = createRace(track);
-  hud?.setTrack(track, { record: save.best(def.id, game.config.mode, classOf())?.time ?? null });
+  zones = trackZones(track);
+  zoneJudge = createZoneJudge(track, zones);
+  zoneMarks?.dispose();
+  zoneMarks = createZoneMarks(scene, track, zones);
+  hud?.setTrack(track, { record: save.best(def.id, game.config.mode, classOf())?.time ?? null, zones });
   fx.clear();
   applyHeadlights();
   game.finished = false;
@@ -171,7 +180,7 @@ let backfire = null;
 const nitroFx = createNitro();
 
 loadTrack(game.config.trackId);
-hud = createHud(ui, track);
+hud = createHud(ui, track, { zones });
 hud.setRecord(save.best(track.def.id, game.config.mode, classOf())?.time ?? null);
 
 // The screen shows the car between the last two physics steps, so motion is smooth at any refresh rate.
@@ -231,6 +240,7 @@ function setupCar(config) {
   applyHeadlights();
   drift.reset();
   race.reset();
+  zoneJudge?.reset();
   game.finished = false;
   game.finishTimer = 0;
   game.lapSum = 0;
@@ -332,6 +342,7 @@ function clearMotion() {
 }
 
 function respawn() {
+  zoneJudge?.cancel(); // a pass interrupted by a reset gets no grade
   resetCar(cars[0], race.respawn());
   drift.reset(true);           // keeps the boost bar, drops the running drift
   clearMotion();
@@ -341,6 +352,7 @@ function restart() {
   resetCar(cars[0], track.spawn);
   drift.reset();
   race.reset(true);             // the best lap stays as the time to beat
+  zoneJudge?.reset();
   game.finished = false;
   game.finishTimer = 0;
   game.lapSum = 0;
@@ -386,6 +398,7 @@ function pause() {
   if (game.state !== 'run') return;
   game.state = 'paused';
   redraw = true;
+  hud.dropMessages?.();
   audio.suspend();
   menu.showPause({ trackName: track.def.name, mode: game.config.mode, carName: cars[0].spec.name });
 }
@@ -560,7 +573,19 @@ function finishRace(e) {
     trackId, trackName: track.def.name, mode, carId, carName: CAR_SPECS[carId].name,
     total: e.time, bestLap: e.bestLap ?? race.bestLap, laps: race.laps ?? lapsOf(), newRecord, record: before,
     recordClass: cls === 'tuned' ? 'Tuned' : 'Stock',
+    ...zoneResult(trackId, mode, cls),
   };
+}
+
+/** Drift zones of the finished run for the result screen; saves each zone's best grade. */
+function zoneResult(trackId, mode, cls) {
+  if (!zoneJudge || !zones.length) return {};
+  const before = save.zoneBest(trackId, mode, cls);
+  const list = zoneJudge.results().map((z) => {
+    const newBest = !!z.grade && save.setZoneBest(trackId, mode, cls, z.id, z.grade);
+    return { name: z.name, grade: z.grade, best: newBest ? z.grade : before[z.id] ?? null, newBest };
+  });
+  return { zones: list, zoneGrade: zoneJudge.overall() };
 }
 
 function showResult() {
@@ -608,7 +633,11 @@ function step(controls, quiet = false) {
     else if (d.type === 'end' && d.reason !== 'clean') audio.sfx('lost');
   }
   const r = race.update(car, DT);
-  if (!quiet && race.running && !game.finished) ghost.recorder.sample(car, race.totalTime);
+  if (!quiet && race.running && !game.finished) {
+    ghost.recorder.sample(car, race.totalTime);
+    const z = zoneJudge?.update(car, drift, events, race.progress, DT); // reused object: show it now
+    if (z) hud.onZoneEvent(z);
+  }
   if (r && !quiet && (r.type === 'checkpoint' || r.type === 'lap') && !game.finished) ghostSplit(r, race.totalTime);
   if (r && !quiet) {
     if (r.type === 'finish') finishRace(r);

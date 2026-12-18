@@ -10,6 +10,9 @@ screen) each car gets its own saved build: 12 paints, livery on/off, five wheel 
 performance parts (turbo, cold-air intake, coilovers, grip or drift tires). Best times are saved per track, mode and
 class: stock builds and tuned builds keep separate records. The record run comes back as a see-through ghost car
 that drives along; the message band shows the gap to it at every checkpoint (Settings: Ghost on/off).
+Every track has 3-6 drift zones (pink gates on the road, pink on the map): each pass gets a grade S, A, B or C
+from the drift points and how much of the zone was driven sideways; a wall hit caps it at C. The result screen
+lists every zone and keeps the best grade per zone.
 Post effects (bloom, colour grade, speed blur, GTAO on High) on every track; Settings has a Graphics
 tier Low / Medium / High (default Medium, which keeps every track under 7 ms per frame on an RTX 4060).
 

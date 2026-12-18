@@ -18,13 +18,47 @@ const ROAD = 'rgb(226 230 236)';
 const WET = 'rgb(150 196 232)';
 const PAD = 'rgb(200 205 212)';
 
+const ZONE = 'rgb(255 61 139)'; // --accent; read again from the CSS on resize
+const ZONE_WIDTH = 1.9;         // zone band under the road, as a share of the drawn road width
+
 const wrapAngle = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 
 /**
+ * Point index runs of drift zones on the map, in driving order. On a circuit a run may pass the end
+ * of the point list (indices >= n), so `points[i % n]` walks it; on a pass it is clamped.
+ * @param {{points: Array<{dist?: number}>, closed: boolean}} track
+ * @param {Array<{start: number, end: number}>} [zones] track distances in m
+ * @returns {Array<[number, number]>} [from, to] point indices, to > from
+ */
+export function zoneRuns(track, zones = []) {
+  const { points, closed } = track;
+  const n = points.length;
+  if (n < 2) return [];
+  const step = (points[1].dist ?? 1) - (points[0].dist ?? 0) || 1;
+  const runs = [];
+  for (const z of zones ?? []) {
+    if (!Number.isFinite(z?.start) || !Number.isFinite(z?.end)) continue;
+    let from = Math.round(z.start / step), to = Math.round(z.end / step);
+    if (closed) {
+      from = ((from % n) + n) % n;
+      to = ((to % n) + n) % n;
+      if (to <= from) to += n; // runs over the start line
+    } else {
+      from = Math.min(n - 1, Math.max(0, from));
+      to = Math.min(n - 1, Math.max(0, to));
+    }
+    if (to > from) runs.push([from, to]);
+  }
+  return runs;
+}
+
+/**
  * @param {object} track needs `points` and `closed`; `checkpoints`, `pad`, `entrance`, `startDist` and `def` are optional
+ * @param {{zones?: Array<{start: number, end: number}>}} [o] drift zones: painted once into the road
+ *   image in the accent colour, a band under the road that shows along both edges (no cost per frame)
  * @returns {{ el: HTMLElement, update(car: object, race: object): void, dispose(): void }}
  */
-export function createMinimap(track) {
+export function createMinimap(track, { zones = [] } = {}) {
   const canvas = h('canvas.map-canvas', { 'aria-hidden': 'true' });
   const disc = h('div.map-disc', null, canvas, h('div.map-shade'), h('div.map-car'));
   const name = track.def?.name ?? track.name ?? '';
@@ -47,7 +81,8 @@ export function createMinimap(track) {
   let imageX = 0, imageZ = 0, imageW = 0, imageH = 0; // world rectangle it covers, m
   let size = 0, dpr = 1, k = 1; // css px, device px per css px, device px per m
   let roadW = meanWidth;      // drawn road width, m
-  let colors = { boost: '#19e6d4', alert: '#ff5a45' };
+  let colors = { boost: '#19e6d4', alert: '#ff5a45', zone: ZONE };
+  const runs = zoneRuns(track, zones);
   let yaw = null;             // eased heading
   const drawn = { valid: false, x: 0, z: 0, yaw: 0, next: 0, missed: false, progress: 0 }; // what the canvas shows
 
@@ -86,6 +121,10 @@ export function createMinimap(track) {
     };
     const CHUNK = 24;
     const last = closed ? n : n - 1;
+    // Drift zones: an accent band under the road, wider than it, so it shows as pink edges along the zone.
+    for (const [from, to] of runs) {
+      for (let i = from; i < to; i += CHUNK) chunk(i, Math.min(i + CHUNK, to), colors.zone, ZONE_WIDTH);
+    }
     for (let i = 0; i < last; i += CHUNK) chunk(i, Math.min(i + CHUNK, last), ROAD, 1);
     // Wet stretches in a cool tint, a little narrower so the road edge stays one colour.
     for (let i = 0; i < n; i++) {
@@ -123,7 +162,8 @@ export function createMinimap(track) {
     const style = getComputedStyle(el);
     colors = {
       boost: style.getPropertyValue('--boost').trim() || colors.boost,
-      alert: style.getPropertyValue('--alert').trim() || colors.alert
+      alert: style.getPropertyValue('--alert').trim() || colors.alert,
+      zone: style.getPropertyValue('--accent').trim() || colors.zone
     };
     paintRoad();
     drawn.valid = false;

@@ -356,3 +356,87 @@ test('save: broken or full storage never throws for ghosts', () => {
   const odd = createSave({ getItem: () => 42, setItem() {} });
   assert.equal(odd.ghost('redline-circuit', 'arcade', 'stock'), null);
 });
+
+test('zones: best grade per zone, S best, only a better grade is stored, a copy each time', () => {
+  const storage = fakeStorage();
+  const save = createSave(storage);
+  assert.deepEqual(save.zoneBest('redline-circuit', 'arcade', 'stock'), {});
+  assert.equal(save.setZoneBest('redline-circuit', 'arcade', 'stock', 'redline-circuit:4', 'B'), true);
+  assert.equal(save.setZoneBest('redline-circuit', 'arcade', 'stock', 'redline-circuit:4', 'C'), false);
+  assert.equal(save.setZoneBest('redline-circuit', 'arcade', 'stock', 'redline-circuit:4', 'B'), false);
+  assert.equal(save.setZoneBest('redline-circuit', 'arcade', 'stock', 'redline-circuit:4', 'A'), true);
+  assert.equal(save.setZoneBest('redline-circuit', 'arcade', 'stock', 'redline-circuit:0', 'S'), true);
+  assert.deepEqual(save.zoneBest('redline-circuit', 'arcade', 'stock'), { 'redline-circuit:4': 'A', 'redline-circuit:0': 'S' });
+  save.zoneBest('redline-circuit', 'arcade', 'stock')['redline-circuit:4'] = 'S';
+  assert.equal(save.zoneBest('redline-circuit', 'arcade', 'stock')['redline-circuit:4'], 'A');
+  // Mode and class are separate; everything survives a reload next to settings and records.
+  assert.deepEqual(save.zoneBest('redline-circuit', 'sim', 'stock'), {});
+  assert.deepEqual(save.zoneBest('redline-circuit', 'arcade', 'tuned'), {});
+  save.set({ mode: 'sim' });
+  save.record('redline-circuit', 'arcade', 100, 'kaido86');
+  const again = createSave(storage);
+  assert.deepEqual(again.zoneBest('redline-circuit', 'arcade', 'stock'), { 'redline-circuit:4': 'A', 'redline-circuit:0': 'S' });
+  assert.deepEqual(again.best('redline-circuit', 'arcade'), { time: 100, carId: 'kaido86' });
+  assert.equal(again.get().mode, 'sim');
+});
+
+test('zones: unknown tracks, modes, classes, grades and bad zone ids are never stored', () => {
+  const save = createSave(fakeStorage());
+  const bad = [
+    ['nowhere', 'arcade', 'stock', 'nowhere:1', 'A'],
+    ['redline-circuit', 'drag', 'stock', 'redline-circuit:1', 'A'],
+    ['redline-circuit', 'arcade', 'gold', 'redline-circuit:1', 'A'],
+    ['redline-circuit', 'arcade', 'stock', 'redline-circuit:1', 'X'],
+    ['redline-circuit', 'arcade', 'stock', 'redline-circuit:1', null],
+    ['redline-circuit', 'arcade', 'stock', 'proving-ground:1', 'A'],
+    ['redline-circuit', 'arcade', 'stock', 'redline-circuit:', 'A'],
+    ['redline-circuit', 'arcade', 'stock', 'redline-circuit:x', 'A'],
+    ['redline-circuit', 'arcade', 'stock', 4, 'A'],
+  ];
+  for (const args of bad) assert.equal(save.setZoneBest(...args), false, JSON.stringify(args));
+  assert.deepEqual(save.zoneBest('redline-circuit', 'arcade', 'stock'), {});
+  assert.deepEqual(save.zoneBest('nowhere', 'arcade', 'stock'), {});
+});
+
+test('zones: loading keeps only valid entries, field by field, and the current track layout', () => {
+  const zones = {
+    'redline-circuit|arcade|stock': { grades: { 'redline-circuit:4': 'A', 'redline-circuit:0': 'Z', 'proving-ground:1': 'S', 'redline-circuit:x': 'B' } },
+    'proving-ground|sim|tuned': { layout: 1, grades: { 'proving-ground:5': 'S' } },
+    'kurogane-pass|arcade|stock': { layout: 1, grades: { 'kurogane-pass:3': 'S' } },            // old layout
+    'kurogane-pass|sim|stock': { layout: TRACK_LAYOUTS['kurogane-pass'], grades: { 'kurogane-pass:9': 'B' } },
+    'nowhere|arcade|stock': { grades: { 'nowhere:1': 'A' } },
+    'redline-circuit|arcade': { grades: { 'redline-circuit:1': 'A' } },
+    'redline-circuit|arcade|stock|x': { grades: { 'redline-circuit:1': 'A' } },
+    'proving-ground|arcade|stock': { grades: ['S'] },
+    'proving-ground|arcade|tuned': 'S',
+  };
+  const storage = fakeStorage({ 'driftline.save': JSON.stringify({ ...DEFAULTS, zones }) });
+  const save = createSave(storage);
+  assert.deepEqual(save.zoneBest('redline-circuit', 'arcade', 'stock'), { 'redline-circuit:4': 'A' });
+  assert.deepEqual(save.zoneBest('proving-ground', 'sim', 'tuned'), { 'proving-ground:5': 'S' });
+  assert.deepEqual(save.zoneBest('kurogane-pass', 'arcade', 'stock'), {});
+  assert.deepEqual(save.zoneBest('kurogane-pass', 'sim', 'stock'), { 'kurogane-pass:9': 'B' });
+  assert.deepEqual(save.zoneBest('proving-ground', 'arcade', 'stock'), {});
+  assert.deepEqual(save.zoneBest('proving-ground', 'arcade', 'tuned'), {});
+  // A broken zones field, or none at all, is an empty start; the rest of the save is unharmed.
+  for (const raw of [undefined, null, 'x', 5, []]) {
+    const s = createSave(fakeStorage({ 'driftline.save': JSON.stringify({ ...DEFAULTS, carId: 'brawlerV8', zones: raw }) }));
+    assert.deepEqual(s.zoneBest('redline-circuit', 'arcade', 'stock'), {});
+    assert.equal(s.get().carId, 'brawlerV8');
+  }
+  // The stored form after a write: cleaned and with the layout.
+  save.setZoneBest('redline-circuit', 'arcade', 'stock', 'redline-circuit:4', 'S');
+  const stored = JSON.parse(storage.data.get('driftline.save')).zones;
+  assert.deepEqual(Object.keys(stored).sort(), ['kurogane-pass|sim|stock', 'proving-ground|sim|tuned', 'redline-circuit|arcade|stock']);
+  assert.deepEqual(stored['redline-circuit|arcade|stock'], { layout: 1, grades: { 'redline-circuit:4': 'S' } });
+});
+
+test('zones: broken storage never throws, grades still work in memory', () => {
+  const storage = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('full'); } };
+  const save = createSave(storage);
+  assert.equal(save.setZoneBest('proving-ground', 'arcade', 'stock', 'proving-ground:4', 'B'), true);
+  assert.deepEqual(save.zoneBest('proving-ground', 'arcade', 'stock'), { 'proving-ground:4': 'B' });
+  const none = createSave(null);
+  assert.equal(none.setZoneBest('proving-ground', 'arcade', 'stock', 'proving-ground:4', 'B'), true);
+  assert.deepEqual(none.zoneBest('proving-ground', 'arcade'), { 'proving-ground:4': 'B' });
+});

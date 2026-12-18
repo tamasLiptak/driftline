@@ -80,6 +80,16 @@
 .band-toast.is-bank strong { color: var(--boost); }
 .band-toast.is-lost strong { color: var(--alert); }
 .band-toast.is-best .band-detail { color: var(--best); }
+/* Drift zones (js/ui/hud.js onZoneEvent): the name on entry with a pink note, like the gate on the road;
+   on exit the grade letter big, then zone name and points. S violet, A white, B dim white, C dim, none dimmer. */
+.band-toast.is-zone .band-detail { color: var(--accent); }
+.band-toast.is-grade strong { font-size: 2.35em; font-weight: 800; line-height: 1; letter-spacing: 0; }
+.band-toast.is-grade .band-detail { color: var(--text); font-weight: 600; }
+.is-grade-s strong { color: var(--best); }
+.is-grade-b strong { color: var(--dim); }
+.is-grade-c strong { color: var(--dim); opacity: 0.72; }
+.is-grade-none strong { color: var(--dim); opacity: 0.6; }
+.band-toast.is-grade-none .band-detail { color: var(--dim); }
 /* Gap to the ghost (js/ui/hud.js showToast): green when ahead, red when behind. */
 .band-gap { font-size: 1.25em; font-style: italic; font-weight: 800; }
 .band-gap:empty { display: none; }

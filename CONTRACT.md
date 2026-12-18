@@ -590,3 +590,27 @@ main.js records every run (`sample` each step, `event` at checkpoint, lap and fi
 is a new record (key `driftline.ghost.<track>|<mode>|<cls>`). A run loads the ghost only if its time matches the saved
 record. Race events carry `ghostGap` (s, negative = ahead) for the HUD band. Menu: `view.ghost()`, `view.onGhost(on)`.
 Debug: `DRIFTLINE.ghost()`.
+
+## Drift zones (2026-12-18)
+
+Spec `docs/superpowers/specs/2026-12-18-drift-zones-design.md`. Graded corner sections inside the normal race.
+
+```js
+// js/game/zones.js (pure)
+GRADES                                     // ['S', 'A', 'B', 'C']; null = no drift ("–")
+trackZones(track) -> Zone[]                // { id: '<track>:<corner>', name, start, end, length }, 3-6 per track, cached
+createZoneJudge(track, zones) -> { reset(), update(car, drift, events, dist, dt) -> ZoneEvent | null, results(), overall() }
+// ZoneEvent (a reused object, read it at once): { type: 'zone-enter', zone } | { type: 'zone-exit', zone, grade, points, coverage, wall }
+gradeOf(normalized, coverage, wall), zonePar(zone), GRADE_LIMITS
+// js/world/zoneMarks.js
+createZoneMarks(scene, track, zones) -> { mesh, dispose() }   // pink gate stripes, one draw call
+// js/ui
+createMinimap(track, { zones }); createHud(root, track, { zones }); hud.setTrack(track, { record, zones }); hud.onZoneEvent(e)
+menu.showResult({ ..., zones: [{ name, grade, best, newBest }], zoneGrade })
+// js/save.js
+save.zoneBest(trackId, mode, cls) -> { [zoneId]: grade };  save.setZoneBest(trackId, mode, cls, zoneId, grade) -> boolean
+```
+
+main.js builds zones, judge and marks in loadTrack, resets the judge with the race, feeds it every step while the race
+runs (dist = race.progress), forwards its events to the HUD, and at the finish saves each zone's best grade and passes
+the list to the result screen. Tuning: `node dev/zones.mjs`.

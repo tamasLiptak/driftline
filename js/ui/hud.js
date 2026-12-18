@@ -14,6 +14,39 @@ const TOAST_MS = 2200;
 const POP_MS = 220;
 const FINISH_CALLS = [500, 100]; // m before the end of a pass
 
+// Message priority in the band. A message is held for HOLD_MS[prio]; a weaker one arriving meanwhile is
+// dropped (a zone grade is queued instead), a stronger one replaces it (a replaced grade comes back after).
+const PRIO = { drift: 0, info: 1, zoneEnter: 1, zoneExit: 2, lap: 3 };
+const HOLD_MS = [0, 900, 1700, 1700];
+
+/**
+ * CSS tone of a drift zone grade: 's' (violet, best), 'a' (white), 'b' (dim white), 'c' (dim), 'none'.
+ * @param {string|null|undefined} grade 'S'|'A'|'B'|'C' or null
+ */
+export function gradeTone(grade) {
+  const g = typeof grade === 'string' ? grade.toUpperCase() : '';
+  return g === 'S' || g === 'A' || g === 'B' || g === 'C' ? g.toLowerCase() : 'none';
+}
+
+/**
+ * Band text for a ZoneEvent, or null for anything else.
+ * @param {{type: string, zone?: {name?: string}, grade?: string|null, points?: number, wall?: boolean}|null} e
+ * @returns {{title: string, detail: string, kind: string, prio: number}|null}
+ */
+export function zoneBand(e) {
+  const name = e?.zone?.name ?? '';
+  if (e?.type === 'zone-enter') return { title: name || 'Drift zone', detail: name ? 'Drift zone' : '', kind: 'zone', prio: PRIO.zoneEnter };
+  if (e?.type !== 'zone-exit') return null;
+  const tone = gradeTone(e.grade);
+  const score = tone === 'none' ? 'No drift' : formatInt(Math.max(0, Math.round(e.points ?? 0)));
+  return {
+    title: tone === 'none' ? '–' : tone.toUpperCase(),
+    detail: [name, score, e.wall ? 'Wall' : ''].filter(Boolean).join('  '),
+    kind: `grade is-grade-${tone}`,
+    prio: PRIO.zoneExit,
+  };
+}
+
 const percent = (v) => Math.min(100, Math.max(0, Number.isFinite(v) ? v : 0));
 const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 
@@ -117,9 +150,10 @@ function createGauge() {
 /**
  * @param {HTMLElement} root
  * @param {object} track
+ * @param {{zones?: Array<{start: number, end: number}>}} [o] drift zones shown on the map
  */
-export function createHud(root, track) {
-  let map = createMinimap(track);
+export function createHud(root, track, { zones = [] } = {}) {
+  let map = createMinimap(track, { zones });
   let shape = raceShape(track);
   let record = null;   // best total time on this track and mode, shown on a pass
   let runTrack = track;
@@ -209,6 +243,45 @@ export function createHud(root, track) {
     ], { duration: TOAST_MS });
   }
 
+  // Priorities (PRIO, HOLD_MS): event-driven only, nothing here runs per frame.
+  let held = { until: 0, prio: -1, args: null };
+  // Messages that had to wait for a stronger one (a few at most, stale ones dropped), shown one after another.
+  const QUEUE_MAX = 3, QUEUE_STALE_MS = 4000;
+  const queue = [];
+  let queueTimer = 0;
+  function later(prio, args, delay) {
+    if (queue.length >= QUEUE_MAX) queue.shift();
+    queue.push({ prio, args, at: performance.now() });
+    if (!queueTimer) queueTimer = setTimeout(drain, Math.max(0, delay) + 20);
+  }
+  function drain() {
+    queueTimer = 0;
+    const now = performance.now();
+    while (queue.length && now - queue[0].at > QUEUE_STALE_MS) queue.shift();
+    const next = queue.shift();
+    if (next) post(next.prio, ...next.args);
+    if (queue.length && !queueTimer) queueTimer = setTimeout(drain, Math.max(0, held.until - performance.now()) + 20);
+  }
+  function dropQueue() {
+    clearTimeout(queueTimer);
+    queueTimer = 0;
+    queue.length = 0;
+    held = { until: 0, prio: -1, args: null };
+  }
+  /** Show a message unless a stronger one is still held; a zone grade waits for its turn instead. */
+  function post(prio, title, detail, kind, gap = null) {
+    const now = performance.now();
+    const busy = now < held.until;
+    if (busy && prio < held.prio) {
+      // Drift bank/lost messages are moment feedback (the boost bar shows them too); everything else waits.
+      if (prio >= PRIO.info) later(prio, [title, detail, kind, gap], held.until - now);
+      return;
+    }
+    if (busy && held.prio === PRIO.zoneExit && prio > PRIO.zoneExit) later(PRIO.zoneExit, held.args, HOLD_MS[prio]);
+    showToast(title, detail, kind, gap);
+    held = { until: now + HOLD_MS[prio], prio, args: [title, detail, kind, gap] };
+  }
+
   /** Short, small pop of the drift points when a new drift starts. Off with reduced motion. */
   function popDrift() {
     if (reducedMotion?.matches || typeof driftPop.animate !== 'function') return;
@@ -236,7 +309,7 @@ export function createHud(root, track) {
 
   return {
     /** Short neutral message, e.g. after changing the camera. */
-    notice(title, detail = '') { showToast(title, detail, 'info'); },
+    notice(title, detail = '') { post(PRIO.lap, title, detail, 'info'); }, // asked for: never dropped
 
     /** Refresh all values. Call once per frame. */
     update({ car, drift, race, manual, mode: driveMode }) {
@@ -282,7 +355,7 @@ export function createHud(root, track) {
           for (const m of FINISH_CALLS) {
             if (left <= m && !calls.has(m)) {
               for (const other of FINISH_CALLS) if (other >= m) calls.add(other);
-              showToast(`${m} m to finish`, '', 'info');
+              post(PRIO.info, `${m} m to finish`, '', 'info');
             }
           }
           if (left > FINISH_CALLS[0] + 100) calls.clear(); // a restart or a long reset
@@ -307,10 +380,10 @@ export function createHud(root, track) {
       lastPending = 0;
       if (e.reason === 'clean') {
         const points = `${formatInt(e.score)} points`;
-        if (e.gained >= 0.5) showToast(`+${Math.round(e.gained)}% boost`, points, 'bank');
-        else if (lost >= 1) showToast('Boost full', points, 'bank');
+        if (e.gained >= 0.5) post(PRIO.drift, `+${Math.round(e.gained)}% boost`, points, 'bank');
+        else if (lost >= 1) post(PRIO.drift, 'Boost full', points, 'bank');
       } else {
-        showToast(e.reason === 'wall' ? 'Wall hit' : 'Spun out', lost >= 1 ? `${lost}% boost charge lost` : 'Drift lost', 'lost');
+        post(PRIO.drift, e.reason === 'wall' ? 'Wall hit' : 'Spun out', lost >= 1 ? `${lost}% boost charge lost` : 'Drift lost', 'lost');
       }
     },
 
@@ -318,11 +391,11 @@ export function createHud(root, track) {
     onRaceEvent(e) {
       if (e?.type === 'finish') {
         const fast = record == null || e.time < record; // the first finish is a record too
-        showToast('Finish', `${formatCentis(toCentis(e.time))}${fast ? '  New record' : ''}`, fast ? 'best' : 'info', e.ghostGap ?? null);
+        post(PRIO.lap, 'Finish', `${formatCentis(toCentis(e.time))}${fast ? '  New record' : ''}`, fast ? 'best' : 'info', e.ghostGap ?? null);
         return;
       }
       // A checkpoint shows only the gap to the ghost, when there is one.
-      if (e?.type === 'checkpoint' && e.ghostGap != null) { showToast('Ghost', '', 'info', e.ghostGap); return; }
+      if (e?.type === 'checkpoint' && e.ghostGap != null) { post(PRIO.info, 'Ghost', '', 'info', e.ghostGap); return; }
       if (e?.type !== 'lap') return;
       const lap = Math.min(liveRace?.lap ?? 0, shape.laps);
       const title = lap >= shape.laps ? 'Final lap' : lap > 0 ? `Lap ${lap}/${shape.laps}` : 'Lap';
@@ -331,34 +404,50 @@ export function createHud(root, track) {
         formatCentis(toCentis(e.time)),
         e.best ? 'Best lap' : delta == null ? '' : `+${Math.abs(delta).toFixed(2)} s`
       ].filter(Boolean).join('  ');
-      showToast(title, detail, e.best ? 'best' : 'info', e.ghostGap ?? null);
+      post(PRIO.lap, title, detail, e.best ? 'best' : 'info', e.ghostGap ?? null);
+    },
+
+    /**
+     * Drift zone messages: the zone name on entry, the grade big with points on exit. A grade wins over
+     * a drift or checkpoint message at the same moment and waits behind a lap or finish message.
+     * @param {object|null} e ZoneEvent
+     */
+    onZoneEvent(e) {
+      const band = zoneBand(e);
+      if (band) post(band.prio, band.title, band.detail, band.kind);
     },
 
     /** Drop the running message, e.g. after a restart. */
     clear() {
       toastAnimation?.cancel();
       popAnimation?.cancel();
+      dropQueue();
       lastPending = 0;
       calls = new Set();
     },
 
     setVisible(v) { el.hidden = !v; },
 
+    /** Drop waiting messages (pause: they would show behind the menu). */
+    dropMessages() { dropQueue(); },
+
     /**
      * Switch to another track: new map, lap count or run progress.
      * @param {object} track
-     * @param {{record?: number|null}} [o] best total time so far, shown on a pass
+     * @param {{record?: number|null, zones?: Array<{start: number, end: number}>}} [o] best total time so far,
+     *   shown on a pass; drift zones shown on the map
      */
     setTrack(track, o = {}) {
       runTrack = track;
       shape = raceShape(track);
       record = o.record ?? null;
       const old = map;
-      map = createMinimap(track);
+      map = createMinimap(track, { zones: o.zones ?? [] });
       old.el.replaceWith(map.el);
       old.dispose();
       labelRows();
       toastAnimation?.cancel();
+      dropQueue();
       calls = new Set();
     },
 
@@ -366,6 +455,7 @@ export function createHud(root, track) {
     setRecord(time) { record = time ?? null; },
 
     dispose() {
+      dropQueue();
       map.dispose();
       el.remove();
     }
