@@ -1,0 +1,40 @@
+/* DRIFTLINE online rooms: name tags over the other players' cars (js/net/remote.js).
+   A tag is a zero-size anchor moved by transform only; its box hangs centred above the anchor. */
+.net-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+  pointer-events: none;
+  contain: layout style;
+}
+.net-tag-box {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: baseline;
+  gap: 0.35em;
+  white-space: nowrap;
+  font: 600 15px/1.1 var(--display, system-ui, sans-serif);
+  letter-spacing: 0.04em;
+  color: var(--text, #f3f1ea);
+  text-shadow: var(--shadow-text, 0 1px 4px rgb(0 0 0 / 0.6));
+}
+.net-tag-grade {
+  display: none;
+  font-size: 1.25em;
+  font-style: italic;
+  font-weight: 600;
+}
+.net-tag-grade.is-on { display: inline; }
+.net-tag-grade.is-grade-s { color: var(--best, #cda6ff); }
+.net-tag-grade.is-grade-b,
+.net-tag-grade.is-grade-c { color: var(--dim, #bfc1bd); }
+
+/* The layer the tags move in: covers the canvas, under the HUD and menus (#ui comes later in the page). */
+.net-tags { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }

@@ -47,6 +47,61 @@ export function zoneBand(e) {
   };
 }
 
+/**
+ * What one row of the online player list shows.
+ * @param {{name?: string, score?: number, grade?: string|null, me?: boolean, tandem?: boolean}} p
+ * @param {number} i place in the list as sorted by the caller (0 = first)
+ * @returns {{rank: string, name: string, score: string, grade: string, tone: string, me: boolean, tandem: boolean}}
+ */
+export function playerRow(p, i) {
+  const tone = gradeTone(p?.grade);
+  const score = Number(p?.score);
+  return {
+    rank: String(i + 1),
+    name: String(p?.name ?? '').slice(0, 16) || '?',
+    score: formatInt(Number.isFinite(score) ? Math.max(0, Math.round(score)) : 0),
+    grade: tone === 'none' ? '' : tone.toUpperCase(),
+    tone,
+    me: !!p?.me,
+    tandem: !!p?.tandem,
+  };
+}
+
+/** Room label over the player list, e.g. "ROOM ABCDE · 3/8"; '' for no room. */
+export function roomLabel(room) {
+  if (!room?.code) return '';
+  const n = Number.isFinite(room.players) ? room.players : 0;
+  return Number.isFinite(room.max) ? `ROOM ${room.code} · ${n}/${room.max}` : `ROOM ${room.code} · ${n}`;
+}
+
+/** Session time as m:ss, or h:mm:ss from an hour on. */
+export function formatClock(seconds) {
+  const s = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+  const two = (n) => String(n).padStart(2, '0');
+  const hours = Math.floor(s / 3600), minutes = Math.floor((s % 3600) / 60);
+  return hours ? `${hours}:${two(minutes)}:${two(s % 60)}` : `${minutes}:${two(s % 60)}`;
+}
+
+/** Zone grade counts for the scoreboard, S A B C; null when the entry has none. */
+export function gradeCounts(grades) {
+  if (!grades || typeof grades !== 'object') return null;
+  return ['S', 'A', 'B', 'C'].map((g) => {
+    const n = Number(grades[g] ?? grades[g.toLowerCase()]);
+    return Number.isFinite(n) && n > 0 ? String(Math.floor(n)) : '0';
+  });
+}
+
+/**
+ * Band title after a lap. An online session (endless laps) only counts: "Lap N".
+ * @param {number} lap the lap now being driven
+ * @param {number} laps laps of the race
+ * @param {boolean} [session]
+ */
+export function lapTitle(lap, laps, session = false) {
+  if (session) return lap > 0 ? `Lap ${lap}` : 'Lap';
+  return lap >= laps ? 'Final lap' : lap > 0 ? `Lap ${lap}/${laps}` : 'Lap';
+}
+
 const percent = (v) => Math.min(100, Math.max(0, Number.isFinite(v) ? v : 0));
 const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 
@@ -148,6 +203,119 @@ function createGauge() {
 }
 
 /**
+ * Online parts of the HUD: the small player list at the right edge with the room label above it, and
+ * the full scoreboard in the centre. Rows are pooled; every cell writes only when its text changes.
+ */
+function createOnline() {
+  const label = h('span.hud-label.players-room');
+  const rows = h('ol.players-rows');
+  const list = h('div.hud-players', { hidden: true, 'aria-label': 'Players' }, label, rows);
+  const pool = [];
+  function listRow() {
+    const rank = h('span.pl-rank'), name = h('span.pl-name'), tag = h('span.pl-tag', null, 'Tandem');
+    const grade = h('span.pl-grade'), score = h('span.pl-score');
+    const li = h('li.pl-row', null, rank, h('span.pl-who', null, name, tag), grade, score);
+    return {
+      li,
+      rank: textSetter(rank), name: textSetter(name), score: textSetter(score), grade: textSetter(grade),
+      tone: onChange((t) => { grade.className = `pl-grade is-grade-${t}`; }),
+      me: classSetter(li, 'is-me'), tandem: classSetter(li, 'is-tandem'), hidden: onChange((v) => { li.hidden = v; }),
+    };
+  }
+
+  const boardTime = h('span.board-time'), boardRoom = h('span.board-room');
+  const boardRows = h('tbody');
+  const board = h('div.hud-board', { hidden: true, role: 'dialog', 'aria-label': 'Scoreboard' },
+    h('div.board-head', null, h('div.board-title', null, h('span.hud-label', null, 'Session'), boardRoom),
+      h('div.board-clock', null, h('span.hud-label', null, 'Time'), boardTime)),
+    h('table.board-table', null,
+      h('thead', null, h('tr', null, h('th.b-rank', { scope: 'col' }, '#'), h('th.b-name', { scope: 'col' }, 'Driver'),
+        ...['S', 'A', 'B', 'C'].map((g) => h(`th.b-g.is-grade-${g.toLowerCase()}`, { scope: 'col' }, g)),
+        h('th.b-score', { scope: 'col' }, 'Score'))),
+      boardRows));
+  const boardPool = [];
+  function boardRow() {
+    const cells = [h('td.b-rank'), h('td.b-name'), h('td.b-g'), h('td.b-g'), h('td.b-g'), h('td.b-g'), h('td.b-score')];
+    const name = cells[1];
+    const tag = h('span.pl-tag', null, 'Tandem');
+    const nameText = h('span');
+    name.append(nameText, tag);
+    const tr = h('tr', null, cells);
+    return {
+      tr,
+      cells: [textSetter(cells[0]), textSetter(nameText), ...cells.slice(2).map(textSetter)],
+      me: classSetter(tr, 'is-me'), tandem: classSetter(tr, 'is-tandem'), hidden: onChange((v) => { tr.hidden = v; }),
+    };
+  }
+
+  let players = [];
+  let room = null;
+  let started = 0;        // performance.now() when the room was set
+  let boardOn = false;
+  let clockTimer = 0;
+  const roomText = textSetter(label), boardRoomText = textSetter(boardRoom);
+  const clockText = textSetter(boardTime);
+
+  function renderList() {
+    while (pool.length < players.length) { const r = listRow(); pool.push(r); rows.append(r.li); }
+    pool.forEach((r, i) => {
+      const p = players[i];
+      r.hidden(!p);
+      if (!p) return;
+      const v = playerRow(p, i);
+      r.rank(v.rank); r.name(v.name); r.score(v.score); r.grade(v.grade); r.tone(v.tone);
+      r.me(v.me); r.tandem(v.tandem);
+    });
+  }
+  function renderClock() { clockText(formatClock((performance.now() - started) / 1000)); }
+  function renderBoard() {
+    if (!boardOn) return;
+    while (boardPool.length < players.length) { const r = boardRow(); boardPool.push(r); boardRows.append(r.tr); }
+    boardPool.forEach((r, i) => {
+      const p = players[i];
+      r.hidden(!p);
+      if (!p) return;
+      const v = playerRow(p, i);
+      const counts = gradeCounts(p.grades) ?? ['–', '–', '–', '–'];
+      [v.rank, v.name, ...counts, v.score].forEach((text, j) => r.cells[j](text));
+      r.me(v.me); r.tandem(v.tandem);
+    });
+    renderClock();
+  }
+  function setBoard(on) {
+    boardOn = !!on && !!room;
+    board.hidden = !boardOn;
+    clearInterval(clockTimer);
+    clockTimer = 0;
+    if (boardOn) { renderBoard(); clockTimer = setInterval(renderClock, 500); }
+  }
+
+  return {
+    list, board,
+    setPlayers(next) {
+      players = Array.isArray(next) ? next : [];
+      renderList();
+      renderBoard();
+    },
+    setRoom(r) {
+      if (!r?.code) {
+        room = null;
+        list.hidden = true;
+        setBoard(false);
+        return;
+      }
+      if (!room) started = Number.isFinite(r.started) ? r.started : performance.now();
+      room = r;
+      list.hidden = false;
+      roomText(roomLabel(r));
+      boardRoomText(`Room ${r.code} · ${Number.isFinite(r.players) ? r.players : players.length}${Number.isFinite(r.max) ? `/${r.max}` : ''}`);
+    },
+    setBoard,
+    dispose() { clearInterval(clockTimer); },
+  };
+}
+
+/**
  * @param {HTMLElement} root
  * @param {object} track
  * @param {{zones?: Array<{start: number, end: number}>}} [o] drift zones shown on the map
@@ -191,8 +359,10 @@ export function createHud(root, track, { zones = [] } = {}) {
   const driftBox = h('div.hud-drift', null, driftPop);
 
   const g = createGauge();
-  const el = h('div.hud', null, laps, raceBox, bandBox, driftBox, map.el, g.el);
+  const online = createOnline();
+  const el = h('div.hud', null, laps, raceBox, bandBox, driftBox, map.el, g.el, online.list, online.board);
   root.append(el);
+  let session = false; // online session: endless laps, lap progress, no finish calls (setSession)
 
   function labelRows() {
     lapLabel.textContent = shape.pass ? 'To finish' : 'Lap';
@@ -303,6 +473,7 @@ export function createHud(root, track, { zones = [] } = {}) {
     }
     // Just over the line the projection can still sit at the end of the last lap.
     const lapDist = race.nextCheckpoint === 0 && dist > length / 2 ? 0 : dist;
+    if (session) return Math.min(1, Math.max(0, lapDist / length)); // endless laps: this lap only
     const lap = Math.min(race.lap, shape.laps) - 1;
     return Math.min(1, Math.max(0, (lap * length + lapDist) / (shape.laps * length)));
   }
@@ -351,7 +522,7 @@ export function createHud(root, track, { zones = [] } = {}) {
         if (left >= 1000) { set.lapNow((left / 1000).toFixed(1)); set.lapOf('km'); }
         else { set.lapNow(String(Math.ceil(left / 10) * 10)); set.lapOf('m'); }
         set.best(formatCentis(toCentis(record)));
-        if (race.running && !race.finished) {
+        if (race.running && !race.finished && !session) {
           for (const m of FINISH_CALLS) {
             if (left <= m && !calls.has(m)) {
               for (const other of FINISH_CALLS) if (other >= m) calls.add(other);
@@ -361,8 +532,8 @@ export function createHud(root, track, { zones = [] } = {}) {
           if (left > FINISH_CALLS[0] + 100) calls.clear(); // a restart or a long reset
         }
       } else {
-        set.lapNow(String(Math.min(race.lap, shape.laps)));
-        set.lapOf(`/${shape.laps}`);
+        set.lapNow(String(session ? race.lap : Math.min(race.lap, shape.laps)));
+        set.lapOf(session ? '' : `/${shape.laps}`);
         set.last(formatCentis(toCentis(race.lastLap)));
         set.best(formatCentis(toCentis(race.bestLap)));
       }
@@ -397,8 +568,8 @@ export function createHud(root, track, { zones = [] } = {}) {
       // A checkpoint shows only the gap to the ghost, when there is one.
       if (e?.type === 'checkpoint' && e.ghostGap != null) { post(PRIO.info, 'Ghost', '', 'info', e.ghostGap); return; }
       if (e?.type !== 'lap') return;
-      const lap = Math.min(liveRace?.lap ?? 0, shape.laps);
-      const title = lap >= shape.laps ? 'Final lap' : lap > 0 ? `Lap ${lap}/${shape.laps}` : 'Lap';
+      const lap = session ? liveRace?.lap ?? 0 : Math.min(liveRace?.lap ?? 0, shape.laps);
+      const title = lapTitle(lap, shape.laps, session);
       const delta = lastBest == null || e.best ? null : e.time - lastBest;
       const detail = [
         formatCentis(toCentis(e.time)),
@@ -454,7 +625,35 @@ export function createHud(root, track, { zones = [] } = {}) {
     /** Best total time to show on a pass, e.g. after the mode changed. */
     setRecord(time) { record = time ?? null; },
 
+    /**
+     * Online session on or off. On: the lap box shows only the lap number, progress is this lap's own,
+     * lap messages say "Lap N", and a pass makes no "500 m to finish" calls. setTrack() keeps it.
+     * @param {boolean} on
+     */
+    setSession(on) {
+      session = !!on;
+      calls = new Set();
+    },
+
+    /**
+     * Online player list at the right edge, sorted by the caller. Call at most a few times a second.
+     * @param {Array<{id: any, name: string, score: number, grade: string|null, me: boolean, tandem: boolean,
+     *   grades?: {S?: number, A?: number, B?: number, C?: number}}>} list
+     */
+    setPlayers(list) { online.setPlayers(list); },
+
+    /** Full scoreboard in the centre (Tab / View), only while a room is set. */
+    showScoreboard(on) { online.setBoard(on); },
+
+    /**
+     * Room label over the player list ("ROOM ABCDE · 3/8"); null hides list, label and scoreboard.
+     * @param {{code: string, players: number, max: number, started?: number}|null} room started:
+     *   performance.now() of the session start for the scoreboard clock (default: the first call)
+     */
+    setRoom(room) { online.setRoom(room); },
+
     dispose() {
+      online.dispose();
       dropQueue();
       map.dispose();
       el.remove();

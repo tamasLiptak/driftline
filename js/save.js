@@ -27,7 +27,7 @@ const layoutOf = (trackId) => TRACK_LAYOUTS[trackId] ?? 1;
 /** Record classes (js/car/build.js recordClass): a tuned time never replaces a stock one. */
 export const RECORD_CLASSES = Object.freeze(['stock', 'tuned']);
 
-const DEFAULTS = Object.freeze({ trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true });
+const DEFAULTS = Object.freeze({ trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true, nick: '' });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
@@ -49,6 +49,8 @@ const VALID = {
   hudMap: (v) => hudScale(v),
   hudGauge: (v) => hudScale(v),
   ghost: (v) => typeof v === 'boolean',
+  // Online nickname (js/net/protocol.js cleans it before sending); '' = none chosen yet.
+  nick: (v) => typeof v === 'string' && v.length <= 16 && !/[\u0000-\u001f\u007f]/.test(v),
 };
 
 /** Copy the valid fields of `patch` onto `into`. */

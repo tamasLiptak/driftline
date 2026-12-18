@@ -1,5 +1,8 @@
 // Bench for HUD, start panel, input and sound with fake state, no physics needed.
-// ?scene=menu|tracks|cars|garage|settings|controls|paused|result|loading|idle|drift|full|boost|missed|wrongway (default menu),
+// ?scene=menu|tracks|cars|garage|settings|controls|online|paused|result|loading|idle|drift|full|boost|missed|wrongway|players (default menu),
+// online: &code=ABCDE opens it as from a ?room link, &latency=ms (default 700) delays create/join, &fail=server makes both fail;
+// join codes FULLX → "Room is full", ZZZZZ → "No room with this code". &online=1 (paused) shows "Leave room".
+// players: 6 players in a session, &board=1 opens the scoreboard (Tab toggles it on this page).
 // &bench=0 hides the bench, &zones=1 adds drift zones (map, result; scene=zones has them always), &zone=enter|S|A|B|C|none|wall|race fires a zone message, &from=title opens the garage from the title, &record=old shows a result without a new record. The car screen has no turntable here (no 3D), only its panel.
 import { createInput } from '../js/input.js';
 import { createAudio } from '../js/audio/audio.js';
@@ -52,7 +55,12 @@ const car = {
 const drift = { active: false, angleDeg: 0, side: 0, time: 0, score: 0, multiplier: 1, pending: 0, boost: 0 };
 const race = { running: true, lap: 1, lapTime: 0, lastLap: null, bestLap: null, nextCheckpoint: 0, missed: false, wrongWay: false, progress: 0 };
 const SCENES = {
-  menu: {}, tracks: {}, cars: {}, garage: {}, settings: {}, controls: {}, result: {}, loading: {},
+  menu: {}, tracks: {}, cars: {}, garage: {}, settings: {}, controls: {}, online: {}, result: {}, loading: {},
+  players: {
+    car: { speed: 27.2, rpm: 0.82, gear: 3 },
+    drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, pending: 22, boost: 41 },
+    race: { lap: 7, lapTime: 31.2, lastLap: 72.48, bestLap: 71.9, nextCheckpoint: 5, progress: 640 }
+  },
   paused: { car: { speed: 22, rpm: 0.5, gear: 2 }, race: { lap: 2, lapTime: 31.07, lastLap: 72.48, bestLap: 72.48, nextCheckpoint: 4 } },
   idle: {},
   drift: {
@@ -141,6 +149,59 @@ const begin = (config) => {
   hud.setVisible(true);
   live = true;
 };
+// Mock online hooks: fake rooms with latency and errors, nothing leaves the page.
+const latency = Number(query.get('latency') ?? 700);
+const wait = () => new Promise((r) => setTimeout(r, latency));
+let onlineName = query.get('name') ?? '';
+let inRoom = query.get('online') === '1';
+const online = {
+  name: () => onlineName,
+  setName: (n) => { onlineName = n; console.info('online.setName', JSON.stringify(n)); },
+  async create({ name, trackId }) {
+    console.info('online.create', JSON.stringify({ name, trackId }));
+    await wait();
+    if (query.get('fail') === 'server') throw new Error('Server not reachable');
+    inRoom = true;
+    return { code: 'KQXWZ', link: `${location.origin}/?room=KQXWZ` };
+  },
+  async join({ name, code }) {
+    console.info('online.join', JSON.stringify({ name, code }));
+    await wait();
+    if (query.get('fail') === 'server') throw new Error('Server not reachable');
+    if (code === 'FULLX') throw new Error('Room is full');
+    if (code === 'ZZZZZ') throw new Error('No room with this code');
+    inRoom = true;
+    return { code, trackId: 'redline-circuit' };
+  },
+  drive: () => { console.info('online.drive'); startSession(); begin(null); },
+  active: () => inRoom,
+  leave: () => { console.info('online.leave'); inRoom = false; live = false; hud.setRoom(null); hud.setSession(false); hud.setVisible(false); panel.showTitle(); },
+};
+const PLAYERS = [
+  { id: 1, name: 'Ana', score: 48210, grade: 'S', me: false, tandem: false, grades: { S: 4, A: 6, B: 2, C: 0 } },
+  { id: 2, name: 'Kenji', score: 41980, grade: 'A', me: false, tandem: true, grades: { S: 2, A: 7, B: 3, C: 1 } },
+  { id: 3, name: onlineName || 'Driver 42', score: 39400, grade: 'A', me: true, tandem: true, grades: { S: 1, A: 8, B: 2, C: 1 } },
+  { id: 4, name: 'Maximilian Sixteen', score: 22120, grade: 'B', me: false, tandem: false, grades: { S: 0, A: 3, B: 6, C: 2 } },
+  { id: 5, name: 'Lu', score: 9050, grade: 'C', me: false, tandem: false, grades: { S: 0, A: 0, B: 3, C: 5 } },
+  { id: 6, name: 'Sam', score: 0, grade: null, me: false, tandem: false },
+];
+let board = query.get('board') === '1';
+function startSession() {
+  hud.setSession(true);
+  hud.setRoom({ code: 'KQXWZ', players: PLAYERS.length, max: 8 });
+  hud.setPlayers(PLAYERS);
+  hud.showScoreboard(board);
+}
+// Tab toggles the scoreboard while driving here (main.js does this in the game).
+addEventListener('keydown', (e) => { if (e.code === 'Tab' && !panel.visible) { e.preventDefault(); board = !board; hud.showScoreboard(board); } });
+// Scores tick up 4 times a second in a session, like the coordinator's calls.
+setInterval(() => {
+  if (!inRoom) return;
+  for (const p of PLAYERS) if (p.grade) p.score += Math.round(Math.random() * 120);
+  PLAYERS.sort((a, b) => b.score - a.score);
+  hud.setPlayers(PLAYERS);
+}, 250);
+
 const panel = createMenu(ui, {
   tracks: TRACKS, cars: SPECS, save: createSave({ getItem: () => null, setItem() {} }), // never touches the game's save
   view: {
@@ -157,6 +218,7 @@ const panel = createMenu(ui, {
   onSound: (name) => audio.sfx(name),
   onCar: (carId) => console.info('onCar', carId),
   garage: query.get('garage') === '0' ? undefined : garage, // &garage=0: an old caller without a garage
+  online: query.get('online') === '0' ? undefined : online, // &online=0: an old caller without online
 });
 
 /** Toy longitudinal model, only so that the instruments and the engine move. */
@@ -257,11 +319,16 @@ bench.append(
   button('bank + A', () => { hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250, gained: 22 }); hud.onZoneEvent(zoneExit('A', 2340)); }),
   button('A + bank', () => { hud.onZoneEvent(zoneExit('A', 2340)); hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250, gained: 22 }); }),
   button('A + lap', () => { hud.onZoneEvent(zoneExit('A', 2340)); hud.onRaceEvent({ type: 'lap', time: 73.5, best: false }); }),
+  h('p', null, 'Online'),
+  button('session', () => { inRoom = true; startSession(); }),
+  button('scoreboard', () => { board = !board; hud.showScoreboard(board); }),
+  button('joined', () => hud.notice('Ana joined', 'Room KQXWZ')),
+  button('no room', () => { inRoom = false; hud.setRoom(null); hud.setSession(false); }),
   h('p', null, 'Volume'),
   h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: 0.8, 'aria-label': 'Volume', on: { input: (e) => audio.setVolume(Number(e.target.value)) } })
 );
 
-const MENU_SCENES = ['menu', 'tracks', 'cars', 'garage', 'settings', 'controls', 'paused', 'result', 'loading'];
+const MENU_SCENES = ['menu', 'tracks', 'cars', 'garage', 'settings', 'controls', 'online', 'paused', 'result', 'loading'];
 if (sceneName === 'menu') panel.showTitle();
 else if (sceneName === 'loading') panel.loading('Building track'); // full-screen note, menu closed
 else if (sceneName === 'paused') panel.showPause({ trackName: 'Proving Ground', mode: 'arcade', carName: 'Kaido 86' });
@@ -282,10 +349,12 @@ else if (sceneName === 'result') {
     } : {}) });
 } else if (sceneName === 'garage') {
   // &from=title opens it from the title tile, otherwise from the car screen (G).
-  if (query.get('from') === 'title') { panel.showTitle(); document.querySelector('.title-tile:nth-child(2)')?.click(); }
+  if (query.get('from') === 'title') { panel.showTitle(); [...document.querySelectorAll('.title-tile')].find((t) => t.textContent.includes('Garage'))?.click(); }
   else { panel.show('cars'); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG' })); }
 }
+else if (sceneName === 'online') panel.showOnline({ code: query.get('code') ?? undefined });
 else if (MENU_SCENES.includes(sceneName)) panel.show(sceneName);
+if (sceneName === 'players') { inRoom = true; startSession(); }
 hud.setVisible(!MENU_SCENES.includes(sceneName));
 
 // &zone=...: one zone message at load, for screenshots.
@@ -309,4 +378,4 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-window.UI = { input, audio, hud, panel, ZONES, zoneExit, car, drift, race, createAudio, garage, builds, focusLog, get volume() { return volume; } };
+window.UI = { input, audio, hud, panel, online, PLAYERS, ZONES, zoneExit, car, drift, race, createAudio, garage, builds, focusLog, get volume() { return volume; } };

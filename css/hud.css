@@ -195,6 +195,84 @@
 .is-shift .g-gear { color: var(--alert); }
 .g-mode { margin-top: 0.15em; font: 600 max(8px, 0.58em)/1.2 var(--body); letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); }
 
+/* Online (js/ui/hud.js setRoom / setPlayers): a small list at the right edge under the race box, the room
+   label above it. Plain rows on a faint shade that fades to the left; the own row carries a white bar,
+   a tandem row a small pink tag. */
+.hud-players { top: 10.6em; right: 2em; width: 17.5em; contain: layout paint; text-align: left; }
+.hud-players[hidden] { display: none; }
+.hud:has(> .hud-board:not([hidden])) > .hud-players { visibility: hidden; } /* the scoreboard replaces the list */
+.players-room { text-align: right; margin-bottom: 0.35em; letter-spacing: 0.16em; }
+.players-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: linear-gradient(270deg, rgb(10 16 28 / 0.42), rgb(10 16 28 / 0.26) 70%, rgb(10 16 28 / 0));
+}
+.pl-row {
+  display: grid;
+  grid-template-columns: 1.3em minmax(0, 1fr) 1.1em 4.4em;
+  align-items: baseline;
+  column-gap: 0.45em;
+  padding: 0.18em 0.6em 0.2em 0.5em;
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+}
+.pl-row:first-child { border-top: 0; }
+.pl-row[hidden] { display: none; }
+.pl-rank { font-style: italic; font-weight: 700; color: var(--dim); text-align: right; }
+.pl-who { display: flex; align-items: center; gap: 0.4em; min-width: 0; }
+.pl-name { min-width: 0; font: 600 0.92em/1.3 var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-who .pl-tag { flex: 0 0 auto; }
+.pl-tag {
+  display: none;
+  padding: 0 0.35em;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font: 700 max(8px, 0.58em)/1.35 var(--body);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: none;
+}
+.is-tandem .pl-tag { display: inline-block; }
+.pl-grade { font-style: italic; font-weight: 800; text-align: center; }
+.pl-grade.is-grade-s { color: var(--best); }
+.pl-grade.is-grade-b, .pl-grade.is-grade-c { color: var(--dim); }
+.pl-score { font-style: italic; font-weight: 700; text-align: right; }
+.pl-row.is-me { background: rgb(255 255 255 / 0.1); box-shadow: inset 0.2em 0 0 var(--text); }
+.pl-row.is-me .pl-rank { color: var(--text); }
+
+/* Scoreboard (Tab / View): a dark translucent panel in the centre. */
+.hud-board {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(30em, calc(100% - 4em));
+  max-height: calc(100% - 4em);
+  overflow: hidden;
+  padding: 1em 1.3em 1.1em;
+  background: rgb(10 12 18 / 0.8);
+  border-top: 1px solid rgb(255 255 255 / 0.18);
+  text-shadow: none;
+}
+.hud-board[hidden] { display: none; }
+.board-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1em; margin-bottom: 0.6em; }
+.board-title, .board-clock { display: flex; flex-direction: column; gap: 0.15em; }
+.board-clock { align-items: flex-end; }
+.board-room { font-size: 1.5em; font-style: italic; font-weight: 800; text-transform: uppercase; }
+.board-time { font-size: 1.5em; font-style: italic; font-weight: 700; }
+.board-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.board-table th { font: 600 max(10px, 0.74em)/1.2 var(--body); letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); padding: 0 0.3em 0.45em; }
+.board-table td { padding: 0.32em 0.3em; border-top: 1px solid rgb(255 255 255 / 0.12); }
+.board-table tr[hidden] { display: none; }
+.b-rank { width: 2em; text-align: right; font-style: italic; font-weight: 700; color: var(--dim); }
+.b-name { text-align: left; font: 600 1em/1.3 var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.b-name .pl-tag { margin-left: 0.5em; vertical-align: 0.15em; }
+th.b-name { font-family: var(--body); }
+.b-g { width: 2.2em; text-align: center; font-weight: 700; }
+th.b-g.is-grade-s { color: var(--best); }
+.b-score { width: 6em; text-align: right; font-size: 1.15em; font-style: italic; font-weight: 800; }
+.board-table tr.is-me td { background: rgb(255 255 255 / 0.08); }
+.board-table tr.is-me td:first-child { box-shadow: inset 0.2em 0 0 var(--text); color: var(--text); }
+
 @media (prefers-reduced-motion: reduce) {
   .hud-drift { transition: none; }
 }

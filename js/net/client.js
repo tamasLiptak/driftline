@@ -1,0 +1,438 @@
+// DRIFTLINE online rooms: the browser side of the room protocol (js/net/protocol.js).
+// One WebSocket, ping/pong clock offset, a snapshot ring per remote player and frameAt(), which renders every
+// remote car INTERP_DELAY ms behind the server clock (lerpFrame between the bracketing snapshots, short
+// extrapolation by velocity when the next snapshot is late, then hold).
+// No automatic reconnect: a lost socket emits 'close' and the game shows a message.
+// Spec: docs/superpowers/specs/2026-12-18-online-rooms-design.md.
+import { parseServer, NET_PATH, STATE_HZ } from './protocol.js';
+import { FRAME_SIZE, lerpFrame } from '../physics/frame.js';
+
+/** ms behind the server clock at which remote cars are drawn. */
+export const INTERP_DELAY = 100;
+/** ms a remote car may be extrapolated past its newest snapshot; later it holds there. */
+export const EXTRAPOLATE_MAX = 150;
+/** Snapshots kept per remote player (at STATE_HZ = 20 this is 1.6 s). */
+export const RING_SIZE = 32;
+/** ms between clock pings once the first few have settled the offset. */
+export const PING_EVERY = 2000;
+/** A remote car with no snapshot for this long (ms of server time) is hidden: frameAt returns false. */
+export const STALE_AFTER = 3000;
+/** A jump this large between two snapshots (m) is a respawn: no blending across it. */
+export const TELEPORT = 25;
+/** ms create/join may take, connect included; then they reject with code 'closed' and the socket closes. */
+export const REQUEST_TIMEOUT = 10000;
+/** A remote car whose newest snapshot is older than this (ms of server time) does not count as drifting. */
+export const DRIFT_STALE = 500;
+
+const WS_OPEN = 1;
+const FAST_PINGS = 3;          // pings right after the socket opens, FAST_PING_GAP apart, to settle the clock
+const FAST_PING_GAP = 250;
+const round3 = (v) => Math.round(v * 1000) / 1000 + 0;
+
+function defaultUrl() {
+  const loc = globalThis.location;
+  if (!loc) throw new Error('net: no url and no location');
+  return `${loc.protocol === 'https:' ? 'wss' : 'ws'}://${loc.host}${NET_PATH}`;
+}
+
+/** Snapshot ring of one remote player. Allocated once per player. */
+function createRing() {
+  const frames = [];
+  for (let i = 0; i < RING_SIZE; i++) frames.push(new Array(FRAME_SIZE).fill(0));
+  return { frames, ts: new Float64Array(RING_SIZE), d: new Uint8Array(RING_SIZE), head: -1, count: 0 };
+}
+
+/** Ring slot of the k-th oldest snapshot (k = 0 the oldest). */
+const slot = (r, k) => (r.head - r.count + 1 + k + RING_SIZE * 2) % RING_SIZE;
+
+/**
+ * @param {{ url?: string, WebSocketImpl?: typeof WebSocket, now?: () => number,
+ *   setInterval?: typeof setInterval, clearInterval?: typeof clearInterval,
+ *   setTimeout?: typeof setTimeout, clearTimeout?: typeof clearTimeout }} [opts] timers are injectable for tests
+ */
+export function createNetClient({
+  url, WebSocketImpl = globalThis.WebSocket, now = () => performance.now(),
+  setInterval: setIv = globalThis.setInterval, clearInterval: clearIv = globalThis.clearInterval,
+  setTimeout: setTo = globalThis.setTimeout, clearTimeout: clearTo = globalThis.clearTimeout,
+} = {}) {
+  /** @type {WebSocket|null} */
+  let ws = null;
+  let connecting = null;           // Promise of connect() while it runs
+  let connectReject = null;        // its reject, so leave() can settle it
+  let pingTimer = null;
+  const fastTimers = [];
+  const listeners = new Map();     // type → Set of handlers
+  const players = new Map();       // id → { id, name, car, look, score, lastGrade, lastZone, zoneAt }
+  const rings = new Map();         // id → snapshot ring (remote players only)
+  let pending = null;              // { resolve, reject } of create/join until welcome or error
+
+  // Clock: offset = server time − local time, smoothed. bestRtt picks out the clean samples.
+  let offset = 0, haveOffset = false, bestRtt = Infinity;
+
+  // State throttle and its reused message.
+  const interval = 1000 / STATE_HZ;
+  let nextStateAt = -Infinity;
+  const stateMsg = { t: 'state', f: new Array(FRAME_SIZE).fill(0), d: 0, s: 0 };
+
+  const client = {
+    id: null, code: null, track: null, host: null,
+    players,
+    get connected() { return !!ws && ws.readyState === WS_OPEN; },
+
+    /** Open the socket. Resolves when it is open; rejects when it fails or closes first. */
+    connect() {
+      if (client.connected) return Promise.resolve();
+      if (connecting) return connecting;
+      connecting = new Promise((resolve, reject) => {
+        let sock;
+        try { sock = new WebSocketImpl(url ?? defaultUrl()); } catch (e) { connecting = null; reject(e); return; }
+        ws = sock;
+        connectReject = reject;
+        let opened = false;
+        sock.onopen = () => {
+          if (ws !== sock) return;
+          opened = true;
+          connecting = null;
+          connectReject = null;
+          startClock();
+          resolve();
+        };
+        sock.onmessage = (e) => { if (ws === sock) receive(e.data); };
+        sock.onerror = () => {}; // a close follows every error
+        sock.onclose = (e) => {
+          if (ws !== sock) return;
+          if (!opened) { connecting = null; connectReject = null; ws = null; reject(new Error('net: could not connect')); return; }
+          lost(e?.code ?? 0);
+        };
+      });
+      return connecting;
+    },
+
+    /**
+     * Make a room. Resolves with the welcome message; rejects with an Error whose `code` is the server's, or
+     * 'closed' when the socket fails, leave() runs meanwhile, or no answer comes within REQUEST_TIMEOUT.
+     */
+    create({ name, car, look, track }) {
+      return timed(async () => {
+        await client.connect();
+        return request({ t: 'create', name, car, look, track });
+      });
+    },
+
+    /** Join a room by its code. Resolves with the welcome message; rejects like create. */
+    join({ code, name, car, look }) {
+      return timed(async () => {
+        await client.connect();
+        return request({ t: 'join', code: typeof code === 'string' ? code.trim().toUpperCase() : code, name, car, look });
+      });
+    },
+
+    /**
+     * Send the own car state. Call every frame: only STATE_HZ messages a second leave, the rest return false.
+     * @param {ArrayLike<number>} frame packFrame() output
+     * @param {boolean} drifting
+     * @param {number} score session score
+     */
+    sendState(frame, drifting, score) {
+      if (!client.connected || client.id === null) return false;
+      const t = now();
+      if (t < nextStateAt) return false;
+      nextStateAt = t - nextStateAt < interval ? nextStateAt + interval : t + interval;
+      const f = stateMsg.f;
+      for (let i = 0; i < FRAME_SIZE; i++) f[i] = round3(frame[i]);
+      stateMsg.d = drifting ? 1 : 0;
+      stateMsg.s = round3(score);
+      const self = players.get(client.id);
+      if (self) self.score = stateMsg.s;
+      return send(stateMsg);
+    },
+
+    /** A zone was left with a grade (null = no drift: not sent). */
+    sendZone({ zone, grade, points }) {
+      if (!grade) return false;
+      const self = players.get(client.id);
+      if (self) { self.lastGrade = grade; self.lastZone = zone; self.zoneAt = now(); }
+      return send({ t: 'zone', zone, grade, points: Math.max(0, round3(points)) });
+    },
+
+    /** The own car or look changed. */
+    sendCar(car, look) {
+      const self = players.get(client.id);
+      if (self) { self.car = car; self.look = look; }
+      return send({ t: 'car', car, look });
+    },
+
+    /**
+     * Leave the room and close the socket. Emits 'close' with { left: true }. A connect() still running and a
+     * create/join waiting for its answer reject with an Error whose code is 'closed'.
+     */
+    leave() {
+      const sock = ws;
+      if (!sock) return;
+      ws = null;
+      connecting = null;
+      const cr = connectReject;
+      connectReject = null;
+      if (cr) cr(Object.assign(new Error('net: left'), { code: 'closed' }));
+      stopClock();
+      try { sock.close(1000, 'leave'); } catch { /* already closed */ }
+      reset();
+      fail(new Error('net: left'), 'closed');
+      emit('close', { left: true, code: 1000 });
+    },
+
+    /** Subscribe to 'welcome' | 'joined' | 'left' | 'host' | 'zone' | 'car' | 'error' | 'close'. Returns off(). */
+    on(type, fn) {
+      let set = listeners.get(type);
+      if (!set) listeners.set(type, (set = new Set()));
+      set.add(fn);
+      return () => set.delete(fn);
+    },
+
+    /** Server time now (ms), from the local clock and the ping offset. */
+    serverNow() { return now() + offset; },
+
+    /** Smoothed clock offset, server − local (ms). */
+    get offset() { return offset; },
+
+    /**
+     * Frame of remote player `id` at serverNow() − INTERP_DELAY, written into `out` (FRAME_SIZE numbers).
+     * @returns {boolean} false when there is no (fresh) data for that player
+     */
+    frameAt(id, out) {
+      const r = rings.get(id);
+      if (!r || r.count === 0) return false;
+      const t = client.serverNow() - INTERP_DELAY;
+      const newest = r.head, tNew = r.ts[newest];
+      if (t - tNew > STALE_AFTER) return false;
+      const oldest = slot(r, 0);
+      if (t <= r.ts[oldest]) { copy(r.frames[oldest], out); return true; }
+      if (t >= tNew) { extrapolate(r, t - tNew, out); return true; }
+      // Newest snapshot at or before t, walking back from the newest (t is usually near the front).
+      for (let k = r.count - 2; k >= 0; k--) {
+        const i = slot(r, k);
+        if (r.ts[i] > t) continue;
+        const j = (i + 1) % RING_SIZE, a = r.frames[i], b = r.frames[j];
+        const span = r.ts[j] - r.ts[i];
+        if (jump(a, b)) copy(b, out);
+        else lerpFrame(a, b, span > 0 ? (t - r.ts[i]) / span : 1, out);
+        return true;
+      }
+      copy(r.frames[oldest], out);
+      return true;
+    },
+
+    /**
+     * Drifting flag of remote player `id` at the same render time as frameAt. False when its newest snapshot is
+     * older than DRIFT_STALE: a frozen car must not count for the tandem.
+     */
+    drifting(id) {
+      const r = rings.get(id);
+      if (!r || r.count === 0) return false;
+      const now = client.serverNow();
+      if (now - r.ts[r.head] > DRIFT_STALE) return false;
+      const t = now - INTERP_DELAY;
+      for (let k = r.count - 1; k >= 0; k--) {
+        const i = slot(r, k);
+        if (r.ts[i] <= t) return r.d[i] === 1;
+      }
+      return r.d[slot(r, 0)] === 1;
+    },
+  };
+
+  // ---------------------------------------------------------------------------------------------------------------
+
+  function emit(type, data) {
+    const set = listeners.get(type);
+    if (!set) return;
+    for (const fn of [...set]) {
+      try { fn(data); } catch (e) { console.error(e); }
+    }
+  }
+
+  function send(o) {
+    if (!client.connected) return false;
+    try { ws.send(JSON.stringify(o)); } catch { return false; }
+    return true;
+  }
+
+  /** run() under REQUEST_TIMEOUT: on time-out reject with code 'closed' and close the socket. */
+  function timed(run) {
+    return new Promise((resolve, reject) => {
+      const timer = setTo(() => {
+        reject(Object.assign(new Error('net: no answer'), { code: 'closed' }));
+        client.leave(); // settles the running connect or request; their rejection lands in run()
+      }, REQUEST_TIMEOUT);
+      run().then((v) => { clearTo(timer); resolve(v); }, (e) => { clearTo(timer); reject(e); });
+    });
+  }
+
+  function request(o) {
+    if (pending) return Promise.reject(Object.assign(new Error('net: a request is already running'), { code: 'busy' }));
+    return new Promise((resolve, reject) => {
+      pending = { resolve, reject };
+      if (!send(o)) fail(new Error('net: not connected'), 'closed');
+    });
+  }
+
+  function fail(err, code) {
+    if (!pending) return;
+    const p = pending;
+    pending = null;
+    err.code = code;
+    p.reject(err);
+  }
+
+  function startClock() {
+    stopClock();
+    ping();
+    for (let k = 1; k <= FAST_PINGS; k++) fastTimers.push(setTo(ping, k * FAST_PING_GAP));
+    pingTimer = setIv(ping, PING_EVERY);
+  }
+
+  function stopClock() {
+    if (pingTimer !== null) clearIv(pingTimer);
+    pingTimer = null;
+    for (const t of fastTimers) clearTo(t);
+    fastTimers.length = 0;
+  }
+
+  function ping() { send({ t: 'ping', c: now() }); }
+
+  function pong(m) {
+    const recv = now(), rtt = recv - m.c;
+    if (!(rtt >= 0) || rtt > 10000) return; // not one of ours, or a clock jump
+    const sample = m.ts - (m.c + recv) / 2;
+    bestRtt = Math.min(bestRtt * 1.02 + 0.5, rtt); // the best slowly forgets, so a changed route is learned again
+    if (!haveOffset) { offset = sample; haveOffset = true; return; }
+    // Samples with a short round trip are the trustworthy ones.
+    const k = rtt <= bestRtt * 1.5 + 4 ? 0.25 : 0.04;
+    offset += (sample - offset) * k;
+  }
+
+  function addPlayer(p) {
+    const old = players.get(p.id);
+    players.set(p.id, {
+      id: p.id, name: p.name, car: p.car, look: p.look, score: p.score ?? 0,
+      lastGrade: old?.lastGrade ?? null, lastZone: old?.lastZone ?? null, zoneAt: old?.zoneAt ?? 0,
+    });
+    if (p.id !== client.id && !rings.has(p.id)) rings.set(p.id, createRing());
+  }
+
+  function reset() {
+    players.clear();
+    rings.clear();
+    client.id = client.code = client.track = client.host = null;
+    nextStateAt = -Infinity;
+  }
+
+  function lost(code) {
+    ws = null;
+    connecting = null;
+    connectReject = null;
+    stopClock();
+    reset();
+    fail(new Error('net: connection closed'), 'closed');
+    emit('close', { left: false, code });
+  }
+
+  function receive(data) {
+    const m = typeof data === 'string' ? parseServer(data) : null;
+    if (!m) return;
+    switch (m.t) {
+      case 'welcome': {
+        players.clear();
+        rings.clear();
+        client.id = m.id; client.code = m.code; client.track = m.track; client.host = m.host;
+        for (const p of m.players) addPlayer(p);
+        if (!players.has(m.id)) players.set(m.id, { id: m.id, name: '', car: null, look: null, score: 0, lastGrade: null, lastZone: null, zoneAt: 0 });
+        emit('welcome', m);
+        if (pending) { const p = pending; pending = null; p.resolve(m); }
+        break;
+      }
+      case 'joined':
+        if (client.id === null) return;
+        addPlayer(m.player);
+        emit('joined', players.get(m.player.id));
+        break;
+      case 'left': {
+        const p = players.get(m.id);
+        if (!p || m.id === client.id) return;
+        players.delete(m.id);
+        rings.delete(m.id);
+        emit('left', p);
+        break;
+      }
+      case 'host':
+        if (client.id === null) return;
+        client.host = m.id;
+        emit('host', m.id);
+        break;
+      case 'state': {
+        const r = rings.get(m.id);
+        if (!r) return; // own echo or an unknown player
+        if (r.count > 0 && m.ts < r.ts[r.head]) return; // out of order
+        const i = r.count > 0 && m.ts === r.ts[r.head] ? r.head : (r.head + 1) % RING_SIZE;
+        if (i !== r.head) { r.head = i; if (r.count < RING_SIZE) r.count++; }
+        copy(m.f, r.frames[i]);
+        r.ts[i] = m.ts;
+        r.d[i] = m.d;
+        const p = players.get(m.id);
+        if (p) p.score = m.s;
+        break;
+      }
+      case 'zone': {
+        const p = players.get(m.id);
+        if (!p) return;
+        p.lastGrade = m.grade; p.lastZone = m.zone; p.zoneAt = now();
+        emit('zone', m);
+        break;
+      }
+      case 'car': {
+        const p = players.get(m.id);
+        if (!p) return;
+        p.car = m.car; p.look = m.look; // a new look object: remote.sync() sees the change by identity
+        emit('car', m);
+        break;
+      }
+      case 'pong': pong(m); break;
+      case 'error':
+        emit('error', m);
+        fail(new Error(`net: ${m.code}`), m.code);
+        break;
+      default: break;
+    }
+  }
+
+  return client;
+}
+
+function copy(src, dst) {
+  for (let i = 0; i < FRAME_SIZE; i++) dst[i] = src[i];
+}
+
+function jump(a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  return dx * dx + dy * dy + dz * dz > TELEPORT * TELEPORT;
+}
+
+/**
+ * Newest snapshot moved on by `late` ms (capped at EXTRAPOLATE_MAX): position by its velocity, rotation on by the
+ * turn between the last two snapshots. Everything else holds.
+ */
+function extrapolate(r, late, out) {
+  const n = r.head, a = r.frames[n];
+  copy(a, out);
+  const dt = Math.min(late, EXTRAPOLATE_MAX);
+  if (dt <= 0) return;
+  const s = dt / 1000;
+  out[0] = a[0] + a[7] * s; out[1] = a[1] + a[8] * s; out[2] = a[2] + a[9] * s;
+  if (r.count < 2) return;
+  const p = (n - 1 + RING_SIZE) % RING_SIZE, b = r.frames[p], span = r.ts[n] - r.ts[p];
+  if (!(span > 0) || jump(b, a)) return;
+  const k = dt / span, sign = a[3] * b[3] + a[4] * b[4] + a[5] * b[5] + a[6] * b[6] < 0 ? -1 : 1;
+  let l = 0;
+  for (let i = 3; i <= 6; i++) { out[i] = a[i] + (a[i] - b[i] * sign) * k; l += out[i] * out[i]; }
+  l = Math.sqrt(l) || 1;
+  for (let i = 3; i <= 6; i++) out[i] /= l;
+}

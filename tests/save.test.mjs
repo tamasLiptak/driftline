@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createSave, DEFAULT_GRAPHICS, TRACK_LAYOUTS } from '../js/save.js';
 import { CAR_IDS, defaultBuild } from '../js/car/build.js';
 
-const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true };
+const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true, nick: '' };
 
 /** Minimal stand-in for localStorage. */
 function fakeStorage(entries = {}) {

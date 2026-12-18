@@ -104,7 +104,32 @@ const ICONS = {
   paint: [['path', { d: 'M24 6c6.5 9.5 12.5 15.5 12.5 23a12.5 12.5 0 0 1-25 0C11.5 21.5 17.5 15.5 24 6z' }], ['path', { d: 'M18.5 30.5a5.5 5.5 0 0 0 5.5 5.5' }]],
   wheel: [['circle', { cx: 24, cy: 24, r: 16 }], ['circle', { cx: 24, cy: 24, r: 5 }], ['path', { d: spokes }]],
   parts: [['path', { d: 'M14 8h20v15H14z' }], ['path', { d: 'M14 13h20M14 17h20' }], ['path', { d: 'M24 23v7' }], ['circle', { cx: 24, cy: 35, r: 5 }]],
+  // A signal: a dot with two arcs on each side.
+  online: [['circle', { cx: 24, cy: 24, r: 3.4, class: 'icon-fill' }],
+    ['path', { d: 'M17 17a10 10 0 0 0 0 14M31 17a10 10 0 0 1 0 14M11.5 11.5a17.5 17.5 0 0 0 0 25M36.5 11.5a17.5 17.5 0 0 1 0 25' }]],
+  create: [['path', { d: 'M24 11v26M11 24h26' }], ['path', { d: 'M8 8h32v32H8z' }]],
+  join: [['path', { d: 'M24 8h14v32H24' }], ['path', { d: 'M7 24h22M22 17l7 7-7 7' }]],
 };
+
+// --- online helpers (pure, tested in tests/online-ui.test.mjs) -----------------------------------
+const NAME_MAX = 16;
+/** Nickname as the server takes it: control characters out, spaces collapsed, trimmed, 16 characters at most. */
+export function cleanNickname(s) {
+  return String(s ?? '').replace(/\s+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, NAME_MAX).trim();
+}
+/** Room code while typing: letters only, upper case, 5 at most. */
+export function cleanRoomCode(s) {
+  return String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
+}
+/** A complete room code: exactly 5 letters A-Z. */
+export const isRoomCode = (s) => typeof s === 'string' && /^[A-Z]{5}$/.test(s);
+/** Default nickname for a player who never typed one (a gamepad without keyboard), e.g. "Driver 42". */
+export const defaultNickname = (random = Math.random) => `Driver ${10 + Math.floor(Math.min(0.999999, Math.max(0, random())) * 90)}`;
+/**
+ * Back from the Online screen: drop the room? Yes while a create/join is still running, and for a room that
+ * was made but is not being driven (no active session). A running session is never dropped from here.
+ */
+export const dropRoomOnBack = ({ busy, room, active }) => !!busy || (!!room && !active);
 const icon = (name) => svg('svg', { viewBox: '0 0 48 48', class: `icon icon-${name}`, 'aria-hidden': 'true' },
   ...(ICONS[name] ?? []).map(([tag, attrs]) => svg(tag, attrs)));
 
@@ -139,7 +164,13 @@ function outlineSvg(track) {
  *   stats(carId, build), recordClass(build), focus?(part) } for the garage screen (no garage without it),
  *   view.volume() -> 0..1 and view.onVolume(v) for the Volume row (hidden without onVolume);
  *   view.ghost() -> boolean and view.onGhost(on) for the Ghost toggle (hidden without onGhost);
- *   view.hud() -> { map, gauge } (0.8..1.5) and view.onHud({ map?, gauge? }) for the HUD size rows (hidden without onHud).
+ *   view.hud() -> { map, gauge } (0.8..1.5) and view.onHud({ map?, gauge? }) for the HUD size rows (hidden without onHud);
+ *   online = { name() -> string, setName(n), create({ name, trackId }) -> Promise<{ code, link }>,
+ *   join({ name, code }) -> Promise<{ code, trackId }>, drive(), active() -> boolean, leave(), cancel?() } for the
+ *   Online tile and screen and the pause item "Leave room" (no Online tile without it). create and join
+ *   reject with Error(message); the message shows in the panel. leave() leaves the room and shows the title
+ *   (pause → Leave room); cancel() leaves the room without any navigation (Back on the Online screen with a
+ *   room not being driven or a create/join running, and a create/join answered after Back).
  */
 export function createMenu(root, o) {
   const tracks = o.tracks ?? [];
@@ -200,8 +231,11 @@ export function createMenu(root, o) {
     return t;
   };
   const titleGarage = titleTile('garage', 'Garage', 'Paint, wheels and parts for your car.', () => openGarage(), { hidden: !garage });
+  const online = o.online ?? null;
+  const titleOnline = titleTile('online', 'Online', 'Drift with friends in a room: create one or join with a code.', () => go('online'), { hidden: !online });
   const titleButtons = [
     titleTile('race', 'Race', 'Pick a track and a car, then drive.', () => go('tracks')),
+    titleOnline,
     titleGarage,
     titleTile('settings', 'Settings', 'Field of view, graphics, volume, ghost and HUD size.', () => go('settings')),
     titleTile('controls', 'Controls', 'Keyboard and gamepad layout.', () => go('controls')),
@@ -600,14 +634,184 @@ export function createMenu(root, o) {
           h('td', null, keys.map((k) => h('kbd', null, k))),
           h('td', null, pad)))))));
 
+  // --- online -----------------------------------------------------------------------------------
+  // Nickname, a track for a new room, Create; or a 5-letter code and Join. After Create the panel shows
+  // the room (code, link, Copy link) and the Drive tile. Text fields take every letter while focused
+  // (onKeyDown): only Up/Down, Enter and Esc stay menu keys there.
+  let olTrackId = picked.trackId;
+  let olBusy = false;
+  let olRoom = null;      // { code, link } after a successful create
+  let olFirst = null;     // one-shot focus target, e.g. the Join tile when opened with a code
+  let olGen = 0;          // bumped on Back: a create/join answered after that belongs to no one and is cancelled
+  let olError = '';       // one-shot error for the status line, from showOnline({ error })
+  const nameInput = h('input.text-field.ol-name', {
+    type: 'text', maxlength: NAME_MAX, spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', enterkeyhint: 'next',
+    'aria-label': 'Nickname', placeholder: 'Nickname', on: { change: () => saveName(), input: () => setStatus('') },
+  });
+  const codeInput = h('input.text-field.ol-code', {
+    // No maxlength: a pasted "kq-xwz" is cleaned to 5 letters first.
+    type: 'text', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'characters', enterkeyhint: 'go',
+    'aria-label': 'Room code, 5 letters', placeholder: 'ABCDE',
+    on: { input: () => { const c = cleanRoomCode(codeInput.value); if (c !== codeInput.value) codeInput.value = c; setStatus(''); } },
+  });
+  nameInput._submit = () => { saveName(); move('down'); };   // Enter / A: name done, on to the track
+  codeInput._submit = () => joinRoom();                      // Enter / A: join with this code
+  nameInput._confirm = nameInput._submit;
+  codeInput._confirm = codeInput._submit;
+  const olCards = tracks.map((t) => {
+    const card = tile('ol-card', outlineSvg(t), h('span.card-name', null, t.name),
+      () => { olTrackId = t.id; markOnline(); sound('click'); }, { 'data-radio': '', 'data-id': t.id, 'aria-label': `Track ${t.name}` });
+    return card;
+  });
+  const olStatus = h('p.ol-status', { role: 'status', 'aria-live': 'polite' });
+  const roomCode = h('span.room-code');
+  const roomLink = h('input.room-link', { type: 'text', readonly: '', tabindex: '-1', 'aria-label': 'Room link' });
+  const copyButton = button('menu-item.ol-copy', 'Copy link', () => copyLink());
+  const roomBox = h('div.panel-section.room-box', { hidden: true },
+    h('span.section-label', null, 'Your room'), roomCode, roomLink, copyButton,
+    h('p.panel-line', null, 'Friends on the same network open the link, or join with the code.'));
+  const olCreate = h('div.panel-section.ol-create', null, h('span.section-label', null, 'Track for a new room'), h('div.ol-cards', null, olCards));
+  const olJoin = h('label.panel-section.ol-join', null, h('span.section-label', null, 'Join with code'), codeInput);
+  const createTile = tile('ol-create-tile', icon('create'), 'Create room', () => createRoom());
+  const joinTile = tile('ol-join-tile', icon('join'), 'Join', () => joinRoom());
+  const driveTile = tile('menu-main.ol-drive', icon('race'), 'Drive', () => driveRoom(), { hidden: true });
+  const onlineEl = h('section.screen.screen-online', { 'aria-label': 'Online' },
+    heading(null, 'Online'),
+    h('div.side-panel.online-panel', null,
+      h('label.panel-section.ol-field', null, h('span.section-label', null, 'Nickname'), nameInput),
+      olCreate, olJoin, roomBox, olStatus),
+    h('div.dock', null, h('nav.tile-row', null, createTile, joinTile, driveTile)));
+
+  function setStatus(text, error = false) {
+    olStatus.textContent = text;
+    olStatus.classList.toggle('is-error', !!error && !!text);
+  }
+  /** Clean and keep the nickname; returns it ('' when empty). */
+  function saveName() {
+    const n = cleanNickname(nameInput.value);
+    if (n !== nameInput.value) nameInput.value = n;
+    if (n) online?.setName?.(n);
+    return n;
+  }
+  function setBusy(on) {
+    olBusy = on;
+    for (const t of [createTile, joinTile, driveTile]) t.toggleAttribute('aria-busy', on);
+    onlineEl.classList.toggle('is-busy', on);
+  }
+  function markOnline() {
+    for (const c of olCards) c.setAttribute('aria-pressed', String(c.dataset.id === olTrackId));
+    const inRoom = !!olRoom;
+    olCreate.hidden = inRoom;
+    olJoin.hidden = inRoom;
+    createTile.hidden = inRoom;
+    joinTile.hidden = inRoom;
+    roomBox.hidden = !inRoom;
+    driveTile.hidden = !inRoom;
+    roomCode.textContent = olRoom?.code ?? '';
+    roomLink.value = olRoom?.link ?? '';
+  }
+  const errorText = (err, fallback) => (err && typeof err.message === 'string' && err.message) || fallback;
+  /** The name to send, or null after showing why not. */
+  function nameToSend() {
+    const n = saveName();
+    if (n) return n;
+    setStatus('Pick a nickname', true);
+    focusOn(nameInput);
+    return null;
+  }
+  async function createRoom() {
+    if (!online || olBusy || olRoom) return;
+    const name = nameToSend();
+    if (!name) return;
+    sound('click');
+    setBusy(true);
+    setStatus('Creating room…');
+    const gen = olGen;
+    try {
+      const r = await online.create({ name, trackId: olTrackId });
+      if (gen !== olGen) { online.cancel?.(); return; } // backed out meanwhile: do not stay in the room
+      olRoom = { code: String(r?.code ?? ''), link: String(r?.link ?? '') };
+      markOnline();
+      setStatus('Room ready. Share the code or the link, then drive.');
+      if (visible && current === 'online') focusOn(driveTile);
+    } catch (err) {
+      if (gen === olGen) setStatus(errorText(err, 'Server not reachable'), true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function joinRoom() {
+    if (!online || olBusy || olRoom) return;
+    const name = nameToSend();
+    if (!name) return;
+    const code = cleanRoomCode(codeInput.value);
+    codeInput.value = code;
+    if (!isRoomCode(code)) {
+      setStatus('Enter the 5-letter room code', true);
+      focusOn(codeInput);
+      return;
+    }
+    sound('click');
+    setBusy(true);
+    setStatus('Joining…');
+    const gen = olGen;
+    try {
+      await online.join({ name, code });
+      setStatus('');
+      // Still on this screen (not backed out meanwhile): straight into the room. Otherwise leave it again.
+      if (gen === olGen && visible && current === 'online') { close(); online.drive?.(); }
+      else online.cancel?.();
+    } catch (err) {
+      if (gen === olGen) setStatus(errorText(err, 'Server not reachable'), true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function driveRoom() {
+    if (!online || !olRoom || olBusy) return;
+    sound('click');
+    close();
+    online.drive?.();
+  }
+  function copyLink() {
+    const link = roomLink.value;
+    if (!link) return;
+    sound('click');
+    const fallback = () => {
+      // Select the text so Ctrl+C works; execCommand is the old way and may still copy.
+      roomLink.focus({ preventScroll: true });
+      roomLink.select();
+      let ok = false;
+      try { ok = document.execCommand?.('copy') === true; } catch { ok = false; }
+      setStatus(ok ? 'Link copied' : 'Press Ctrl+C to copy the link');
+    };
+    try {
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(link).then(() => setStatus('Link copied'), fallback);
+      else fallback();
+    } catch { fallback(); }
+  }
+  function enterOnline() {
+    // A room left meanwhile (pause → Leave room) is gone.
+    if (olRoom && online?.active?.() === false) olRoom = null;
+    if (!tracks.some((t) => t.id === olTrackId)) olTrackId = tracks[0]?.id;
+    if (document.activeElement !== nameInput) nameInput.value = cleanNickname(online?.name?.() ?? '') || nameInput.value || defaultNickname();
+    if (olError) setStatus(olError, true);
+    else if (!olBusy) setStatus('');
+    olError = '';
+    markOnline();
+  }
+
   // --- pause ------------------------------------------------------------------------------------
   const pauseInfo = h('p.pause-info');
   const pauseButtons = [
     button('menu-item.menu-main', 'Resume', resume),
     button('menu-item', 'Restart', () => { close(); o.onRestart?.(); }),
     button('menu-item', 'Settings', () => go('settings')),
+    // Online session only (showPause checks o.online.active()); the coordinator shows the title after it.
+    button('menu-item.pause-leave', 'Leave room', () => { sound('click'); online?.leave?.(); }, { hidden: true }),
     button('menu-item', 'Main menu', quit),
   ];
+  const pauseLeave = pauseButtons[3];
   const pauseEl = h('section.screen.screen-panel.screen-pause', { 'aria-label': 'Paused' },
     h('div.screen-top', null, heading(null, 'Paused'), pauseInfo),
     h('div.side-panel.panel.panel-narrow', null, h('nav.menu-list', null, pauseButtons)));
@@ -685,6 +889,29 @@ export function createMenu(root, o) {
       },
     },
     controls: { el: controlsEl, rows: () => [[backButton]], first: () => backButton },
+    online: {
+      el: onlineEl,
+      rows: () => [[nameInput], olCards, [codeInput], [copyButton], [createTile, joinTile, driveTile]],
+      first: () => {
+        const f = olFirst && !olFirst.hidden ? olFirst : olRoom ? driveTile : createTile;
+        olFirst = null;
+        return f;
+      },
+      enter: enterOnline,
+      back: () => {
+        // Backing out drops a room made but not driven, and a create/join still running. o.online.cancel()
+        // leaves without navigating; o.online.leave() would show the title itself and navigate twice.
+        olGen++;
+        if (dropRoomOnBack({ busy: olBusy, room: olRoom, active: online?.active?.() })) {
+          olRoom = null;
+          online?.cancel?.();
+        }
+        const to = stack.pop() ?? 'title';
+        if (to === 'title') titleFirst = titleOnline;
+        sound('click');
+        show(to);
+      },
+    },
     pause: { el: pauseEl, rows: () => pauseButtons.map((b) => [b]), first: () => pauseButtons[0], back: resume },
     result: { el: resultEl, rows: () => resultButtons.map((b) => [b]), first: () => resultButtons[0], back: quit },
   };
@@ -843,9 +1070,26 @@ export function createMenu(root, o) {
   }
 
   const KEY_DIRS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+  /** A text field of the menu (nickname, room code, room link): it gets the letters, not the menu. */
+  const textField = (t) => !!t && t.tagName === 'INPUT' && t.type === 'text' && el.contains(t);
   function onKeyDown(e) {
     e.stopImmediatePropagation(); // runs first (window, capture): the game never hears this key
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const field = textField(document.activeElement) ? document.activeElement : null;
+    if (field) {
+      // Letters (Q, E, G, W, A, S, D …), Space, Backspace, Left/Right, Home/End edit the text.
+      if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+        e.preventDefault();
+        move(KEY_DIRS[e.code]);
+      } else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+        e.preventDefault();
+        if (!e.repeat) (field._submit ?? confirm)();
+      } else if (e.code === 'Escape') {
+        e.preventDefault();
+        if (!e.repeat) back();
+      }
+      return;
+    }
     if (KEY_DIRS[e.code]) {
       e.preventDefault();
       move(KEY_DIRS[e.code]);
@@ -872,8 +1116,9 @@ export function createMenu(root, o) {
   // Mouse: the hovered control takes the focus, so there is always exactly one highlight.
   el.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'mouse') return;
-    const target = e.target.closest?.('button:not([tabindex="-1"]), input, [tabindex="0"]');
-    if (target && el.contains(target) && target !== document.activeElement && !target.hidden) focusOn(target);
+    const target = e.target.closest?.('button:not([tabindex="-1"]), input:not([tabindex="-1"]), [tabindex="0"]');
+    // A text field takes the focus by a click only, so a passing mouse never moves the caret.
+    if (target && el.contains(target) && target !== document.activeElement && !target.hidden && !textField(target)) focusOn(target);
   });
   // A click on empty space must not drop the focus.
   el.addEventListener('mousedown', (e) => {
@@ -946,6 +1191,7 @@ export function createMenu(root, o) {
     showTitle() { stack = []; show('title'); },
     showPause(info) {
       stack = [];
+      pauseLeave.hidden = !online?.active?.();
       pauseInfo.textContent = info ? [info.trackName, info.mode === 'sim' ? 'Sim' : info.mode ? 'Arcade' : '', info.carName].filter(Boolean).join(' · ') : '';
       show('pause');
     },
@@ -996,6 +1242,20 @@ export function createMenu(root, o) {
           h(`span.zone-grade.is-grade-${gradeTone(z.grade)}`, null, letter(z.grade)))));
       }
       show('result');
+    },
+    /**
+     * Open the Online screen (no-op without o.online). With a code (a ?room=CODE link) the code field is
+     * filled and the Join tile takes the focus. With an error (e.g. "Connection to the room was lost") that
+     * text shows in the status line as an error.
+     * @param {{code?: string, error?: string}} [opts]
+     */
+    showOnline({ code, error } = {}) {
+      if (!online) return;
+      const c = cleanRoomCode(code ?? '');
+      if (c) { codeInput.value = c; olFirst = joinTile; }
+      olError = typeof error === 'string' ? error.trim() : '';
+      stack = ['title'];
+      show('online');
     },
     /** Open a screen directly, e.g. 'tracks'. */
     show(name) { if (screens[name]) { stack = name === 'title' ? [] : ['title']; show(name); } },

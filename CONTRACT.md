@@ -614,3 +614,39 @@ save.zoneBest(trackId, mode, cls) -> { [zoneId]: grade };  save.setZoneBest(trac
 main.js builds zones, judge and marks in loadTrack, resets the judge with the race, feeds it every step while the race
 runs (dist = race.progress), forwards its events to the HUD, and at the finish saves each zone's best grade and passes
 the list to the result screen. Tuning: `node dev/zones.mjs`.
+
+## Online rooms (2026-12-18)
+
+Spec `docs/superpowers/specs/2026-12-18-online-rooms-design.md`. Free drift session: up to 8 players on one track, the dev server
+relays (`npm start`, WebSocket `/net`; same Wi-Fi: `http://<host-ip>:5174`). No collisions, no login, nothing stored.
+
+```js
+// js/net/protocol.js (pure, shared by browser and server)
+NET_PATH, MAX_PLAYERS, NAME_MAX, CODE_LENGTH, STATE_HZ, MAX_MESSAGE_BYTES, MAX_MSGS_PER_SEC, CODE_ALPHABET, TRACK_IDS
+makeCode(random), isCode(s), cleanName(s), cleanLook(look, carId), cleanFrame(f), parseClient(text), parseServer(text)
+// client -> server: create {name,car,look,track} | join {code,name,car,look} | state {f,d,s} | zone {zone,grade,points} | car {car,look} | ping {c}
+// server -> client: welcome {id,code,track,host,players[] incl. self} | joined {player} | left {id} | host {id}
+//                   | state {id,f,d,s,ts} | zone {id,...} | car {id,...} | pong {c,ts} | error {code: full|no-room|bad-name|bad-message}
+// server/rooms.mjs: createRooms({now, random}) -> { connect(send, close) -> { receive(text), disconnect() }, stats() }
+// server/ws.cjs: attachWebSocket(server, path, onConnection, {maxPayload, idleMs}); server/index.cjs: startServer(port), lanUrls(port)
+// GET /net/info -> { lan: ['http://<ip>:<port>', ...] }; any path segment starting with '.' -> 403
+// js/net/client.js
+createNetClient({ url }) -> { connect(), create(o), join(o), sendState(frame, drifting, score), sendZone(o), sendCar(car, look), leave(),
+  on(type, fn) -> off, id, code, track, host, players: Map, frameAt(id, out) -> bool, drifting(id), connected, serverNow() }
+// create/join reject after REQUEST_TIMEOUT (10 s) with code 'closed'; drifting(id) is false once its newest state is DRIFT_STALE (500 ms) old
+// js/net/remote.js
+createRemoteCars(scene, overlay) -> { sync(players, selfId), update(net, camera, dt), dispose(), count }
+// js/game/tandem.js
+createTandem(track) -> { reset(), update(car, drift, others, dt) -> points, active, partner, gap }
+// pays only on fresh forward ground at >= TANDEM_MIN_SPEED (5 m/s), and only behind a partner also moving forward that fast
+// js/ui: menu option o.online = { name(), setName(n), create({name,trackId}) -> {code,link}, join({name,code}) -> {code,trackId},
+//   drive(), active(), leave() (and show the title), cancel() (leave a room not driven in, no navigation) };
+//   menu.showOnline({code, error}); hud.setPlayers(list), hud.showScoreboard(on), hud.setRoom(o|null), hud.setSession(on)
+// js/save.js: setting nick ('' = none)
+```
+
+main.js: `beginRun(config, session)` starts any run from the menu; `enterSession()` sets endless laps on a circuit (a pass goes back to
+its start 2.5 s after the finish), turns the ghost off, builds the other cars and sends the own car. Each step adds zone points
+(sent to the room on every graded exit) and tandem points; each frame sends the car state (the client throttles to 20 Hz),
+refreshes the player list 4 times a second, and Tab or the pad's View button shows the scoreboard. `leaveRoom()` on Leave room,
+Quit, a normal race start, or a lost connection. `?room=CODE` opens the online screen with the code. Debug: `DRIFTLINE.online()`.

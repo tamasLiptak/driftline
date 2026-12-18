@@ -31,6 +31,10 @@ import { createRecorder, encodeGhost, decodeGhost, createGhostPlayer } from './g
 import { createGhostView } from './car/ghostView.js';
 import { trackZones, createZoneJudge } from './game/zones.js';
 import { createZoneMarks } from './world/zoneMarks.js';
+import { createNetClient } from './net/client.js';
+import { createRemoteCars } from './net/remote.js';
+import { createTandem } from './game/tandem.js';
+import { MAX_PLAYERS, cleanName, isCode } from './net/protocol.js';
 
 const { buildTrack } = trackModule;
 
@@ -343,6 +347,7 @@ function clearMotion() {
 
 function respawn() {
   zoneJudge?.cancel(); // a pass interrupted by a reset gets no grade
+  online.again = 0;
   resetCar(cars[0], race.respawn());
   drift.reset(true);           // keeps the boost bar, drops the running drift
   clearMotion();
@@ -357,7 +362,245 @@ function restart() {
   game.finishTimer = 0;
   game.lapSum = 0;
   setupGhost();                 // fresh recording, split count from 0, and the ghost of a record just set
+  if (online.active) { ghost.player = null; ghost.view?.setVisible(false); } // no ghost in a room
+  online.again = 0;
   clearMotion();
+}
+
+// --- online room: free drift session (docs/superpowers/specs/2026-12-18-online-rooms-design.md) -----------
+const PASS_AGAIN = 2.5;        // s after the finish of a pass before the car is back at its start
+const LIST_EVERY = 0.25;       // s between player list updates
+/** Name tags of the other cars, over the canvas. */
+const tagLayer = document.createElement('div');
+tagLayer.className = 'net-tags';
+canvas.after(tagLayer);
+const online = {
+  net: null, remotes: null, tandem: null, active: false,
+  zonePoints: 0, tandemPoints: 0, grades: { S: 0, A: 0, B: 0, C: 0 }, lastGrade: null,
+  others: [], frame: new Array(FRAME_SIZE), listTimer: 0, again: 0, board: false, tab: false, since: 0,
+  /** Zone grade counts of the other players, by id. */
+  counts: new Map(),
+};
+const sessionScore = () => Math.round(online.zonePoints + online.tandemPoints);
+
+/** The room link for a friend: on localhost the server's Wi-Fi address, else this page. */
+async function roomLink(code) {
+  let base = location.origin + location.pathname;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+    try {
+      const info = await (await fetch('/net/info', { cache: 'no-store' })).json();
+      // Home Wi-Fi addresses first: virtual adapters (WSL, Hyper-V) list 172.x addresses friends cannot reach.
+      const lan = (Array.isArray(info?.lan) ? info.lan : []).filter((u) => typeof u === 'string' && /^http:\/\/[\d.]+:\d+$/.test(u));
+      const pick = lan.find((u) => u.startsWith('http://192.168.')) ?? lan.find((u) => u.startsWith('http://10.')) ?? lan[0];
+      if (pick) base = pick + location.pathname;
+    } catch { /* no LAN info: the page's own address */ }
+  }
+  return `${base}?room=${code}`;
+}
+
+/** A connected client, made once per room. Its events keep the HUD and the other cars in step. */
+async function connectNet() {
+  if (online.net?.connected) return online.net;
+  online.net?.leave();
+  const net = createNetClient({});
+  await net.connect();
+  online.net = net;
+  const sync = () => online.remotes?.sync(net.players, net.id);
+  net.on('joined', (p) => { sync(); if (online.active) hud.notice(`${p.name} joined`, ''); });
+  net.on('left', (e) => {
+    const name = net.players.get(e.id)?.name ?? e.name;
+    online.counts.delete(e.id);
+    sync();
+    if (online.active && name) hud.notice(`${name} left`, '');
+  });
+  net.on('car', sync);
+  net.on('zone', (e) => {
+    const c = online.counts.get(e.id) ?? { S: 0, A: 0, B: 0, C: 0 };
+    if (e.grade in c) c[e.grade]++;
+    online.counts.set(e.id, c);
+  });
+  net.on('close', () => {
+    if (online.net !== net) return;
+    online.net = null;
+    if (!online.active) return;
+    roomLost();
+  });
+  return net;
+}
+
+/** The room's connection is gone: back to the online screen with a message. */
+function roomLost() {
+  leaveRoom();
+  game.attractReady = false;
+  menu.showTitle();
+  menu.showOnline?.({ error: 'Connection to the room was lost' });
+}
+
+/** Into the room's session on its track: endless laps, zone grades and tandem points for everyone to see. */
+function enterSession() {
+  const net = online.net;
+  online.active = true;
+  online.zonePoints = online.tandemPoints = 0;
+  online.grades = { S: 0, A: 0, B: 0, C: 0 };
+  online.lastGrade = null;
+  online.again = 0;
+  online.since = 0;
+  online.listTimer = 0;
+  if (track.closed !== false) race.laps = Infinity; // a circuit never finishes; a pass starts again after its end
+  ghost.player = null;                                // no ghost and no recording in a session
+  ghost.view?.setVisible(false);
+  online.tandem = createTandem(track);
+  online.remotes ??= createRemoteCars(scene, tagLayer);
+  online.remotes.sync(net.players, net.id);
+  hud.setSession?.(true);
+  hud.setRoom?.({ code: net.code, players: net.players.size, max: MAX_PLAYERS });
+  net.sendCar(cars[0].spec.id, buildOf(cars[0].spec.id));
+}
+
+/** Leave the room: the race becomes a normal one again at its next start. */
+function leaveRoom() {
+  online.active = false;
+  online.net?.leave();
+  online.net = null;
+  online.remotes?.dispose();
+  online.remotes = null;
+  online.counts.clear();
+  setBoard(false);
+  hud.setRoom?.(null);
+  hud.setSession?.(false);
+  if (race) race.laps = track.laps ?? (track.closed !== false ? 3 : 1);
+}
+
+function setBoard(on) {
+  on = !!on && online.active && game.state === 'run';
+  if (on === online.board) return;
+  online.board = on;
+  hud.showScoreboard?.(on);
+}
+
+/** The player list: me and everyone in the room, best score first. */
+function sessionPlayers() {
+  const net = online.net;
+  const me = { id: net.id, name: net.players.get(net.id)?.name ?? save.get().nick ?? 'You', score: sessionScore(),
+    grade: online.lastGrade, me: true, tandem: !!online.tandem?.active, grades: online.grades };
+  const list = [me];
+  for (const p of net.players.values()) {
+    if (p.id === net.id) continue;
+    list.push({ id: p.id, name: p.name, score: Math.round(p.score ?? 0), grade: p.lastGrade ?? null, me: false,
+      tandem: online.tandem?.partner === p.id, grades: online.counts.get(p.id) ?? { S: 0, A: 0, B: 0, C: 0 } });
+  }
+  list.sort((a, b) => b.score - a.score);
+  return list;
+}
+
+/** Other cars where the tandem rule needs them: positions from the same interpolated frames the views use. */
+function sessionOthers() {
+  const net = online.net, out = online.others;
+  let n = 0;
+  for (const p of net.players.values()) {
+    if (p.id === net.id || !net.frameAt(p.id, online.frame)) continue;
+    const o = out[n] ??= { id: '', pos: { x: 0, y: 0, z: 0 }, drifting: false };
+    o.id = p.id;
+    o.pos.x = online.frame[0]; o.pos.y = online.frame[1]; o.pos.z = online.frame[2];
+    o.drifting = net.drifting(p.id);
+    n++;
+  }
+  out.length = n;
+  return out;
+}
+
+/** Once per frame while driving in a room. */
+function sessionFrame(dt) {
+  const net = online.net;
+  if (!net) return;
+  net.sendState(packFrame(cars[0], online.frame), drift.active ? 1 : 0, sessionScore()); // the client sends at most 20 per second
+  sessionOthers();
+  online.since += dt;
+  if (online.again > 0 && (online.again -= dt) <= 0) {
+    // A pass: back to the start for the next run; the session score stays.
+    resetCar(cars[0], track.spawn);
+    drift.reset();
+    race.reset(true);
+    zoneJudge?.cancel();
+    clearMotion();
+  }
+  // Scoreboard while Tab or any pad's View / Back button is held.
+  let view = false;
+  try { for (const p of navigator.getGamepads?.() ?? []) if (p?.buttons[8]?.pressed) view = true; } catch { /* no pad access */ }
+  setBoard(online.tab || view);
+  if ((online.listTimer -= dt) <= 0) {
+    online.listTimer = LIST_EVERY;
+    const list = sessionPlayers();
+    hud.setPlayers?.(list);
+    hud.setRoom?.({ code: net.code, players: list.length, max: MAX_PLAYERS });
+  }
+}
+
+/** Points of one fixed step: a zone left with a grade goes to the room, a tandem adds its bonus. */
+function sessionStep(car, z) {
+  if (z?.type === 'zone-exit' && z.grade) {
+    online.zonePoints += z.points;
+    online.grades[z.grade]++;
+    online.lastGrade = z.grade;
+    online.net?.sendZone({ zone: z.zone.name, grade: z.grade, points: z.points });
+  }
+  online.tandemPoints += online.tandem?.update(car, drift, online.others, DT) ?? 0;
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Tab' || !online.active || game.state !== 'run') return;
+  e.preventDefault();
+  online.tab = true;
+  setBoard(true);
+});
+window.addEventListener('keyup', (e) => { if (e.code === 'Tab') { online.tab = false; setBoard(false); } });
+window.addEventListener('blur', () => { online.tab = false; });
+
+/** Online screen hooks (js/ui/menu.js). */
+const onlineHooks = {
+  name: () => save.get().nick || '',
+  setName(n) { const c = cleanName(n); if (c) save.set({ nick: c }); },
+  async create({ name, trackId }) {
+    const nick = cleanName(name);
+    if (!nick) throw new Error('Pick a nickname');
+    save.set({ nick });
+    const net = await connectOrFail();
+    const carId = game.config.carId;
+    const w = await net.create({ name: nick, car: carId, look: buildOf(carId), track: defOf(trackId).id }).catch(netError);
+    return { code: w.code, link: await roomLink(w.code) };
+  },
+  async join({ name, code }) {
+    const nick = cleanName(name);
+    if (!nick) throw new Error('Pick a nickname');
+    code = String(code ?? '').toUpperCase();
+    if (!isCode(code)) throw new Error('No room with this code');
+    save.set({ nick });
+    const net = await connectOrFail();
+    const carId = game.config.carId;
+    const w = await net.join({ code, name: nick, car: carId, look: buildOf(carId) }).catch(netError);
+    return { code: w.code, trackId: w.track };
+  },
+  async drive() {
+    if (!online.net) return;
+    menu.hide();
+    await beginRun({ trackId: online.net.track }, true);
+  },
+  active: () => online.active,
+  leave() { leaveRoom(); game.attractReady = false; menu.showTitle(); },
+  /** Leave a room that was made or joined but not driven in (Back on the online screen); the menu navigates itself. */
+  cancel() { if (!online.active) leaveRoom(); },
+};
+
+/** A server error as a message the online screen can show. */
+const NET_ERRORS = { full: 'Room is full', 'no-room': 'No room with this code', 'bad-name': 'Pick another nickname', closed: 'Server not reachable' };
+function netError(e) { throw new Error(NET_ERRORS[e?.code] ?? 'Something went wrong, try again'); }
+
+/** Connect, or an error the online screen can show. */
+async function connectOrFail() {
+  try { return await connectNet(); } catch {
+    // The static GitHub Pages copy has no room server: say where online play works.
+    throw new Error(location.hostname.endsWith('github.io') ? 'Online needs the game server (npm start)' : 'Server not reachable');
+  }
 }
 
 // --- menu flow ----------------------------------------------------------------------------------
@@ -399,6 +642,7 @@ function pause() {
   game.state = 'paused';
   redraw = true;
   hud.dropMessages?.();
+  setBoard(false);
   audio.suspend();
   menu.showPause({ trackName: track.def.name, mode: game.config.mode, carName: cars[0].spec.name });
 }
@@ -483,28 +727,10 @@ const menu = createMenu(ui, {
     },
     onGraphics(tier) { setGraphics(tier); },
   },
+  online: onlineHooks,
   async onStart(config) {
     save.set(config);
-    audio.unlock();
-    showroom?.pause();
-    const other = track.def.id !== defOf(config.trackId).id;
-    const rebuild = other || worldOutdated();
-    // A car seen for the first time brings its own materials: compile them behind the note as well.
-    const newCar = !views.has(specOf(config.carId ?? game.config.carId).id);
-    if (rebuild || newCar) {
-      // Another track, or the graphics tier asks for other scenery: build it now, never mid-race.
-      game.state = 'loading';
-      menu.loading(`Loading ${defOf(config.trackId).name}`);
-      await frames();          // let the note paint before the build blocks the page
-      if (rebuild) loadTrack(config.trackId, !other);
-      startRun(config);
-      await warmUp();          // every shader of the race, in parallel where the driver can
-      menu.loading(null);
-    } else startRun(config);
-    game.attractReady = false;
-    toRun();
-    // The window may have lost focus while the track was building: start paused then.
-    if (document.hidden || !document.hasFocus()) pause();
+    await beginRun(config);
   },
   onResume() { toRun(); },
   onRestart() {
@@ -512,7 +738,7 @@ const menu = createMenu(ui, {
     audio.startEngine(cars[0].spec, game.parts);
     toRun();
   },
-  onQuit() { game.attractReady = false; },
+  onQuit() { if (online.net) leaveRoom(); game.attractReady = false; },
   onScreen(name) {
     const turntable = name === 'cars' || name === 'garage';
     if (name !== 'garage') { audio.stopPreview(); showroom?.focus?.('overview'); }
@@ -525,6 +751,36 @@ const menu = createMenu(ui, {
   garage: garageHooks,
   onSound(name) { audio.sfx(name); },
 });
+
+/**
+ * Start a run from the menu: build the track first if needed, behind the loading note.
+ * session: an online room's drift session on this track.
+ */
+async function beginRun(config, session = false) {
+  audio.unlock();
+  showroom?.pause();
+  const other = track.def.id !== defOf(config.trackId).id;
+  const rebuild = other || worldOutdated();
+  // A car seen for the first time brings its own materials: compile them behind the note as well.
+  const newCar = !views.has(specOf(config.carId ?? game.config.carId).id);
+  if (rebuild || newCar) {
+    // Another track, or the graphics tier asks for other scenery: build it now, never mid-race.
+    game.state = 'loading';
+    menu.loading(`Loading ${defOf(config.trackId).name}`);
+    await frames();          // let the note paint before the build blocks the page
+    if (rebuild) loadTrack(config.trackId, !other);
+    startRun(config);
+    await warmUp();          // every shader of the race, in parallel where the driver can
+    menu.loading(null);
+  } else startRun(config);
+  if (session && !online.net?.connected) { roomLost(); return; } // lost while the track was loading
+  if (session) enterSession();
+  else if (online.net) leaveRoom(); // a normal race from the menu ends the room
+  game.attractReady = false;
+  toRun();
+  // The window may have lost focus while the track was building: start paused then.
+  if (document.hidden || !document.hasFocus()) pause();
+}
 
 /** Data for a track card. The outline is cheap; the full track is only built when raced. */
 function trackCard(def) {
@@ -634,13 +890,18 @@ function step(controls, quiet = false) {
   }
   const r = race.update(car, DT);
   if (!quiet && race.running && !game.finished) {
-    ghost.recorder.sample(car, race.totalTime);
+    if (!online.active) ghost.recorder.sample(car, race.totalTime);
     const z = zoneJudge?.update(car, drift, events, race.progress, DT); // reused object: show it now
     if (z) hud.onZoneEvent(z);
-  }
-  if (r && !quiet && (r.type === 'checkpoint' || r.type === 'lap') && !game.finished) ghostSplit(r, race.totalTime);
+    if (online.active) sessionStep(car, z);
+  } else if (!quiet && online.active) sessionStep(car, null); // tandem points also before the first gate
+  if (r && !quiet && (r.type === 'checkpoint' || r.type === 'lap') && !game.finished && !online.active) ghostSplit(r, race.totalTime);
   if (r && !quiet) {
-    if (r.type === 'finish') finishRace(r);
+    if (r.type === 'finish' && online.active) {
+      hud.onRaceEvent(r);       // a pass of the session: its time, then back to the start
+      audio.sfx('lap');
+      online.again = PASS_AGAIN;
+    } else if (r.type === 'finish') finishRace(r);
     else if (r.type === 'lap' && typeof race.finished !== 'boolean') {
       // Older race rules without a finish: the lap that completes the distance ends the race.
       game.lapSum += r.time;
@@ -775,6 +1036,7 @@ function frame(now) {
       game.stepInFrame = 0;
       while (game.acc >= DT) { game.acc -= DT; step(controls); game.stepInFrame++; }
       audio.update(cars[0], dt);
+      if (online.active) sessionFrame(dt);
       if (game.finished && (game.finishTimer -= dt) <= 0) showResult();
     }
   } else if (game.state === 'attract' || game.state === 'result') {
@@ -802,6 +1064,7 @@ function present(dt) {
   if (filming) attract.update(car, dt);
   else if (dt > 0) chase.update(car, dt, track);
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
+  if (online.remotes && online.net && !filming) online.remotes.update(online.net, camera, dt);
   world.update(dt, car.pos);
   if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode });
   if (post) {
@@ -868,6 +1131,11 @@ import('./game/autopilot.js')
 game.state = 'menu';
 enterAttract();
 menu.showTitle();
+// A room link (?room=CODE) opens the online screen with the code filled in.
+{
+  const code = new URLSearchParams(location.search).get('room')?.toUpperCase();
+  if (code && isCode(code)) menu.showOnline?.({ code });
+}
 // Compile the scene's shaders behind the boot screen, in parallel where the driver can, so the first frames do not.
 boot?.step('Preparing shaders', 0.88);
 await nextPaint();
@@ -947,6 +1215,14 @@ window.DRIFTLINE = {
   /** End the race now with a made-up time, to check the result flow. */
   finish(time = 100) { if (game.state === 'run' || game.state === 'held') finishRace({ type: 'finish', time, bestLap: race.bestLap }); },
   autopilot: autopilotControls,
+  /** Online session state: room, players, scores. */
+  online() {
+    const n = online.net;
+    return { active: online.active, connected: !!n?.connected, id: n?.id ?? null, code: n?.code ?? null, track: n?.track ?? null,
+      players: n ? [...n.players.values()].map((p) => ({ id: p.id, name: p.name, score: p.score })) : [],
+      zonePoints: Math.round(online.zonePoints), tandemPoints: Math.round(online.tandemPoints), remotes: online.remotes?.count ?? 0 };
+  },
+  onlineHooks,
   /** Hear prepared engine parts before customization exists: { turbo: boolean, intake: 'stock'|'cold-air' }. */
   parts(parts = {}) { audio.setParts(parts); return parts; },
   /** Garage build of a car (default: the configured one); a patch changes it like the garage does. */
