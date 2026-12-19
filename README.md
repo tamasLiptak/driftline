@@ -19,8 +19,9 @@ lists every zone and keeps the best grade per zone.
 drifts freely on the track: zone grades and tandem points (drifting close behind a drifting car) add up on a shared
 scoreboard (Tab or the pad's View button).
 
-**Online (internet):** the GitHub Pages version uses a room server on Cloudflare (`cloudflare/worker.mjs`, `wrangler.jsonc`). Its
-address is `ROOM_SERVER` in `js/net/server.js`; while that is empty, Online works only with `npm start`.
+**Online (internet):** open the GitHub Pages version, Online → Create room, and send the link to friends anywhere. The rooms run
+on Cloudflare (`cloudflare/worker.mjs`, `wrangler.jsonc`); every push to `main` deploys them too and closes the open rooms. The
+address is `ROOM_SERVER` in `js/net/server.js`.
 Post effects (bloom, colour grade, speed blur, GTAO on High) on every track; Settings has a Graphics
 tier Low / Medium / High (default Medium, which keeps every track under 7 ms per frame on an RTX 4060).
 

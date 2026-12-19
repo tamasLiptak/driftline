@@ -3,8 +3,8 @@
 // Worker (cloudflare/worker.mjs), one Durable Object per room, so the room has to be in the address.
 import { NET_PATH } from './protocol.js';
 
-/** Address of the deployed Worker, e.g. 'wss://driftline-rooms.<name>.workers.dev'. '' = not deployed yet. */
-export const ROOM_SERVER = '';
+/** Address of the deployed Worker. '' = none: Online then works only with `npm start`. */
+export const ROOM_SERVER = 'wss://driftline-rooms.t-liptak.workers.dev';
 
 /**
  * WebSocket address for a room.
