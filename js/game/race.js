@@ -23,6 +23,7 @@ export function createRace(track) {
   let prev = null;       // lap distance in the last step, null = unknown
   let lastPassed = -1;   // index of the last gate passed in order
   let against = 0;       // s driven against the track
+  let opening = false;   // after launch() on a circuit: the next finish gate is the start line, not a lap
 
   const race = {
     laps: track.laps ?? (closed ? 3 : 1),
@@ -76,9 +77,24 @@ export function createRace(track) {
       return null;
     },
 
-    /** Where to put the car back: the last gate passed in order, else the spawn. */
-    respawn() {
-      if (lastPassed < 0) return { pos: { ...track.spawn.pos }, yaw: track.spawn.yaw };
+    /** Start the clock now, wherever the car stands (online race: at GO). The run-up to the line belongs to lap 1. */
+    launch() {
+      start(0);
+      opening = closed;
+    },
+
+    /** m driven since the start line in race order; negative before it. For a race started with launch(), and on its grid. */
+    get raced() {
+      if (!closed) return race.progress - startDist;
+      if (race.finished) return race.laps * track.length;
+      if (opening || !race.running) return race.progress > half ? race.progress - track.length : race.progress;
+      // Just over the line the projection can still sit at the end of the last lap.
+      return (race.lap - 1) * track.length + (race.nextCheckpoint === 0 && race.progress > half ? 0 : race.progress);
+    },
+
+    /** Where to put the car back: the last gate passed in order, else `home`. */
+    respawn(home = track.spawn) {
+      if (lastPassed < 0) return { pos: { ...home.pos }, yaw: home.yaw };
       const { x, y, z, yaw } = gates[lastPassed];
       return { pos: { x, y, z }, yaw };
     },
@@ -99,6 +115,7 @@ export function createRace(track) {
       prev = null;
       lastPassed = -1;
       against = 0;
+      opening = false;
     },
   };
 
@@ -127,6 +144,7 @@ export function createRace(track) {
       start(since);
       return null;
     }
+    if (opening) { opening = false; return null; }
     const time = race.lapTime - since;
     const best = race.bestLap === null || time < race.bestLap;
     race.lastLap = time;

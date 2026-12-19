@@ -7,6 +7,7 @@
 // per element and frame, and never reads layout in the frame loop.
 import { h, onChange, textSetter, classSetter, formatCentis, toCentis, formatInt } from './dom.js';
 import { createMinimap } from './minimap.js';
+import { createRaceHud } from './raceHud.js';
 
 const SHIFT_ZONE = 0.9;      // share of redline where the red zone starts
 const MIN_BOOST = 10;        // % needed to fire
@@ -49,7 +50,8 @@ export function zoneBand(e) {
 
 /**
  * What one row of the online player list shows.
- * @param {{name?: string, score?: number, grade?: string|null, me?: boolean, tandem?: boolean}} p
+ * @param {{name?: string, score?: number, grade?: string|null, me?: boolean, tandem?: boolean, info?: string}} p info replaces
+ *   the score (online race: gap or finish time)
  * @param {number} i place in the list as sorted by the caller (0 = first)
  * @returns {{rank: string, name: string, score: string, grade: string, tone: string, me: boolean, tandem: boolean}}
  */
@@ -59,7 +61,7 @@ export function playerRow(p, i) {
   return {
     rank: String(i + 1),
     name: String(p?.name ?? '').slice(0, 16) || '?',
-    score: formatInt(Number.isFinite(score) ? Math.max(0, Math.round(score)) : 0),
+    score: p?.info ?? formatInt(Number.isFinite(score) ? Math.max(0, Math.round(score)) : 0),
     grade: tone === 'none' ? '' : tone.toUpperCase(),
     tone,
     me: !!p?.me,
@@ -339,9 +341,10 @@ export function createHud(root, track, { zones = [] } = {}) {
 
   // Top right: progress and total time.
   const pct = span('race-pct'), time = span('race-time');
+  const pctLabel = span('hud-label', 'Progress'), pctUnit = span('race-unit', '%');
   const raceBox = h('div.hud-race', null,
-    span('hud-label', 'Progress'),
-    h('div.race-big', null, pct, span('race-unit', '%')),
+    pctLabel,
+    h('div.race-big', null, pct, pctUnit),
     h('div.race-row', null, span('hud-label', 'Time'), time));
 
   // Top centre: the message band, drift points beneath.
@@ -360,8 +363,10 @@ export function createHud(root, track, { zones = [] } = {}) {
 
   const g = createGauge();
   const online = createOnline();
-  const el = h('div.hud', null, laps, raceBox, bandBox, driftBox, map.el, g.el, online.list, online.board);
+  const raceHud = createRaceHud();
+  const el = h('div.hud', null, laps, raceBox, bandBox, driftBox, map.el, g.el, online.list, online.board, raceHud.table, raceHud.count);
   root.append(el);
+  let place = null;    // online race: { place, of }, shown instead of the progress
   let session = false; // online session: endless laps, lap progress, no finish calls (setSession)
 
   function labelRows() {
@@ -375,7 +380,7 @@ export function createHud(root, track, { zones = [] } = {}) {
   let dial = { zone: SHIFT_ZONE, scale: 1 }; // red zone start and redline as shares of the scale
   const set = {
     lapNow: textSetter(lapNow), lapOf: textSetter(lapOf), last: textSetter(last), best: textSetter(best),
-    pct: textSetter(pct),
+    pct: textSetter(pct), pctLabel: textSetter(pctLabel), pctUnit: textSetter(pctUnit),
     time: onChange((cs) => { time.textContent = formatCentis(cs); }),
     angle: textSetter(angle), mult: textSetter(mult), gain: textSetter(gain),
     score: onChange((n) => { score.textContent = formatInt(n); }),
@@ -515,7 +520,9 @@ export function createHud(root, track, { zones = [] } = {}) {
       }
 
       const done = raceDone(race);
-      set.pct(String(Math.floor(done * 100)));
+      set.pctLabel(place ? 'Position' : 'Progress');
+      set.pct(String(place ? place.place : Math.floor(done * 100)));
+      set.pctUnit(place ? `/${place.of}` : '%');
       set.time(toCentis(race.totalTime ?? race.lapTime));
       if (shape.pass) {
         const left = race.finished ? 0 : Math.max(0, (runTrack.length ?? 0) - Math.max(race.progress ?? 0, runTrack.startDist ?? 0));
@@ -561,7 +568,7 @@ export function createHud(root, track, { zones = [] } = {}) {
     /** @param {object|null} e RaceEvent */
     onRaceEvent(e) {
       if (e?.type === 'finish') {
-        const fast = record == null || e.time < record; // the first finish is a record too
+        const fast = !place && (record == null || e.time < record); // the first finish is a record too
         post(PRIO.lap, 'Finish', `${formatCentis(toCentis(e.time))}${fast ? '  New record' : ''}`, fast ? 'best' : 'info', e.ghostGap ?? null);
         return;
       }
@@ -634,6 +641,15 @@ export function createHud(root, track, { zones = [] } = {}) {
       session = !!on;
       calls = new Set();
     },
+
+    /** Online race: own place and number of cars, or null for the normal progress. */
+    setPlace(p) { place = p; },
+
+    /** Start count in the centre, '' for none. */
+    setCount(text) { raceHud.setCount(text); },
+
+    /** Result table of an online race, see js/ui/raceHud.js; null hides it. */
+    setResult(rows, o) { raceHud.setResult(rows, o); },
 
     /**
      * Online player list at the right edge, sorted by the caller. Call at most a few times a second.

@@ -24,6 +24,13 @@ export const GRADES = Object.freeze(['S', 'A', 'B', 'C']);
 export const ERROR_CODES = Object.freeze(['full', 'no-room', 'bad-name', 'bad-message']);
 export const TRACK_IDS = Object.freeze(TRACK_DEFS.map((d) => d.id));
 
+/** ms from the host's start to GO: the grid, then 3, 2, 1. */
+export const RACE_COUNTDOWN = 6000;
+/** ms after the winner's finish until the race ends for everyone. */
+export const RACE_GRACE = 60000;
+/** ms after GO at which a race ends in any case. */
+export const RACE_MAX = 20 * 60000;
+
 const MAX_ID = 1e9;
 const MAX_SCORE = 1e9;
 const MAX_POINTS = 1e7;
@@ -143,6 +150,10 @@ const drift = (v) => (v === 0 || v === 1 ? v : null);
 const time = (v) => num(v, -MAX_TIME, MAX_TIME);
 const score = (v) => { const n = num(v, -MAX_SCORE, MAX_SCORE); return n === null ? null : round3(n); };
 const points = (v) => { const n = num(v, 0, MAX_POINTS); return n === null ? null : round3(n); };
+/** Metres raced; 0 when the sender leaves it out (a page loaded before races existed). */
+const raced = (v) => { const n = v === undefined ? 0 : num(v, -1e4, 1e6); return n === null ? null : Math.round(n * 10) / 10 + 0; };
+/** Race time in s. */
+const raceTime = (v) => { const n = num(v, 0, RACE_MAX / 1000 + 60); return n === null ? null : round3(n); };
 /** Codes are typed by people: lowercase is accepted and uppercased. */
 const code = (v) => { if (typeof v !== 'string') return null; const c = v.toUpperCase(); return isCode(c) ? c : null; };
 
@@ -157,7 +168,9 @@ const carAndLook = (o) => { const car = carId(o.car); return { car, look: car ==
 const CLIENT = {
   create: (o) => msg('create', { name: cleanName(o.name), ...carAndLook(o), track: trackId(o.track) }),
   join: (o) => msg('join', { code: code(o.code), name: cleanName(o.name), ...carAndLook(o) }),
-  state: (o) => msg('state', { f: cleanFrame(o.f), d: drift(o.d), s: score(o.s) }),
+  state: (o) => msg('state', { f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p) }),
+  race: (o) => msg('race', { on: drift(o.on) }),
+  finish: (o) => msg('finish', { time: raceTime(o.time), score: points(o.score) }),
   zone: (o) => msg('zone', { zone: cleanText(o.zone, ZONE_MAX), grade: grade(o.grade), points: points(o.points) }),
   car: (o) => msg('car', carAndLook(o)),
   ping: (o) => msg('ping', { c: time(o.c) }),
@@ -177,12 +190,34 @@ function players(list) {
   return out;
 }
 
+function slots(list) {
+  return Array.isArray(list) && list.length >= 1 && list.length <= MAX_PLAYERS && list.every((v) => id(v) !== null)
+    && new Set(list).size === list.length ? [...list] : null;
+}
+
+function results(list) {
+  if (!Array.isArray(list) || list.length > MAX_PLAYERS) return null;
+  const out = [];
+  for (const o of list) {
+    if (!isPlainObject(o)) return null;
+    const r = { id: id(o.id), name: cleanName(o.name), score: points(o.score) };
+    for (const k in r) if (r[k] === null) return null;
+    r.time = o.time === null ? null : raceTime(o.time);
+    if (o.time !== null && r.time === null) return null;
+    out.push(r);
+  }
+  return out;
+}
+
 const SERVER = {
   welcome: (o) => msg('welcome', { id: id(o.id), code: code(o.code), track: trackId(o.track), host: id(o.host), players: players(o.players) }),
   joined: (o) => msg('joined', { player: player(o.player) }),
   left: (o) => msg('left', { id: id(o.id) }),
   host: (o) => msg('host', { id: id(o.id) }),
-  state: (o) => msg('state', { id: id(o.id), f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), ts: time(o.ts) }),
+  state: (o) => msg('state', { id: id(o.id), f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p), ts: time(o.ts) }),
+  grid: (o) => msg('grid', { go: time(o.go), slots: slots(o.slots) }),
+  result: (o) => msg('result', { id: id(o.id), time: raceTime(o.time), score: points(o.score) }),
+  over: (o) => msg('over', { results: results(o.results) }),
   zone: (o) => msg('zone', { id: id(o.id), zone: cleanText(o.zone, ZONE_MAX), grade: grade(o.grade), points: points(o.points) }),
   car: (o) => msg('car', { id: id(o.id), ...carAndLook(o) }),
   pong: (o) => msg('pong', { c: time(o.c), ts: time(o.ts) }),

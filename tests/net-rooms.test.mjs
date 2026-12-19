@@ -106,7 +106,7 @@ test('state: relayed only to others, with id and server ts, score kept for welco
   for (const x of [b, c]) {
     assert.equal(x.inbox.length, 1);
     const m = x.last();
-    assert.deepEqual(Object.keys(m).sort(), ['d', 'f', 'id', 's', 't', 'ts']);
+    assert.deepEqual(Object.keys(m).sort(), ['d', 'f', 'id', 'p', 's', 't', 'ts']);
     assert.equal(m.id, aId);
     assert.equal(m.ts, 1500);
     assert.equal(m.f[0], 12.346);

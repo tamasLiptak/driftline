@@ -6,6 +6,7 @@
 // Spec: docs/superpowers/specs/2026-12-18-online-rooms-design.md.
 import { parseServer, NET_PATH, STATE_HZ } from './protocol.js';
 import { FRAME_SIZE, lerpFrame } from '../physics/frame.js';
+import { GRID_FRONT, GRID_PITCH } from '../game/grid.js';
 
 /** ms behind the server clock at which remote cars are drawn. */
 export const INTERP_DELAY = 100;
@@ -78,10 +79,12 @@ export function createNetClient({
   // State throttle and its reused message.
   const interval = 1000 / STATE_HZ;
   let nextStateAt = -Infinity;
-  const stateMsg = { t: 'state', f: new Array(FRAME_SIZE).fill(0), d: 0, s: 0 };
+  const stateMsg = { t: 'state', f: new Array(FRAME_SIZE).fill(0), d: 0, s: 0, p: 0 };
 
   const client = {
     id: null, code: null, track: null, host: null,
+    /** The running race: { go: server time of GO, slots: [id] in grid order, done: Map(id -> { time, score }) }, or null. */
+    race: null,
     players,
     get connected() { return !!ws && ws.readyState === WS_OPEN; },
 
@@ -138,8 +141,9 @@ export function createNetClient({
      * @param {ArrayLike<number>} frame packFrame() output
      * @param {boolean} drifting
      * @param {number} score session score
+     * @param {number} [raced] metres raced, in a race
      */
-    sendState(frame, drifting, score) {
+    sendState(frame, drifting, score, raced = 0) {
       if (!client.connected || client.id === null) return false;
       const t = now();
       if (t < nextStateAt) return false;
@@ -150,10 +154,17 @@ export function createNetClient({
       for (let i = 0; i < 3; i++) f[i] = round3(frame[i] + frame[7 + i] * ahead);
       stateMsg.d = drifting ? 1 : 0;
       stateMsg.s = round3(score);
+      stateMsg.p = Math.round(raced * 10) / 10;
       const self = players.get(client.id);
       if (self) self.score = stateMsg.s;
       return send(stateMsg);
     },
+
+    /** Host only (the server checks): start a race with everyone driving, or end the running one. */
+    sendRace(on) { return send({ t: 'race', on: on ? 1 : 0 }); },
+
+    /** The own race is done: time since GO in s, drift points of the race. */
+    sendFinish(time, score) { return send({ t: 'finish', time: round3(time), score: Math.max(0, round3(score)) }); },
 
     /** A zone was left with a grade (null = no drift: not sent). */
     sendZone({ zone, grade, points }) {
@@ -334,7 +345,7 @@ export function createNetClient({
   function addPlayer(p) {
     const old = players.get(p.id);
     players.set(p.id, {
-      id: p.id, name: p.name, car: p.car, look: p.look, score: p.score ?? 0,
+      id: p.id, name: p.name, car: p.car, look: p.look, score: p.score ?? 0, raced: old?.raced ?? 0,
       lastGrade: old?.lastGrade ?? null, lastZone: old?.lastZone ?? null, zoneAt: old?.zoneAt ?? 0,
     });
     if (p.id !== client.id && !rings.has(p.id)) rings.set(p.id, createRing());
@@ -343,7 +354,7 @@ export function createNetClient({
   function reset() {
     players.clear();
     rings.clear();
-    client.id = client.code = client.track = client.host = null;
+    client.id = client.code = client.track = client.host = client.race = null;
     nextStateAt = -Infinity;
   }
 
@@ -364,6 +375,7 @@ export function createNetClient({
       case 'welcome': {
         players.clear();
         rings.clear();
+        client.race = null;
         client.id = m.id; client.code = m.code; client.track = m.track; client.host = m.host;
         for (const p of m.players) addPlayer(p);
         if (!players.has(m.id)) players.set(m.id, { id: m.id, name: '', car: null, look: null, score: 0, lastGrade: null, lastZone: null, zoneAt: 0 });
@@ -399,9 +411,25 @@ export function createNetClient({
         r.ts[i] = m.ts;
         r.d[i] = m.d;
         const p = players.get(m.id);
-        if (p) p.score = m.s;
+        if (p) { p.score = m.s; p.raced = m.p; }
         break;
       }
+      case 'grid':
+        if (client.id === null) return;
+        for (const p of players.values()) p.raced = -GRID_FRONT - GRID_PITCH * m.slots.indexOf(p.id); // until its next state
+        client.race = { go: m.go, slots: m.slots, done: new Map() };
+        emit('grid', client.race);
+        break;
+      case 'result':
+        if (!client.race) return;
+        client.race.done.set(m.id, { time: m.time, score: m.score });
+        emit('result', m);
+        break;
+      case 'over':
+        if (client.id === null) return;
+        client.race = null;
+        emit('over', m.results);
+        break;
       case 'zone': {
         const p = players.get(m.id);
         if (!p) return;

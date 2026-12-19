@@ -166,7 +166,8 @@ function outlineSvg(track) {
  *   view.ghost() -> boolean and view.onGhost(on) for the Ghost toggle (hidden without onGhost);
  *   view.hud() -> { map, gauge } (0.8..1.5) and view.onHud({ map?, gauge? }) for the HUD size rows (hidden without onHud);
  *   online = { name() -> string, setName(n), create({ name, trackId }) -> Promise<{ code, link }>,
- *   join({ name, code }) -> Promise<{ code, trackId }>, drive(), active() -> boolean, leave(), cancel?() } for the
+ *   join({ name, code }) -> Promise<{ code, trackId }>, drive(), active() -> boolean, leave(), cancel?(),
+ *   race?() -> 'start'|'end'|null, toggleRace?() } (pause item "Start race" / "End race", null hides it) for the
  *   Online tile and screen and the pause item "Leave room" (no Online tile without it). create and join
  *   reject with Error(message); the message shows in the panel. leave() leaves the room and shows the title
  *   (pause → Leave room); cancel() leaves the room without any navigation (Back on the Online screen with a
@@ -805,13 +806,14 @@ export function createMenu(root, o) {
   const pauseInfo = h('p.pause-info');
   const pauseButtons = [
     button('menu-item.menu-main', 'Resume', resume),
+    button('menu-item.pause-race', 'Start race', () => { online?.toggleRace?.(); resume(); }, { hidden: true }),
     button('menu-item', 'Restart', () => { close(); o.onRestart?.(); }),
     button('menu-item', 'Settings', () => go('settings')),
     // Online session only (showPause checks o.online.active()); the coordinator shows the title after it.
     button('menu-item.pause-leave', 'Leave room', () => { sound('click'); online?.leave?.(); }, { hidden: true }),
     button('menu-item', 'Main menu', quit),
   ];
-  const pauseLeave = pauseButtons[3];
+  const pauseRace = pauseButtons[1], pauseLeave = pauseButtons[4];
   const pauseEl = h('section.screen.screen-panel.screen-pause', { 'aria-label': 'Paused' },
     h('div.screen-top', null, heading(null, 'Paused'), pauseInfo),
     h('div.side-panel.panel.panel-narrow', null, h('nav.menu-list', null, pauseButtons)));
@@ -1192,6 +1194,9 @@ export function createMenu(root, o) {
     showPause(info) {
       stack = [];
       pauseLeave.hidden = !online?.active?.();
+      const race = online?.race?.() ?? null;
+      pauseRace.hidden = !race;
+      pauseRace.textContent = race === 'end' ? 'End race' : 'Start race';
       pauseInfo.textContent = info ? [info.trackName, info.mode === 'sim' ? 'Sim' : info.mode ? 'Arcade' : '', info.carName].filter(Boolean).join(' · ') : '';
       show('pause');
     },

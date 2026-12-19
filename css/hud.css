@@ -200,7 +200,7 @@
    a tandem row a small pink tag. */
 .hud-players { top: 10.6em; right: 2em; width: 17.5em; contain: layout paint; text-align: left; }
 .hud-players[hidden] { display: none; }
-.hud:has(> .hud-board:not([hidden])) > .hud-players { visibility: hidden; } /* the scoreboard replaces the list */
+.hud:has(> .hud-board:not([hidden], .race-result)) > .hud-players { visibility: hidden; } /* the scoreboard replaces the list */
 .players-room { text-align: right; margin-bottom: 0.35em; letter-spacing: 0.16em; }
 .players-rows {
   margin: 0;

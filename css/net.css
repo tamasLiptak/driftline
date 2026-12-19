@@ -38,3 +38,24 @@
 
 /* The layer the tags move in: covers the canvas, under the HUD and menus (#ui comes later in the page). */
 .net-tags { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+
+/* Online race: start count and result table (js/ui/raceHud.js). The table uses the scoreboard's look (css/hud.css). */
+.race-count {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  transform: translate(-50%, -50%);
+  font: italic 900 9em/1 var(--display, system-ui, sans-serif);
+  color: var(--text, #f3f1ea);
+  text-shadow: var(--shadow-text, 0 1px 4px rgb(0 0 0 / 0.6));
+  white-space: nowrap;
+  pointer-events: none;
+}
+.race-count.is-ready { font-size: 3.2em; font-weight: 700; text-transform: uppercase; }
+.race-count.is-go { color: #4fe08a; }
+.hud-board.race-result { left: 2em; top: 47%; transform: translateY(-50%); } /* beside the road: driving goes on behind it */
+.hud-board:not([hidden], .race-result) ~ .race-result { visibility: hidden; } /* Tab: the scoreboard replaces it */
+.race-result .board-title { font-size: 1.7em; font-style: italic; font-weight: 800; text-transform: uppercase; }
+.race-result .r-time { width: 8.5em; text-align: right; }
+.race-note { margin: 0.8em 0 0; color: var(--dim, #bfc1bd); }
+.race-note:empty { display: none; }

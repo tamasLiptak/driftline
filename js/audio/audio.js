@@ -820,6 +820,11 @@ export function createAudio(opts = {}) {
       tone(880, 0.12, { type: 'triangle', level: 0.15 * i });
       tone(1318.5, 0.26, { type: 'triangle', level: 0.15 * i, when: 0.07 });
     },
+    count(i) { tone(587.3, 0.16, { type: 'triangle', level: 0.24 * i }); }, // 3, 2, 1
+    go(i) {
+      tone(1174.7, 0.5, { type: 'triangle', level: 0.26 * i });
+      tone(587.3, 0.5, { type: 'triangle', level: 0.12 * i });
+    },
     click(i) {
       tone(1250, 0.045, { type: 'triangle', level: 0.14 * i, attack: 0.0015, to: 820 });
     }

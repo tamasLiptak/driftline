@@ -624,14 +624,14 @@ relays (`npm start`, WebSocket `/net`; same Wi-Fi: `http://<host-ip>:5174`). No 
 // js/net/protocol.js (pure, shared by browser and server)
 NET_PATH, MAX_PLAYERS, NAME_MAX, CODE_LENGTH, STATE_HZ, MAX_MESSAGE_BYTES, MAX_MSGS_PER_SEC, CODE_ALPHABET, TRACK_IDS
 makeCode(random), isCode(s), cleanName(s), cleanLook(look, carId), cleanFrame(f), parseClient(text), parseServer(text)
-// client -> server: create {name,car,look,track} | join {code,name,car,look} | state {f,d,s} | zone {zone,grade,points} | car {car,look} | ping {c}
+// client -> server: create {name,car,look,track} | join {code,name,car,look} | state {f,d,s,p} | zone {zone,grade,points} | car {car,look} | ping {c} | race {on} | finish {time,score}
 // server -> client: welcome {id,code,track,host,players[] incl. self} | joined {player} | left {id} | host {id}
-//                   | state {id,f,d,s,ts} | zone {id,...} | car {id,...} | pong {c,ts} | error {code: full|no-room|bad-name|bad-message}
+//                   | state {id,f,d,s,p,ts} | grid {go,slots} | result {id,time,score} | over {results} | zone {id,...} | car {id,...} | pong {c,ts} | error {code: full|no-room|bad-name|bad-message}
 // server/rooms.mjs: createRooms({now, random}) -> { connect(send, close) -> { receive(text), disconnect() }, stats() }
 // server/ws.cjs: attachWebSocket(server, path, onConnection, {maxPayload, idleMs}); server/index.cjs: startServer(port), lanUrls(port)
 // GET /net/info -> { lan: ['http://<ip>:<port>', ...] }; any path segment starting with '.' -> 403
 // js/net/client.js
-createNetClient({ url }) -> { connect(), create(o), join(o), sendState(frame, drifting, score), sendZone(o), sendCar(car, look), leave(),
+createNetClient({ url }) -> { connect(), create(o), join(o), sendState(frame, drifting, score, raced), sendRace(on), sendFinish(time, score), sendZone(o), sendCar(car, look), leave(),
   on(type, fn) -> off, id, code, track, host, players: Map, frameAt(id, out) -> bool, drifting(id), connected, serverNow() }
 // create/join reject after REQUEST_TIMEOUT (10 s) with code 'closed'; drifting(id) is false once its newest state is DRIFT_STALE (500 ms) old
 // js/net/remote.js
@@ -681,3 +681,23 @@ Spec `docs/superpowers/specs/2026-12-19-online-contact-design.md`. Remote cars a
 ```
 
 Contact is not a wall event: it does not end a drift.
+
+### Online race (2026-12-19)
+
+Spec `docs/superpowers/specs/2026-12-19-online-race-design.md`. The host starts it from the pause menu; the server sets the time of GO.
+
+```js
+// js/net/protocol.js: RACE_COUNTDOWN, RACE_GRACE, RACE_MAX (ms)
+// js/net/client.js: race = { go, slots: [id], done: Map(id -> { time, score }) } | null; events 'grid', 'result', 'over'; player.raced
+// js/game/grid.js: gridSpot(track, i, n) -> { pos, yaw } like track.spawn; GRID_FRONT, GRID_PITCH
+// js/game/race.js: launch() starts the clock where the car stands (the first line crossing is then no lap), raced = m in race order, respawn(home)
+// js/game/roomRace.js (pure): isRacing(race, id), standings(race, players), gapText(raced, own), countText(msToGo)
+// js/ui/raceHud.js: createRaceHud(); hud.setPlace({ place, of } | null), hud.setCount(text), hud.setResult(rows | null, { over, note });
+//   setPlayers entries may carry info, shown instead of the score
+// js/net/bodies.js: body.ghost = true makes a car passable (main.js: racers and free drivers)
+// menu option o.online: race() -> 'start' | 'end' | null, toggleRace()
+```
+
+main.js keeps its own side in `roomRace`: `toGrid()` on a grid call, controls held until GO in `step()`, the race clock tied to the server's
+clock in `roomBefore()` (a pause does not stop it), `leaveRace()` back to the free session. The room logic has no timers: `checkRace` runs
+with every message. A player counts as driving from the first `car` message, sent on entering the session.

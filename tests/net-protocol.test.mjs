@@ -101,7 +101,10 @@ test('parseClient: valid messages of every type, unknown fields dropped', () => 
   assert.deepEqual(parseClient(J({ t: 'join', code: 'abcde', name: 'Bo', car: 'kaido86', look })),
     { t: 'join', code: 'ABCDE', name: 'Bo', car: 'kaido86', look });
   const s = parseClient(J({ t: 'state', f: frame(), d: 1, s: 1234.56789, extra: [1] }));
-  assert.deepEqual(Object.keys(s), ['t', 'f', 'd', 's']);
+  assert.deepEqual(Object.keys(s), ['t', 'f', 'd', 's', 'p']);
+  assert.equal(s.p, 0, 'left out by older pages');
+  assert.deepEqual(parseClient(J({ t: 'race', on: 1 })), { t: 'race', on: 1 });
+  assert.deepEqual(parseClient(J({ t: 'finish', time: 61.23456, score: 900 })), { t: 'finish', time: 61.235, score: 900 });
   assert.equal(s.s, 1234.568);
   assert.deepEqual(parseClient(J({ t: 'zone', zone: 'Hairpin', grade: 'S', points: 900 })),
     { t: 'zone', zone: 'Hairpin', grade: 'S', points: 900 });
@@ -149,7 +152,10 @@ test('parseServer: valid messages of every type', () => {
     { t: 'joined', player: { ...p, id: 2 } },
     { t: 'left', id: 2 },
     { t: 'host', id: 3 },
-    { t: 'state', id: 2, f: cleanFrame(frame()), d: 0, s: 5, ts: 1734500000000 },
+    { t: 'state', id: 2, f: cleanFrame(frame()), d: 0, s: 5, p: 12.5, ts: 1734500000000 },
+    { t: 'grid', go: 1734500000000, slots: [3, 1, 2] },
+    { t: 'result', id: 2, time: 61.5, score: 10 },
+    { t: 'over', results: [{ id: 2, name: 'Bo', score: 10, time: 61.5 }, { id: 1, name: 'Kai', score: 0, time: null }] },
     { t: 'zone', id: 2, zone: 'Hairpin', grade: 'B', points: 120 },
     { t: 'car', id: 2, car: 'brawlerV8', look: defaultBuild('brawlerV8') },
     { t: 'pong', c: 5, ts: 1734500000000 },

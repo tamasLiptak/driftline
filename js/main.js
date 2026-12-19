@@ -36,6 +36,9 @@ import { createRemoteCars } from './net/remote.js';
 import { createBodies } from './net/bodies.js';
 import { createTandem } from './game/tandem.js';
 import { createContact } from './game/contact.js';
+import { gridSpot } from './game/grid.js';
+import { isRacing, standings, gapText, countText } from './game/roomRace.js';
+import { formatCentis, toCentis } from './ui/dom.js';
 import { MAX_PLAYERS, cleanName, isCode } from './net/protocol.js';
 import { roomUrl } from './net/server.js';
 
@@ -356,12 +359,13 @@ function clearMotion() {
 function respawn() {
   zoneJudge?.cancel(); // a pass interrupted by a reset gets no grade
   online.again = 0;
-  resetCar(cars[0], race.respawn());
+  resetCar(cars[0], race.respawn(roomRace.on ? roomRace.spot : undefined));
   drift.reset(true);           // keeps the boost bar, drops the running drift
   clearMotion();
 }
 
 function restart() {
+  if (roomRace.on) { respawn(); return; } // a race goes on: back to the last checkpoint
   resetCar(cars[0], track.spawn);
   drift.reset();
   race.reset(true);             // the best lap stays as the time to beat
@@ -392,6 +396,14 @@ const online = {
 /** What js/net/remote.js reads: the players, at the tracked poses. */
 const roomPlayers = { id: null, players: null, frameAt: (id, out) => bodies.frameAt(id, out) };
 function roomView(net) { roomPlayers.id = net.id; roomPlayers.players = net.players; return roomPlayers; }
+/**
+ * Race in the room (docs/superpowers/specs/2026-12-19-online-race-design.md). net.race is the server's side of it.
+ * on: the own car is racing. spot: its grid spot. scoreAt: session score at the start. table: result rows on screen.
+ */
+const roomRace = { on: false, launched: false, spot: null, slot: 0, scoreAt: 0, names: new Map(), count: '', table: false, hide: 0 };
+const RESULT_TIME = 15; // s the final table stays
+/** Race time in s at the end of the running step: the server's clock, so it is the same for everyone. */
+const raceClock = () => (online.net.serverNow() - online.net.race.go) / 1000 - game.acc;
 const sessionScore = () => Math.round(online.zonePoints + online.tandemPoints);
 
 /** The room link for a friend: on localhost the server's Wi-Fi address, else this page. */
@@ -419,7 +431,7 @@ async function connectNet(url) {
   await net.connect();
   online.net = net;
   const sync = () => online.remotes?.sync(net.players, net.id);
-  net.on('joined', (p) => { sync(); if (online.active) hud.notice(`${p.name} joined`, ''); });
+  net.on('joined', (p) => { sync(); if (online.active) hud.notice(`${p.name} joined`, net.host === net.id && !net.race ? 'Esc, then Start race' : ''); });
   net.on('left', (e) => {
     const name = net.players.get(e.id)?.name ?? e.name;
     online.counts.delete(e.id);
@@ -427,6 +439,13 @@ async function connectNet(url) {
     if (online.active && name) hud.notice(`${name} left`, '');
   });
   net.on('car', sync);
+  net.on('grid', () => { if (online.active) toGrid(); });
+  net.on('result', (e) => {
+    if (!online.active) return;
+    if (e.id === net.id || roomRace.table) showTable();
+    else hud.notice(`${roomRace.names.get(e.id) ?? '?'} finished`, formatCentis(toCentis(e.time)));
+  });
+  net.on('over', (results) => { if (online.active) raceOver(results); });
   net.on('zone', (e) => {
     const c = online.counts.get(e.id) ?? { S: 0, A: 0, B: 0, C: 0 };
     if (e.grade in c) c[e.grade]++;
@@ -469,6 +488,85 @@ function enterSession() {
   hud.setSession?.(true);
   hud.setRoom?.({ code: net.code, players: net.players.size, max: MAX_PLAYERS });
   net.sendCar(cars[0].spec.id, buildOf(cars[0].spec.id));
+  if (net.race) toGrid(); // came in during a race
+}
+
+/** The host started a race: the own car goes to its grid spot, if it is in. */
+function toGrid() {
+  const net = online.net, { slots } = net.race, rr = roomRace;
+  rr.names = new Map(slots.map((id) => [id, net.players.get(id)?.name ?? '?']));
+  rr.on = isRacing(net.race, net.id);
+  rr.launched = false;
+  rr.table = false;
+  hud.setResult(null);
+  if (!rr.on) { hud.notice('Race running', 'You are in the next one'); return; }
+  rr.slot = slots.indexOf(net.id);
+  rr.spot = gridSpot(track, rr.slot, slots.length);
+  rr.scoreAt = sessionScore();
+  online.again = 0;
+  setBoard(false);
+  zoneJudge?.cancel();
+  drift.reset();
+  race.reset();
+  race.laps = lapsOf();
+  resetCar(cars[0], rr.spot);
+  clearMotion();
+  hud.setSession(false);
+  hud.setPlace({ place: rr.slot + 1, of: slots.length });
+  redraw = true;
+  if (game.state === 'paused' && document.hasFocus()) { menu.hide(); toRun(); }
+}
+
+/** The own race is over, finished or not: free driving again. */
+function leaveRace() {
+  roomRace.on = false;
+  hud.setPlace(null);
+  hud.setSession(true);
+  if (track.closed === false) return;        // a pass: its finish brings the car back to the start
+  if (race.finished) race.reset(true);
+  race.laps = Infinity;
+}
+
+/** Over the line: time and drift points go to the server, which answers with 'result'. */
+function finishRoomRace(e) {
+  hud.onRaceEvent(e);
+  audio.sfx('lap');
+  online.net?.sendFinish(e.time, sessionScore() - roomRace.scoreAt);
+  leaveRace();
+  if (track.closed === false) online.again = PASS_AGAIN;
+}
+
+/** The result so far, after the own finish. */
+function showTable() {
+  const net = online.net;
+  if (!net?.race) return;
+  roomRace.table = true;
+  roomRace.hide = 0;
+  hud.setResult(standings(net.race, net.players).map((r) => ({
+    name: roomRace.names.get(r.id) ?? '?', time: r.time, score: net.race.done.get(r.id)?.score ?? 0, me: r.id === net.id })), { note: 'Waiting for the others' });
+}
+
+/** The server ended the race: the final table, for everyone in the room. */
+function raceOver(results) {
+  const net = online.net;
+  if (roomRace.on) { leaveRace(); hud.notice('Race over', ''); }
+  roomRace.table = false;
+  roomRace.hide = RESULT_TIME;
+  hud.setCount('');
+  hud.setResult(results.map((r) => ({ ...r, me: r.id === net.id })), {
+    over: true, note: net.host === net.id ? 'Next race: Esc, then Start race' : 'The host can start the next race' });
+}
+
+/** Start count, own place, and cars of the other kind made passable. Once per frame. */
+function raceFrame(dt) {
+  const net = online.net, rr = roomRace;
+  const count = rr.on ? countText(net.race.go - net.serverNow()) : '';
+  if (count !== rr.count) {
+    rr.count = count;
+    hud.setCount(count);
+    if (count === 'GO') audio.sfx('go'); else if (count.length === 1) audio.sfx('count');
+  }
+  if (rr.hide > 0 && (rr.hide -= dt) <= 0) hud.setResult(null);
 }
 
 /** Leave the room: the race becomes a normal one again at its next start. */
@@ -478,6 +576,10 @@ function leaveRoom() {
   online.net = null;
   online.remotes?.dispose();
   online.remotes = null;
+  Object.assign(roomRace, { on: false, count: '', table: false, hide: 0 });
+  hud.setPlace(null);
+  hud.setCount('');
+  hud.setResult(null);
   bodies.clear();
   audio.stopOthers();
   online.counts.clear();
@@ -506,7 +608,18 @@ function sessionPlayers() {
       tandem: online.tandem?.partner === p.id, grades: online.counts.get(p.id) ?? { S: 0, A: 0, B: 0, C: 0 } });
   }
   list.sort((a, b) => b.score - a.score);
-  return list;
+  return net.race ? raceOrder(list) : list;
+}
+
+/** The player list during a race: racers in race order with their gap to the own car (or to the leader), then the rest. */
+function raceOrder(list) {
+  const net = online.net, order = standings(net.race, net.players);
+  const at = order.findIndex((r) => r.id === net.id), from = order[roomRace.on && at >= 0 ? at : 0];
+  if (roomRace.on && at >= 0) hud.setPlace({ place: at + 1, of: net.race.slots.length });
+  const rank = new Map();
+  order.forEach((r, i) => rank.set(r.id, { i, info: r.time !== null ? formatCentis(toCentis(r.time)) : r === from ? '' : gapText(r.raced, from.raced) }));
+  for (const p of list) p.info = rank.get(p.id)?.info ?? 'Free';
+  return list.sort((a, b) => (rank.get(a.id)?.i ?? 99) - (rank.get(b.id)?.i ?? 99));
 }
 
 /** Other cars where the tandem rule needs them: positions from the same interpolated frames the views use. */
@@ -546,11 +659,26 @@ function contactStep(car) {
   if (hit.impact > 0.8) fx.sparks(hit.pos, hit.nx, hit.nz, hit.impact * 0.5);
 }
 
+/** Before the fixed steps of a frame: the other cars to the present, and the race clock to the server's. */
+function roomBefore(dt) {
+  const net = online.net, me = isRacing(net.race, net.id);
+  bodies.update(net, dt);
+  for (const b of bodies.list) b.ghost = isRacing(net.race, b.id) !== me;
+  if (!roomRace.on || !roomRace.launched || !race.running) return;
+  const late = Math.max(0, raceClock()) - race.totalTime; // a pause or a slow frame does not stop the race
+  race.totalTime += late;
+  race.lapTime = Math.max(0, race.lapTime + late);
+}
+
 /** Once per frame while driving in a room. */
 function sessionFrame(dt) {
   const net = online.net;
   if (!net) return;
-  net.sendState(packFrame(cars[0], online.frame), drift.active ? 1 : 0, sessionScore()); // the client sends at most 20 per second
+  const raced = roomRace.on ? race.raced : 0;
+  const self = net.players.get(net.id);
+  if (self) self.raced = raced;
+  net.sendState(packFrame(cars[0], online.frame), drift.active ? 1 : 0, sessionScore(), raced); // the client sends at most 20 per second
+  raceFrame(dt);
   sessionOthers();
   hearOthers(dt);
   online.since += dt;
@@ -624,6 +752,9 @@ const onlineHooks = {
     await beginRun({ trackId: online.net.track }, true);
   },
   active: () => online.active,
+  /** What the host can do with a race now: 'start', 'end', or null for everyone else. */
+  race: () => (!online.active || !online.net || online.net.host !== online.net.id ? null : online.net.race ? 'end' : 'start'),
+  toggleRace() { const net = online.net; if (net) net.sendRace(!net.race); },
   leave() { leaveRoom(); game.attractReady = false; menu.showTitle(); },
   /** Leave a room that was made or joined but not driven in (Back on the online screen); the menu navigates itself. */
   cancel() { if (!online.active) leaveRoom(); },
@@ -907,9 +1038,13 @@ function showResult() {
   menu.showResult(game.result);
 }
 
+const GRID_HOLD = { throttle: 0, brake: 0, steer: 0, handbrake: 1, boost: false, shift: 0 };
 /** One fixed simulation step. quiet: no sound and no HUD (title background, result). */
 function step(controls, quiet = false) {
   const car = cars[0], i = inputs[0];
+  const grid = roomRace.on && !quiet && raceClock() < 0; // nobody moves before GO
+  if (grid) { controls = GRID_HOLD; game.shift = 0; }
+  else if (roomRace.on && !quiet && !roomRace.launched) { roomRace.launched = true; race.launch(); }
   i.throttle = controls.throttle;
   i.brake = controls.brake;
   i.steer = controls.steer;
@@ -919,7 +1054,7 @@ function step(controls, quiet = false) {
   i.boost = drift.boostInput;
   poseBeforeStep();
   const events = stepCars(cars, inputs, track, DT);
-  if (online.active && !quiet) contactStep(car);
+  if (online.active && !quiet && !grid) contactStep(car);
   for (const e of events) {
     if (e.type === 'wall') {
       if (!quiet) audio.sfx('wall', Math.min(1, e.impact / 12));
@@ -952,7 +1087,8 @@ function step(controls, quiet = false) {
   } else if (!quiet && online.active) sessionStep(car, null); // tandem points also before the first gate
   if (r && !quiet && (r.type === 'checkpoint' || r.type === 'lap') && !game.finished && !online.active) ghostSplit(r, race.totalTime);
   if (r && !quiet) {
-    if (r.type === 'finish' && online.active) {
+    if (r.type === 'finish' && roomRace.on) finishRoomRace(r);
+    else if (r.type === 'finish' && online.active) {
       hud.onRaceEvent(r);       // a pass of the session: its time, then back to the start
       audio.sfx('lap');
       online.again = PASS_AGAIN;
@@ -1094,7 +1230,7 @@ function frame(now) {
     if (game.state === 'run') {
       game.acc += dt;
       game.stepInFrame = 0;
-      if (online.active && online.net) bodies.update(online.net, dt);
+      if (online.active && online.net) roomBefore(dt);
       while (game.acc >= DT) { game.acc -= DT; step(controls); game.stepInFrame++; }
       audio.update(cars[0], dt);
       if (online.active) sessionFrame(dt);
@@ -1285,6 +1421,8 @@ window.DRIFTLINE = {
     return { active: online.active, connected: !!n?.connected, id: n?.id ?? null, code: n?.code ?? null, track: n?.track ?? null,
       players: n ? [...n.players.values()].map((p) => ({ id: p.id, name: p.name, score: p.score })) : [],
       zonePoints: Math.round(online.zonePoints), tandemPoints: Math.round(online.tandemPoints), remotes: online.remotes?.count ?? 0,
+      race: n?.race ? { toGo: Math.round(n.race.go - n.serverNow()), slots: n.race.slots, done: [...n.race.done.keys()], on: roomRace.on,
+        launched: roomRace.launched, raced: race.raced, order: standings(n.race, n.players) } : null, isHost: !!n && n.host === n.id,
       hits: online.hits, voices: audio.debug.others, particles: fx.stats().particles,
       others: bodies.list.map((b) => ({ id: b.id, x: b.frame[0], z: b.frame[2], solid: b.solid && b.clear })) };
   },

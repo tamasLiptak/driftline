@@ -32,7 +32,7 @@ export function createBodies() {
 
   function create(p) {
     return { id: p.id, carId: '', look: null, spec: null, car: null, frame: new Array(FRAME_SIZE).fill(0), shown: false,
-      solid: false, clear: false, gen: 0, yaw: 0, yawRate: 0, vel: { x: 0, z: 0 }, push: { x: 0, z: 0 } };
+      solid: false, clear: false, ghost: false, gen: 0, yaw: 0, yawRate: 0, vel: { x: 0, z: 0 }, push: { x: 0, z: 0 } };
   }
 
   /** Follow the player's car and garage parts. */
@@ -87,7 +87,8 @@ export function createBodies() {
   }
 
   return {
-    /** The cars that are there now: { id, spec, car, vel, push, yawRate, solid, clear }. Reused array. */
+    /** The cars that are there now: { id, spec, car, vel, push, yawRate, solid, clear, ghost }. Reused array; ghost is
+     * the caller's: true = never solid for the own car. */
     list,
 
     /**

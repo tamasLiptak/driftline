@@ -62,6 +62,7 @@ export function createContact() {
 
   function collide(car, b, back) {
     const o = b.car;
+    if (b.ghost) { b.clear = false; return; } // a racer and a free driver pass through each other
     // Where the other car is at the moment of this step: its pose is the one of the frame, `back` s later.
     const ox = b.frame[0] - (b.vel.x + b.push.x) * back, oz = b.frame[2] - (b.vel.z + b.push.z) * back;
     const reach = (car.spec.length + o.spec.length) / 2 + 1;

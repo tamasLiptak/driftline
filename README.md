@@ -20,6 +20,10 @@ drifts freely on the track: zone grades and tandem points (drifting close behind
 scoreboard (Tab or the pad's View button). The other cars are solid (except while they stand in yours, as at the start), they smoke,
 and you hear the nearest three.
 
+**Online race:** the player who created the room presses Esc and picks Start race. Everyone lines up on the grid and starts at the same
+moment after 3, 2, 1. The player list shows the race order and the gaps; a table shows times and drift points at the end. The race
+ends when all are in, 60 seconds after the winner, or with End race. Then free driving goes on.
+
 **Online (internet):** open the GitHub Pages version, Online → Create room, and send the link to friends anywhere. The rooms run
 on Cloudflare (`cloudflare/worker.mjs`, `wrangler.jsonc`); every push to `main` deploys them too and closes the open rooms. The
 address is `ROOM_SERVER` in `js/net/server.js`.
