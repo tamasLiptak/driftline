@@ -11,6 +11,7 @@ import {
 const SR = 44100;
 const FOUR = engineProfile({ id: 'kaido86' });
 const V8 = engineProfile({ id: 'brawlerV8' });
+const SIX = engineProfile({ id: 'raijinGt' });
 
 const stats = (a) => {
   let mean = 0, peak = 0, finite = true;
@@ -26,11 +27,12 @@ const rms = (a, from = 0, to = a.length) => {
 test('profiles: four for the light car, V8 for the heavy one and unknown strong cars', () => {
   assert.equal(engineProfile({ id: 'kaido86' }).name, 'four');
   assert.equal(engineProfile({ id: 'brawlerV8' }).name, 'v8');
+  assert.equal(engineProfile({ id: 'raijinGt' }).name, 'six');
   assert.equal(engineProfile({ id: 'x', powerKw: 300 }).name, 'v8');
   assert.equal(engineProfile({}).name, 'four');
 });
 
-for (const p of [FOUR, V8]) {
+for (const p of [FOUR, V8, SIX]) {
   for (const load of [true, false]) {
     test(`${p.name} ${load ? 'load' : 'overrun'} loop: finite, zero mean, peak 1, whole cycles, long`, () => {
       const a = renderEngineLoop(p, SR, load);
@@ -78,6 +80,24 @@ for (const p of [FOUR, V8]) {
     assert.notDeepEqual(pops[0], pops[1]);
   });
 }
+
+test('straight six: evenly spaced firings, sings on its firing order where the V8 rumbles below it', () => {
+  assert.equal(SIX.firing.length, 6);
+  SIX.firing.forEach(([pos, , delay], k) => { assert.ok(Math.abs(pos - k / 6) < 1e-9, `firing ${k} at ${pos}`); assert.equal(delay, 0); });
+  // Share of the energy on multiples of the firing order, under load.
+  const share = (p) => {
+    const a = renderEngineLoop(p, SR, true), n = cycleLength(p, SR), len = Math.floor(a.length / n) * n;
+    let on = 0, off = 0;
+    for (let k = 1; k <= 24; k++) {
+      let c = 0, s = 0;
+      for (let i = 0; i < len; i++) { const w = 2 * Math.PI * k * i / n; c += a[i] * Math.cos(w); s += a[i] * Math.sin(w); }
+      if (k % p.cylinders) off += c * c + s * s; else on += c * c + s * s;
+    }
+    return on / (on + off);
+  };
+  const six = share(SIX), v8 = share(V8);
+  assert.ok(six > 0.95 && v8 < 0.6, `six ${six}, V8 ${v8}`);
+});
 
 test('V8 pops carry more low end than the four', () => {
   const low = (a) => { // energy share below ~200 Hz by a one-pole lowpass

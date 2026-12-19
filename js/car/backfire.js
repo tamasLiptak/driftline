@@ -3,11 +3,12 @@
 //
 // Rules (moved here from js/audio/engine.js): lifting at high revs after real load opens an overrun window of
 // 0.5 + 1.1·rev seconds. A first, stronger bang comes at once (92 %), then pops at a rate that decays over the window.
-// Any pop may start a short train of weaker ones. The V8 pops less often but harder; the four crackles.
+// Any pop may start a short train of weaker ones. The V8 pops less often but harder; the four crackles; the six sits between.
 
 /** Character per car: pops per second at the start of the window, chance of a train, loudness. */
 const CHARACTER = {
   brawlerV8: { rate: 10, train: 0.3, level: 1 },
+  raijinGt: { rate: 14, train: 0.45, level: 0.9 },
   default: { rate: 17, train: 0.55, level: 0.8 },
 };
 

@@ -32,6 +32,7 @@ const SPREAD = [0.1, 0.03, -0.04, -0.12];    // rad, fingers fan out when the ha
 const LOOK = {
   kaido86: { suit: '#34476a', cuff: '#1c1d21', glove: '#3a3c42', panel: '#62656c', stripe: null },
   brawlerV8: { suit: '#25262b', cuff: '#18191c', glove: '#2f3136', panel: '#d06a1c', stripe: '#d06a1c' },
+  raijinGt: { suit: '#1d2740', cuff: '#15171c', glove: '#31353d', panel: '#27559f', stripe: '#27559f' },
 };
 
 /** Collects skinned geometry in rest (mesh) space with up to two bones per vertex. */

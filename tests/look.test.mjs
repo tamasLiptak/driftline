@@ -29,7 +29,7 @@ const { DESIGNS } = await import('../js/car/designs.js');
 const { CAR_SPECS, buildSpec } = await import('../js/physics/specs.js');
 const { WHEELS, WHEEL_COLORS, defaultBuild } = await import('../js/car/build.js');
 
-const IDS = ['kaido86', 'brawlerV8'];
+const IDS = ['kaido86', 'brawlerV8', 'raijinGt'];
 const finite = (g) => {
   const a = g.attributes.position.array;
   for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false;

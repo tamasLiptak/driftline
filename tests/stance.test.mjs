@@ -4,7 +4,7 @@ import { STANCE, stanceOf } from '../js/car/stance.js';
 import { CAR_SPECS } from '../js/physics/specs.js';
 import { DESIGNS } from '../js/car/designs.js';
 
-const IDS = ['kaido86', 'brawlerV8'];
+const IDS = ['kaido86', 'brawlerV8', 'raijinGt'];
 
 test('stanceOf returns the entry per id and the kaido entry for unknown ids', () => {
   for (const id of IDS) assert.equal(stanceOf(id), STANCE[id]);

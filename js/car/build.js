@@ -2,7 +2,7 @@
 // The look (paint, livery, wheels) lives in js/car/carView.js, the parts' effect on driving in
 // js/physics/specs.js buildSpec(), the sound in js/audio/audio.js. All names are generic.
 
-export const CAR_IDS = ['kaido86', 'brawlerV8'];
+export const CAR_IDS = ['kaido86', 'brawlerV8', 'raijinGt'];
 
 /** Paint colours. Index into this list is what a build stores. */
 export const PAINTS = Object.freeze([
@@ -18,10 +18,11 @@ export const PAINTS = Object.freeze([
   { id: 'blaze', name: 'Blaze Orange', hex: '#ec6a12' },
   { id: 'violet', name: 'Night Violet', hex: '#5a2f8f' },
   { id: 'candy-pink', name: 'Candy Pink', hex: '#e2588f' },
+  { id: 'night-blue', name: 'Night Blue', hex: '#0f1f57' }, // builds store the index: new colours go at the end
 ]);
 
 /** Each car's own default paint (today's colour). */
-export const DEFAULT_PAINT = Object.freeze({ kaido86: 0, brawlerV8: 1 });
+export const DEFAULT_PAINT = Object.freeze({ kaido86: 0, brawlerV8: 1, raijinGt: 12 });
 
 /** Wheel designs. 'stock' is each car's current rim; the others are shared designs. */
 export const WHEELS = Object.freeze(['stock', 'six', 'split', 'mesh', 'dish']);

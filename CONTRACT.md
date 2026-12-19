@@ -64,7 +64,7 @@ export function buildTrack(def: TrackDef): Track; // deterministic
 
 ```js
 export const DT = 1 / 120;
-export const CAR_SPECS: { kaido86: CarSpec, brawlerV8: CarSpec };
+export const CAR_SPECS: { kaido86: CarSpec, brawlerV8: CarSpec, raijinGt: CarSpec };
 /** CarSpec (public part; add tuning fields freely) */
 { id, name, mass, powerKw, redline /*rpm*/, gears: number[], maxSteer /*rad*/,
   wheelbase, trackWidth, wheelRadius, length, width, height, driftEase: 0..1 }
@@ -464,7 +464,7 @@ Spec `docs/superpowers/specs/2026-12-17-garage-design.md`, plan `docs/superpower
 ```js
 // Build = { paint: 0..11, livery: boolean, wheel: 'stock'|'six'|'split'|'mesh'|'dish', wheelColor: 0..2,
 //           turbo: boolean, intake: 'stock'|'cold-air', suspension: 'stock'|'coilover', tires: 'street'|'grip'|'drift' }
-CAR_IDS, PAINTS /* 12 {id,name,hex} */, DEFAULT_PAINT /* per car */, WHEELS, WHEEL_NAMES, WHEEL_COLORS /* 3 */,
+CAR_IDS, PAINTS /* 13 {id,name,hex} */, DEFAULT_PAINT /* per car */, WHEELS, WHEEL_NAMES, WHEEL_COLORS /* 3 */,
 INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BUILD_KEYS, PERFORMANCE_KEYS
 defaultBuild(carId) -> Build                 // today's look and parts
 cleanBuild(carId, raw) -> Build              // field by field, never throws

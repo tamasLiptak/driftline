@@ -12,16 +12,16 @@ function canvasTexture(w, h, draw) {
   return t;
 }
 
-/** Kaido sticker art in the unused strip of the plan view (|x| > 0.86), [x, y, w, h] in atlas px. */
-export const KAIDO_DECALS = { banner: [0, 964, 704, 56], wing: [720, 964, 320, 56], quarter: [1056, 964, 280, 56] };
+/** Sticker art of the Kaido and the Raijin in the unused strip of the plan view (|x| > 0.86), [x, y, w, h] in atlas px. */
+export const ATLAS_DECALS = { banner: [0, 964, 704, 56], wing: [720, 964, 320, 56], quarter: [1056, 964, 280, 56] };
 
 /**
  * Which layers the paint map draws for car `id`, livery on or off. Pure, no canvas.
  * Panel gaps, vents and the Kaido's black lower body are body style and always stay; the pinstripe, the stickers
- * and the Brawler's black-and-white livery belong to the livery.
+ * and the flank graphics of the Brawler and the Raijin belong to the livery.
  */
 export function paintLayers(id, livery = true) {
-  const kaido = id !== 'brawlerV8', on = livery !== false;
+  const kaido = id === 'kaido86', on = livery !== false;
   return { gaps: true, vents: true, twoTone: kaido, pinstripe: on && kaido, stickers: on, flank: on && !kaido };
 }
 
@@ -54,6 +54,12 @@ function drawPaint(g, body, id, color, livery) {
     const line = (pts, width, style) => { g.lineWidth = width; g.strokeStyle = style; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
     const arch = d.arch, sF = d.axle - arch, sR = -d.axle + arch;
 
+    const text = (s, x, y, size, fill, sx = 1, font = 'italic 900') => {
+      g.save(); g.translate(x, y); g.scale(sx, 1); g.font = `${font} ${size}px "Arial Black", Arial, sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = fill; g.fillText(s, 0, 0); g.restore();
+    };
+    const poly = (pts, style) => { g.fillStyle = style; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); };
+
     if (id === 'kaido86') {
       const black = '#101113';
       // Two-tone: everything below the waist line is black, bumpers keep a body-coloured cap.
@@ -82,32 +88,69 @@ function drawPaint(g, body, id, color, livery) {
       for (let k = 0; k < 4; k++) line([[tx(1.2 + k * 0.035), ty(0.44)], [tx(1.2 + k * 0.035), ty(0.58)]], 7, black);
       // Stickers (invented names), each on its own backing so they read on any paint colour.
       if (layer.stickers) {
-      const text =(s, x, y, size, fill, sx = 1, font = 'italic 900') => {
-        g.save(); g.translate(x, y); g.scale(sx, 1); g.font = `${font} ${size}px "Arial Black", Arial, sans-serif`;
-        g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = fill; g.fillText(s, 0, 0); g.restore();
-      };
-      let [x, y, w, h] = KAIDO_DECALS.banner;
+      let [x, y, w, h] = ATLAS_DECALS.banner;
       const band = g.createLinearGradient(0, y, 0, y + h);
       band.addColorStop(0, '#1a2440'); band.addColorStop(1, '#070a14');
       g.fillStyle = band; g.fillRect(x, y, w, h);
       g.fillStyle = '#c8241c'; g.fillRect(x, y + h - 7, w, 4);
       text('SIDEWAYS  SOCIETY', x + w / 2, y + h / 2 - 2, 38, '#f2f2ee', 1.12);
-      [x, y, w, h] = KAIDO_DECALS.wing;
+      [x, y, w, h] = ATLAS_DECALS.wing;
       g.fillStyle = '#0e0f11'; round(g, x + 2, y + 6, w - 4, h - 12, 8); g.fill();
       g.fillStyle = '#c8241c'; g.beginPath(); g.moveTo(x + 2, y + 6); g.lineTo(x + 70, y + 6); g.lineTo(x + 50, y + h - 6); g.lineTo(x + 2, y + h - 6); g.fill();
       text('86', x + 32, y + h / 2, 26, '#ffffff');
       text('KAIDO WORKS', x + 186, y + h / 2, 28, '#f2f2ee', 0.95);
-      [x, y, w, h] = KAIDO_DECALS.quarter;
+      [x, y, w, h] = ATLAS_DECALS.quarter;
       g.fillStyle = '#f2f2ee'; round(g, x + 2, y + 8, w - 4, h - 16, 6); g.fill();
       g.fillStyle = '#0e0f11'; round(g, x + 6, y + 12, w - 12, h - 24, 4); g.fill();
       for (let k = 0; k < 6; k++) for (let j = 0; j < 2; j++) if ((k + j) % 2 === 0) g.fillRect(x + 10 + k * 7, y + 14 + j * 14, 7, 14);
       text('NIGHT  RUN  CLUB', x + 160, y + h / 2, 22, '#f2f2ee', 0.95);
       }
+    } else if (id === 'raijinGt') {
+      const black = '#0e0f12', ice = '#e9eef4', cyan = '#38b6ee';
+      const at = (pts) => pts.map(([z, y]) => [side(z), py(y)]);
+      // Livery: shards that run back from the front wheel and rise over the rear one. Shapes only: the atlas is mirrored.
+      if (layer.flank) {
+        poly(at([[0.86, 0.3], [0.62, 0.47], [0.1, 0.42], [-0.28, 0.56], [-0.86, 0.5], [-0.9, 0.3]]), ice);
+        poly(at([[0.84, 0.25], [0.66, 0.385], [0.02, 0.35], [-0.3, 0.47], [-0.9, 0.42], [-0.9, 0.25]]), cyan);
+        poly(at([[0.84, 0.19], [0.68, 0.3], [-0.06, 0.29], [-0.34, 0.39], [-0.92, 0.34], [-0.92, 0.19]]), black);
+        poly(at([[-0.42, 0.6], [-1.0, 0.8], [-1.42, 0.76], [-0.98, 0.72]]), ice);
+        poly(at([[-0.62, 0.585], [-1.0, 0.7], [-1.3, 0.74], [-0.96, 0.655]]), cyan);
+        // Bonnet: a pair of stripes either side of the raised centre.
+        for (const [x0, x1, c] of [[0.435, 0.475, ice], [0.49, 0.505, cyan]]) { g.fillStyle = c; g.fillRect(tx(2.02), ty(x0), tx(0.9) - tx(2.02), ty(x1) - ty(x0)); }
+      }
+      // Long doors with a fuel flap, bumper and wing gaps.
+      gap([[side(0.56), py(0.89)], [side(0.6), py(0.6)], [side(0.56), py(0.265)], [side(-0.66), py(0.265)], [side(-0.78), py(0.42)], [side(-0.8), py(0.92)]]);
+      gap([[px(0), py(0.528)], [px(0.98), py(0.545)], [side(d.axle + arch + 0.03), py(0.6)]], 4);
+      gap([[ATLAS.w, py(0.585)], [side(-d.axle - arch - 0.02), py(0.6)]], 4);
+      gap([[side(-1.22), py(0.76)], [side(-1.22), py(0.86)], [side(-1.35), py(0.86)], [side(-1.35), py(0.76)], [side(-1.22), py(0.76)]], 2.4);
+      // Outlet behind the front wheel.
+      for (let k = 0; k < 3; k++) line([[side(0.86 - k * 0.05), py(0.52)], [side(0.82 - k * 0.05), py(0.62)]], 8, black);
+      // Plan view: bonnet, cowl and boot lid; the edges of the raised centre.
+      gap([[tx(2.12), ty(0)], [tx(2.1), ty(0.58)], [tx(2.02), ty(0.7)], [tx(0.84), ty(0.765)], [tx(0.79), ty(0.72)], [tx(0.83), ty(0)]]);
+      g.fillStyle = black;
+      g.fillRect(tx(0.82), ty(0), tx(0.68) - tx(0.82), ty(0.69) - ty(0));
+      gap([[tx(-1.84), ty(0)], [tx(-1.82), ty(0.66)], [tx(-1.88), ty(0.72)], [tx(-2.27), ty(0.7)]]);
+      // Bonnet outlets beside the raised centre.
+      for (let k = 0; k < 4; k++) line([[tx(1.08 + k * 0.045), ty(0.54)], [tx(1.11 + k * 0.045), ty(0.67)]], 8, black); // clear of plainUv()'s sample point
+      if (layer.stickers) {
+        let [x, y, w, h] = ATLAS_DECALS.banner;
+        g.fillStyle = black; g.fillRect(x, y, w, h);
+        g.fillStyle = cyan; g.fillRect(x, y + h - 8, w, 5);
+        text('R A I J I N', x + w / 2, y + h / 2 - 2, 42, ice, 1.2);
+        [x, y, w, h] = ATLAS_DECALS.wing;
+        g.fillStyle = ice; round(g, x + 2, y + 6, w - 4, h - 12, 8); g.fill();
+        poly([[x + 2, y + 6], [x + 62, y + 6], [x + 44, y + h - 6], [x + 2, y + h - 6]], cyan);
+        poly([[x + 36, y + 10], [x + 16, y + 31], [x + 28, y + 31], [x + 20, y + 47], [x + 44, y + 24], [x + 31, y + 24]], black); // lightning
+        text('STORM DIVISION', x + 184, y + h / 2, 24, black, 0.95);
+        [x, y, w, h] = ATLAS_DECALS.quarter;
+        g.fillStyle = black; round(g, x + 2, y + 8, w - 4, h - 16, 6); g.fill();
+        g.fillStyle = cyan; g.fillRect(x + 14, y + h - 19, w - 28, 4);
+        text('INLINE  SIX', x + w / 2, y + h / 2 - 3, 27, ice, 1.05);
+      }
     } else {
       // Pro-drift livery in black and white over the base colour, so it reads on any paint. Race numbers and
       // sponsors are stickers (ART.proSheet): the atlas is shared by both mirrored halves, text would read backwards.
       const black = '#0d0e10', white = '#f3f2ee';
-      const poly = (pts, style) => { g.fillStyle = style; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); };
       // Flank: black lower body that kicks up behind the door, a white flash and a thin pinstripe above its edge.
       if (layer.flank) {
         const edge = [[2.6, 0.4], [0.75, 0.37], [-0.5, 0.39], [-0.9, 0.62], [-1.05, 0.68], [-2.6, 0.64]];
@@ -284,6 +327,24 @@ function proDraw(g, w, h) {
   g.textAlign = 'left';
 }
 
+/** Raijin tail: two round lamps per side, the outer one bigger: [x, y, radius] on 1024 × 224, u = 0 at the car's centre. */
+const RAIJIN_TAIL = [[540, 113, 92], [824, 112, 108]];
+function roundLamp(g, x, y, r, glow) {
+  const disc = (rr, style) => { g.fillStyle = style; g.beginPath(); g.arc(x, y, rr, 0, 7); g.fill(); };
+  if (!glow) { disc(r, '#b9c0c6'); disc(r * 0.93, '#1d2024'); }
+  const k = g.createRadialGradient(x, y, r * 0.1, x, y, r * 0.88);
+  k.addColorStop(0, glow ? '#ff5a3a' : '#c81c14'); k.addColorStop(0.6, glow ? '#ee1208' : '#9c0b0b'); k.addColorStop(1, glow ? '#8a0503' : '#4e0303');
+  disc(r * 0.88, k);
+  // Inner ring and centre lens.
+  g.strokeStyle = glow ? '#ff8a66' : 'rgba(255,190,175,0.5)'; g.lineWidth = r * 0.07;
+  g.beginPath(); g.arc(x, y, r * 0.52, 0, 7); g.stroke();
+  disc(r * 0.34, glow ? '#ff7a55' : '#b8231a');
+  if (glow) return;
+  g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 2;
+  for (const f of [0.64, 0.74]) { g.beginPath(); g.arc(x, y, r * f, 0, 7); g.stroke(); }
+  g.fillStyle = 'rgba(255,255,255,0.24)'; g.beginPath(); g.ellipse(x - r * 0.22, y - r * 0.5, r * 0.45, r * 0.14, -0.3, 0, 7); g.fill();
+}
+
 /** Textures for patches; drawn once per car type. All are used as colour and as emission map. */
 export const ART = {
   kaidoHead: () => canvasTexture(512, 256, (g, w, h) => {
@@ -311,6 +372,37 @@ export const ART = {
       g.strokeStyle = '#e9f2ff'; g.lineWidth = 12; g.beginPath(); g.arc(x, h / 2, 100, 0, 7); g.stroke();
       bowl(g, x, h / 2, 82, 0);
     }
+  }),
+  // Raijin headlamp, u = 0 at the inner end: a small high beam, a big projector, amber at the corner, all under one clear lens.
+  raijinHead: () => canvasTexture(768, 192, (g, w, h) => {
+    g.fillStyle = '#0a0b0d'; g.fillRect(0, 0, w, h);
+    const k = g.createLinearGradient(0, 0, 0, h);
+    k.addColorStop(0, '#aab1b8'); k.addColorStop(0.5, '#4c5258'); k.addColorStop(1, '#8d949a');
+    g.fillStyle = k; round(g, 12, 14, w - 24, h - 28, 22); g.fill();
+    g.fillStyle = '#14161a'; round(g, 24, 26, w - 48, h - 52, 16); g.fill();
+    bowl(g, 118, h / 2, 62, 0);
+    bowl(g, 330, h / 2, 68, 0);
+    g.strokeStyle = '#dfeaff'; g.lineWidth = 7; g.beginPath(); g.arc(330, h / 2, 74, 2.2, 7.2); g.stroke();
+    const a = g.createLinearGradient(0, 26, 0, h - 26);
+    a.addColorStop(0, '#f3a552'); a.addColorStop(0.5, '#d86f12'); a.addColorStop(1, '#ee983e');
+    g.fillStyle = a; round(g, 470, 36, 250, h - 72, 14); g.fill();
+    g.fillStyle = 'rgba(80,30,0,0.35)';
+    for (let x = 484; x < 710; x += 14) g.fillRect(x, 38, 3, h - 76);
+    g.fillStyle = 'rgba(255,255,255,0.16)'; round(g, 30, 30, w - 60, 24, 10); g.fill();
+  }),
+  raijinTail: () => canvasTexture(1024, 224, (g, w, h) => {
+    g.fillStyle = '#0a0b0c'; g.fillRect(0, 0, w, h);
+    for (const l of RAIJIN_TAIL) roundLamp(g, ...l, false);
+  }),
+  raijinTailGlow: () => canvasTexture(1024, 224, (g, w, h) => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+    for (const l of RAIJIN_TAIL) roundLamp(g, ...l, true);
+  }),
+  /** Intercooler core behind the lower intake: bright tubes with fine fins between them. */
+  cooler: () => canvasTexture(512, 192, (g, w, h) => {
+    g.fillStyle = '#26292d'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#5f666d'; for (let x = 0; x < w; x += 6) g.fillRect(x, 0, 2.5, h);
+    for (let y = 10; y < h; y += 30) { g.fillStyle = '#c3c9ce'; g.fillRect(0, y, w, 9); g.fillStyle = '#7b8289'; g.fillRect(0, y + 9, w, 4); }
   }),
   /** Woven diamond mesh: wires lit on top, shaded below, black behind. Tiles in both directions. */
   grille: () => canvasTexture(256, 128, (g, w, h) => {

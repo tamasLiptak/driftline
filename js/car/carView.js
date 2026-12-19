@@ -7,11 +7,11 @@ import { stanceOf } from './stance.js';
 import { createFlames } from './flames.js';
 import { PAINTS, cleanBuild } from './build.js';
 
-const DEFAULT_COLOR = { kaido86: '#e8e4da', brawlerV8: '#c2181b' };
+const DEFAULT_COLOR = { kaido86: '#e8e4da', brawlerV8: '#c2181b', raijinGt: '#0f1f57' };
 const LEAN_MAX = 0.02;                       // rad of extra body lean on top of the simulated one
 const TUCK = 0.012;                          // m a compressed tire may rise into its arch before the body rides up
 // Headlamps in body space (x of the right-hand lamp is mirrored), and their light: candela, range, cone.
-const LAMPS = { kaido86: [0.6, 0.62, 1.98], brawlerV8: [0.66, 0.64, 2.25] };
+const LAMPS = { kaido86: [0.6, 0.62, 1.98], brawlerV8: [0.66, 0.64, 2.25], raijinGt: [0.66, 0.655, 2.11] };
 const BEAM = { intensity: 260, distance: 90, angle: 0.42, penumbra: 0.55, decay: 1.6 };
 const LENS_OFF = 0.55, LENS_ON = 3.2;
 /** m of extra body drop with coilovers (build.suspension === 'coilover'), on top of the stance drop. */

@@ -13,8 +13,9 @@ const PS_PER_KW = 1.35962; // metric horsepower
 const CAR_INFO = {
   kaido86: { tag: 'Lightweight coupe', line: 'Light and forgiving. Easy to catch, happy at high revs.' },
   brawlerV8: { tag: 'Big-block muscle', line: 'Heavy with huge torque. Big, slow angles and lots of smoke.' },
+  raijinGt: { tag: 'Straight-six coupe', line: 'Planted and quick. Turns in sharp and holds long, steady drifts.' },
 };
-// Bars are drawn against fixed scales, so both cars compare at a glance.
+// Bars are drawn against fixed scales, so the cars compare at a glance.
 const STATS = [
   ['Power', (s) => s.powerKw / 360, (s) => `${Math.round(s.powerKw * PS_PER_KW)} hp`],
   ['Weight', (s) => s.mass / 1900, (s) => `${s.mass.toLocaleString('en-US')} kg`],

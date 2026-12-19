@@ -77,7 +77,7 @@ The garage's performance parts are the one place where the player changes the ph
 
 | Part | Effect |
 |---|---|
-| Turbo | power ×1.18 (Kaido) / ×1.11 (Brawler); torque curve ×0.74–0.85 below 40 % rpm (lag), ×1.05 from 50 % |
+| Turbo | power ×1.18 (Kaido) / ×1.11 (Brawler) / ×1.16 (Raijin); torque curve ×0.74–0.85 below 40 % rpm (lag), ×1.05 from 50 % |
 | Cold-air intake | power ×1.03 |
 | Coilover | `springFreq` ×1.15, `damping` ×1.10, `antiRoll` ×1.15, `cgHeight` −0.015 m (the view also drops 0.015 m) |
 | Grip tires | `grip` ×1.045 front and rear |
@@ -145,7 +145,7 @@ Sources worth reading:
    - surfaces
    - the cost of one car step (under 0.05 ms)
    - full steering versus the best partial input
-2. `node dev/balance.mjs [trackId] [carId] [--build=stock|full-grip|full-drift|drift-tires|all]`: grip lap against drift and drift plus boost lap on every track. **Drift must be faster than grip** for both cars. The pass balance is narrow, so rerun it after any layout change.
+2. `node dev/balance.mjs [trackId] [carId] [--build=stock|full-grip|full-drift|drift-tires|all]`: grip lap against drift and drift plus boost lap on every track. **Drift must be faster than grip** for every car. The pass balance is narrow, so rerun it after any layout change.
 3. In the browser, use `DRIFTLINE.start({ trackId, carId, mode: 'arcade' | 'sim' })`, `await autopilot()`, `sim(s, p)` and `info()` (`slipDeg`, `kmh`). Compare `slipDeg` traces before and after.
 4. Report the numbers: lap times and the clean-drift count. Do not report how it "feels". Only the user can judge feel.
 

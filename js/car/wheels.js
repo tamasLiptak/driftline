@@ -93,10 +93,12 @@ function spoke(inner, outer, wIn, wOut, depth, split, concave, twist = 0) {
 const STYLE = {
   kaido86: { rim: 0.72, spokes: 6, wIn: 0.018, wOut: 0.03, dish: 0.05, lipW: 0.026, concave: 0.012, split: false, color: '#9a7a3c', lip: '#e6e8ea', rough: 0.3, tire: 'DRIFTLINE GRIP 200' },
   brawlerV8: { rim: 0.78, spokes: 5, wIn: 0.03, wOut: 0.06, dish: 0.035, lipW: 0.012, concave: 0.02, split: true, color: '#24272b', lip: '#8d9399', rough: 0.34, tire: 'DRIFTLINE GRIP 240' },
+  raijinGt: { rim: 0.77, spokes: 6, wIn: 0.026, wOut: 0.036, dish: 0.034, lipW: 0.016, concave: 0.03, split: false, color: '#b9bec4', lip: '#dfe3e6', rough: 0.28, tire: 'DRIFTLINE GRIP 235' },
 };
+const CALIPER = { kaido86: '#b5281f', brawlerV8: '#d6a21a', raijinGt: '#1f63c8' };
 
 /**
- * Garage rim designs, shared by both cars at each car's own rim size (STYLE[id].rim). Same parameters as STYLE,
+ * Garage rim designs, shared by all cars at each car's own rim size (STYLE[id].rim). Same parameters as STYLE,
  * plus twist (rad, slanted spokes), cross (a second spoke set slanted the other way), rivets (two-piece lip) and
  * lip (lip colour; null = the finish colour, one-piece look). The spoke face takes the WHEEL_COLORS finish.
  */
@@ -174,7 +176,7 @@ export function createWheels(design, id, look = {}) {
   const rubber = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.82, envMapIntensity: 0.7 });
   // Near-black metal reflects next to nothing, so one material also covers the dark barrel.
   const metal = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.92, roughness: base.rough, side: THREE.DoubleSide });
-  const red = new THREE.MeshStandardMaterial({ color: id === 'kaido86' ? '#b5281f' : '#d6a21a', roughness: 0.3 });
+  const red = new THREE.MeshStandardMaterial({ color: CALIPER[id] ?? CALIPER.kaido86, roughness: 0.3 });
 
   // The tire depends on the rim size only, which every design shares: it never changes.
   const tire = tireGeometry(r, w, rim);

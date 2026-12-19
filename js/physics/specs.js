@@ -75,12 +75,26 @@ const RAW_SPECS = {
     grip: [1.0, 1.0], peakSlip: [0.18, 0.14], driftEase: 0.6,
     brakeG: 1.25, brakeBias: 0.63, dragCoef: 0.74, boostFade: [46, 70], // m/s
   },
+  raijinGt: {
+    id: 'raijinGt', name: 'Raijin GT',
+    mass: 1380, powerKw: 180, redline: 7400,
+    gears: [3.25, 2.02, 1.46, 1.11, 0.9], finalDrive: 4.0, reverseRatio: 3.2,
+    torqueCurve: [0.5, 0.66, 0.78, 0.87, 0.94, 0.98, 1, 1, 0.97, 0.92, 0.83], // even pull of a straight six
+    engineInertia: 0.11, idle: 0.12, launchRpm: 0.48, engineFriction: 0.15,
+    maxSteer: 50 * DEG, wheelbase: 2.66, trackWidth: 1.51, wheelRadius: 0.32, wheelInertia: 1.2,
+    length: 4.55, width: 1.78, height: 1.36, clearance: 0.165,
+    cgHeight: 0.49, frontWeight: 0.53, gyration: { pitch: 1.31, yaw: 1.3, roll: 0.56 },
+    springFreq: [1.65, 1.7], damping: 0.4, travel: 0.22, antiRoll: [11500, 7300], rollCenter: 0.08,
+    grip: [1.0, 1.0], peakSlip: [0.175, 0.135], driftEase: 0.85,
+    brakeG: 1.3, brakeBias: 0.635, dragCoef: 0.55, boostFade: [42, 63], // m/s
+  },
 };
 
 /** All cars, by id. */
 export const CAR_SPECS = {
   kaido86: defineCar(RAW_SPECS.kaido86),
   brawlerV8: defineCar(RAW_SPECS.brawlerV8),
+  raijinGt: defineCar(RAW_SPECS.raijinGt),
 };
 
 /**
@@ -91,7 +105,7 @@ export const PART_EFFECTS = deepFreeze({
   // Turbo: powerKw factor per car, and a factor per point of torqueCurve (0, 0.1 .. 1 of redline): lag below
   // 0.4, more from 0.5 up. defineCar() rescales the curve to the new power, so the absolute torque falls below
   // 0.4 of redline and rises by the power factor from 0.5 up.
-  turbo: { power: { kaido86: 1.18, brawlerV8: 1.11 }, curve: [0.74, 0.76, 0.79, 0.82, 0.85, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05] },
+  turbo: { power: { kaido86: 1.18, brawlerV8: 1.11, raijinGt: 1.16 }, curve: [0.74, 0.76, 0.79, 0.82, 0.85, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05] },
   intake: { power: 1.03 },
   coilover: { springFreq: 1.15, damping: 1.1, antiRoll: 1.15, cgHeight: -0.015 }, // factors; cgHeight in m
   grip: { grip: [1.045, 1.045] }, // [front, rear] factors

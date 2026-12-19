@@ -139,8 +139,8 @@ export function interiorTextures() {
     bump,
     cloth: cloth(),
     carbon: carbon(),
-    rim: { grey: rim('#8d9096'), red: rim('#c0322a'), orange: rim('#e2701c') },
-    seam: { grey: seam('#8d9096'), red: seam('#c0322a'), orange: seam('#e2701c') },
+    rim: { grey: rim('#8d9096'), red: rim('#c0322a'), orange: rim('#e2701c'), blue: rim('#3f74c4') },
+    seam: { grey: seam('#8d9096'), red: seam('#c0322a'), orange: seam('#e2701c'), blue: seam('#3f74c4') },
   };
   return cache;
 }

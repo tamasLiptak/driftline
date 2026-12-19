@@ -1,4 +1,4 @@
-// Shapes of the two prototype cars, in metres. y = 0 ground, z = 0 midway between the axles, +z forward.
+// Shapes of the cars, in metres. y = 0 ground, z = 0 midway between the axles, +z forward.
 // Curves are [position, value] pairs. side/front/rear say how far the skin sits inside the plan outline at a height.
 
 /** Smooth bump: 1 inside `a`, 0 outside `b`. */
@@ -45,6 +45,28 @@ export const DESIGNS = {
       round: 0.1, fillet: 0.06, bulge: 0.02,
       roof: [[-1.4, 1.272], [-0.95, 1.343], [-0.55, 1.356], [-0.18, 1.316]], roofCrown: 0.022,
       cut: { front: 0.915, a: 0.035, b: [0.55, 0.58], bMaterial: 'trim', c: 0.76, rear: 0.13 },
+    },
+  },
+
+  /** Late-nineties notchback coupe: square shoulders, short overhangs, boxy blistered fenders, upright tail with round lamps. */
+  raijinGt: {
+    size: { length: 4.55, width: 1.78, height: 1.36, wheelbase: 2.66, trackWidth: 1.51, wheelRadius: 0.32 },
+    halfWidth: 0.89, axle: 1.33, wheelY: 0.32, arch: 0.385, sill: 0.195, tireWidth: 0.235,
+    outline: [[0, 2.215], [0.42, 2.205], [0.66, 2.165], [0.79, 2.07], [0.848, 1.88], [0.866, 1.45], [0.872, 0.6], [0.874, -0.2], [0.88, -1.2], [0.872, -1.8], [0.845, -2.12], [0.745, -2.275], [0.44, -2.325], [0, -2.335]],
+    topY: [[-2.335, 0.95], [-2.15, 0.972], [-1.7, 0.975], [-1.0, 0.952], [0, 0.93], [0.6, 0.922], [0.82, 0.912], [1.5, 0.86], [2.0, 0.805], [2.215, 0.765]],
+    crown: 0.02, shoulder: [0.032, 0.026, 0.026],
+    // Raised centre of the bonnet with a crisp edge, and a slight dish in the boot lid.
+    relief: (x, z) => 0.018 * bump(x, 0.34, 0.41) * bump(Math.abs(z - 1.42), 0.42, 0.66) - 0.008 * bump(x, 0.5, 0.62) * bump(Math.abs(z + 2.02), 0.1, 0.22),
+    side: [[0.18, 0.06], [0.27, 0.024], [0.4, 0.012], [0.58, 0.008], [0.655, 0], [0.69, 0], [0.715, 0.013], [0.82, 0.02], [0.98, 0.048]],
+    front: [[0.18, 0.115], [0.22, 0.03], [0.27, 0.002], [0.5, 0], [0.535, 0.016], [0.56, 0.042], [0.6, 0.046], [0.72, 0.056], [0.78, 0.07]],
+    rear: [[0.18, 0.14], [0.25, 0.03], [0.3, 0.002], [0.56, 0], [0.59, 0.012], [0.62, 0.042], [0.66, 0.046], [0.88, 0.054], [0.97, 0.07]],
+    flare: [0.056, 0.068], flareWidth: 0.125,
+    cabin: {
+      base: { front: 0.72, a: [0.735, 0.47], c: [0.73, -1.42], rear: -1.78, bow: 0.022 },
+      top: { front: -0.02, a: [0.56, -0.12], c: [0.545, -0.98], rear: -1.1, bow: 0.018 },
+      round: 0.085, fillet: 0.055, bulge: 0.014,
+      roof: [[-1.17, 1.298], [-0.75, 1.35], [-0.35, 1.357], [0.0, 1.318]], roofCrown: 0.02,
+      cut: { front: 0.915, a: 0.035, b: [0.62, 0.65], bMaterial: 'trim', c: 0.835, rear: 0.13 },
     },
   },
 };

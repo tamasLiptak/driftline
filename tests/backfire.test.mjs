@@ -48,7 +48,8 @@ test('backfire: V8 fewer and stronger than the four', () => {
     for (let s = 1; s <= 20; s++) for (const e of run(createBackfire(spec, s), LIFT(0.8))) { n++; sum += e.intensity; }
     return { count: n / 20, mean: sum / n };
   };
-  const four = stats(CAR_SPECS.kaido86), v8 = stats(CAR_SPECS.brawlerV8);
+  const four = stats(CAR_SPECS.kaido86), v8 = stats(CAR_SPECS.brawlerV8), six = stats(CAR_SPECS.raijinGt);
+  assert.ok(six.count < four.count && six.count > v8.count, `six ${six.count} between V8 ${v8.count} and four ${four.count}`);
   assert.ok(v8.count < four.count, `V8 ${v8.count} vs four ${four.count}`);
   assert.ok(v8.mean > four.mean, `V8 ${v8.mean} vs four ${four.mean}`);
 });
@@ -75,7 +76,7 @@ test('backfire: broken input never throws or emits NaN', () => {
 test('backfire: the first bang of a lift is marked and the strongest of its window', () => {
   let marked = 0;
   for (let s = 1; s <= 20; s++) {
-    for (const spec of [CAR_SPECS.kaido86, CAR_SPECS.brawlerV8]) {
+    for (const spec of Object.values(CAR_SPECS)) {
       const ev = run(createBackfire(spec, s), LIFT(0.85));
       const firsts = ev.filter((e) => e.first);
       assert.ok(firsts.length <= 1, 'at most one first bang per lift');
@@ -85,5 +86,5 @@ test('backfire: the first bang of a lift is marked and the strongest of its wind
       for (const e of ev) assert.ok(e.intensity <= firsts[0].intensity + 1e-9);
     }
   }
-  assert.ok(marked >= 32, `only ${marked} of 40 lifts opened with a bang`);
+  assert.ok(marked >= 48, `only ${marked} of 60 lifts opened with a bang`);
 });

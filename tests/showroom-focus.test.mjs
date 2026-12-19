@@ -64,7 +64,7 @@ test('overview keeps the old framing', () => {
 
 const PARTS = FOCUS_PARTS.filter((p) => p !== 'overview');
 
-for (const id of ['kaido86', 'brawlerV8']) {
+for (const id of ['kaido86', 'brawlerV8', 'raijinGt']) {
   const spec = CAR_SPECS[id];
   for (const aspect of [16 / 9, 21 / 9, 1, 0.46]) {
     test(`${id} at aspect ${aspect.toFixed(2)}: every part view is sane`, () => {

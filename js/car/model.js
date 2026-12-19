@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ATLAS, Body, Bucket, buildCabin, roundBox } from './shell.js';
 import { DESIGNS } from './designs.js';
-import { paintTexture, repaintTexture, ART, KAIDO_DECALS } from './paint.js';
+import { paintTexture, repaintTexture, ART, ATLAS_DECALS } from './paint.js';
 import { interiorTextures, metricUv } from './interiorTextures.js';
 
 /** Boxes that close the car from below and behind the wheels. */
@@ -268,10 +268,11 @@ function proFender(k, z) {
   dome.dispose();
 }
 
-/** Big wing on two swan-neck stands, with end plates and a gurney flap; end plates carry stickers. */
-function proWing(k) {
-  const { body, out } = k, span = 1.68, chord = 0.32, aoa = 0.2, zLE = -2.2, yLE = 1.3, K = 12;
-  // Inverted cambered section, trailing edge up: [z, y] from the trailing edge over the top to the nose and back below.
+/**
+ * Inverted cambered wing section, trailing edge up: [z, y] from the trailing edge over the top to the nose at (zLE, yLE)
+ * and back below.
+ */
+function wingSection(zLE, yLE, chord, aoa, K = 12) {
   const foil = [];
   for (const side of [1, -1]) {
     for (let k2 = 0; k2 <= K; k2++) {
@@ -282,6 +283,48 @@ function proWing(k) {
       foil.push([zLE - px * Math.cos(aoa) + py * Math.sin(aoa), yLE + py * Math.cos(aoa) + px * Math.sin(aoa)]);
     }
   }
+  return foil;
+}
+
+/** Street wing in body colour: a wide blade whose ends sweep down into two painted pillars on the boot lid, with a brake light. */
+function gtWing(k) {
+  const { body, out } = k, x0 = 0.69, y = 1.205, zLE = -2.1, foil = wingSection(zLE, y, 0.23, 0.12), N = 40, m = foil.length;
+  // The blade droops a little toward its ends.
+  const at = (i, j) => { const x = x0 * 1.06 * (1 - 2 * i / (N - 1)), r = Math.abs(x) / x0; return [x, foil[j][1] - 0.016 * r ** 10, foil[j][0]]; };
+  out.paint.add(plainUv(withUv(proSweep(N, m, at)), body));
+  // Pillars: an upright airfoil slice, wide at the foot.
+  const foot = body.topAt(x0 - 0.03, -2.22) - 0.02, P = 14, R = 16;
+  out.paint.add(plainUv(withUv(proSweep(P, R, (i, j) => {
+    const t = i / (P - 1), a = j / R * Math.PI * 2, len = 0.105 - 0.02 * Math.sin(t * Math.PI / 2), w = 0.02 + 0.012 * (1 - t) ** 2;
+    return [x0 - 0.035 * (1 - t) + Math.cos(a) * w, foot + (y - 0.012 - foot) * t, -2.165 - 0.045 * t + Math.sin(a) * len];
+  })), body), true);
+  out.gloss.add(roundBox(1.16, 0.022, 0.012, 0.005, 2).translate(0, y + 0.036, zLE - 0.225));
+  out.trim.add(roundBox(0.24, 0.016, 0.012, 0.005, 2).translate(0, y + 0.014, zLE - 0.228));
+}
+
+/** proSweep() makes no UVs; the paint bucket needs them. */
+function withUv(g) {
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+  return g;
+}
+
+/** Bonnet scoop on the centre line: painted hood over a dark mouth that faces forward. */
+function scoop(k, z0, z1, w, h) {
+  const { body, out } = k, N = 12, M = 11;
+  out.paint.add(plainUv(withUv(proSweep(N, M, (i, j) => {
+    const t = i / (N - 1), z = z0 + (z1 - z0) * t, rise = h * (1 - t * t * (3 - 2 * t)) + 0.003, half = w / 2 * (1 - 0.12 * t);
+    if (j >= M - 2) { const x = j === M - 2 ? -half : half; return [x, body.topAt(x, z) - 0.012, z]; }
+    const u = 1 - 2 * j / (M - 3), x = half * u, edge = 1 - Math.abs(u) ** 8;
+    return [x, body.topAt(x, z) + rise * edge, z];
+  })), body));
+  const mouth = new THREE.PlaneGeometry(w * 0.8, h * 0.62), y = body.topAt(0, z0) + h * 0.4;
+  out.dark.add(mouth.translate(0, y, z0 + 0.004));
+}
+
+/** Big wing on two swan-neck stands, with end plates and a gurney flap; end plates carry stickers. */
+function proWing(k) {
+  const { body, out } = k, span = 1.68, chord = 0.32, aoa = 0.2, zLE = -2.2, yLE = 1.3;
+  const foil = wingSection(zLE, yLE, chord, aoa);
   out.gloss.add(proSweep(2, foil.length, (i, j) => [span / 2 * (i ? -1 : 1), foil[j][1], foil[j][0]]));
   const te = [zLE - chord * Math.cos(aoa), yLE + chord * Math.sin(aoa)];
   out.gloss.add(roundBox(span, 0.03, 0.006, 0.002, 1).translate(0, te[1] + 0.012, te[0] + 0.004));
@@ -304,6 +347,13 @@ function proWing(k) {
   }), true);
   out.trim.add(roundBox(0.05, 0.012, 0.11, 0.004, 1).translate(x, foot - 0.002, -2.2), true);
 }
+
+/** Per car: tail lamp glow map, seat cloth, seat accents (belts), cage. */
+const CABIN = {
+  kaido86: { glow: 'kaidoTailGlow', cloth: '#3b3e45', accent: '#9b2420', cage: '#a8251d' },
+  brawlerV8: { glow: 'brawlerTailGlow', cloth: '#2a2c31', accent: '#d06a1c', cage: '#3a3e43' },
+  raijinGt: { glow: 'raijinTailGlow', cloth: '#353c4a', accent: '#2a63bd', cage: '#3a3e43' },
+};
 
 const BUILD = {
   kaido86(k) {
@@ -330,9 +380,9 @@ const BUILD = {
     mirrors(out.paint, out.mirror, out.trim, body, 0.875, 0.955, 0.42, 0.15, 0.095);
     doorHandles(out.dark, out.chrome, body, -0.4, 0.74, 0.12);
     // Stickers: windscreen banner, one on each front wing and rear quarter.
-    banner(out.sticker, k.cabin, 0.8, 0.925, 80, KAIDO_DECALS.banner);
-    decal(out.sticker, body, 1.2, 0.86, 0.67, 0.73, KAIDO_DECALS.wing);
-    decal(out.sticker, body, -0.62, -0.92, 0.64, 0.7, KAIDO_DECALS.quarter);
+    banner(out.sticker, k.cabin, 0.8, 0.925, 80, ATLAS_DECALS.banner);
+    decal(out.sticker, body, 1.2, 0.86, 0.67, 0.73, ATLAS_DECALS.wing);
+    decal(out.sticker, body, -0.62, -0.92, 0.64, 0.7, ATLAS_DECALS.quarter);
     // Wipers.
     for (const x of [0.28, -0.26]) out.trim.add(roundBox(0.5, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.905, 0.73));
     return [exhaust(out.chrome, out.dark, 0.48, 0.235, -2.16, 0.042)];
@@ -381,6 +431,42 @@ const BUILD = {
     for (const x of [0.32, -0.28]) out.trim.add(roundBox(0.54, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.975, 0.54));
     return [exhaust(out.chrome, out.dark, 0.52, 0.3, -2.47, 0.052), exhaust(out.chrome, out.dark, -0.52, 0.3, -2.47, 0.052)];
   },
+
+  raijinGt(k) {
+    const { body, d, out } = k, L = body.outline.length;
+    // Front: slim lamps that wrap around the corner, a shallow grille between them, a wide mouth with the intercooler.
+    k.patch('trim', null, [[0, 0.572], [0.97, 0.585], [0.95, 0.715], [0, 0.69]], 0.002, { nu: 26 });
+    k.patch('grille', 'grille', [[0, 0.585], [0.4, 0.588], [0.4, 0.682], [0, 0.678]], 0.004, { rep: [4.5, 1] });
+    k.patch('head', 'raijinHead', [[0.425, 0.59], [0.985, 0.612], [0.955, 0.706], [0.425, 0.688]], 0.009, { nu: 24 });
+    k.patch('trim', null, [[0, 0.228], [0.66, 0.228], [0.6, 0.445], [0, 0.445]], 0.002, { nu: 20 });
+    k.patch('cooler', 'cooler', [[0, 0.262], [0.44, 0.262], [0.44, 0.418], [0, 0.418]], 0.004);
+    k.patch('grille', 'grille', [[0.455, 0.245], [0.63, 0.245], [0.58, 0.43], [0.455, 0.43]], 0.004, { rep: [2, 1.5] });
+    k.patch('lampAmber', null, [[0.79, 0.4], [0.93, 0.4], [0.93, 0.435], [0.79, 0.435]], 0.004);
+    // Street kit: lip with upright corners, skirts, rear spats.
+    out.trim.add(body.sweep(-1.14, 1.14, [[0.05, 0.145], [0.058, 0.158], [0.022, 0.19], [0.0, 0.215], [-0.1, 0.205], [-0.1, 0.145]], { taper: 0.18 }));
+    out.gloss.add(body.sweep(-1.0, 1.0, [[0.074, 0.138], [0.074, 0.148], [-0.08, 0.15], [-0.08, 0.138]], { taper: 0.16, follow: false }));
+    const s0 = body.outline.sAtZ(d.axle - d.arch - 0.02), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.02);
+    out.trim.add(body.sweep(s0, s1, [[0.028, 0.148], [0.042, 0.165], [0.03, 0.212], [0.0, 0.256], [-0.06, 0.256], [-0.06, 0.148]], { taper: 0.1 }), true);
+    scoop(k, 1.4, 0.98, 0.46, 0.052);
+    // Rear: dark lamp band, two round lamps a side in chrome rings, plate in the bumper.
+    k.patch('trim', null, [[0, 0.672], [0.885, 0.672], [0.885, 0.872], [0, 0.872]], 0.002, { rear: true, nu: 26 });
+    k.patch('tail', 'raijinTail', [[0, 0.678], [0.855, 0.678], [0.855, 0.866], [0, 0.866]], 0.006, { rear: true, nu: 34 });
+    k.patch('reverse', null, [[0.5, 0.505], [0.64, 0.505], [0.64, 0.535], [0.5, 0.535]], 0.005, { rear: true });
+    k.plate('RJN-GT', 0.47, -1, 0.36, 0.115);
+    // Rear valance: dark panel with four fins, one big round pipe.
+    k.patch('trim', null, [[0, 0.2], [0.78, 0.2], [0.68, 0.36], [0, 0.36]], 0.003, { rear: true, nu: 18 });
+    const zR = d.outline[d.outline.length - 1][1];
+    for (const x of [0.13, 0.3]) out.gloss.add(roundBox(0.012, 0.11, 0.2, 0.004, 1).rotateX(0.18).translate(x - 0.06, 0.205, zR + 0.07), true);
+    out.trim.add(body.sweep(L - 1.0, L - 0.62, [[0.03, 0.15], [0.036, 0.17], [0.01, 0.3], [-0.04, 0.3], [-0.04, 0.15]], { taper: 0.14 }), true);
+    gtWing(k);
+    mirrors(out.paint, out.mirror, out.trim, body, 0.93, 0.995, 0.2, 0.165, 0.1);
+    doorHandles(out.dark, out.paint, body, -0.62, 0.79, 0.15);
+    banner(out.sticker, k.cabin, 0.8, 0.925, 80, ATLAS_DECALS.banner);
+    decal(out.sticker, body, 0.46, 0.02, 0.585, 0.65, ATLAS_DECALS.wing);
+    decal(out.sticker, body, -1.78, -2.06, 0.66, 0.715, ATLAS_DECALS.quarter);
+    for (const x of [0.3, -0.27]) out.trim.add(roundBox(0.52, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.945, 0.68));
+    return [exhaust(out.chrome, out.dark, 0.52, 0.262, -2.36, 0.058)];
+  },
 };
 
 /**
@@ -391,7 +477,7 @@ export function buildModel(spec, color, livery = true) {
   const id = DESIGNS[spec.id] ? spec.id : 'kaido86';
   const d = DESIGNS[id];
   const body = new Body(d);
-  const names = ['paint', 'trim', 'gloss', 'dark', 'chrome', 'mirror', 'grille', 'head', 'tail', 'reverse', 'lampAmber', 'plate', 'sticker', 'cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage'];
+  const names = ['paint', 'trim', 'gloss', 'dark', 'chrome', 'mirror', 'grille', 'head', 'tail', 'reverse', 'lampAmber', 'cooler', 'plate', 'sticker', 'cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage'];
   const out = Object.fromEntries(names.map((n) => [n, new Bucket()]));
   const textures = [], extra = [];
   const art = (name, ...args) => { const t = ART[name](...args); textures.push(t); return t; };
@@ -438,7 +524,7 @@ export function buildModel(spec, color, livery = true) {
   const P = THREE.MeshPhysicalMaterial, S = THREE.MeshStandardMaterial;
   const paint = M(P, { map: paintMap, metalness: 0.18, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.035, envMapIntensity: 1.15 });
   const trim = M(S, { color: '#131416', roughness: 0.62 });
-  const tailMat = M(S, { map: tex.tail, emissiveMap: art(id === 'brawlerV8' ? 'brawlerTailGlow' : 'kaidoTailGlow'), emissive: '#ffffff', emissiveIntensity: 0.25, roughness: 0.25 });
+  const tailMat = M(S, { map: tex.tail, emissiveMap: art(CABIN[id].glow), emissive: '#ffffff', emissiveIntensity: 0.25, roughness: 0.25 });
   const reverseMat = M(S, { color: '#d9dcde', emissive: '#ffffff', emissiveIntensity: 0, roughness: 0.25 });
   const mats = {
     paint, cabinPaint: paint, trim, cabinTrim: trim,
@@ -451,13 +537,14 @@ export function buildModel(spec, color, livery = true) {
     head: M(S, { map: tex.head, emissiveMap: tex.head, emissive: '#fff4dc', emissiveIntensity: 0.55, metalness: 0.2, roughness: 0.2 }),
     tail: tailMat, reverse: reverseMat,
     lampAmber: M(S, { color: '#e07a16', emissive: '#a34a00', emissiveIntensity: 0.25, roughness: 0.3 }),
+    cooler: M(S, { map: tex.cooler ?? null, roughness: 0.45, metalness: 0.5 }),
     plate: M(S, { map: tex.plate ?? tex.sticker ?? null, roughness: 0.5 }),
-    sticker: paint,   // livery stickers: Kaido on the paint atlas; the cockpit lining must not copy them (it would cover the windscreen banner)
+    sticker: paint,   // livery stickers: Kaido and Raijin on the paint atlas; the cockpit lining must not copy them (it would cover the windscreen banner)
     glass: M(S, { color: '#0a0d0f', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.4, side: THREE.FrontSide, depthWrite: false }),
     interior: M(S, { color: '#1c1d20', map: interiorTextures().leather, roughness: 0.75, envMapIntensity: 0.4, side: THREE.DoubleSide }),
-    seatCloth: M(S, { color: id === 'kaido86' ? '#3b3e45' : '#2a2c31', map: interiorTextures().cloth, roughness: 0.95, envMapIntensity: 0.3 }),
-    seatAccent: M(S, { color: id === 'kaido86' ? '#9b2420' : '#d06a1c', roughness: 0.7 }),
-    cage: M(S, { color: id === 'kaido86' ? '#a8251d' : '#3a3e43', roughness: 0.45, metalness: 0.3 }),
+    seatCloth: M(S, { color: CABIN[id].cloth, map: interiorTextures().cloth, roughness: 0.95, envMapIntensity: 0.3 }),
+    seatAccent: M(S, { color: CABIN[id].accent, roughness: 0.7 }),
+    cage: M(S, { color: CABIN[id].cage, roughness: 0.45, metalness: 0.3 }),
   };
 
   // Brawler stickers sit on the sticker sheet, which the plate material carries: same material, own mesh to hide.

@@ -370,7 +370,7 @@ test('startEngine(spec, parts) fits the parts like setParts; without parts it ke
 });
 
 test('preview: one rev blip, audible, finite, louder at the top, over within 1.6 s', () => {
-  for (const spec of [CAR_SPECS.kaido86, CAR_SPECS.brawlerV8]) {
+  for (const spec of Object.values(CAR_SPECS)) {
     const { out } = previewRun(2.2, [[0, (a) => a.preview(spec, STOCK)]], { volume: undefined });
     const name = spec.id;
     assert.equal(nanCount(out), 0, name);

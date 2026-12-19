@@ -23,10 +23,11 @@ const BRAKE_REST = 0.25, BRAKE_PULLED = -0.38; // rad about x: + leans the top f
 const CONSOLE_H = 0.16;
 const FILL = 2.6;            // cd, cabin fill light seen from the seat
 
-/** Per car: plain with a cage (kaido86), or wider with orange accents (brawlerV8). */
+/** Per car: plain with a cage (kaido86), wider with orange accents (brawlerV8), grey with blue accents (raijinGt). */
 const STYLE = {
   kaido86: { accent: '#b3261e', thread: 'grey', dash: '#26272a', panel: '#3a3c40', cloth: '#4a4c52', spoke: '#2b2d31', carbon: false },
   brawlerV8: { accent: '#d06a1c', thread: 'orange', dash: '#1d1e21', panel: '#2a2b2f', cloth: '#303238', spoke: '#a3a8ae', carbon: true },
+  raijinGt: { accent: '#17438f', thread: 'blue', dash: '#202329', panel: '#343941', cloth: '#3c4454', spoke: '#34383e', carbon: true },
 };
 
 /**

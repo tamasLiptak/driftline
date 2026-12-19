@@ -3,6 +3,7 @@
 // Per pass: normalized (points / par), coverage, wall and the grade. At the end the grade count per run.
 // Used to tune GRADE_LIMITS in js/game/zones.js: the drifting autopilot should get mostly A, a grip
 // driver mostly "–" or C.
+import { CAR_IDS } from '../js/car/build.js';
 import { TRACK_DEFS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { DT, createCar, stepCars } from '../js/physics/car.js';
@@ -54,7 +55,7 @@ for (const def of TRACK_DEFS) {
   const track = buildTrack(def);
   // A circuit gets 2 laps: enough passes per zone, half the time of 3.
   const t = track.closed ? { ...track, laps: 2 } : track;
-  for (const drifting of drifts) for (const mode of modes) for (const carId of ['kaido86', 'brawlerV8']) {
+  for (const drifting of drifts) for (const mode of modes) for (const carId of CAR_IDS) {
     if (onlyCar && carId !== onlyCar) continue;
     const res = race(t, { carId, mode, drift: drifting });
     const count = Object.fromEntries([...GRADES, '–'].map((g) => [g, 0]));

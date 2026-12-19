@@ -29,7 +29,7 @@ for (const def of TRACK_DEFS) {
   // The pass is one run; on a circuit the second lap is the flying one.
   const laps = track.closed ? 2 : 1;
 
-  for (const carId of ['kaido86', 'brawlerV8']) {
+  for (const carId of ['kaido86', 'brawlerV8', 'raijinGt']) {
     test(`${def.id} ${carId}: the autopilot finishes the race, the last lap counts`, () => {
       const r = driveLaps(track, { carId, laps: track.laps, maxTime: 400, ...style.drift[0] });
       assert.equal(r.finished, true, `laps ${r.laps}`);
@@ -53,7 +53,7 @@ for (const def of TRACK_DEFS) {
 // Garage parts: drift beats grip within each build. One tuned case here, on the track with the smallest stock
 // margin (Proving Ground); dev/balance.mjs --build=all runs the four builds on every track.
 const FULL_GRIP = { turbo: true, intake: 'cold-air', suspension: 'coilover', tires: 'grip' };
-for (const carId of ['kaido86', 'brawlerV8']) {
+for (const carId of ['kaido86', 'brawlerV8', 'raijinGt']) {
   test(`proving-ground ${carId} full-grip build: drifting with boost beats grip driving in Arcade`, (t) => {
     const track = tracks['proving-ground'], style = STYLES['proving-ground'];
     const base = { carId, build: FULL_GRIP, mode: 'arcade', laps: 2, maxTime: 300 };

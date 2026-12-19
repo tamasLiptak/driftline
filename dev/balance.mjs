@@ -4,6 +4,7 @@
 // Builds are garage parts (js/car/build.js). The rule holds within each build: drift+boost < grip - 0.5 s.
 import { TRACK_DEFS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
+import { CAR_IDS } from '../js/car/build.js';
 import { bestLap } from '../tests/helpers/lapDriver.mjs';
 
 export const BUILDS = {
@@ -29,7 +30,7 @@ for (const def of TRACK_DEFS) {
   const laterals = track.closed ? [10, 11, 12, 13, 14] : [9, 10, 11];
   const gripLat = track.closed ? laterals : [8, 9, 10, 11, 12, 13], brakings = track.closed ? [6, 9] : [5, 6, 7];
   const angles = track.closed ? [20, 25, 30, 35] : [20, 25, 30, 35, 40];
-  for (const buildName of buildNames) for (const mode of ['arcade']) for (const carId of ['kaido86', 'brawlerV8']) {
+  for (const buildName of buildNames) for (const mode of ['arcade']) for (const carId of CAR_IDS) {
     if (onlyCar && carId !== onlyCar) continue;
     const base = { carId, build: BUILDS[buildName], mode, laps, maxTime: 320 };
     const show = (name, r) => console.log(def.id.padEnd(16), mode, carId.padEnd(10), buildName.padEnd(11), name.padEnd(12), r

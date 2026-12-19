@@ -4,9 +4,9 @@ A 3D drift racing game for the browser. Race the clock: clean drifts charge a bo
 hit loses what the current drift has earned. Everything is generated in code, there is no
 build step, and the only asset files are recorded sounds in `audio/` and the UI fonts in `fonts/`.
 
-**Status:** phase 3. Two cars (a lowered street-drift Kaido 86 and a pro-drift widebody Brawler V8), three tracks, a cockpit view with hand-over-hand steering, and a full
+**Status:** phase 3. Three cars (a lowered street-drift Kaido 86, a pro-drift widebody Brawler V8 and a boxy straight-six coupe, the Raijin GT), three tracks, a cockpit view with hand-over-hand steering, and a full
 menu: title screen, track choice, car turntable, garage, pause and result. In the garage (G or pad Y on the car
-screen) each car gets its own saved build: 12 paints, livery on/off, five wheel designs in three finishes, and light
+screen) each car gets its own saved build: 13 paints, livery on/off, five wheel designs in three finishes, and light
 performance parts (turbo, cold-air intake, coilovers, grip or drift tires). Best times are saved per track, mode and
 class: stock builds and tuned builds keep separate records. The record run comes back as a see-through ghost car
 that drives along; the message band shows the gap to it at every checkpoint (Settings: Ghost on/off).

@@ -10,7 +10,7 @@ const OLD_VIEW_KEY = 'driftline.view'; // phase 1: { mode: camera, fov }
 
 /** Ids the save accepts. A track that is not built yet is still a valid choice to remember. */
 export const SAVE_TRACKS = ['redline-circuit', 'kurogane-pass', 'proving-ground'];
-export const SAVE_CARS = ['kaido86', 'brawlerV8'];
+export const SAVE_CARS = CAR_IDS;
 const MODES = ['arcade', 'sim'];
 const CAMERAS = ['chase', 'drift', 'far', 'hood', 'cockpit'];
 const FOV_MIN = 80, FOV_MAX = 120;

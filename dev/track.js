@@ -17,7 +17,7 @@ import { createZoneMarks } from '../js/world/zoneMarks.js';
 const query = new URLSearchParams(location.search);
 const def = TRACK_DEFS.find((d) => d.id === query.get('track')) ?? TRACK_DEFS[0];
 const carId = CAR_SPECS[query.get('car')] ? query.get('car') : 'kaido86';
-const COLORS = { kaido86: '#e8e4da', brawlerV8: '#c2181b' };
+const COLORS = { kaido86: '#e8e4da', brawlerV8: '#c2181b', raijinGt: '#0f1f57' };
 
 const canvas = document.getElementById('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });

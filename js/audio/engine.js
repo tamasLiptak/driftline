@@ -35,6 +35,17 @@ const PROFILES = {
     turb: [1300, 3400, 0.5], am: [0.05, 0.26], cents: [3, 10],
     pop: { rate: 17, level: 0.36, train: 0.55, len: 0.06, thump: 170, thumpLevel: 0.35, crack: 1500, q: 2.2, clicks: 4, tone: 5200 }
   },
+  // Straight six: a pulse every 120 degrees and little spread between cylinders, so it sings instead of rumbling.
+  six: {
+    name: 'six', cylinders: 6,
+    idle: 850, renderRpm: 3900, seconds: 1.7, scatter: 0.03, pulse: 0.032, loadEdge: 0.15,
+    firing: [[0, 1, 0], [1 / 6, 0.96, 0], [2 / 6, 1.01, 0], [3 / 6, 0.97, 0], [4 / 6, 1.02, 0], [5 / 6, 0.95, 0]],
+    walk: 0.55, rough: [0.035, 0.22], misfire: 0.12, grit: [0.08, 0.18],
+    body: [[125, 5, 1.1], [430, 5, 1.35], [1250, 6, 1.5]],
+    cutoff: [950, 4300, 1700], intake: [700, 2100, 0.11], drive: 1.7, level: 0.43,
+    turb: [1050, 2800, 0.46], am: [0.045, 0.24], cents: [3, 9],
+    pop: { rate: 14, level: 0.4, train: 0.45, len: 0.09, thump: 118, thumpLevel: 0.65, crack: 1320, q: 1.8, clicks: 3, tone: 4300 }
+  },
   v8: {
     name: 'v8', cylinders: 8,
     idle: 750, renderRpm: 3200, seconds: 1.7, scatter: 0.11, pulse: 0.038, loadEdge: 0.18,
@@ -48,7 +59,7 @@ const PROFILES = {
     pop: { rate: 10, level: 0.45, train: 0.3, len: 0.16, thump: 72, thumpLevel: 1, crack: 1100, q: 1.3, clicks: 2, tone: 3200 }
   }
 };
-const PROFILE_OF = { kaido86: PROFILES.four, brawlerV8: PROFILES.v8 };
+const PROFILE_OF = { kaido86: PROFILES.four, brawlerV8: PROFILES.v8, raijinGt: PROFILES.six };
 
 const clamp01 = (v) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
 const lerp = (a, b, t) => a + (b - a) * t;

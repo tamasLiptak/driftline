@@ -245,6 +245,7 @@ info.id = 'info';
 const button = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; bar.append(b); };
 button('Kaido 86', () => setCar('kaido86'));
 button('Brawler V8', () => setCar('brawlerV8'));
+button('Raijin GT', () => setCar('raijinGt'));
 for (const s of ['park', 'drift', 'road']) button(s, () => setScene(s));
 button('sweep', () => setScene('wheel', { wheel: SWEEP }));
 button('handbrake', () => { const o = state.opts; const on = !o.hbOn; o.hbOn = on; o.handbrake = () => (on ? 1 : 0); });
@@ -277,7 +278,7 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-setCar(query.get('car') === 'brawlerV8' ? 'brawlerV8' : 'kaido86');
+setCar(CAR_SPECS[query.get('car')] ? query.get('car') : 'kaido86');
 setScene('drift');
 setCam('chase');
 
