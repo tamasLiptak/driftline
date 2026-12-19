@@ -11,6 +11,12 @@ import { FRAME_SIZE, lerpFrame } from '../physics/frame.js';
 export const INTERP_DELAY = 100;
 /** ms a remote car may be extrapolated past its newest snapshot; later it holds there. */
 export const EXTRAPOLATE_MAX = 150;
+/** The same limit for predictAt(), which draws the present and so runs ahead of the newest snapshot all the time. */
+export const PREDICT_MAX = 250;
+/** Largest acceleration (m/s²) predictAt() carries on; a hit shows up as far more and must not. */
+export const PREDICT_ACCEL = 14;
+/** Most ms the own position is sent ahead: the server stamps it on arrival, so it is sent as it will be then. */
+export const SEND_AHEAD_MAX = 100;
 /** Snapshots kept per remote player (at STATE_HZ = 20 this is 1.6 s). */
 export const RING_SIZE = 32;
 /** ms between clock pings once the first few have settled the offset. */
@@ -140,6 +146,8 @@ export function createNetClient({
       nextStateAt = t - nextStateAt < interval ? nextStateAt + interval : t + interval;
       const f = stateMsg.f;
       for (let i = 0; i < FRAME_SIZE; i++) f[i] = round3(frame[i]);
+      const ahead = bestRtt < Infinity ? Math.min(bestRtt / 2, SEND_AHEAD_MAX) / 1000 : 0;
+      for (let i = 0; i < 3; i++) f[i] = round3(frame[i] + frame[7 + i] * ahead);
       stateMsg.d = drifting ? 1 : 0;
       stateMsg.s = round3(score);
       const self = players.get(client.id);
@@ -220,6 +228,19 @@ export function createNetClient({
       }
       copy(r.frames[oldest], out);
       return true;
+    },
+
+    /**
+     * Where remote player `id` is now: the newest snapshot moved on to serverNow(), at most PREDICT_MAX.
+     * @returns {number} age of that snapshot in ms, or -1 when there is no (fresh) data
+     */
+    predictAt(id, out) {
+      const r = rings.get(id);
+      if (!r || r.count === 0) return -1;
+      const age = Math.max(0, client.serverNow() - r.ts[r.head]);
+      if (age > STALE_AFTER) return -1;
+      extrapolate(r, age, out, PREDICT_MAX, PREDICT_ACCEL);
+      return age;
     },
 
     /**
@@ -417,19 +438,26 @@ function jump(a, b) {
 }
 
 /**
- * Newest snapshot moved on by `late` ms (capped at EXTRAPOLATE_MAX): position by its velocity, rotation on by the
- * turn between the last two snapshots. Everything else holds.
+ * Newest snapshot moved on by `late` ms (capped at `most`): position by its velocity, rotation on by the turn
+ * between the last two snapshots. With `accel` (m/s²) the change of velocity goes on too, up to that much.
+ * Everything else holds.
  */
-function extrapolate(r, late, out) {
+function extrapolate(r, late, out, most = EXTRAPOLATE_MAX, accel = 0) {
   const n = r.head, a = r.frames[n];
   copy(a, out);
-  const dt = Math.min(late, EXTRAPOLATE_MAX);
+  const dt = Math.min(late, most);
   if (dt <= 0) return;
   const s = dt / 1000;
   out[0] = a[0] + a[7] * s; out[1] = a[1] + a[8] * s; out[2] = a[2] + a[9] * s;
   if (r.count < 2) return;
   const p = (n - 1 + RING_SIZE) % RING_SIZE, b = r.frames[p], span = r.ts[n] - r.ts[p];
   if (!(span > 0) || jump(b, a)) return;
+  if (accel > 0) {
+    const ax = (a[7] - b[7]) / span * 1000, az = (a[9] - b[9]) / span * 1000, size = Math.hypot(ax, az);
+    const f = size > accel ? accel / size : 1;
+    out[0] += 0.5 * ax * f * s * s; out[2] += 0.5 * az * f * s * s;
+    out[7] += ax * f * s; out[9] += az * f * s;
+  }
   const k = dt / span, sign = a[3] * b[3] + a[4] * b[4] + a[5] * b[5] + a[6] * b[6] < 0 ? -1 : 1;
   let l = 0;
   for (let i = 3; i <= 6; i++) { out[i] = a[i] + (a[i] - b[i] * sign) * k; l += out[i] * out[i]; }

@@ -165,7 +165,7 @@ export function createChaseCamera(camera): {
   update(car, dt, track), snap(car, track), cycle(): string, mode: 'chase'|'drift'|'far'|'hood'|'cockpit',
   cycleFov(): number, fov: 80..120 /* horizontal degrees */, eye: {x,y,z}, shake(amount 0..1) };
 export function createFx(scene): {
-  update(car, dt, camera), sparks(pos, nx, nz, impact), clear(), dispose() };  // smoke, spray, skid marks, flames, all read from CarState
+  update(car, dt, camera, others?), sparks(pos, nx, nz, impact), clear(), dispose() };  // smoke, spray, skid marks, flames, all read from CarState
 ```
 
 ## Input: `js/input.js`
@@ -200,7 +200,7 @@ export function createAudio(opts?: { context?: BaseAudioContext /* offline tests
   unlock(),                         // call from a user gesture; builds the graph and starts loadSamples() once
   startEngine(spec), stopEngine(),
   update(car, dt),                  // engine, tires, wind, boost from CarState
-  sfx(name: 'wall'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click', intensity = 1),
+  sfx(name: 'wall'|'contact'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click', intensity = 1),
   setVolume(v 0..1), suspend(), resume(),
   setEnvironment(kind: 'open'|'forest'|'rock'|'stands'),  // reverb surroundings; unknown -> 'open'; remembered before unlock()
   pop(intensity 0..1),              // one exhaust pop (from js/car/backfire.js); no-op before unlock or without an engine
@@ -666,3 +666,18 @@ new client for every create or join. Files the Worker imports must stay free of 
 
 Run start (main.js): `beginRun` shows a failed start as text and returns to a menu; `warmUp` waits at most COMPILE_WAIT (12 s) for the
 parallel shader compile; a lost WebGL context shows a message.
+
+### Contact, smoke and sound of the other cars (2026-12-19)
+
+Spec `docs/superpowers/specs/2026-12-19-online-contact-design.md`. Remote cars are predicted to the present, no longer drawn 100 ms late.
+
+```js
+// js/net/client.js: predictAt(id, out) -> age of the newest snapshot in ms | -1. sendState() sends the position half a round trip ahead.
+// js/net/bodies.js: createBodies() -> { list: [{ id, spec, car, frame, vel, push, yawRate, solid, clear }], update(net, dt), frameAt(id, out),
+//   release(), clear() }: the one pose per remote car that views, tags, tandem, contact, smoke and sound use. release() after any teleport.
+// js/game/contact.js: createContact() -> { step(car, bodies.list, back) -> { id, impact, pos, nx, nz } | null }, after stepCars; changes only the own car
+// js/fx/fx.js: update(..., others): [{ car }], smoke, spray and dust of other cars, no skid marks
+// js/audio/audio.js: updateOthers([{ id, car, spec, parts? }], ear, dt), stopOthers(), sfx('contact', intensity); voices in js/audio/others.js
+```
+
+Contact is not a wall event: it does not end a drift.

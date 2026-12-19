@@ -10,7 +10,7 @@ import { createDrift } from './game/drift.js';
 import { createRace } from './game/race.js';
 import { createCarView } from './car/carView.js';
 import { buildSpec } from './physics/specs.js';
-import { audioParts, recordClass } from './car/build.js';
+import { audioParts, cleanBuild, recordClass } from './car/build.js';
 import { createBackfire } from './car/backfire.js';
 import { createNitro } from './fx/nitro.js';
 import { createWorld } from './world/world.js';
@@ -33,7 +33,9 @@ import { trackZones, createZoneJudge } from './game/zones.js';
 import { createZoneMarks } from './world/zoneMarks.js';
 import { createNetClient } from './net/client.js';
 import { createRemoteCars } from './net/remote.js';
+import { createBodies } from './net/bodies.js';
 import { createTandem } from './game/tandem.js';
+import { createContact } from './game/contact.js';
 import { MAX_PLAYERS, cleanName, isCode } from './net/protocol.js';
 import { roomUrl } from './net/server.js';
 
@@ -103,6 +105,9 @@ function applyHudScale() {
 }
 applyHudScale();
 const drift = createDrift();
+/** The other cars of an online room as they are now: views, tandem rule, contact, smoke and sound share these poses. */
+const bodies = createBodies();
+const contact = createContact();
 const attract = createAttract(camera);
 const cars = [];
 const inputs = [{ throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0, shift: 0, manual: false }];
@@ -334,6 +339,7 @@ function startRun(config) {
 /** After any teleport: no smoke, no skid strip, no camera swing, no leftover time. */
 function clearMotion() {
   fx.clear();
+  bodies.release();            // put next to or into another car: no contact until they are apart
   hud?.clear();
   chase.snap(cars[0], track);
   // Title and result film the car from outside, whatever the player's camera is.
@@ -379,10 +385,13 @@ canvas.after(tagLayer);
 const online = {
   net: null, remotes: null, tandem: null, active: false,
   zonePoints: 0, tandemPoints: 0, grades: { S: 0, A: 0, B: 0, C: 0 }, lastGrade: null,
-  others: [], frame: new Array(FRAME_SIZE), listTimer: 0, again: 0, board: false, tab: false, since: 0,
+  others: [], frame: new Array(FRAME_SIZE), listTimer: 0, again: 0, hits: 0, board: false, tab: false, since: 0,
   /** Zone grade counts of the other players, by id. */
   counts: new Map(),
 };
+/** What js/net/remote.js reads: the players, at the tracked poses. */
+const roomPlayers = { id: null, players: null, frameAt: (id, out) => bodies.frameAt(id, out) };
+function roomView(net) { roomPlayers.id = net.id; roomPlayers.players = net.players; return roomPlayers; }
 const sessionScore = () => Math.round(online.zonePoints + online.tandemPoints);
 
 /** The room link for a friend: on localhost the server's Wi-Fi address, else this page. */
@@ -449,6 +458,7 @@ function enterSession() {
   online.lastGrade = null;
   online.again = 0;
   online.since = 0;
+  online.hits = 0;
   online.listTimer = 0;
   if (track.closed !== false) race.laps = Infinity; // a circuit never finishes; a pass starts again after its end
   ghost.player = null;                                // no ghost and no recording in a session
@@ -468,6 +478,8 @@ function leaveRoom() {
   online.net = null;
   online.remotes?.dispose();
   online.remotes = null;
+  bodies.clear();
+  audio.stopOthers();
   online.counts.clear();
   setBoard(false);
   hud.setRoom?.(null);
@@ -502,7 +514,7 @@ function sessionOthers() {
   const net = online.net, out = online.others;
   let n = 0;
   for (const p of net.players.values()) {
-    if (p.id === net.id || !net.frameAt(p.id, online.frame)) continue;
+    if (p.id === net.id || !bodies.frameAt(p.id, online.frame)) continue;
     const o = out[n] ??= { id: '', pos: { x: 0, y: 0, z: 0 }, drifting: false };
     o.id = p.id;
     o.pos.x = online.frame[0]; o.pos.y = online.frame[1]; o.pos.z = online.frame[2];
@@ -513,12 +525,34 @@ function sessionOthers() {
   return out;
 }
 
+/** The other cars' engines and tires, heard from the camera. */
+const ear = { x: 0, y: 0, z: 0, rx: 1, rz: 0, vx: 0, vz: 0 };
+function hearOthers(dt) {
+  for (const b of bodies.list) {
+    if (b.heardLook !== b.look) { b.heardLook = b.look; b.parts = audioParts(cleanBuild(b.spec.id, b.look)); }
+  }
+  const e = camera.matrixWorld.elements, v = cars[0].vel;
+  ear.x = e[12]; ear.y = e[13]; ear.z = e[14]; ear.rx = e[0]; ear.rz = e[2]; ear.vx = v.x; ear.vz = v.z;
+  audio.updateOthers(bodies.list, ear, dt);
+}
+
+/** After a fixed step: contact with the other cars. A touch does not end a drift. */
+function contactStep(car) {
+  const hit = contact.step(car, bodies.list, game.acc);
+  if (!hit) return;
+  online.hits++;
+  audio.sfx('contact', Math.min(1, hit.impact / 10));
+  if (hit.impact > 1.5) chase.shake(Math.min(0.8, hit.impact / 16));
+  if (hit.impact > 0.8) fx.sparks(hit.pos, hit.nx, hit.nz, hit.impact * 0.5);
+}
+
 /** Once per frame while driving in a room. */
 function sessionFrame(dt) {
   const net = online.net;
   if (!net) return;
   net.sendState(packFrame(cars[0], online.frame), drift.active ? 1 : 0, sessionScore()); // the client sends at most 20 per second
   sessionOthers();
+  hearOthers(dt);
   online.since += dt;
   if (online.again > 0 && (online.again -= dt) <= 0) {
     // A pass: back to the start for the next run; the session score stays.
@@ -885,6 +919,7 @@ function step(controls, quiet = false) {
   i.boost = drift.boostInput;
   poseBeforeStep();
   const events = stepCars(cars, inputs, track, DT);
+  if (online.active && !quiet) contactStep(car);
   for (const e of events) {
     if (e.type === 'wall') {
       if (!quiet) audio.sfx('wall', Math.min(1, e.impact / 12));
@@ -1059,6 +1094,7 @@ function frame(now) {
     if (game.state === 'run') {
       game.acc += dt;
       game.stepInFrame = 0;
+      if (online.active && online.net) bodies.update(online.net, dt);
       while (game.acc >= DT) { game.acc -= DT; step(controls); game.stepInFrame++; }
       audio.update(cars[0], dt);
       if (online.active) sessionFrame(dt);
@@ -1085,11 +1121,11 @@ function present(dt) {
   const car = shownCar();
   const filming = game.state === 'attract' || game.state === 'result' || game.state === 'showroom';
   game.view.update(car, dt);
-  if (dt > 0) fx.update(car, dt, camera);
+  if (dt > 0) fx.update(car, dt, camera, online.active && !filming ? bodies.list : null);
   if (filming) attract.update(car, dt);
   else if (dt > 0) chase.update(car, dt, track);
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
-  if (online.remotes && online.net && !filming) online.remotes.update(online.net, camera, dt);
+  if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt);
   world.update(dt, car.pos);
   if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode });
   if (post) {
@@ -1248,7 +1284,9 @@ window.DRIFTLINE = {
     const n = online.net;
     return { active: online.active, connected: !!n?.connected, id: n?.id ?? null, code: n?.code ?? null, track: n?.track ?? null,
       players: n ? [...n.players.values()].map((p) => ({ id: p.id, name: p.name, score: p.score })) : [],
-      zonePoints: Math.round(online.zonePoints), tandemPoints: Math.round(online.tandemPoints), remotes: online.remotes?.count ?? 0 };
+      zonePoints: Math.round(online.zonePoints), tandemPoints: Math.round(online.tandemPoints), remotes: online.remotes?.count ?? 0,
+      hits: online.hits, voices: audio.debug.others, particles: fx.stats().particles,
+      others: bodies.list.map((b) => ({ id: b.id, x: b.frame[0], z: b.frame[2], solid: b.solid && b.clear })) };
   },
   onlineHooks,
   /** Hear prepared engine parts before customization exists: { turbo: boolean, intake: 'stock'|'cold-air' }. */

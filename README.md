@@ -17,7 +17,8 @@ lists every zone and keeps the best grade per zone.
 **Online (same Wi-Fi):** start the game with `npm start` on one computer. Online → nickname → track → Create room gives a
 5-letter code and a link; friends on the same Wi-Fi open the link (or the address `npm start` prints) and join. Everyone
 drifts freely on the track: zone grades and tandem points (drifting close behind a drifting car) add up on a shared
-scoreboard (Tab or the pad's View button).
+scoreboard (Tab or the pad's View button). The other cars are solid (except while they stand in yours, as at the start), they smoke,
+and you hear the nearest three.
 
 **Online (internet):** open the GitHub Pages version, Online → Create room, and send the link to friends anywhere. The rooms run
 on Cloudflare (`cloudflare/worker.mjs`, `wrangler.jsonc`); every push to `main` deploys them too and closes the open rooms. The

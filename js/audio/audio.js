@@ -3,15 +3,17 @@
 // gear whine and curb knocks -> loops bus; one-shots -> sfx bus (mechanical ones through their own cockpit
 // gain); both -> volume -> limiter -> soft ceiling -> speakers. Both buses also feed one convolution
 // reverb (impulse generated in code, chosen by setEnvironment) that returns into volume.
+// Other cars of an online room (js/audio/others.js) play through their own bus into volume and the reverb.
 // The garage preview (preview()) has its own engine voice on its own dry bus straight into volume.
 import { createEngineVoice, engineProfile } from './engine.js';
 import { loadSamples, SAMPLES } from './samples.js';
+import { createOthers } from './others.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clamp01 = (v) => clamp(Number.isFinite(v) ? v : 0, 0, 1);
 
 const LOOP_TIMEOUT = 0.35; // s without update() until engine, tires and wind fade out by themselves
-const MIN_GAP = { wall: 0.07, land: 0.08, shift: 0.05, click: 0.03 };
+const MIN_GAP = { wall: 0.07, contact: 0.12, land: 0.08, shift: 0.05, click: 0.03 };
 const ROAD = { asphalt: 'dry', curb: 'dry', wet: 'wet', gravel: 'gravel', grass: 'grass' };
 const GRAIN_AHEAD = 0.1;   // s of squeal grains scheduled ahead of the audio clock
 const GRAIN_RATE = [0.7, 1.3]; // playback rate range of the squeal recording (before per-grain jitter)
@@ -242,6 +244,7 @@ export function createAudio(opts = {}) {
   let parts = {};        // engine parts, see setParts()
   let preview = null;    // garage preview: { voice, bus, end }
   const previewVoices = new Set(); // preview voices not stopped yet (one at most)
+  let others = null;     // voices of the other cars in a room, built on first use
   const habit = createHabituation();
   const lastPlayed = {};
   const rand = seededRandom(17); // variation of the newer sounds, kept off Math.random
@@ -351,6 +354,9 @@ export function createAudio(opts = {}) {
     g.view.whine = gain(1, g.mechLoop);             // the whine gets even more in the cockpit
     g.nitroBus = gain(1, g.sfx);                    // nitro one-shots, cut by stopEngine()
     g.open = open;
+    g.others = gain(0, master);                     // other cars of an online room, see updateOthers()
+    g.view.others = filter('lowpass', open, -3, g.others);
+    g.others.connect(gain(0.5, verbIn));
 
     g.tires = gain(1, g.view.tiresLp);
     g.scrub = layer([filter('bandpass', 420, 0.7)], 0.1, g.tires);
@@ -413,6 +419,7 @@ export function createAudio(opts = {}) {
       [g.view.tires.gain, c ? 0.5 : 1],       // -6 dB
       [g.view.tiresLp.frequency, c ? 2600 : g.open, true],
       [g.view.windLp.frequency, c ? 800 : g.open, true],
+      [g.view.others.frequency, c ? 1300 : g.open, true],
       [g.verbView.gain, c ? 0.5 : 1],
       [g.mechLoop.gain, c ? 1.5 : 1],         // +3.5 dB
       [g.mechShot.gain, c ? 1.5 : 1],
@@ -440,6 +447,8 @@ export function createAudio(opts = {}) {
     g.loops.gain.cancelScheduledValues(t);
     g.loops.gain.setTargetAtTime(0, t, 0.015);
     for (const level of g.layers) set(level.gain, 0, 0.02);
+    g.others.gain.cancelScheduledValues(t);
+    g.others.gain.setTargetAtTime(0, t, 0.015);
   }
 
   /** Cut nitro one-shots that are still ringing (stopEngine): a fresh bus takes over. */
@@ -765,6 +774,12 @@ export function createAudio(opts = {}) {
         tone(f * (0.97 + Math.random() * 0.06), 0.34 - k * 0.05, { type: 'triangle', level: 0.07 * i, when: 0.006 * k });
       }
     },
+    contact(i) { // two cars touching: a hollow panel knock, plastic crackle on harder hits
+      burst(0.09 + 0.1 * i, { freq: 700 + 900 * i, to: 180, level: 0.16 + 0.4 * i, offset: spot() });
+      tone(120 + 25 * rand(), 0.1 + 0.1 * i, { level: 0.14 + 0.36 * i, to: 55 });
+      if (samples.thud) sample(samples.thud, { rate: 1.15 + 0.2 * rand(), level: 0.1 + 0.3 * i });
+      if (i > 0.35) for (let k = 0; k < 3; k++) burst(0.03, { type: 'bandpass', freq: 2200 + 1800 * rand(), q: 2, level: 0.12 * i, when: 0.02 + 0.05 * rand(), offset: spot() });
+    },
     shift(i) {
       burst(0.035, { type: 'bandpass', freq: 1500, q: 1.2, level: 0.16 * i });
       tone(150, 0.06, { level: 0.14 * i, to: 80, when: 0.02 });
@@ -968,7 +983,7 @@ export function createAudio(opts = {}) {
      */
     get debug() {
       const previewing = !!preview && ac.currentTime < preview.end;
-      return { graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, previewing, previewVoices: previewVoices.size };
+      return { graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
     },
 
     /**
@@ -1003,6 +1018,7 @@ export function createAudio(opts = {}) {
     stopEngine() {
       if (g) stopPreview();
       wantedSpec = null;
+      others?.stop();
       engine?.stop();
       engine = null;
       if (ac) { muteLoops(); cutNitro(); }
@@ -1031,6 +1047,24 @@ export function createAudio(opts = {}) {
       updateNitro(car, speed01, step);
       updateMechanics(car, step);
     },
+
+    /**
+     * The other cars of an online room, once per frame while driving (js/audio/others.js). Without calls they fade out.
+     * @param {Array<{ id, car, spec, parts? }>} cars
+     * @param {{ x, y, z, rx, rz, vx, vz }} ear listener: position, right side, velocity
+     */
+    updateOthers(cars, ear, dt) {
+      if (!running() || !wantedSpec) return;
+      others ??= createOthers(ac, { noise: g.noise, out: g.view.others, samples: () => samples, squeal: () => squealSources(samples) });
+      const t = ac.currentTime;
+      g.others.gain.cancelScheduledValues(t);
+      g.others.gain.setTargetAtTime(1, t, 0.05);
+      g.others.gain.setTargetAtTime(0, t + LOOP_TIMEOUT, 0.06);
+      others.update(cars, ear, clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1));
+    },
+
+    /** Leave the room: the other cars fall silent. */
+    stopOthers() { others?.stop(); },
 
     /** One exhaust pop (an event of js/car/backfire.js), intensity 0..1, `when` s from now. Needs a running engine. */
     pop(intensity, when = 0, first = false) {
