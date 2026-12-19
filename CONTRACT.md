@@ -650,3 +650,19 @@ its start 2.5 s after the finish), turns the ghost off, builds the other cars an
 (sent to the room on every graded exit) and tandem points; each frame sends the car state (the client throttles to 20 Hz),
 refreshes the player list 4 times a second, and Tab or the pad's View button shows the scoreboard. `leaveRoom()` on Leave room,
 Quit, a normal race start, or a lost connection. `?room=CODE` opens the online screen with the code. Debug: `DRIFTLINE.online()`.
+
+### Rooms on Cloudflare (2026-12-19)
+
+Spec `docs/superpowers/specs/2026-12-19-cloudflare-rooms-design.md`. GitHub Pages connects to a Worker, `npm start` to its own server.
+
+```js
+// js/net/server.js: ROOM_SERVER ('' = none), roomUrl(location, code|null) -> ws address | null (no room server for this copy)
+// server/rooms.mjs: createRooms({ now, random, code }): code = host only this one room
+// cloudflare/worker.mjs: default { fetch }, class Room (Durable Object, one per code). wrangler.jsonc: bindings ROOMS, CONNECTS, var ALLOWED_ORIGINS
+```
+
+The room is part of the address (`/net?create=1`, `/net?room=CODE`), so a client connection belongs to one room: main.js makes a
+new client for every create or join. Files the Worker imports must stay free of DOM, three.js and Node built-ins.
+
+Run start (main.js): `beginRun` shows a failed start as text and returns to a menu; `warmUp` waits at most COMPILE_WAIT (12 s) for the
+parallel shader compile; a lost WebGL context shows a message.

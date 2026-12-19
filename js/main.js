@@ -35,6 +35,7 @@ import { createNetClient } from './net/client.js';
 import { createRemoteCars } from './net/remote.js';
 import { createTandem } from './game/tandem.js';
 import { MAX_PLAYERS, cleanName, isCode } from './net/protocol.js';
+import { roomUrl } from './net/server.js';
 
 const { buildTrack } = trackModule;
 
@@ -49,6 +50,7 @@ await nextPaint();
 const MAX_STEPS = 12;          // per frame; below 10 fps the game slows down instead of jumping
 const FLIP_RESET_TIME = 2;     // s on the roof or side before the automatic reset
 const RESULT_DELAY = 1.6;      // s between crossing the finish and the result screen
+const COMPILE_WAIT = 12000;    // ms the parallel shader compile may take before the warm-up frames go on without it
 /** The garage build of a car (saved), and the car spec its parts give. */
 const buildOf = (carId) => save.garage(carId);
 const specOf = (carId) => buildSpec(CAR_SPECS[carId] ? carId : 'kaido86', buildOf(carId));
@@ -398,11 +400,13 @@ async function roomLink(code) {
   return `${base}?room=${code}`;
 }
 
-/** A connected client, made once per room. Its events keep the HUD and the other cars in step. */
-async function connectNet() {
-  if (online.net?.connected) return online.net;
+/**
+ * A connected client, made once per room. Its events keep the HUD and the other cars in step.
+ * @param {string} url the room's address: a connection belongs to one room and is never used for another
+ */
+async function connectNet(url) {
   online.net?.leave();
-  const net = createNetClient({});
+  const net = createNetClient({ url });
   await net.connect();
   online.net = net;
   const sync = () => online.remotes?.sync(net.players, net.id);
@@ -429,11 +433,11 @@ async function connectNet() {
 }
 
 /** The room's connection is gone: back to the online screen with a message. */
-function roomLost() {
+function roomLost(error = 'Connection to the room was lost') {
   leaveRoom();
   game.attractReady = false;
   menu.showTitle();
-  menu.showOnline?.({ error: 'Connection to the room was lost' });
+  menu.showOnline?.({ error });
 }
 
 /** Into the room's session on its track: endless laps, zone grades and tandem points for everyone to see. */
@@ -564,7 +568,7 @@ const onlineHooks = {
     const nick = cleanName(name);
     if (!nick) throw new Error('Pick a nickname');
     save.set({ nick });
-    const net = await connectOrFail();
+    const net = await connectOrFail(null);
     const carId = game.config.carId;
     const w = await net.create({ name: nick, car: carId, look: buildOf(carId), track: defOf(trackId).id }).catch(netError);
     return { code: w.code, link: await roomLink(w.code) };
@@ -575,7 +579,7 @@ const onlineHooks = {
     code = String(code ?? '').toUpperCase();
     if (!isCode(code)) throw new Error('No room with this code');
     save.set({ nick });
-    const net = await connectOrFail();
+    const net = await connectOrFail(code);
     const carId = game.config.carId;
     const w = await net.join({ code, name: nick, car: carId, look: buildOf(carId) }).catch(netError);
     return { code: w.code, trackId: w.track };
@@ -593,14 +597,16 @@ const onlineHooks = {
 
 /** A server error as a message the online screen can show. */
 const NET_ERRORS = { full: 'Room is full', 'no-room': 'No room with this code', 'bad-name': 'Pick another nickname', closed: 'Server not reachable' };
-function netError(e) { throw new Error(NET_ERRORS[e?.code] ?? 'Something went wrong, try again'); }
+function netError(e) {
+  if (!online.active) leaveRoom(); // refused: do not keep a connection without a room
+  throw new Error(NET_ERRORS[e?.code] ?? 'Something went wrong, try again');
+}
 
-/** Connect, or an error the online screen can show. */
-async function connectOrFail() {
-  try { return await connectNet(); } catch {
-    // The static GitHub Pages copy has no room server: say where online play works.
-    throw new Error(location.hostname.endsWith('github.io') ? 'Online needs the game server (npm start)' : 'Server not reachable');
-  }
+/** Connect for the room `code` (null: a new one), or an error the online screen can show. */
+async function connectOrFail(code) {
+  const url = roomUrl(location, code);
+  if (!url) throw new Error('Online is not available here yet');
+  try { return await connectNet(url); } catch { throw new Error('Server not reachable'); }
 }
 
 // --- menu flow ----------------------------------------------------------------------------------
@@ -757,6 +763,20 @@ const menu = createMenu(ui, {
  * session: an online room's drift session on this track.
  */
 async function beginRun(config, session = false) {
+  try {
+    await loadRun(config, session);
+  } catch (e) {
+    // Never leave the player on an endless loading note: say what failed, then back to a menu.
+    console.error('DRIFTLINE: start failed', e);
+    menu.loading(`Could not start: ${e?.message ?? e}`);
+    await new Promise((done) => setTimeout(done, 4000));
+    menu.loading(null);
+    if (session) roomLost('Could not load the track: ' + (e?.message ?? e));
+    else { leaveRoom(); game.attractReady = false; menu.showTitle(); }
+  }
+}
+
+async function loadRun(config, session) {
   audio.unlock();
   showroom?.pause();
   const other = track.def.id !== defOf(config.trackId).id;
@@ -996,6 +1016,11 @@ function resize() {
   redraw = true; // a resized canvas is blank
 }
 window.addEventListener('resize', resize);
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  console.error('DRIFTLINE: WebGL context lost');
+  menu.loading('The browser reset the graphics. Reload the page (lower the graphics in Settings if it happens again).');
+});
 resize();
 
 // Sound needs a user gesture; the first click or key anywhere is one.
@@ -1088,8 +1113,11 @@ function present(dt) {
 async function warmUp(wait = true) {
   if (!game.view) return;
   if (wait) {
-    try { await (post ? post.compileScene(scene, camera) : renderer.compileAsync(scene, camera)); }
-    catch { /* no parallel compile: the frames below compile */ }
+    try {
+      // Some drivers never report a program as done (or the context was lost): go on after COMPILE_WAIT.
+      const compiling = post ? post.compileScene(scene, camera) : renderer.compileAsync(scene, camera);
+      await Promise.race([compiling, new Promise((done) => setTimeout(done, COMPILE_WAIT))]);
+    } catch { /* no parallel compile: the frames below compile */ }
   }
   const view = game.view, mode = game.viewMode ?? 'chase';
   const others = new Set([...views.values()].filter((v) => v !== view).map((v) => v.group));

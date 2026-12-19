@@ -669,7 +669,7 @@ export function createMenu(root, o) {
   const copyButton = button('menu-item.ol-copy', 'Copy link', () => copyLink());
   const roomBox = h('div.panel-section.room-box', { hidden: true },
     h('span.section-label', null, 'Your room'), roomCode, roomLink, copyButton,
-    h('p.panel-line', null, 'Friends on the same network open the link, or join with the code.'));
+    h('p.panel-line', null, 'Friends open the link, or join with the code.'));
   const olCreate = h('div.panel-section.ol-create', null, h('span.section-label', null, 'Track for a new room'), h('div.ol-cards', null, olCards));
   const olJoin = h('label.panel-section.ol-join', null, h('span.section-label', null, 'Join with code'), codeInput);
   const createTile = tile('ol-create-tile', icon('create'), 'Create room', () => createRoom());

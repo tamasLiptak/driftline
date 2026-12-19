@@ -1,5 +1,5 @@
 // DRIFTLINE online rooms: the room relay logic. Pure, no sockets: a transport calls connect() per
-// connection and feeds it text. Hosting (the dev server today, Cloudflare later) is a thin adapter.
+// connection and feeds it text. Hosts are thin adapters: server/index.cjs (npm start), cloudflare/worker.mjs.
 // Rules: docs/superpowers/specs/2026-12-18-online-rooms-design.md (Server rules).
 import { MAX_PLAYERS, MAX_MSGS_PER_SEC, MAX_MESSAGE_BYTES, makeCode, cleanName, parseClient } from '../js/net/protocol.js';
 
@@ -7,15 +7,17 @@ const RATE_WINDOW_MS = 1000;
 const CODE_TRIES = 1000;
 
 /**
- * @param {{ now?: () => number, random?: () => number }} [opts]
+ * @param {{ now?: () => number, random?: () => number, code?: string|null }} [opts] code: host only this one
+ *   room (a Cloudflare Durable Object is one room) instead of picking codes
  */
-export function createRooms({ now = Date.now, random = Math.random } = {}) {
+export function createRooms({ now = Date.now, random = Math.random, code: only = null } = {}) {
   /** @type {Map<string, { code: string, track: string, host: number, players: Map<number, object> }>} */
   const rooms = new Map();
   let clients = 0;
   let nextId = 1;
 
   function newCode() {
+    if (only) return rooms.has(only) ? null : only;
     for (let i = 0; i < CODE_TRIES; i++) {
       const c = makeCode(random);
       if (!rooms.has(c)) return c;
