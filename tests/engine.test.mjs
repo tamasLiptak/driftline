@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   engineProfile, renderEngineLoop, renderPop, cycleLength, seamlessLoop,
-  sampleBlend, samplePlaybackRate, layerMix, SAMPLE_FADE, SAMPLE_RPM
+  sampleBlend, samplePlaybackRate, layerMix, SAMPLE_FADE, SAMPLE_RPM, sixLayers, sixMix, SIX_FADES
 } from '../js/audio/engine.js';
 
 const SR = 44100;
@@ -277,4 +277,94 @@ test('engine: turbo blows off on a lift at high spool; cold-air intake is louder
   const cold = renderVoice({ script: pull, setup: (v) => v.setParts({ intake: 'cold-air' }) });
   assert.ok(rms(diff(cold, stock), SR, 2 * SR - 1) > 0.005, 'cold-air intake sounds different');
   assert.ok(peak(cold) <= 0.95 && nanCount(cold) === 0);
+});
+
+// ---- Straight six: four recordings over the whole range ----
+import { readFileSync } from 'node:fs';
+import { SAMPLES, loadSamples } from '../js/audio/samples.js';
+
+const SIX_SPEC = { id: 'raijinGt', redline: 7400, powerKw: 180 };
+const SIX_KEYS = ['sixIdle', 'sixLow', 'sixMid', 'sixHigh'];
+let allSamples = null;
+const recordings = () => (allSamples ??= loadSamples(new TestAudioContext({ sampleRate: SR }), async (url) => {
+  const b = readFileSync(new URL(`../${url}`, import.meta.url));
+  return b.buffer.slice(b.byteOffset, b.byteOffset + b.length);
+}));
+/** Strength of one frequency in a signal, against its RMS. */
+const toneShare = (x, f) => {
+  let c = 0, s = 0, e = 0;
+  x.forEach((v, i) => { const a = 2 * Math.PI * f * i / SR; c += v * Math.cos(a); s += v * Math.sin(a); e += v * v; });
+  return Math.sqrt(2 * (c * c + s * s) / (x.length * e));
+};
+
+test('sixLayers: equal power, at most two recordings at once, in order of speed', () => {
+  let last = -1;
+  for (let rpm = 600; rpm <= 8000; rpm += 50) {
+    const g = sixLayers(rpm);
+    assert.ok(Math.abs(g.reduce((s, v) => s + v * v, 0) - 1) < 1e-9, `power at ${rpm}`);
+    assert.ok(g.filter((v) => v > 1e-6).length <= 2, `layers at ${rpm}: ${g}`);
+    const centre = g.reduce((s, v, i) => s + v * v * i, 0);
+    assert.ok(centre >= last - 1e-9, `order at ${rpm}`);
+    last = centre;
+    // No recording is pitched by more than 1.8 times while it is heard.
+    g.forEach((v, i) => { if (v > 0.3 && rpm >= 850 && rpm <= 7400) { const r = rpm / SAMPLES[SIX_KEYS[i]].rpm; assert.ok(r < 1.8 && r > 1 / 1.8, `${SIX_KEYS[i]} x${r} at ${rpm}`); } });
+  }
+  assert.equal(SIX_FADES.length, SIX_KEYS.length - 1);
+});
+
+test('sixMix: recordings lead at idle and under load, step back on the overrun', () => {
+  assert.ok(sixMix(850, 0).sample > 0.75);
+  for (const rpm of [1500, 4000, 7000]) assert.ok(sixMix(rpm, 1).sample > 0.85 && sixMix(rpm, 1).synth > 0.3);
+  assert.ok(sixMix(6000, 0).sample < 0.4 && sixMix(6000, 0).synth > 0.9);
+});
+
+test('six recordings: loop points hold whole cycles, join without a click and carry the stated speed', async () => {
+  const samples = await recordings();
+  let bytes = 0;
+  for (const key of SIX_KEYS) {
+    const { url, rpm, loop } = SAMPLES[key], x = samples[key].getChannelData(0);
+    bytes += readFileSync(new URL(`../${url}`, import.meta.url)).length;
+    const [a, b] = loop.map((t) => Math.round(t * SR)), cycles = (b - a) / SR * rpm / 120;
+    assert.ok(Math.abs(cycles - Math.round(cycles)) < 0.002, `${key}: ${cycles} cycles`);
+    assert.ok(b < x.length, `${key} ends inside the file`);
+    // What follows the loop end is what follows the loop start.
+    for (let i = 0; i < 400; i++) assert.ok(Math.abs(x[a + i] - x[b + i]) < 1e-3, `${key} joins at ${i}`);
+    const firing = rpm / 20, body = x.slice(a, b);
+    assert.ok(toneShare(body, firing) > 0.2, `${key}: firing tone ${toneShare(body, firing)}`);
+    assert.ok(toneShare(body, firing) > 5 * toneShare(body, firing * 1.13), `${key} is tuned`);
+  }
+  assert.ok(bytes < 720 * 1024, `${bytes} bytes`);
+});
+
+test('six voice: recordings follow the engine speed; with one missing it stays fully synthesized', async () => {
+  const samples = await recordings();
+  for (const [rpm, load] of [[850, 0], [1400, 1], [3500, 1], [6600, 1]]) {
+    const script = (t, car) => { car.rpm = rpm / SIX_SPEC.redline; car.throttle = load; };
+    const synth = renderVoice({ spec: SIX_SPEC, seconds: 1.5, script });
+    const out = renderVoice({ spec: SIX_SPEC, seconds: 1.5, script, samples });
+    assert.equal(nanCount(out), 0);
+    const from = Math.round(SR * 0.5), level = db(rms(out, from, out.length)) - db(rms(synth, from, synth.length));
+    assert.ok(Math.abs(level) < 3.5, `${rpm} rpm: ${level} dB against the synth`);
+    assert.ok(peak(diff(out, synth)) > 0.05, `recordings are heard at ${rpm}`);
+  }
+  const script = (t, car) => { car.rpm = 0.2 + t * 0.5; car.throttle = 1; };
+  const { sixMid, ...without } = samples;
+  assert.ok(peak(diff(renderVoice({ spec: SIX_SPEC, seconds: 1, script, samples: without }), renderVoice({ spec: SIX_SPEC, seconds: 1, script }))) < 1e-9);
+});
+
+test('six voice: no click when revving through all recordings, and the other engines do not use them', async () => {
+  const samples = await recordings();
+  const sweep = (t, car) => { car.throttle = 1; car.rpm = 0.12 + t * 0.35; };
+  const out = renderVoice({ spec: SIX_SPEC, seconds: 2.5, script: sweep, samples });
+  // A click is one step far above the steps around it.
+  let worst = 0;
+  for (let w = SR >> 2; w + 1024 < out.length; w += 512) {
+    const steps = Array.from({ length: 1024 }, (_, i) => Math.abs(out[w + i + 1] - out[w + i])).sort((a, b) => b - a);
+    worst = Math.max(worst, steps[0] / steps[10]);
+  }
+  assert.ok(worst < 4, `largest step ${worst} times its neighbours`);
+  const only = Object.fromEntries(SIX_KEYS.map((k) => [k, samples[k]]));
+  for (const spec of [FOUR_SPEC, V8_SPEC]) {
+    assert.ok(peak(diff(renderVoice({ spec, seconds: 1, script: sweep, samples: only }), renderVoice({ spec, seconds: 1, script: sweep }))) < 1e-9, spec.id);
+  }
 });

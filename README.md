@@ -98,5 +98,5 @@ DRIFTLINE.ghost();                             // loaded ghost, whether it is dr
 Fonts: Barlow and Barlow Condensed by The Barlow Project Authors, SIL Open Font License 1.1, see
 [`fonts/LICENSE-barlow.txt`](fonts/LICENSE-barlow.txt) and [`fonts/LICENSE-barlow-condensed.txt`](fonts/LICENSE-barlow-condensed.txt).
 
-Sound: Recordings from OpenGameArt under CC0 and CC-BY 3.0 (engine loop, two tire squeals, nitro hisses, handbrake, shifter,
+Sound: Recordings from OpenGameArt and Freesound under CC0 and CC-BY 3.0 (engine loops, two tire squeals, nitro hisses, handbrake, shifter,
 thud, fire roar), see [`audio/CREDITS.md`](audio/CREDITS.md). Every other sound is synthesized in code.

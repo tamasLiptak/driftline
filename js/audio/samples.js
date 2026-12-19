@@ -5,6 +5,16 @@
 export const SAMPLES = {
   /** Four-cylinder exhaust loop, 4 s. Harmonics every 87 Hz: half the firing rate, so about 5220 rpm. */
   engineFour: { url: 'audio/engine-four.wav', rpm: 5220 },
+  // Straight six at four engine speeds. Seamless between `loop` [start s, end s]: the files carry 20 ms more on both
+  // sides, so resampling on load cannot put a click at the loop points. All start on the same firing phase.
+  /** Idle, heard from the engine bay. */
+  sixIdle: { url: 'audio/engine-six-idle.wav', rpm: 757, loop: [0.02, 2.39789] },
+  /** Just above idle through an open exhaust. */
+  sixLow: { url: 'audio/engine-six-low.wav', rpm: 1400, loop: [0.02, 1.47714] },
+  /** Pulling on a dyno at middle speed. */
+  sixMid: { url: 'audio/engine-six-mid.wav', rpm: 3549.3, loop: [0.02, 2.45429] },
+  /** The same pull near the top, turbo whistle filtered out. */
+  sixHigh: { url: 'audio/engine-six-high.wav', rpm: 6000, loop: [0.02, 1.78] },
   /** Tire squeal, 3 s, squeal pitch about 474 Hz. Not seamless: play it in short overlapping grains. */
   tireSqueal: { url: 'audio/tire-squeal.wav', pitch: 474 },
   /** Second tire squeal, 1 s, squeal pitch about 531 Hz, quieter by RMS than the first (gain evens it out). */

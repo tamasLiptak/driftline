@@ -1,6 +1,6 @@
 # Sound credits
 
-The recordings in this folder come from OpenGameArt and are used under
+The recordings in this folder come from OpenGameArt and Freesound and are used under
 [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) or
 [CC0](https://creativecommons.org/publicdomain/zero/1.0/) as listed.
 
@@ -10,6 +10,10 @@ plays if the file fails to load.
 | File | Original | Author | Licence | Changes |
 |---|---|---|---|---|
 | `engine-four.wav` | [Car Engine Loop 96kHz, 4s](https://opengameart.org/node/6576) (`engine-loop-1.wav`) | qubodup | CC-BY 3.0 | mixed to mono, resampled to 44.1 kHz 16-bit, normalized to -1 dBFS |
+| `engine-six-idle.wav` | [BMW 320 1988..wav](https://freesound.org/people/ninebilly/sounds/173005/) (OGG preview) | ninebilly | CC0 | mixed to mono, resampled to 44.1 kHz 16-bit, 15 engine cycles cut from 2.9-5.75 s, speed evened to 757 rpm, level evened, background damped, made seamless with a crossfade, normalized to -1 dBFS |
+| `engine-six-low.wav` | [Inline Six.wav](https://freesound.org/people/dudebrobrodude/sounds/466715/) (OGG preview) | dudebrobrodude | CC0 | the same steps: 17 engine cycles from 0.95-2.7 s, evened to 1400 rpm |
+| `engine-six-mid.wav` | [Import car revs on Chassis Dyno with Turbo.wav](https://freesound.org/people/editboy23/sounds/496171/) (OGG preview) | editboy23 | CC0 | the same steps: 72 engine cycles from 15.2-18.6 s, evened to 3550 rpm |
+| `engine-six-high.wav` | the same recording as `engine-six-mid.wav` | editboy23 | CC0 | the same steps: 88 engine cycles from 22.2-24.0 s, evened to 6000 rpm, lowpass at 4.2 kHz (takes out the turbo whistle) |
 | `tire-squeal.wav` | [Car tire squeal skid loop](https://opengameart.org/content/car-tire-squeal-skid-loop) (`tires_squal_loop.wav`) | Tom Haigh (audible-edge) | CC-BY 3.0 | resampled to 44.1 kHz 16-bit, normalized to -1 dBFS |
 | `tire-squeal-2.wav` | [Car Tire Skid Squealing](https://opengameart.org/content/car-tire-skid-squealing) (`carskid.7z`, `skid-loop.wav`) | Mike Koenig | CC-BY 3.0 | mixed to mono, 16-bit, DC removed, normalized to -1 dBFS, 3 ms fade in and 5 ms fade out |
 | `nitro-ignite.wav` | [Steam release sounds](https://opengameart.org/content/steam-release-sounds) (`steam_hisses.zip`, marker #1) | bart | CC0 | mixed to mono, 16-bit, cut to the first 0.87 s (the audible part), DC removed, normalized to -1 dBFS, 2 ms fade in, 30 ms fade out |

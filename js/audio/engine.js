@@ -14,7 +14,8 @@
 //   limiter only give a quiet crackle tick;
 // - nitro (car.boosting): more intake roar, a saturated copy mixed in, about 2.5 dB louder;
 // - prepared parts, off by default: turbo (spool whine, blow-off, optional flutter) and a cold-air intake.
-// The four-cylinder car also gets a recorded engine loop on top at high rpm (see `layerMix`).
+// The four-cylinder car also gets a recorded engine loop on top at high rpm (see `layerMix`). The straight six
+// has recordings at four engine speeds and plays them over the whole range (see `sixLayers` and `sixMix`).
 import { SAMPLES } from './samples.js';
 
 /**
@@ -255,6 +256,41 @@ export function layerMix(rpm, load) {
   return { sample: b * (0.3 + 0.7 * l), synth: 1 - 0.6 * b * (0.35 + 0.65 * l) };
 }
 
+/**
+ * Straight six: where one recording hands over to the next, [from rpm, to rpm] between neighbours of
+ * idle, low, mid, high. Each one is then pitched by less than about 1.8 times up or down.
+ */
+export const SIX_FADES = [[950, 1350], [1950, 2650], [4300, 5300]];
+
+/**
+ * Gains of the four straight-six recordings at an engine speed: at most two play at once, at equal power.
+ * @param {number} rpm
+ * @returns {number[]} idle, low, mid, high
+ */
+export function sixLayers(rpm) {
+  const up = SIX_FADES.map(([a, b]) => smoothstep(a, b, rpm));
+  return [0, 1, 2, 3].map((i) => Math.sqrt((i ? up[i - 1] : 1) * (i < 3 ? 1 - up[i] : 1)));
+}
+
+/**
+ * Straight six: levels of the recordings and of the synthesized engine under them. The recordings lead at idle and
+ * under load; on the overrun at speed they step back and the synth's burble comes through.
+ * @param {number} rpm
+ * @param {number} load 0..1
+ * @returns {{ sample: number, synth: number }}
+ */
+export function sixMix(rpm, load) {
+  const l = clamp01(load), coast = lerp(0.8, 0.35, smoothstep(1000, 3000, rpm));
+  const sample = lerp(coast, 0.9, l);
+  return { sample, synth: Math.sqrt(1 - sample * sample) };
+}
+
+/** Recorded layers by engine: the recordings, their level against the synth (by RMS), their gains and the mix. */
+const RECORDED = {
+  four: { keys: ['engineFour'], levels: [SAMPLE_LEVEL], layers: () => [1], mix: layerMix },
+  six: { keys: ['sixIdle', 'sixLow', 'sixMid', 'sixHigh'], levels: [0.48, 0.52, 0.8, 0.78], layers: sixLayers, mix: sixMix }
+};
+
 /** Gain that brings looped white noise (uniform, RMS 0.577) through a 2-pole lowpass at fc to RMS 1. */
 const noiseGain = (fc, sampleRate) => Math.sqrt(sampleRate / 2 / (fc * 1.11)) / 0.577;
 
@@ -271,7 +307,7 @@ function cached(key, make) {
  * @param {AudioNode} dest
  * @param {AudioBuffer} noise shared white noise loop
  * @param {object} spec CarSpec
- * @param {{ engineFour?: AudioBuffer, nitroEnd?: AudioBuffer }} [samples] from loadSamples(); may also come
+ * @param {{ [key: string]: AudioBuffer }} [samples] engineFour, sixIdle/sixLow/sixMid/sixHigh, nitroEnd; from loadSamples(); may also come
  *   later via setSamples(). nitroEnd is the turbo blow-off.
  * spec.parts (optional): { turbo?: boolean, intake?: 'stock' | 'cold-air', flutter?: boolean }, see setParts().
  * @param {{ spoolUp?: number, whine?: number }} [opts] for the garage preview: spoolUp, turbo spool lag in s
@@ -308,14 +344,25 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
     b.copyToChannel(data, 0);
     return b;
   };
-  const loop = (buffer, to, offset = 0) => {
+  const loop = (buffer, to, offset = 0, when = 0, ends = null) => {
     const s = ac.createBufferSource();
     s.buffer = buffer;
     s.loop = true;
+    if (ends) [s.loopStart, s.loopEnd] = ends;
     s.connect(to);
-    s.start(0, offset % buffer.duration);
+    s.start(when, offset % buffer.duration);
     sources.push(s);
     return s;
+  };
+  /** Seamless copy of a recording, made once. */
+  const seamless = (rec) => {
+    if (!sampleCache.has(rec)) {
+      const data = seamlessLoop(rec.getChannelData(0), rec.sampleRate);
+      const b = ac.createBuffer(1, data.length, rec.sampleRate);
+      b.copyToChannel(data, 0);
+      sampleCache.set(rec, b);
+    }
+    return sampleCache.get(rec);
   };
   const pulseLoop = (load, to) => loop(toBuffer(cached(`${p.name}/${sr}/${load}`, () => renderEngineLoop(p, sr, load))), to);
 
@@ -374,9 +421,9 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
   fade.connect(boostDry).connect(dest);
   fade.connect(shaper((x) => Math.tanh(x * SAT_DRIVE) / Math.tanh(SAT_DRIVE))).connect(satGain).connect(dest);
 
-  // Recorded layer (four-cylinder only), built when the recording is there.
-  const wantsSample = p === PROFILES.four;
-  let sampleSrc = null, sampleGain = null, sampleTone = null;
+  // Recorded layers, built when all recordings of this engine are there.
+  const recorded = RECORDED[p.name];
+  let recLayers = null, sampleGain = null, sampleTone = null;
   let blowOffBuffer = null; // samples.nitroEnd, pitched down for the turbo blow-off
 
   let load = 0, gear = null, shiftCut = 0, limiterPhase = 0, limiterCut = false;
@@ -493,20 +540,22 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
     /** Hand over the recordings once loaded; the engine keeps running. */
     setSamples(s) {
       if (s?.nitroEnd?.getChannelData) blowOffBuffer = s.nitroEnd;
-      const rec = s?.engineFour;
-      if (stopped || sampleSrc || !wantsSample || !rec?.getChannelData || rec.length < 4096) return;
-      if (!sampleCache.has(rec)) {
-        const data = seamlessLoop(rec.getChannelData(0), rec.sampleRate);
-        const b = ac.createBuffer(1, data.length, rec.sampleRate);
-        b.copyToChannel(data, 0);
-        sampleCache.set(rec, b);
-      }
-      const buf = sampleCache.get(rec);
+      const recs = recorded?.keys.map((key) => s?.[key]);
+      if (stopped || recLayers || !recs?.every((rec) => rec?.getChannelData && rec.length >= 4096)) return;
       sampleTone = filter('lowpass', 4000, 0.6);
       sampleGain = gain(0);
-      sampleSrc = loop(buf, sampleTone);
-      sampleSrc.playbackRate.value = samplePlaybackRate(rpmNow);
-      wowDepth.connect(sampleSrc.detune);
+      const gains = recorded.layers(rpmNow);
+      // All layers start at one exact time: they then stay on the same firing phase and blend without beating.
+      const when = recs.length > 1 ? ac.currentTime + 0.02 : 0;
+      recLayers = recs.map((rec, i) => {
+        const { rpm, loop: ends } = SAMPLES[recorded.keys[i]];
+        const layer = { rpm, level: recorded.levels[i], gain: gain(gains[i] * recorded.levels[i]) };
+        layer.src = loop(ends ? rec : seamless(rec), layer.gain, ends?.[0], when, ends);
+        layer.src.playbackRate.value = rpmNow / rpm;
+        wowDepth.connect(layer.src.detune);
+        layer.gain.connect(sampleTone);
+        return layer;
+      });
       sampleTone.connect(sampleGain).connect(fade);
     },
 
@@ -599,10 +648,14 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
       amDepth.gain.setTargetAtTime(lerp(p.am[0], p.am[1], coast) * (1 + 0.6 * (1 - rev)) * noiseGain(amFc, sr), t, 0.05);
       wowDepth.gain.setTargetAtTime(lerp(p.cents[0], p.cents[1], coast) * (1 + 0.7 * (1 - rev)) * noiseGain(9, sr), t, 0.05);
 
-      if (sampleSrc) {
-        const mix = layerMix(rpm, load);
-        sampleSrc.playbackRate.setTargetAtTime(samplePlaybackRate(rpm) * wobble, t, 0.018);
-        sampleGain.gain.setTargetAtTime(mix.sample * SAMPLE_LEVEL, t, 0.03);
+      if (recLayers) {
+        const mix = recorded.mix(rpm, load);
+        const gains = recorded.layers(rpm);
+        recLayers.forEach((layer, i) => {
+          layer.src.playbackRate.setTargetAtTime(rpm / layer.rpm * wobble, t, 0.018);
+          layer.gain.gain.setTargetAtTime(gains[i] * layer.level, t, 0.03);
+        });
+        sampleGain.gain.setTargetAtTime(mix.sample, t, 0.03);
         sampleTone.frequency.setTargetAtTime(2200 + 9000 * load, t, 0.04);
         synthMix.gain.setTargetAtTime(mix.synth, t, 0.03);
       }

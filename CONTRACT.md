@@ -222,9 +222,13 @@ Engine voice (`js/audio/engine.js`, used by audio.js): `createEngineVoice(ac, de
 It no longer schedules lift-off pops itself: they come from `js/car/backfire.js` through `audio.pop`. Shifts and the limiter only tick quietly.
 While `car.boosting` the engine is 2-3 dB louder and rougher. Turbo (spool whine, blow-off, optional flutter) and cold-air intake are built only when fitted.
 The four-cylinder voice adds the recorded `samples.engineFour` loop (playbackRate = rpm / 5220), faded in from 3500 to 4800 rpm.
+The straight six plays `sixIdle`, `sixLow`, `sixMid` and `sixHigh` (757, 1400, 3550 and 6000 rpm) over its whole range: `sixLayers(rpm)` crossfades
+neighbours at equal power, `sixMix(rpm, load)` sets recordings against synth. All four start together on the same firing phase and are
+pitched by the same engine speed, so they stay in step. If one of them is missing the six stays fully synthesized. The V8 has no recording.
+An entry with `loop: [start, end]` (seconds) is already seamless between these points and is played with `loopStart`/`loopEnd`.
 
 Recordings (`js/audio/samples.js`, files in `audio/`, credits in `audio/CREDITS.md`):
-`loadSamples(ac)` fetches and decodes `SAMPLES` (`engineFour`, `tireSqueal`, `tireSqueal2`, `nitroIgnite`, `nitroEnd`,
+`loadSamples(ac)` fetches and decodes `SAMPLES` (`engineFour`, `sixIdle`, `sixLow`, `sixMid`, `sixHigh`, `tireSqueal`, `tireSqueal2`, `nitroIgnite`, `nitroEnd`,
 `handbrake`, `shifter`, `thud`, `fireRoar`) once after unlock; a file
 that fails to load is just missing and the synthesized sound plays alone. The engine gets them through
 `createEngineVoice(ac, dest, noise, spec, samples)` and, when loading finishes later, `voice.setSamples(samples)`.
