@@ -29,19 +29,22 @@ function openEdges(parts) {
   return [...seen].filter(([, n]) => n === 1).map(([id]) => id.split('|').map((v) => v.split(' ').map(Number)));
 }
 
-test('the Raijin has an opening per lamp: one head lamp and two tail lamps a side', () => {
+test('the Raijin has its lamps, air intakes, number plate and diffuser in real openings', () => {
   assert.ok(CUT_CARS.includes('raijinGt'));
-  assert.deepEqual(DESIGNS.raijinGt.cuts.map((c) => c.name), ['head', 'tailOuter', 'tailInner']);
+  assert.deepEqual(DESIGNS.raijinGt.cuts.map((c) => c.name), 
+    ['head', 'grille', 'mouth', 'sideIntake', 'duct', 'tailOuter', 'tailInner', 'plate', 'valance']);
 });
 
 test('the skin around each opening has no crack: the only new open edges are the opening itself', () => {
   for (const id of CUT_CARS) {
     const body = new Body(DESIGNS[id]), plain = new Body({ ...DESIGNS[id], cuts: [] });
-    const open = openEdges(body.skin()).length - openEdges(plain.skin()).length;
-    const rims = body.cuts.reduce((n, loop) => n + loop.length, 0);
-    // The plain skin gains open edges only along its sill and centre line, through the two extra columns per opening.
+    // The left half is open along the centre line anyway, where the mirrored half continues it.
+    const aside = (b) => openEdges(b.skin()).filter((e) => !e.every((p) => Math.abs(p[0]) < 1e-4)).length;
+    // An opening across the centre line is an open line from one end of the centre line to the other.
+    const rims = body.cuts.reduce((n, loop) => n + loop.length - (loop.centre ? 1 : 0), 0);
+    // Each extra column splits one edge of the sill.
     const extra = body.columns().length - plain.columns().length;
-    assert.ok(open >= rims && open <= rims + extra * 3, `${id}: ${open} open edges, openings have ${rims}`);
+    assert.equal(aside(body) - aside(plain), rims + extra, `${id}: open edges`);
   }
 });
 
@@ -66,6 +69,13 @@ test('the skin leaves the inside of every opening free and faces outwards around
       }
     }
   }
+});
+
+test('an opening across the centre line starts and ends on it', () => {
+  const across = new Body(DESIGNS.raijinGt).cuts.filter((loop) => loop.centre);
+  assert.deepEqual(across.map((loop) => loop.name), ['grille', 'mouth', 'plate', 'valance']);
+  const body = new Body(DESIGNS.raijinGt), L = body.outline.length;
+  for (const loop of across) for (const [s] of [loop[0], loop[loop.length - 1]]) assert.ok(Math.min(Math.abs(s), Math.abs(s - L)) < 1e-6, `${loop.name} ends at s = ${s}`);
 });
 
 test('an opening that reaches into the shoulder is refused with a clear message', () => {

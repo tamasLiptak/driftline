@@ -89,11 +89,55 @@ function spoke(inner, outer, wIn, wOut, depth, split, concave, twist = 0) {
   return g;
 }
 
+/**
+ * Forged spoke, swept from the hub to the rim: wide at both ends, a flat machined face between bevels, dark flanks.
+ * Adds the face to `face` and the flanks to `side`; `x` is the plane of the face at the rim, `concave` how far it sinks to the hub.
+ */
+function forgedSpoke(face, side, turn, { inner, outer, wIn, wMid, wOut, x, depth, concave }) {
+  const N = 14, strip = (bucket, A, B) => {
+    const P = [], I = [];
+    for (let i = 0; i <= N; i++) {
+      const t = i / N, y = inner + (outer - inner) * t, e = t < 0.45 ? wIn + (wMid - wIn) * Math.sin(t / 0.45 * Math.PI / 2) : wMid + (wOut - wMid) * ((t - 0.45) / 0.55) ** 2.4;
+      const front = x - concave * (1 - t) ** 1.5;
+      for (const [k, c, d] of [A, B]) P.push(front - d, y, k * e + c);
+    }
+    for (let i = 0; i < N; i++) I.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals();
+    bucket.add(g.rotateX(turn));
+  };
+  const v = 0.007; // bevel width
+  strip(face, [-1, v, 0], [1, -v, 0]);
+  strip(face, [-1, 0, v * 0.8], [-1, v, 0]);
+  strip(face, [1, -v, 0], [1, 0, v * 0.8]);
+  strip(side, [-1, 0.003, depth], [-1, 0, v * 0.8]);
+  strip(side, [1, 0, v * 0.8], [1, -0.003, depth]);
+}
+
+/** Drilled disc with a hat in front, and a fixed caliper that follows the disc: [geometry, colour] pairs plus the caliper. */
+function sportBrake(rim, discX) {
+  const R = rim * 0.86, parts = [];
+  parts.push([latheX([[R * 0.6, discX - 0.024], [R, discX - 0.024], [R, discX - 0.015]], 48), '#5d6165']);
+  parts.push([latheX([[R, discX - 0.009], [R, discX], [R * 0.6, discX], [R * 0.585, discX - 0.004]], 48), '#8a8e92']);
+  parts.push([latheX([[R, discX - 0.015], [R - 0.004, discX - 0.012], [R, discX - 0.009]], 48), '#191b1d']);
+  parts.push([latheX([[R * 0.6, discX - 0.004], [R * 0.56, discX + 0.004], [R * 0.52, discX + 0.02], [0.03, discX + 0.022]], 36), '#26292d']);
+  const holes = new Bucket();
+  for (let k = 0; k < 48; k++) { const a = k / 48 * Math.PI * 2, r = R * (0.68 + 0.1 * (k % 3)); holes.add(new THREE.CircleGeometry(0.0038, 8).rotateY(Math.PI / 2).translate(discX + 0.0006, Math.cos(a) * r, Math.sin(a) * r)); }
+  parts.push([holes.build(), '#0a0b0c']);
+  const s = new THREE.Shape(), r0 = R * 0.62, r1 = Math.min(rim * 0.945, R + 0.016), w = 0.47;
+  s.absarc(0, 0, r1, -w, w, false); s.absarc(0, 0, r0, w * 0.92, -w * 0.92, true); s.closePath();
+  const body = new Bucket();
+  body.add(new THREE.ExtrudeGeometry(s, { depth: 0.058, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.006, bevelSegments: 3, curveSegments: 18 }));
+  for (const a of [-0.28, 0, 0.28]) body.add(new THREE.CylinderGeometry(0.017, 0.019, 0.01, 18).rotateX(Math.PI / 2).translate(Math.cos(a) * (r0 + r1) / 2, Math.sin(a) * (r0 + r1) / 2, 0.068));
+  // Shape plane x, y with depth z becomes wheel plane with the axle along x; the caliper sits behind the axle.
+  return { parts, caliper: body.build().rotateY(Math.PI / 2).rotateX(0.35).translate(discX - 0.044, 0, 0) };
+}
+
 // rim: rim radius / tire radius. lipW: visible width of the stepped outer lip. concave: hub sinks this far behind the lip.
 const STYLE = {
   kaido86: { rim: 0.72, spokes: 6, wIn: 0.018, wOut: 0.03, dish: 0.05, lipW: 0.026, concave: 0.012, split: false, color: '#9a7a3c', lip: '#e6e8ea', rough: 0.3, tire: 'DRIFTLINE GRIP 200' },
   brawlerV8: { rim: 0.78, spokes: 5, wIn: 0.03, wOut: 0.06, dish: 0.035, lipW: 0.012, concave: 0.02, split: true, color: '#24272b', lip: '#8d9399', rough: 0.34, tire: 'DRIFTLINE GRIP 240' },
-  raijinGt: { rim: 0.77, spokes: 6, wIn: 0.026, wOut: 0.036, dish: 0.034, lipW: 0.016, concave: 0.03, split: false, color: '#b9bec4', lip: '#dfe3e6', rough: 0.28, tire: 'DRIFTLINE GRIP 235' },
+  raijinGt: { rim: 0.77, spokes: 6, wIn: 0.033, wMid: 0.027, wOut: 0.05, dish: 0.03, lipW: 0.014, concave: 0.03, split: false, forged: true, brake: 'sport', color: '#8f959b', side: '#33373c', lip: '#c9ced2', rough: 0.3, tire: 'DRIFTLINE GRIP 235' },
 };
 const CALIPER = { kaido86: '#b5281f', brawlerV8: '#d6a21a', raijinGt: '#1f63c8' };
 
@@ -114,7 +158,7 @@ export function wheelStyle(id, { wheel = 'stock', wheelColor = 0 } = {}) {
   const st = STYLE[id] ?? STYLE.kaido86, p = WHEEL_PRESETS[wheel];
   if (!p) return { key: 'stock', ...st, twist: 0, cross: false, rivets: true };
   const finish = WHEEL_COLORS[wheelColor] ?? WHEEL_COLORS[0];
-  return { key: `${wheel}:${finish.id}`, ...p, rim: st.rim, tire: st.tire, color: finish.hex, lip: p.lip ?? finish.hex };
+  return { key: `${wheel}:${finish.id}`, ...p, rim: st.rim, tire: st.tire, brake: st.brake, color: finish.hex, lip: p.lip ?? finish.hex };
 }
 
 /**
@@ -128,10 +172,11 @@ export function rimGeometry(design, st) {
   const lip = latheX([[rim + 0.004, h * 0.86], [rim + 0.006, h * 0.8], [rim - 0.006, h * 0.77], [inRim + 0.002, face + 0.004], [inRim - 0.004, face]].reverse(), 64);
   const barrel = latheX([[inRim - 0.006, face], [rim - 0.02, -h * 0.8]].reverse(), 36);
 
-  const face3d = new Bucket(), hub = face - st.concave;
+  const face3d = new Bucket(), flanks = new Bucket(), hub = face - st.concave;
   for (const tw of st.cross ? [st.twist, -st.twist] : [st.twist ?? 0]) {
     for (let k = 0; k < st.spokes; k++) {
-      face3d.add(spoke(0.035, inRim - 0.004, st.wIn, st.wOut, 0.016, st.split, st.concave, tw).translate(face - 0.02, 0, 0).rotateX(k / st.spokes * Math.PI * 2));
+      if (st.forged) forgedSpoke(face3d, flanks, k / st.spokes * Math.PI * 2, { inner: 0.04, outer: inRim - 0.002, wIn: st.wIn, wMid: st.wMid, wOut: st.wOut, x: face - 0.004, depth: 0.026, concave: st.concave });
+      else face3d.add(spoke(0.035, inRim - 0.004, st.wIn, st.wOut, 0.016, st.split, st.concave, tw).translate(face - 0.02, 0, 0).rotateX(k / st.spokes * Math.PI * 2));
     }
   }
   face3d.add(latheX([[0.058, hub - 0.03], [0.056, hub + 0.006], [0.03, hub + 0.012], [0.026, hub + 0.02], [0.0001, hub + 0.022]], 24));
@@ -150,13 +195,14 @@ export function rimGeometry(design, st) {
   const discX = hub - 0.05;
   const disc = latheX([[0.05, discX - 0.02], [rim * 0.8, discX - 0.02], [rim * 0.8, discX], [0.05, discX]], 36);
   const backing = latheX([[rim - 0.02, -h * 0.5], [0.001, -h * 0.5]].reverse(), 24);
-  const caliper = roundBox(0.05, rim * 0.95, rim * 0.34, 0.016, 3).translate(discX - 0.008, 0, -rim * 0.66);
+  const sport = st.brake === 'sport' ? sportBrake(rim, discX) : null;
+  const caliper = sport?.caliper ?? roundBox(0.05, rim * 0.95, rim * 0.34, 0.016, 3).translate(discX - 0.008, 0, -rim * 0.66);
   const parts = new Bucket(), colors = [], c = new THREE.Color();
-  for (const [g, tint] of [[lip, st.lip], [barrel, '#0b0b0c'], [spokes, st.color], [disc, '#75797d'], [backing, '#0b0b0c']]) {
+  for (const [g, tint] of [[lip, st.lip], [barrel, '#0b0b0c'], [spokes, st.color], ...(flanks.size ? [[flanks.build(), st.side]] : []), ...(sport?.parts ?? [[disc, '#75797d']]), [backing, '#0b0b0c']]) {
     const n = g.attributes.position.count;
-    parts.add(g);
     c.set(tint);
     for (let i = 0; i < n; i++) colors.push(c.r, c.g, c.b);
+    parts.add(g);
   }
   const rimGeo = parts.build();
   rimGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));

@@ -63,6 +63,7 @@ export function createCarView(scene, spec, { build, color } = {}) {
   const s = model.group.scale, e = model.seat.eye;
   const eye = new THREE.Vector3(e.x * s.x, e.y * s.y - rest - drop, e.z * s.z + back);
   let eyeY = eye.y;
+  model.paint.userData.open?.(model.seat.open); // the player's own car shows its cabin through the glass
   // Planes of the cockpit cut-away box with outward normals: paint inside all six is not drawn.
   const c = model.seat.cutaway;
   const clipLocal = [[1, 0, 0, -c.x], [-1, 0, 0, -c.x], [0, 1, 0, -c.y1], [0, -1, 0, c.y0], [0, 0, 1, -c.z1], [0, 0, -1, c.z0]]
