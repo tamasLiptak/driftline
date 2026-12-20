@@ -89,6 +89,31 @@ test('nitro: start, resume, end and empty each play once, finite, no clipping', 
   assert.ok(loudest.start - loudest.resume >= 9, `resume only ${(loudest.start - loudest.resume).toFixed(1)} dB quieter`);
 });
 
+test('nitro ignition with recordings: gas first, then the blast, different every time, never clipping', async () => {
+  const samples = await realSamples();
+  const gap = 2.4, count = 5;
+  const { out } = render({ samples, engine: null, seconds: gap * count, script: (t, c, a) => { if (Math.round(t / FRAME) % Math.round(gap / FRAME) === 0) a.nitro('start'); } });
+  assert.equal(nanCount(out), 0);
+  const step = Math.round(gap / FRAME) * FRAME, takes = Array.from({ length: count }, (_, k) => out.slice(at(k * step), at(k * step + 2)));
+  for (const [k, take] of takes.entries()) {
+    assert.ok(peak(take) > 0.6 && peak(take) <= 0.95, `ignition ${k}: peak ${peak(take)}`);
+    assert.ok(db(rms(take, 0, at(0.02))) > -40, `ignition ${k} answers the key at once: ${db(rms(take, 0, at(0.02)))} dB`);
+    // The blast is the low part: below 400 Hz it must rise after the gas has started.
+    const low = (t) => 10 * Math.log10(bandPower(take, SR, [[30, 400]], at(t), 1024)[0]);
+    assert.ok(Math.max(low(0.04), low(0.08)) > low(0.01) + 2, `ignition ${k}: the blast follows the gas`);
+    assert.ok(db(rms(take, at(1.8), at(2))) < -60, `ignition ${k} is over`);
+    if (k) assert.ok(peak(diff(take, takes[k - 1])) > 0.1, `ignition ${k} sounds like the one before`);
+  }
+});
+
+test('nitro ignition: with one recording missing the valve hiss plays as before', async () => {
+  const { nitroGas, nitroFlame, nitroBang, ...old } = await realSamples();
+  const start = (samples) => render({ samples, engine: null, seconds: 1, script: (t, c, a) => { if (t === 0) a.nitro('start'); } }).out;
+  const before = start(old);
+  assert.ok(peak(before) > 0.2);
+  for (const set of [{ ...old, nitroGas, nitroFlame }, { ...old, nitroBang }]) assert.equal(peak(diff(start(set), before)), 0);
+});
+
 test('nitro end on stopEngine: the burn loop is at 0 within 100 ms', () => {
   const car = makeCar({ rpm: 0.7, throttle: 1, speed: 25, boosting: 1 });
   const { audio, ac } = render({ car, seconds: 1, script: (t, c, a) => { if (t === 0) a.nitro('start'); } });
@@ -251,7 +276,7 @@ test('samples missing: every new sound still plays through its synth fallback', 
 });
 
 test('recordings: all new files load, mono 44.1 kHz, under 1 MB together, and are used', async () => {
-  const keys = ['nitroIgnite', 'nitroEnd', 'handbrake', 'shifter', 'tireSqueal2', 'thud', 'fireRoar'];
+  const keys = ['nitroIgnite', 'nitroGas', 'nitroFlame', 'nitroBang', 'nitroEnd', 'handbrake', 'shifter', 'tireSqueal2', 'thud', 'fireRoar'];
   let bytes = 0;
   for (const k of keys) {
     assert.ok(SAMPLES[k]?.url, k);

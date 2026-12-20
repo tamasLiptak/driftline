@@ -21,6 +21,12 @@ export const SAMPLES = {
   tireSqueal2: { url: 'audio/tire-squeal-2.wav', pitch: 531, gain: 1.27 },
   /** Nitro ignition: steam valve "pssht", 0.87 s, almost all energy above 4 kHz. */
   nitroIgnite: { url: 'audio/nitro-ignite.wav' },
+  /** Nitrous oxide rushing out of a valve, 0.8 s, almost all energy above 3 kHz. */
+  nitroGas: { url: 'audio/nitro-gas.wav' },
+  /** Gas catching fire: a "whoomph" that swells and ends, 0.16 s; loudest `peak` s after its start. */
+  nitroFlame: { url: 'audio/nitro-flame.wav', peak: 0.068 },
+  /** Propane blast, 0.9 s, energy mostly below 600 Hz. */
+  nitroBang: { url: 'audio/nitro-bang.wav' },
   /** Nitro end: shorter steam release "pfff", 0.6 s. Pitched down and darker it is the turbo blow-off. */
   nitroEnd: { url: 'audio/nitro-end.wav' },
   /** Handbrake recorded inside a car: ratchet pull in [start s, length s], then a softer release click. */

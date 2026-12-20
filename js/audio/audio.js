@@ -686,9 +686,21 @@ export function createAudio(opts = {}) {
 
   // --- nitro ---------------------------------------------------------------------------------
   const NITRO = {
-    /** Ignition: the valve "pssht" (high-passed, pitch varies by 4 %) plus a low thump. */
+    /**
+     * Ignition: gas rushes out, catches fire with a swelling "whoomph", and the blast hits at its peak, 50-60 ms after
+     * the key. Pitch, balance and timing differ a little every time. Without these recordings: valve "pssht" and thump.
+     */
     start() {
-      const bus = g.nitroBus;
+      const bus = g.nitroBus, { nitroGas, nitroFlame, nitroBang } = samples;
+      if (nitroGas && nitroFlame && nitroBang) {
+        const gas = rand(), flameRate = 1.1 + 0.3 * rand(), hit = SAMPLES.nitroFlame.peak / flameRate;
+        sample(nitroGas, { rate: 0.92 + 0.16 * rand(), type: 'highpass', freq: 900, level: 0.34 + 0.12 * gas, bus });
+        if (samples.nitroIgnite) sample(samples.nitroIgnite, { rate: 0.94 + 0.12 * rand(), type: 'highpass', freq: 900, level: 0.4 - 0.16 * gas, bus });
+        sample(nitroFlame, { rate: flameRate, level: 0.4 + 0.08 * rand(), bus });
+        sample(nitroBang, { rate: 0.86 + 0.2 * rand(), level: 0.5 + 0.08 * rand(), when: hit, bus });
+        tone(66, 0.24, { level: 0.22, to: 36, attack: 0.004, when: hit, bus });
+        return;
+      }
       if (samples.nitroIgnite) sample(samples.nitroIgnite, { rate: 0.96 + 0.08 * rand(), type: 'highpass', freq: 900, level: 0.5, bus });
       else {
         burst(0.7, { type: 'highpass', freq: 2600, to: 4200, q: 0, level: 0.3, attack: 0.004, bus, offset: spot() });

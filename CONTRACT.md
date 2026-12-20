@@ -228,10 +228,14 @@ pitched by the same engine speed, so they stay in step. If one of them is missin
 An entry with `loop: [start, end]` (seconds) is already seamless between these points and is played with `loopStart`/`loopEnd`.
 
 Recordings (`js/audio/samples.js`, files in `audio/`, credits in `audio/CREDITS.md`):
-`loadSamples(ac)` fetches and decodes `SAMPLES` (`engineFour`, `sixIdle`, `sixLow`, `sixMid`, `sixHigh`, `tireSqueal`, `tireSqueal2`, `nitroIgnite`, `nitroEnd`,
+`loadSamples(ac)` fetches and decodes `SAMPLES` (`engineFour`, `sixIdle`, `sixLow`, `sixMid`, `sixHigh`, `tireSqueal`, `tireSqueal2`, `nitroIgnite`, `nitroGas`, `nitroFlame`, `nitroBang`, `nitroEnd`,
 `handbrake`, `shifter`, `thud`, `fireRoar`) once after unlock; a file
 that fails to load is just missing and the synthesized sound plays alone. The engine gets them through
 `createEngineVoice(ac, dest, noise, spec, samples)` and, when loading finishes later, `voice.setSamples(samples)`.
+
+Nitro ignition (`audio.nitro('start')`): `nitroGas` and a little `nitroIgnite` at once, `nitroFlame` swelling under them, and `nitroBang` with a
+synthesized thump at the flame's peak (`SAMPLES.nitroFlame.peak`, about 55 ms later). Pitch, balance and timing vary every time. If one of gas,
+flame or bang is missing, the valve hiss `nitroIgnite` (or its synthesized stand-in) and a thump play as before.
 
 Tires: dry slip plays the squeal recording as overlapping grains (random 0.25-0.6 s windows, equal-power
 crossfades of 80-120 ms, per-grain rate and level jitter) over the synthesized rubber scrub; pitch
