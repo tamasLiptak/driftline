@@ -6,6 +6,7 @@
 // names and values, big square tiles at the bottom, one line of key hints at the bottom edge.
 import { h, formatCentis, toCentis } from './dom.js';
 import { gradeTone } from './hud.js';
+import { TIMES, WEATHERS, TIME_NAMES, WEATHER_NAMES, roadOf, cleanConditions } from '../world/conditions.js';
 import { PAINTS, WHEELS, WHEEL_NAMES, WHEEL_COLORS, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BODY_NAMES, bodyParts, defaultBuild } from '../car/build.js';
 
 const PS_PER_KW = 1.35962; // metric horsepower
@@ -34,7 +35,19 @@ const GRAPHICS = [
   ['medium', 'Medium', 'Adds bloom on lights and sky and a speed blur at the screen edges.'],
   ['high', 'High', 'Adds soft contact shadows (ambient occlusion) and the densest roadside on the pass.'],
 ];
-const MOODS = { day: 'Day', afternoon: 'Afternoon', dusk: 'Dusk' };
+const ROAD_NAMES = { dry: 'Dry', damp: 'Damp', wet: 'Wet' };
+
+/** "Dusk · Storm": time and weather in words; an unknown part is left out. */
+export function conditionsLabel(c) {
+  return [TIME_NAMES[c?.time], WEATHER_NAMES[c?.weather]].filter(Boolean).join(' · ');
+}
+
+/** The next (dir 1) or previous (dir -1) entry of a list, wrapping; an unknown value starts at the first. */
+export function stepChoice(list, value, dir) {
+  const i = list.indexOf(value);
+  if (i < 0) return list[0];
+  return list[(i + dir + list.length) % list.length];
+}
 const CONTROLS = [
   ['Throttle', ['W', '↑'], 'RT'],
   ['Brake, reverse', ['S', '↓'], 'LT'],
@@ -169,7 +182,8 @@ function outlineSvg(track) {
 
 /**
  * @param {HTMLElement} root
- * @param {object} o see CONTRACT.md "Menu". Extra, optional: onCar(carId) while the car or garage screen
+ * @param {object} o see CONTRACT.md "Menu". Extra, optional: conditions = { get(trackId) -> {time, weather},
+ *   set(trackId, c) } for the Time and Weather rows of the tracks screen, onCar(carId) while the car or garage screen
  *   shows a car, onSound(name) for menu clicks, garage = { get(carId), set(carId, build, changed),
  *   stats(carId, build), recordClass(build), focus?(part) } for the garage screen (no garage without it),
  *   view.volume() -> 0..1 and view.onVolume(v) for the Volume row (hidden without onVolume);
@@ -260,15 +274,44 @@ export function createMenu(root, o) {
 
   // --- tracks -----------------------------------------------------------------------------------
   const modeToggle = segmented('Driving mode', MODES, () => picked.mode, (v) => { picked.mode = v; refreshCards(); });
+  const cardLooks = new Map(); // track id -> the card's "Dusk · Storm" line
   const cards = tracks.map((t) => {
     const kindText = t.kind === 'pass' ? 'Pass' : `Circuit · ${t.laps ?? 3} laps`;
-    const card = tile('track-card', outlineSvg(t), [h('span.card-name', null, t.name), h('span.card-kind', null, kindText)],
+    const look = h('span.card-look');
+    cardLooks.set(t.id, look);
+    const card = tile('track-card', outlineSvg(t), [h('span.card-name', null, t.name), h('span.card-kind', null, kindText), look],
       () => { picked.trackId = t.id; sound('click'); go('cars'); }, { 'data-radio': '', 'data-id': t.id });
     card._onFocus = () => { picked.trackId = t.id; markCards(); };
     return card;
   });
   const trackKind = h('span.panel-eyebrow'), trackName = h('h3.panel-title'), trackBlurb = h('p.panel-line');
-  const trackLength = h('span.fact-value'), trackLaps = h('span.fact-value'), trackMood = h('span.fact-value');
+  const trackLength = h('span.fact-value'), trackLaps = h('span.fact-value');
+  // Time and weather of the picked track, kept per track (o.conditions, js/save.js conditions).
+  const conditionsOfTrack = (t) => cleanConditions(o.conditions?.get?.(t.id), t);
+  function conditionRow(label, key, list, names) {
+    const value = h('span.gar-value');
+    const step = (dir) => {
+      const t = trackOf(picked.trackId), c = conditionsOfTrack(t);
+      o.conditions?.set?.(t.id, cleanConditions({ ...c, [key]: stepChoice(list, c[key], dir) }, t));
+      sound('click');
+      refreshTrackPanel();
+    };
+    const arrow = (text, dir, aria) => arrowButton('gar-arrow', text, aria, () => { step(dir); focusOn(row); });
+    const row = h('div.gar-row.cond-row', { tabindex: '0', role: 'slider', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': list.length - 1 },
+      h('span.gar-label', null, label),
+      h('span.gar-pick', null, arrow('‹', -1, `Previous ${label.toLowerCase()}`), value, arrow('›', 1, `Next ${label.toLowerCase()}`)));
+    row._lr = step;
+    row._confirm = () => step(1);
+    row._refresh = (c) => {
+      value.textContent = names[c[key]] ?? '';
+      row.setAttribute('aria-valuenow', String(Math.max(0, list.indexOf(c[key]))));
+      row.setAttribute('aria-valuetext', names[c[key]] ?? '');
+    };
+    return row;
+  }
+  const timeRow = conditionRow('Time', 'time', TIMES, TIME_NAMES);
+  const weatherRow = conditionRow('Weather', 'weather', WEATHERS, WEATHER_NAMES);
+  const bestLabel = h('span.section-label', null, 'Best times');
   const bestRows = ['stock', 'tuned'].map((cls) => {
     const time = h('span.best-time'), car = h('span.best-car');
     return { cls, el: h('div.best', null, h(cls === 'tuned' ? 'span.class-badge.is-tuned' : 'span.class-badge', null, cls === 'tuned' ? 'Tuned' : 'Stock'), time, car), time, car };
@@ -284,9 +327,13 @@ export function createMenu(root, o) {
     trackLength.textContent = `${(t.lengthKm ?? 0).toFixed(1)} km`;
     lapsLabel.textContent = pass ? 'Run' : 'Laps';
     trackLaps.textContent = String(pass ? t.laps ?? 1 : t.laps ?? 3);
-    trackMood.textContent = MOODS[t.mood] ?? 'Day';
+    const c = conditionsOfTrack(t), road = roadOf(c.weather);
+    timeRow._refresh(c);
+    weatherRow._refresh(c);
+    for (const [id, el] of cardLooks) el.textContent = conditionsLabel(conditionsOfTrack(trackOf(id)));
+    bestLabel.textContent = road === 'dry' ? 'Best times' : `Best times · ${ROAD_NAMES[road]}`;
     for (const r of bestRows) {
-      const b = o.save?.best?.(t.id, picked.mode, r.cls) ?? null;
+      const b = o.save?.best?.(t.id, picked.mode, r.cls, road) ?? null;
       r.time.textContent = b ? formatTime(b.time) : '-:--.--';
       r.car.textContent = b ? carOf(b.carId)?.name ?? '' : 'No time yet';
       r.el.classList.toggle('is-empty', !b);
@@ -304,9 +351,9 @@ export function createMenu(root, o) {
       trackKind, trackName, trackBlurb,
       h('div.facts', null,
         fact('Length', trackLength),
-        h('div.fact', null, lapsLabel, trackLaps),
-        fact('Mood', trackMood)),
-      h('div.panel-section', null, h('span.section-label', null, 'Best times'), bestRows.map((r) => r.el))),
+        h('div.fact', null, lapsLabel, trackLaps)),
+      h('div.panel-section.cond-rows', null, timeRow, weatherRow),
+      h('div.panel-section', null, bestLabel, bestRows.map((r) => r.el))),
     h('div.dock', null, h('div.tile-row.track-cards', null, cards)));
 
   // --- cars -------------------------------------------------------------------------------------
@@ -876,7 +923,7 @@ export function createMenu(root, o) {
       first: () => { const f = titleFirst && !titleFirst.hidden ? titleFirst : titleButtons[0]; titleFirst = null; return f; },
       back: () => {},
     },
-    tracks: { el: tracksEl, rows: () => [modeToggle.buttons, cards], first: () => cards.find((c) => c.dataset.id === picked.trackId) ?? cards[0], enter: refreshCards },
+    tracks: { el: tracksEl, rows: () => [modeToggle.buttons, [timeRow], [weatherRow], cards], first: () => cards.find((c) => c.dataset.id === picked.trackId) ?? cards[0], enter: refreshCards },
     cars: {
       el: carsEl,
       rows: () => [[carPicker], gearToggle.buttons, [garageButton, raceButton]],

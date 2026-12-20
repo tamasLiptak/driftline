@@ -1,5 +1,7 @@
 // Developer tool: the fixed photo round for car models. Same six views every time, by day and at dusk with the lamps on.
 // Usage: node dev/photos.mjs [carId ...] [--label=now] [--before=<label>] [--paint=<index>] [--no-livery]
+//   [--time=<morning|noon|afternoon|dusk|night>] [--weather=<clear|cloudy|drizzle|rain|storm>] one time of day (default: day and
+//   dusk) and the weather; the pictures are named <car>_<time>[-<weather>]_<view>.jpg then
 //   [--parts=wing:race,front:splitter,...] body parts (js/car/build.js BODY_PARTS); a value a car does not offer is stock
 //   --label   folder the pictures go to: dev/photos/<label>/ (ignored by git)
 //   --before  an earlier label: also writes before | after sheets and says how much of each picture changed
@@ -13,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BODY_SLOTS, CAR_IDS, PAINTS } from '../js/car/build.js';
 import { DESIGNS } from '../js/car/designs.js';
+import { TIMES, WEATHERS } from '../js/world/conditions.js';
 
 const W = 1280, H = 720, MOODS = ['day', 'dusk'];
 const SHEETS = { whole: ['front', 'side', 'rear'], close: ['face', 'tail', 'flank'] };
@@ -55,29 +58,36 @@ async function main() {
     look.paint = Number(option('paint'));
     if (!PAINTS[look.paint]) throw new Error(`--paint is 0 to ${PAINTS.length - 1}`);
   }
+  const time = option('time'), weather = option('weather');
+  if (time !== undefined && !TIMES.includes(time)) throw new Error(`--time is one of ${TIMES.join(', ')}`);
+  if (weather !== undefined && !WEATHERS.includes(weather)) throw new Error(`--weather is one of ${WEATHERS.join(', ')}`);
+  // [picture name, view.html query, lamps on]
+  const moods = time || weather
+    ? [[`${time ?? 'day'}${weather ? `-${weather}` : ''}`, `${time ? `&time=${time}` : '&mood=day'}${weather ? `&weather=${weather}` : ''}`, time === 'dusk' || time === 'night']]
+    : MOODS.map((m) => [m, `&mood=${m}`, m === 'dusk']);
   if (!await fetch(`${url}/dev/view.html`).then((r) => r.ok, () => false)) throw new Error(`no dev server at ${url}: run npm start`);
   mkdirSync(out, { recursive: true });
 
   const page = await openChrome();
   try {
-    for (const mood of MOODS) {
-      await page.open(`${url}/dev/view.html?track=proving-ground&mood=${mood}&car=${cars[0]}`);
+    for (const [mood, query, lamps] of moods) {
+      await page.open(`${url}/dev/view.html?track=proving-ground${query}&car=${cars[0]}`);
       await page.until('!!window.VIEW');
       // Nothing moves and nothing but the picture is on the page, so two rounds of the same code match.
       await page.run(`VIEW.state.hold = true; document.querySelectorAll('body > *').forEach((e) => { if (!e.matches('canvas') && !e.querySelector('canvas')) e.style.display = 'none'; });`);
       for (const id of cars) {
-        const stats = await page.run(`VIEW.state.build = null; VIEW.setCar('${id}'); VIEW.setScene('park', { yaw: 0.4 }); VIEW.setCam('orbit'); VIEW.setLook(${JSON.stringify(look)}); VIEW.state.view.setHeadlights(${mood === 'dusk'});
+        const stats = await page.run(`VIEW.state.build = null; VIEW.setCar('${id}'); VIEW.setScene('park', { yaw: 0.4 }); VIEW.setCam('orbit'); VIEW.setLook(${JSON.stringify(look)}); VIEW.state.view.setHeadlights(${lamps});
           const s = { meshes: 0, triangles: 0 }; VIEW.state.view.group.traverseVisible((o) => { if (o.isMesh) { s.meshes++; s.triangles += (o.geometry.index ?? o.geometry.attributes.position).count / 3; } }); return s;`);
         for (const [name, [from, to, fov]] of Object.entries(views(DESIGNS[id]))) {
           await page.run(`const c = VIEW.state.car, at = (p) => new VIEW.THREE.Vector3(p[0], p[1] - c.spec.restHeight, p[2]).applyQuaternion(c.quat).add(c.pos).toArray();
             VIEW.look(at(${JSON.stringify(from)}), at(${JSON.stringify(to)}), ${fov}); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));`);
           writeFileSync(join(out, `${id}_${mood}_${name}.jpg`), await page.shot());
         }
-        if (mood === MOODS[0]) console.log(`${id}: ${stats.meshes} meshes, ${Math.round(stats.triangles / 1000)}k triangles`);
+        if (mood === moods[0][0]) console.log(`${id}: ${stats.meshes} meshes, ${Math.round(stats.triangles / 1000)}k triangles`);
       }
     }
     await page.open('about:blank');
-    for (const id of cars) for (const mood of MOODS) for (const [sheet, names] of Object.entries(SHEETS)) {
+    for (const id of cars) for (const [mood] of moods) for (const [sheet, names] of Object.entries(SHEETS)) {
       const read = (from) => names.map((n) => { const f = join(folder(from), `${id}_${mood}_${n}.jpg`); return existsSync(f) ? readFileSync(f).toString('base64') : null; });
       const now = read(label);
       writeFileSync(join(out, `${id}_${mood}_${sheet}.jpg`), await page.sheet(now.map((p, i) => [[names[i], p]])));

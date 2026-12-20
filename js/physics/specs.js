@@ -209,6 +209,8 @@ export const SURFACES = {
   asphalt: { arcade: 1, sim: 1, drag: 0.012, dragPerSpeed: 0.0006 },
   curb: { arcade: 0.95, sim: 0.95, drag: 0.02, dragPerSpeed: 0.001 },
   wet: { arcade: 0.75, sim: 0.62, drag: 0.016, dragPerSpeed: 0.0008 },
+  damp: { arcade: 0.88, sim: 0.8, drag: 0.014, dragPerSpeed: 0.0007 },     // drizzle (js/world/conditions.js)
+  puddle: { arcade: 0.6, sim: 0.5, drag: 0.03, dragPerSpeed: 0.002 },     // standing water in heavy rain
   gravel: { arcade: 0.55, sim: 0.55, drag: 0.1, dragPerSpeed: 0.011 },
   grass: { arcade: 0.5, sim: 0.5, drag: 0.07, dragPerSpeed: 0.008 },
 };

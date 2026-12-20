@@ -1,9 +1,12 @@
 // DRIFTLINE saved data: last setup, camera, field of view, graphics tier, best times per track, mode and
-// record class, each car's garage build and the best drift-zone grades. Ghosts of record runs live in their own keys (ghost/setGhost).
+// record class and road state (dry, damp, wet), each car's garage build, the best drift-zone grades and the
+// chosen time and weather per track. Ghosts of record runs live in their own keys (ghost/setGhost).
 // Pure JS (no DOM): the storage is anything with getItem/setItem. Never throws: a broken or
 // blocked storage just means nothing survives a reload.
 import { CAR_IDS, cleanBuild } from './car/build.js';
 import { GRADES } from './game/zones.js';
+import { ROADS, cleanConditions } from './world/conditions.js';
+import { TRACK_DEFS } from './track/trackDefs.js';
 
 const KEY = 'driftline.save';
 const OLD_VIEW_KEY = 'driftline.view'; // phase 1: { mode: camera, fov }
@@ -62,7 +65,9 @@ function merge(into, patch) {
   return into;
 }
 
-const keyOf = (trackId, mode, cls) => `${trackId}|${mode}|${cls}`;
+/** Dry keeps the key from before road states, so old records and ghosts stay the dry ones. */
+const keyOf = (trackId, mode, cls, road = 'dry') => `${trackId}|${mode}|${cls}${road === 'dry' ? '' : `|${road}`}`;
+const trackDef = (id) => TRACK_DEFS.find((d) => d.id === id);
 /** Each ghost (js/game/ghost.js encodeGhost text) has its own key, apart from the main save. */
 const GHOST_KEY = 'driftline.ghost.';
 
@@ -76,11 +81,11 @@ function cleanBest(raw) {
   if (!isObject(raw)) return out;
   for (const [key, r] of Object.entries(raw)) {
     if (!isObject(r) || !isTime(r.time) || typeof r.carId !== 'string') continue;
-    const [trackId, mode, cls = 'stock', ...rest] = key.split('|');
-    if (mode === undefined || rest.length || !RECORD_CLASSES.includes(cls)) continue;
+    const [trackId, mode, cls = 'stock', road = 'dry', ...rest] = key.split('|');
+    if (mode === undefined || rest.length || !RECORD_CLASSES.includes(cls) || !ROADS.includes(road)) continue;
     const layout = r.layout ?? 1;
     if (layout !== layoutOf(trackId)) continue;
-    const k = keyOf(trackId, mode, cls);
+    const k = keyOf(trackId, mode, cls, road);
     if (out[k] && out[k].time <= r.time) continue;
     out[k] = { time: r.time, carId: r.carId, layout };
   }
@@ -99,13 +104,21 @@ function cleanZones(raw) {
   const out = {};
   if (!isObject(raw)) return out;
   for (const [key, r] of Object.entries(raw)) {
-    const [trackId, mode, cls, ...rest] = key.split('|');
-    if (rest.length || !zoneKeyValid(trackId, mode, cls) || !isObject(r) || !isObject(r.grades)) continue;
+    const [trackId, mode, cls, road = 'dry', ...rest] = key.split('|');
+    if (rest.length || !zoneKeyValid(trackId, mode, cls) || !ROADS.includes(road) || !isObject(r) || !isObject(r.grades)) continue;
     if ((r.layout ?? 1) !== layoutOf(trackId)) continue;
     const grades = {};
     for (const [id, g] of Object.entries(r.grades)) if (isZoneId(trackId, id) && GRADES.includes(g)) grades[id] = g;
-    if (Object.keys(grades).length) out[key] = { layout: layoutOf(trackId), grades };
+    if (Object.keys(grades).length) out[keyOf(trackId, mode, cls, road)] = { layout: layoutOf(trackId), grades };
   }
+  return out;
+}
+
+/** Time and weather per known track; unknown tracks are dropped, fields repaired (js/world/conditions.js). */
+function cleanAllConditions(raw) {
+  const out = {};
+  if (!isObject(raw)) return out;
+  for (const id of SAVE_TRACKS) if (id in raw) out[id] = cleanConditions(raw[id], trackDef(id));
   return out;
 }
 
@@ -136,12 +149,14 @@ export function createSave(storage = defaultStorage()) {
   let best = {};
   let garage = cleanGarage(undefined);
   let zones = {};
+  let conditions = {};
   const saved = read(KEY);
   if (isObject(saved)) {
     merge(settings, saved);
     best = cleanBest(saved.best);
     garage = cleanGarage(saved.garage);
     zones = cleanZones(saved.zones);
+    conditions = cleanAllConditions(saved.conditions);
   } else if (saved === undefined) {
     // No save yet: take over camera and field of view from phase 1. Its fov once was a level 0..3.
     const old = read(OLD_VIEW_KEY);
@@ -149,7 +164,7 @@ export function createSave(storage = defaultStorage()) {
   }
 
   function write() {
-    try { storage?.setItem(KEY, JSON.stringify({ ...settings, best, garage, zones })); } catch { /* private mode or full */ }
+    try { storage?.setItem(KEY, JSON.stringify({ ...settings, best, garage, zones, conditions })); } catch { /* private mode or full */ }
   }
 
   return {
@@ -163,13 +178,13 @@ export function createSave(storage = defaultStorage()) {
     },
 
     /**
-     * Best total time on a track in a mode and record class ('stock' | 'tuned'), with the car it was set
-     * with. An unknown class has no record.
+     * Best total time on a track in a mode, record class ('stock' | 'tuned') and road state ('dry' | 'damp' |
+     * 'wet'), with the car it was set with. An unknown class or road has no record.
      * @returns {{ time: number, carId: string } | null}
      */
-    best(trackId, mode, cls = 'stock') {
-      if (!RECORD_CLASSES.includes(cls)) return null;
-      const r = best[keyOf(trackId, mode, cls)];
+    best(trackId, mode, cls = 'stock', road = 'dry') {
+      if (!RECORD_CLASSES.includes(cls) || !ROADS.includes(road)) return null;
+      const r = best[keyOf(trackId, mode, cls, road)];
       return r ? { time: r.time, carId: r.carId } : null;
     },
 
@@ -178,9 +193,9 @@ export function createSave(storage = defaultStorage()) {
      * class so far. An unknown class is never stored.
      * @returns {boolean}
      */
-    record(trackId, mode, time, carId, cls = 'stock') {
-      if (!isTime(time) || !RECORD_CLASSES.includes(cls)) return false;
-      const key = keyOf(trackId, mode, cls);
+    record(trackId, mode, time, carId, cls = 'stock', road = 'dry') {
+      if (!isTime(time) || !RECORD_CLASSES.includes(cls) || !ROADS.includes(road)) return false;
+      const key = keyOf(trackId, mode, cls, road);
       if (best[key] && best[key].time <= time) return false;
       best[key] = { time, carId: String(carId), layout: layoutOf(trackId) };
       write();
@@ -203,8 +218,8 @@ export function createSave(storage = defaultStorage()) {
      * Best drift-zone grades of a track, mode and record class, a fresh copy. Never throws.
      * @returns {{ [zoneId: string]: 'S'|'A'|'B'|'C' }}
      */
-    zoneBest(trackId, mode, cls = 'stock') {
-      const r = zones[keyOf(trackId, mode, cls)];
+    zoneBest(trackId, mode, cls = 'stock', road = 'dry') {
+      const r = zones[keyOf(trackId, mode, cls, road)];
       return r ? { ...r.grades } : {};
     },
 
@@ -213,9 +228,9 @@ export function createSave(storage = defaultStorage()) {
      * Unknown tracks, modes, classes, grades or malformed zone ids are never stored.
      * @returns {boolean}
      */
-    setZoneBest(trackId, mode, cls, zoneId, grade) {
-      if (!zoneKeyValid(trackId, mode, cls) || !isZoneId(trackId, zoneId) || !GRADES.includes(grade)) return false;
-      const key = keyOf(trackId, mode, cls);
+    setZoneBest(trackId, mode, cls, zoneId, grade, road = 'dry') {
+      if (!zoneKeyValid(trackId, mode, cls) || !ROADS.includes(road) || !isZoneId(trackId, zoneId) || !GRADES.includes(grade)) return false;
+      const key = keyOf(trackId, mode, cls, road);
       const r = zones[key] ?? (zones[key] = { layout: layoutOf(trackId), grades: {} });
       const old = r.grades[zoneId];
       if (old !== undefined && GRADES.indexOf(old) <= GRADES.indexOf(grade)) return false;
@@ -225,20 +240,33 @@ export function createSave(storage = defaultStorage()) {
     },
 
     /** The stored ghost text of a track, mode and record class, or null. Never throws. @returns {string|null} */
-    ghost(trackId, mode, cls) {
+    ghost(trackId, mode, cls, road = 'dry') {
+      if (!ROADS.includes(road)) return null;
       try {
-        const text = storage?.getItem(GHOST_KEY + keyOf(trackId, mode, cls));
+        const text = storage?.getItem(GHOST_KEY + keyOf(trackId, mode, cls, road));
         return typeof text === 'string' && text !== '' ? text : null;
       } catch { return null; }
     },
 
     /** Store a ghost text. False when it is not a non-empty string or the storage fails (full, blocked). */
-    setGhost(trackId, mode, cls, text) {
-      if (typeof text !== 'string' || text === '') return false;
+    setGhost(trackId, mode, cls, text, road = 'dry') {
+      if (typeof text !== 'string' || text === '' || !ROADS.includes(road)) return false;
       try {
-        storage.setItem(GHOST_KEY + keyOf(trackId, mode, cls), text);
+        storage.setItem(GHOST_KEY + keyOf(trackId, mode, cls, road), text);
         return true;
       } catch { return false; } // no storage, private mode or quota
+    },
+
+    /** Chosen time and weather of a track, repaired; the track's own look when none was chosen. */
+    conditions(trackId) {
+      return cleanConditions(conditions[trackId], trackDef(trackId));
+    },
+
+    /** Keep the time and weather of a known track, repaired field by field. */
+    setConditions(trackId, c) {
+      if (!SAVE_TRACKS.includes(trackId)) return;
+      conditions[trackId] = cleanConditions(c, trackDef(trackId));
+      write();
     },
   };
 }

@@ -5,6 +5,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const DEG = Math.PI / 180;
 const WET_FACTOR = 0.76;
+const DAMP_FACTOR = 0.89;
 const STEP = 1 / 120;
 
 /**
@@ -12,9 +13,9 @@ const STEP = 1 / 120;
  * Wraps around a circuit; on a pass the end of the road is open.
  */
 function speedPlan(track, lateral, braking) {
-  const pts = track.points, n = pts.length, v = new Float64Array(n);
+  const pts = track.points, n = pts.length, v = new Float64Array(n), road = track.road ?? 'dry';
   for (let i = 0; i < n; i++) {
-    const a = lateral * (pts[i].surface === 'wet' ? WET_FACTOR : 1);
+    const a = lateral * (pts[i].surface === 'wet' || road === 'wet' ? WET_FACTOR : road === 'damp' ? DAMP_FACTOR : 1);
     v[i] = Math.min(90, Math.sqrt(a / Math.max(Math.abs(pts[i].curvature), 1e-4)));
   }
   if (track.closed) {

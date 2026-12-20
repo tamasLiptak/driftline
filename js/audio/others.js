@@ -33,7 +33,7 @@ export const doppler = (closing) => SOUND_SPEED / (SOUND_SPEED - clamp(closing, 
 
 /** Squeal strength 0..1 from the wheels, as for the own car. */
 export function otherSqueal(car) {
-  let sum = 0;
+  let sum = 0; // only dry tarmac squeals: not damp, wet or a puddle
   for (const w of car.wheels) if (w.grounded && (w.surface === 'asphalt' || w.surface === 'curb')) sum += clamp01((clamp01(w.slip) - 0.12) / 0.88) / 4;
   return Math.min(1, sum * 2) ** 1.5 * Math.min(1, car.speed / 6);
 }

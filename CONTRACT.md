@@ -729,3 +729,40 @@ Spec `docs/superpowers/specs/2026-12-19-online-race-design.md`. The host starts 
 main.js keeps its own side in `roomRace`: `toGrid()` on a grid call, controls held until GO in `step()`, the race clock tied to the server's
 clock in `roomBefore()` (a pause does not stop it), `leaveRace()` back to the free session. The room logic has no timers: `checkRace` runs
 with every message. A player counts as driving from the first `car` message, sent on entering the session.
+
+## Time of day and weather (2026-12-20)
+
+Spec `docs/superpowers/specs/2026-12-20-time-weather-design.md`. The player picks a time and a weather per track on the tracks screen;
+the choice is saved and used by the next run there. Rain and storm wet the road for the physics too (approved: "Mit Grip").
+
+```js
+// js/world/conditions.js (pure): TIMES = morning|noon|afternoon|dusk|night, WEATHERS = clear|cloudy|drizzle|rain|storm, ROADS = dry|damp|wet,
+//   TIME_NAMES, WEATHER_NAMES, roadOf(weather) -> road (drizzle damp; rain, storm wet), hasPuddles(weather) (rain, storm),
+//   moodOfTime(time) -> MOODS key (noon -> 'day'), defaultConditions(trackDef) -> { time: its mood, weather: 'clear' },
+//   cleanConditions(raw, trackDef) -> { time, weather }, each bad field falls back to the default, never throws
+// js/physics/specs.js SURFACES: + damp (.88 / .80), puddle (.6 / .5); js/physics/frame.js SURFACE_IDS appended (old ids keep their number)
+// js/track/puddles.js: findPuddles(track) -> fixed spots [{ dist, side, x, z, r }]; PUDDLE_GAP, PUDDLE_CLEAR
+// track (buildTrack): road ('dry' at build), puddles, setRoad(road, withPuddles): paved surfaces read 'damp' | 'wet', puddle spots 'puddle'
+// js/world/moods.js: MOODS + morning, night (sky.stars, edgeMarkers, headlights, lamps); conditionsMood(time, weather) -> frozen Mood with
+//   wet, rain, wind 0..1, lightning, fog cap, darkening; clear = the time's base mood
+// js/world/world.js: createWorld(scene, track, { quality, time, weather }) -> + look (Mood), conditions, flash(power), streaks, streetLights
+// js/world/sky.js: createSky(scene, quality, noise, look) (Mood or name) -> + flash(power), flashLevel; stars at night
+// js/world/road.js: roadWet = { value }, wetMarks = { value } (shader uniforms); createRoad(...).setWet(w)
+// js/world/puddles.js: createPuddles(scene, track) -> { mesh, setVisible, dispose }
+// js/world/streaks.js: createStreaks(scene) -> update(camera, lights [{ x, y, z, h, r, g, b, power, fx, fz }], wet), STREAK_MAX
+// js/fx/rain.js: createRain(scene, { tier, color, random }) -> update(dt, camera, intensity, wind), setVisible, setInside(on), setColor, dispose; RAIN_COUNTS
+// js/world/storm.js: createStorm({ random, onFlash(power), onThunder(power, delay) }) -> update(dt), reset(); a strike every 8-20 s
+// js/car/glassDrops.js: createGlassDrops(parent, seat) -> update(dt, intensity, speed), setTint, setVisible, dispose; carView: view.rain, setDropTint(c)
+// js/fx/ssr.js: SsrPass (High only, wet roads); js/fx/post.js: PASSES.high + 'ssr', ssrOn(tier, wet), post.setWet(on), post.ssr
+// js/audio/audio.js: setWeather({ rain 0..1, wet }), thunder(power, delay), splash(power); counts.thunder, counts.splash, debug.weather
+// js/save.js: conditions(trackId), setConditions(trackId, c); best, record, zoneBest, setZoneBest, ghost, setGhost take a last `road`
+//   argument (default 'dry'); the dry keys are the old keys, other roads append '|damp' or '|wet'
+// js/ui/hud.js: recordLabel(pass, road); setTrack({ ..., road })
+// js/ui/menu.js: conditionsLabel(c), stepChoice(list, value, dir); option o.conditions = { get(trackId), set(trackId, c) }
+// js/net/protocol.js: create and welcome carry time and weather (cleaned against the track; an old page or server sends neither)
+// window.DRIFTLINE: start({ ..., time, weather }) saves them for the track; weather() -> { time, weather, road, rain, puddles }; audio
+```
+
+main.js: `conditionsOf(trackId)` is the room's conditions inside a room, else the saved ones. loadTrack sets the cached track's road,
+builds the world, rain, storm and the wet post pass from the same conditions, so the look and the physics never disagree. Records,
+ghosts and zone grades are kept per road. The title background keeps the last world's conditions. Mid-run changes are not offered.

@@ -13,7 +13,7 @@ const TIME_SLACK = 5;
  *   room (a Cloudflare Durable Object is one room) instead of picking codes
  */
 export function createRooms({ now = Date.now, random = Math.random, code: only = null } = {}) {
-  /** @type {Map<string, { code: string, track: string, host: number, players: Map<number, object> }>} */
+  /** @type {Map<string, { code: string, track: string, time: string, weather: string, host: number, players: Map<number, object> }>} */
   const rooms = new Map();
   let clients = 0;
   let nextId = 1;
@@ -100,7 +100,7 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
     }
 
     function welcome() {
-      reply({ t: 'welcome', id: me.id, code: room.code, track: room.track, host: room.host,
+      reply({ t: 'welcome', id: me.id, code: room.code, track: room.track, time: room.time, weather: room.weather, host: room.host,
         players: [...room.players.values()].map(publicPlayer) });
       if (!room.race) return;
       out(gridText(room)); // a race is on: the new player sees it from outside
@@ -129,7 +129,7 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
           if (room) { reply({ t: 'error', code: 'bad-message' }); return; }
           const code = newCode();
           if (!code) { reply({ t: 'error', code: 'full' }); return; }
-          const r = { code, track: msg.track, host: 0, players: new Map(), race: null, order: [] };
+          const r = { code, track: msg.track, time: msg.time, weather: msg.weather, host: 0, players: new Map(), race: null, order: [] };
           rooms.set(code, r);
           enter(r, msg);
           r.host = me.id;

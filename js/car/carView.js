@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { buildModel } from './model.js';
 import { createWheels } from './wheels.js';
 import { createCockpit } from './cockpit.js';
+import { createGlassDrops } from './glassDrops.js';
 import { stanceOf } from './stance.js';
 import { createFlames } from './flames.js';
 import { PAINTS, cleanBuild } from './build.js';
@@ -11,7 +12,8 @@ const DEFAULT_COLOR = { kaido86: '#e8e4da', brawlerV8: '#c2181b', raijinGt: '#0f
 const LEAN_MAX = 0.02;                       // rad of extra body lean on top of the simulated one
 const TUCK = 0.012;                          // m a compressed tire may rise into its arch before the body rides up
 // Headlamps in body space (x of the right-hand lamp is mirrored), and their light: candela, range, cone.
-const LAMPS = { kaido86: [0.6, 0.62, 1.98], brawlerV8: [0.66, 0.64, 2.25], raijinGt: [0.66, 0.655, 2.11] };
+/** Head lamp centre per car in model space: [x (each side), height, z forward]. Tail lamps sit mirrored at the back. */
+export const LAMPS = { kaido86: [0.6, 0.62, 1.98], brawlerV8: [0.66, 0.64, 2.25], raijinGt: [0.66, 0.655, 2.11] };
 const BEAM = { intensity: 260, distance: 90, angle: 0.42, penumbra: 0.55, decay: 1.6 };
 const LENS_OFF = 0.55, LENS_ON = 3.2;
 /** m of extra body drop with coilovers (build.suspension === 'coilover'), on top of the stance drop. */
@@ -59,6 +61,9 @@ export function createCarView(scene, spec, { build, color } = {}) {
   const cockpit = createCockpit(model.seat, spec);
   model.group.add(cockpit.group);
   cockpit.setActive(false);
+  // Rain drops on the windscreen, drawn only from the driver's seat.
+  const drops = createGlassDrops(model.group, model.seat);
+  let inCockpit = false;
   // Driver's eye in car space (+x left, +y up, +z forward, from the center of mass).
   const s = model.group.scale, e = model.seat.eye;
   const eye = new THREE.Vector3(e.x * s.x, e.y * s.y - rest - drop, e.z * s.z + back);
@@ -113,12 +118,17 @@ export function createCarView(scene, spec, { build, color } = {}) {
   return {
     group,
     eye,
+    /** Rain strength 0..1 on the windscreen (world look's rain); drawn only in the cockpit view. */
+    rain: 0,
+    /** Tint of the drops: the light outside. */
+    setDropTint(c) { drops.setTint(c); },
 
     /** Copy the CarState. dt only drives lamps, flames and the extra lean; 0 freezes them. */
     update(car, dt) {
       group.position.set(car.pos.x, car.pos.y, car.pos.z);
       group.quaternion.set(car.quat.x, car.quat.y, car.quat.z, car.quat.w);
       cockpit.update(car, dt);
+      drops.update(dt, inCockpit ? this.rain : 0, car.speed);
       inv.copy(group.quaternion).invert();
       for (let i = 0; i < 4; i++) {
         const c = car.wheels[i], w = wheels[i];
@@ -245,6 +255,7 @@ export function createCarView(scene, spec, { build, color } = {}) {
       model.cabin.visible = view !== 'hood';
       model.inner.visible = view === 'cockpit';
       cockpit.setActive(view === 'cockpit');
+      inCockpit = view === 'cockpit';
       exhaust.setHidden(view === 'cockpit');
       clipping = view === 'cockpit';
       model.paint.clippingPlanes = clipping ? clipWorld : null;
@@ -258,6 +269,7 @@ export function createCarView(scene, spec, { build, color } = {}) {
       scene.remove(group);
       model.dispose();
       cockpit.dispose();
+      drops.dispose();
       wheelSet.dispose();
       blob.geometry.dispose(); blob.material.dispose(); blobTex.dispose();
       exhaust.dispose();

@@ -3,6 +3,7 @@
 const START_ANGLE = 12;       // deg
 const SPIN_ANGLE = 100;       // deg
 const MIN_SPEED = 35 / 3.6;   // m/s
+const PAVED = new Set(['asphalt', 'wet', 'curb', 'damp', 'puddle']); // surfaces where a drift counts
 const MIN_WHEELS = 2;         // wheels on a paved surface
 const GRACE = 0.6;            // s without the condition until the drift ends
 const WALL_IMPACT = 1.5;      // m/s
@@ -28,7 +29,7 @@ function onPavement(car) {
   let count = 0;
   for (let i = 0; i < car.wheels.length; i++) {
     const w = car.wheels[i];
-    if (w.grounded && (w.surface === 'asphalt' || w.surface === 'wet' || w.surface === 'curb')) count++;
+    if (w.grounded && PAVED.has(w.surface)) count++;
   }
   return count >= MIN_WHEELS;
 }

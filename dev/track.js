@@ -1,6 +1,7 @@
 // Track test bench: one track and its world, a car driven by the autopilot, the chase camera.
 // ?track=<id>&car=<id>&quality=<low|medium|high>&cam=<mode>. window.TRACKDEV for scripted checks.
-// &mood=day|afternoon|dusk overrides the light; &zones=1 paints the drift zone gates (js/world/zoneMarks.js) from
+// &mood=day|afternoon|dusk overrides the light, &time=<TIMES>&weather=<WEATHERS> (js/world/conditions.js) win over it;
+// &zones=1 paints the drift zone gates (js/world/zoneMarks.js) from
 // the start, TRACKDEV.zones() paints them later (program check).
 import * as THREE from 'three';
 import { TRACK_DEFS } from '../js/track/trackDefs.js';
@@ -35,7 +36,8 @@ const track = buildTrack(def);
 const buildMs = performance.now() - t0;
 if (query.get('mood')) track.mood = query.get('mood');
 t0 = performance.now();
-let world = createWorld(scene, track, { quality: query.get('quality') ?? 'medium' });
+const sky = { time: query.get('time') ?? undefined, weather: query.get('weather') ?? undefined };
+let world = createWorld(scene, track, { quality: query.get('quality') ?? 'medium', ...sky });
 const worldMs = performance.now() - t0;
 
 /** Zones of this track: js/game/zones.js when it loads, else the four tightest corners. */
@@ -204,7 +206,7 @@ window.TRACKDEV = {
   size(w = 1920, h = 1080) { window.removeEventListener("resize", resize); renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); },
   /** Rebuild the world n times (leak check). */
   rebuild(n = 1) {
-    for (let i = 0; i < n; i++) { world.dispose(); world = createWorld(scene, track, { quality: query.get('quality') ?? 'medium' }); }
+    for (let i = 0; i < n; i++) { world.dispose(); world = createWorld(scene, track, { quality: query.get('quality') ?? 'medium', ...sky }); }
     view.setHeadlights?.(world.headlights);
     return { geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, children: scene.children.length };
   },

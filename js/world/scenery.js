@@ -324,8 +324,27 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
     }
   }
 
+  // ---- night on a circuit: lit edge markers along both road edges every 25 m (emissive only, no lights)
+  if (!pass && mood.edgeMarkers) {
+    const marks = [];
+    for (let d = 0; d < track.length; d += 25) {
+      const a = track.pointAt(d);
+      for (const k of [1, -1]) {
+        const out = a.width / 2 + 1.1, x = a.x + a.nx * k * out, z = a.z + a.nz * k * out;
+        if (pad && x > pad.minX - 1 && x < pad.maxX + 1 && z > pad.minZ - 1 && z < pad.maxZ + 1) continue;
+        q.setFromAxisAngle(Y, Math.atan2(a.tx, a.tz));
+        marks.push({ m: new THREE.Matrix4().compose(p.set(x, track.heightAt(x, z), z), q, s.set(1, 1, 1)) });
+      }
+    }
+    const post = keep(new THREE.BoxGeometry(0.1, 0.7, 0.1).translate(0, 0.35, 0));
+    const cap = keep(new THREE.BoxGeometry(0.12, 0.12, 0.12).translate(0, 0.76, 0));
+    const postMat = keep(matteMaterial({ color: '#d9d9d4' }));
+    const capMat = keep(new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.0, 0.7), fog: true }));
+    sets.push(scatter(group, [{ geometry: post, material: postMat, cast: false }, { geometry: cap, material: capMat, cast: false }], marks, { cell: 200, cast: false }));
+  }
+
   // ---- lamps along a pass: on the valley side behind the rail, emissive heads, a few real lights near the car
-  const lamps = [];
+  const lamps = [], streetLights = [];
   if (pass) {
     const near = [];
     for (let d = track.startDist + 10; d < track.length - 5; d += 50) {
@@ -367,6 +386,7 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
       const light = new THREE.PointLight('#ffc27a', 0, 34, 1.6);
       group.add(light);
       lights.push(light);
+      streetLights.push(light);
     }
     const order = new Float64Array(lamps.length);
     const used = new Uint8Array(lamps.length);
@@ -394,6 +414,8 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
   scene.add(group);
   return {
     lamps: lamps.length,
+    /** The real street lamp lights (pass at dusk and night), moved to the lamps nearest the car. */
+    streetLights,
     update(focus) { for (const x of sets) x.update(focus); for (const u of updaters) u(focus); },
     dispose() {
       scene.remove(group);

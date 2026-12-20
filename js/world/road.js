@@ -5,7 +5,18 @@ import { skyLight, skyRadiance } from './matte.js';
 const SHOULDER = 5;        // m beyond the paved edge
 const CURB_LIFT = 0.035;   // curb crown above the ground
 
-export const isPaved = (s) => s === 'asphalt' || s === 'wet' || s === 'curb';
+/**
+ * Wetness of the whole road from the weather, 0..1 (world look's `wet`), shared by every asphalt material.
+ * 0 keeps the dry look exactly; the permanent wet bend of a track has its own wetness per vertex.
+ */
+export const roadWet = { value: 0 };
+/**
+ * 1 while screen-space reflections run (High tier on a wet road): the asphalt then writes how much it
+ * mirrors into the alpha of the scene picture (1 + amount), which js/fx/ssr.js reads as its mask.
+ */
+export const wetMarks = { value: 0 };
+
+export const isPaved = (s) => s === 'asphalt' || s === 'wet' || s === 'curb' || s === 'damp' || s === 'puddle';
 
 /** Grid strip: `rows` × `cols` vertices written by put(i, j, out). `closed` joins last row to first. */
 export function strip(rows, cols, closed, put, extra) {
@@ -72,6 +83,8 @@ function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
     s.uniforms.uCenter = { value: center };
     s.uniforms.uSkyLight = skyLight;
     s.uniforms.uSkyRadiance = skyRadiance;
+    s.uniforms.uWet = roadWet;
+    s.uniforms.uWetMarks = wetMarks;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec4 aRoad;
@@ -85,7 +98,7 @@ function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
         uniform sampler2D uNoise;
         uniform float uLength;
         uniform vec3 uSkyLight, uSkyRadiance;
-        uniform float uFinish, uCenter;
+        uniform float uFinish, uCenter, uWet, uWetMarks;
         varying vec4 vRoad;
         varying vec3 vWPos;
         float puddle = 0.0;
@@ -173,11 +186,16 @@ function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
         wetness = clamp(vRoad.w, 0.0, 1.0);
         wetness = smoothstep(0.15, 0.75, wetness + (nB.r - 0.5) * 0.7 * (1.0 - abs(wetness * 2.0 - 1.0)));
         puddle = wetness * smoothstep(0.47, 0.60, nB.g * 0.62 + nA.b * 0.38 + 0.05 * (nC.g - 0.5));
-        diffuseColor.rgb *= mix(1.0, 0.40, wetness) * mix(1.0, 0.72, puddle);`)
+        diffuseColor.rgb *= mix(1.0, 0.40, wetness) * mix(1.0, 0.72, puddle);
+        // Weather: a water film over the whole road, patchy where the surface is rougher.
+        float film = clamp(uWet * (0.85 + 0.6 * (nB.r - 0.5)), 0.0, 1.0);
+        diffuseColor.rgb *= mix(1.0, 0.5, film * (1.0 - wetness));
+        wetness = max(wetness, film * 0.8);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.6, paint * 0.8);
         roughnessFactor = mix(roughnessFactor, 0.27, wetness);
-        roughnessFactor = mix(roughnessFactor, 0.045, puddle);`)
+        roughnessFactor = mix(roughnessFactor, 0.045, puddle);
+        roughnessFactor = mix(roughnessFactor, 0.1 + 0.12 * nC.g, film * 0.92);`)
       // Dry asphalt is too rough to mirror anything: constant sky light replaces two costly lookups.
       .replace('#include <lights_fragment_maps>', `
         if (wetness > 0.01) {
@@ -187,7 +205,9 @@ function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
           radiance += uSkyRadiance;
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        normal = normalize(mix(normal, nonPerturbedNormal, max(wetness * 0.55, puddle * 0.97)));`);
+        normal = normalize(mix(normal, nonPerturbedNormal, max(wetness * 0.55, puddle * 0.97)));`)
+      .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+        if (uWetMarks > 0.5) gl_FragColor.a = 1.0 + clamp(max(wetness, puddle), 0.0, 1.0) * (1.0 - roughnessFactor);`);
   };
   m.customProgramCacheKey = () => 'driftline-asphalt';
   return m;
@@ -383,6 +403,8 @@ export function createRoad(scene, track, tex, shoulderMaterial, shoulderAttr) {
   scene.add(group);
   return {
     group, curbs,
+    /** Wet curbs shine: their roughness follows the road wetness 0..1. */
+    setWet(w) { curbMat.roughness = 0.62 - 0.4 * Math.min(1, Math.max(0, w)); },
     dispose() { scene.remove(group); for (const t of trash) t.dispose(); },
   };
 }

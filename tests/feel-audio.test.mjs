@@ -491,3 +491,72 @@ test('preview: does nothing before unlock()', () => {
   assert.equal(audio.debug.previewing, false);
   assert.ok(peak(ac.output) < 1e-6, `peak ${peak(ac.output)}`);
 });
+
+// --- weather: rain bed, thunder, puddle splash (synthesized; recordings optional) ---------------------
+
+test('weather audio: no-ops before unlock()', () => {
+  const audio = createAudio();
+  audio.setWeather({ rain: 1, wet: true });
+  audio.thunder(1, 0.5);
+  audio.splash(1);
+  assert.equal(audio.debug.graph, null);
+  assert.equal(audio.debug.weather.rain, 1, 'remembered for unlock()');
+});
+
+test('weather audio: rain plays without the engine and stops fully at rain 0', () => {
+  const { out, audio } = render({ engine: null, seconds: 3, script: (t, car, a) => {
+    if (t === 0) a.setWeather({ rain: 0.8, wet: true });
+    if (Math.abs(t - 1.5) < FRAME / 2) a.setWeather({ rain: 0, wet: false });
+  } });
+  assert.equal(nanCount(out), 0);
+  assert.ok(db(rms(out, at(0.8), at(1.4))) > -40, `rain audible: ${db(rms(out, at(0.8), at(1.4))).toFixed(1)} dB`);
+  assert.ok(db(rms(out, at(2.6), at(3))) < -80, `rain gone after rain 0: ${db(rms(out, at(2.6), at(3))).toFixed(1)} dB`);
+  assert.equal(audio.debug.weather.voices, 0, 'no rain voice left running');
+});
+
+test('weather audio: heavier rain is louder, the cockpit dulls it', () => {
+  const level = (rain, view) => {
+    const { out } = render({ engine: null, view, seconds: 1.5, script: (t, car, a) => { if (t === 0) a.setWeather({ rain, wet: true }); } });
+    return db(rms(out, at(1), at(1.5)));
+  };
+  const drizzle = level(0.3), storm = level(1);
+  assert.ok(storm > drizzle + 4, `storm ${storm.toFixed(1)} vs drizzle ${drizzle.toFixed(1)} dB`);
+  const { out: inside } = render({ engine: null, view: 'cockpit', seconds: 1.5, script: (t, car, a) => { if (t === 0) a.setWeather({ rain: 1, wet: true }); } });
+  const { out: outside } = render({ engine: null, seconds: 1.5, script: (t, car, a) => { if (t === 0) a.setWeather({ rain: 1, wet: true }); } });
+  const hi = (o) => bandPower(o, SR, [[3000, 9000]], at(0.8))[0];
+  assert.ok(hi(inside) < hi(outside) * 0.5, 'cockpit takes the highs off the rain');
+});
+
+test('weather audio: thunder waits for its delay, then rumbles low', () => {
+  const { out, audio } = render({ engine: null, seconds: 4, script: (t, car, a) => { if (t === 0) a.thunder(1, 1.2); } });
+  assert.equal(nanCount(out), 0);
+  assert.ok(db(rms(out, 0, at(1.1))) < -80, `silent before the delay: ${db(rms(out, 0, at(1.1))).toFixed(1)} dB`);
+  assert.ok(db(rms(out, at(1.3), at(2.5))) > -30, `thunder after the delay: ${db(rms(out, at(1.3), at(2.5))).toFixed(1)} dB`);
+  const [low, high] = bandPower(out, SR, [[20, 250], [2000, 8000]], at(1.6));
+  assert.ok(low > high * 4, 'mostly low rumble');
+  assert.equal(audio.debug.counts.thunder, 1);
+});
+
+test('weather audio: a near strike cracks, a far one only rolls', () => {
+  const crack = (delay) => {
+    const { out } = render({ engine: null, seconds: delay + 0.6, script: (t, car, a) => { if (t === 0) a.thunder(1, delay); } });
+    return bandPower(out, SR, [[2000, 8000]], at(delay), 8192)[0];
+  };
+  assert.ok(crack(0.4) > crack(2.8) * 3, 'near thunder has more highs at its start');
+});
+
+test('weather audio: driving into a puddle splashes once, the call works too', () => {
+  const car = makeCar({ speed: 25 });
+  const { out, audio } = render({ seconds: 1.2, car, script: (t, c) => {
+    const inPuddle = t > 0.5 && t < 0.8;
+    for (const w of c.wheels.slice(0, 2)) w.surface = inPuddle ? 'puddle' : 'damp';
+  } });
+  assert.equal(nanCount(out), 0);
+  assert.equal(audio.debug.counts.splash, 1, 'one splash for both front wheels entering together');
+  const slow = makeCar({ speed: 2 });
+  const { audio: a2 } = render({ seconds: 1.2, car: slow, script: (t, c) => { for (const w of c.wheels) w.surface = t > 0.5 ? 'puddle' : 'damp'; } });
+  assert.equal(a2.debug.counts.splash, 0, 'no splash at walking pace');
+  const { out: o3, audio: a3 } = render({ engine: null, seconds: 0.6, script: (t, c, a) => { if (t === 0) a.splash(1); } });
+  assert.equal(a3.debug.counts.splash, 1);
+  assert.ok(db(rms(o3, 0, at(0.3))) > -40, 'splash() is heard');
+});

@@ -83,6 +83,8 @@ export function createNetClient({
 
   const client = {
     id: null, code: null, track: null, host: null,
+    /** Time and weather of the room (welcome). */
+    time: null, weather: null,
     /** The running race: { go: server time of GO, slots: [id] in grid order, done: Map(id -> { time, score }) }, or null. */
     race: null,
     players,
@@ -121,10 +123,10 @@ export function createNetClient({
      * Make a room. Resolves with the welcome message; rejects with an Error whose `code` is the server's, or
      * 'closed' when the socket fails, leave() runs meanwhile, or no answer comes within REQUEST_TIMEOUT.
      */
-    create({ name, car, look, track }) {
+    create({ name, car, look, track, time, weather }) {
       return timed(async () => {
         await client.connect();
-        return request({ t: 'create', name, car, look, track });
+        return request({ t: 'create', name, car, look, track, time, weather });
       });
     },
 
@@ -354,7 +356,7 @@ export function createNetClient({
   function reset() {
     players.clear();
     rings.clear();
-    client.id = client.code = client.track = client.host = client.race = null;
+    client.id = client.code = client.track = client.host = client.race = client.time = client.weather = null;
     nextStateAt = -Infinity;
   }
 
@@ -377,6 +379,7 @@ export function createNetClient({
         rings.clear();
         client.race = null;
         client.id = m.id; client.code = m.code; client.track = m.track; client.host = m.host;
+        client.time = m.time; client.weather = m.weather;
         for (const p of m.players) addPlayer(p);
         if (!players.has(m.id)) players.set(m.id, { id: m.id, name: '', car: null, look: null, score: 0, lastGrade: null, lastZone: null, zoneAt: 0 });
         emit('welcome', m);

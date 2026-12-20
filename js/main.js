@@ -8,13 +8,13 @@ import { TRACK_DEFS } from './track/trackDefs.js';
 import * as trackModule from './track/buildTrack.js'; // namespace import: trackOutline may not exist yet
 import { createDrift } from './game/drift.js';
 import { createRace } from './game/race.js';
-import { createCarView } from './car/carView.js';
+import { createCarView, LAMPS } from './car/carView.js';
+import { wetMarks } from './world/road.js';
 import { buildSpec } from './physics/specs.js';
 import { audioParts, cleanBuild, recordClass } from './car/build.js';
 import { createBackfire } from './car/backfire.js';
 import { createNitro } from './fx/nitro.js';
 import { createWorld } from './world/world.js';
-import { moodOf } from './world/moods.js';
 import { sceneryQuality } from './world/quality.js';
 import { createPost, GRAPHICS } from './fx/post.js';
 import { createChaseCamera, FOV_MIN, FOV_MAX } from './fx/camera.js';
@@ -24,6 +24,9 @@ import { createAudio } from './audio/audio.js';
 import { createHud } from './ui/hud.js';
 import { createMenu } from './ui/menu.js';
 import { createSave } from './save.js';
+import { createRain } from './fx/rain.js';
+import { createStorm } from './world/storm.js';
+import { roadOf, hasPuddles } from './world/conditions.js';
 import { createAttract } from './menu/attract.js';
 import { shareShadowDepth, revealAll, lightCount } from './fx/warmup.js';
 import { FRAME_SIZE } from './physics/frame.js';
@@ -123,14 +126,53 @@ let track = null, world = null, race = null, hud = null;
 let zones = [], zoneJudge = null, zoneMarks = null;
 
 let worldTier = null; // graphics tier the current world was built with
+/** Weather effects of the current world: falling rain (null when dry and clear) and storm lightning. */
+let rain = null, storm = null;
+const rainTint = new THREE.Color(), WHITE = new THREE.Color('#ffffff');
+/** Lamps whose streaks show on a wet road this frame (world.streaks): a fixed pool, refilled each frame. */
+const spotPool = Array.from({ length: 64 }, () => ({ x: 0, y: 0, z: 0, h: 0, r: 0, g: 0, b: 0, power: 0, fx: 0, fz: 0 }));
+const spots = [];
+function addSpot(x, z, h, r, g, b, power, fx = 0, fz = 0) {
+  if (spots.length >= spotPool.length || !(power > 0.01)) return;
+  const o = spotPool[spots.length];
+  o.x = x; o.z = z; o.y = track.heightAt(x, z); o.h = h; o.r = r; o.g = g; o.b = b; o.power = power; o.fx = fx; o.fz = fz;
+  spots.push(o);
+}
+/** Head lamps (when on) and tail lamps of a car state; tails glow brighter under braking. */
+function carSpots(car, carId, headOn, brake) {
+  const [lx, ly, lz] = LAMPS[carId] ?? LAMPS.kaido86, f = car.forward, l = car.left, p = car.pos;
+  for (let s = 1; s >= -1; s -= 2) {
+    if (headOn) addSpot(p.x + f.x * lz + l.x * lx * s, p.z + f.z * lz + l.z * lx * s, ly, 1, 0.93, 0.8, 1.1, f.x, f.z);
+    addSpot(p.x - f.x * lz * 0.97 + l.x * lx * s, p.z - f.z * lz * 0.97 + l.z * lx * s, ly, 1, 0.07, 0.04, 0.1 + 0.6 * brake, -f.x, -f.z);
+  }
+}
+/** Fill the streak lamps: the shown car, the other players' cars and the lit street lamps. */
+function wetSpots(car, filming) {
+  spots.length = 0;
+  const headOn = !!world.headlights;
+  carSpots(car, car.spec.id, headOn, Math.min(1, Math.max(0, car.brake ?? 0)));
+  if (online.remotes && !filming) for (const rec of online.remotes.cars.values()) if (rec.car && rec.shown) carSpots(rec.car, rec.carId, headOn, rec.brake ?? 0);
+  for (const light of world.streetLights) if (light.intensity > 0) addSpot(light.position.x, light.position.z, light.position.y - track.heightAt(light.position.x, light.position.z), 1, 0.76, 0.48, light.intensity / 55);
+  return spots;
+}
 /** Paused, held and loading show a still frame: it is drawn once, then only again when this is set. */
 let redraw = true;
 const kindOf = (def) => def.kind ?? 'circuit';
 /** True if the loaded world was built for another scenery quality than the saved tier asks for. */
 function worldOutdated() {
-  const tier = save.get().graphics, kind = kindOf(track.def);
-  return sceneryQuality(kind, worldTier) !== sceneryQuality(kind, tier);
+  const tier = save.get().graphics, kind = kindOf(track.def), c = conditionsOf(track.def.id);
+  return sceneryQuality(kind, worldTier) !== sceneryQuality(kind, tier)
+    || world?.conditions.time !== c.time || world?.conditions.weather !== c.weather;
 }
+
+/** Time and weather of the next run on a track: the online room's when in one, else the player's choice. */
+function conditionsOf(trackId) {
+  return roomConditions ?? save.conditions(trackId);
+}
+/** Road state of the loaded world: records, ghosts and zone grades are kept per road (js/save.js). */
+const roadNow = () => roadOf(world?.conditions.weather ?? 'clear');
+/** Set by an online room (js/net/protocol.js welcome); null outside a room. */
+let roomConditions = null;
 
 /** Reverb surroundings per track (audio.setEnvironment). The pass runs between rock faces. */
 const SOUND_ENVIRONMENT = { 'proving-ground': 'open', 'redline-circuit': 'stands', 'kurogane-pass': 'rock' };
@@ -141,19 +183,34 @@ function loadTrack(id, force = false) {
   if (track?.def?.id === def.id && world && !force) return track;
   world?.dispose();
   world = null;
+  rain?.dispose();
+  rain = storm = null;
   track = trackCache.get(def.id) ?? buildTrack(def);
   trackCache.set(def.id, track);
   worldTier = save.get().graphics;
-  world = createWorld(scene, track, { quality: worldTier });
+  const c = conditionsOf(def.id);
+  // The cached track keeps its road state between runs: set it on every load, from the same conditions as the world.
+  track.setRoad(roadOf(c.weather), hasPuddles(c.weather));
+  world = createWorld(scene, track, { quality: worldTier, ...c });
+  const look = world.look;
+  if (look.rain > 0) {
+    // Streaks a little lighter than the air behind them.
+    rainTint.set(look.fog.color).lerp(WHITE, 0.22).multiplyScalar(1.15);
+    rain = createRain(scene, { tier: worldTier });
+    rain.setColor(rainTint);
+  }
+  post?.setWet(look.wet > 0);
+  weatherSound();
+  if (look.lightning) storm = createStorm({ onFlash: (p) => world?.flash(p), onThunder: (p, delay) => audio.thunder?.(p, delay) });
   shareShadowDepth(scene);
-  post?.setGrade(moodOf(world.mood ?? track.mood).grade);
+  post?.setGrade(world.look.grade);
   audio.setEnvironment(SOUND_ENVIRONMENT[def.id] ?? 'open');
   race = createRace(track);
   zones = trackZones(track);
   zoneJudge = createZoneJudge(track, zones);
   zoneMarks?.dispose();
   zoneMarks = createZoneMarks(scene, track, zones);
-  hud?.setTrack(track, { record: save.best(def.id, game.config.mode, classOf())?.time ?? null, zones });
+  hud?.setTrack(track, { record: save.best(def.id, game.config.mode, classOf(), roadNow())?.time ?? null, zones, road: roadNow() });
   fx.clear();
   applyHeadlights();
   game.finished = false;
@@ -195,7 +252,7 @@ const nitroFx = createNitro();
 
 loadTrack(game.config.trackId);
 hud = createHud(ui, track, { zones });
-hud.setRecord(save.best(track.def.id, game.config.mode, classOf())?.time ?? null);
+hud.setRecord(save.best(track.def.id, game.config.mode, classOf(), roadNow())?.time ?? null);
 
 // The screen shows the car between the last two physics steps, so motion is smooth at any refresh rate.
 const pose = { before: [], after: [], blend: [], car: null };
@@ -278,8 +335,9 @@ function setupGhost() {
   ghost.split = 0;
   ghost.player = null;
   const cls = classOf();
-  const best = save.best(track.def.id, game.config.mode, cls);
-  const data = save.get().ghost !== false && best ? decodeGhost(save.ghost(track.def.id, game.config.mode, cls)) : null;
+  const road = roadNow();
+  const best = save.best(track.def.id, game.config.mode, cls, road);
+  const data = save.get().ghost !== false && best ? decodeGhost(save.ghost(track.def.id, game.config.mode, cls, road)) : null;
   // Only the ghost of the saved record: an older one (other layout, lost save) is ignored.
   if (!data || Math.abs(data.time - best.time) > 0.001) { ghost.view?.setVisible(false); return; }
   const id = CAR_SPECS[data.carId] ? data.carId : 'kaido86';
@@ -333,7 +391,7 @@ function ghostSplit(e, time) {
 /** Start a race with this setup on the loaded track. */
 function startRun(config) {
   setupCar(config);
-  hud.setRecord(save.best(track.def.id, game.config.mode, classOf())?.time ?? null);
+  hud.setRecord(save.best(track.def.id, game.config.mode, classOf(), roadNow())?.time ?? null);
   game.parts = audioParts(buildOf(cars[0].spec.id)); // kept for restarts: the run's parts, not later edits
   setupGhost();
   audio.startEngine(cars[0].spec, game.parts);
@@ -572,6 +630,7 @@ function raceFrame(dt) {
 /** Leave the room: the race becomes a normal one again at its next start. */
 function leaveRoom() {
   online.active = false;
+  roomConditions = null; // the next solo run uses the player's own choice again
   online.net?.leave();
   online.net = null;
   online.remotes?.dispose();
@@ -732,7 +791,9 @@ const onlineHooks = {
     save.set({ nick });
     const net = await connectOrFail(null);
     const carId = game.config.carId;
-    const w = await net.create({ name: nick, car: carId, look: buildOf(carId), track: defOf(trackId).id }).catch(netError);
+    const id = defOf(trackId).id;
+    // The room takes the time and weather the creator picked for this track on the track screen.
+    const w = await net.create({ name: nick, car: carId, look: buildOf(carId), track: id, ...save.conditions(id) }).catch(netError);
     return { code: w.code, link: await roomLink(w.code) };
   },
   async join({ name, code }) {
@@ -749,6 +810,7 @@ const onlineHooks = {
   async drive() {
     if (!online.net) return;
     menu.hide();
+    roomConditions = online.net.time && online.net.weather ? { time: online.net.time, weather: online.net.weather } : null;
     await beginRun({ trackId: online.net.track }, true);
   },
   active: () => online.active,
@@ -775,6 +837,12 @@ async function connectOrFail(code) {
 }
 
 // --- menu flow ----------------------------------------------------------------------------------
+/** Rain bed of the loaded world; the garage turntable is indoors, so silent there. */
+function weatherSound() {
+  const look = game.state === 'showroom' ? null : world?.look;
+  audio.setWeather({ rain: look?.rain ?? 0, wet: (look?.wet ?? 0) > 0 });
+}
+
 /** Title background: the autopilot drives the configured car on the loaded track. */
 function enterAttract() {
   if (game.state === 'attract') return;
@@ -783,6 +851,7 @@ function enterAttract() {
   hud.setVisible(false);
   audio.stopEngine();
   audio.resume();              // menu clicks after a pause
+  weatherSound();
   if (from === 'showroom' && game.attractReady) return; // the drive just went on hold behind the turntable
   setupCar({});
   showView('chase');
@@ -806,6 +875,7 @@ function enterShowroom() {
   if (game.state !== 'attract' && game.state !== 'showroom') enterAttract();
   game.state = 'showroom';
   hud.setVisible(false);
+  weatherSound();
 }
 
 function pause() {
@@ -875,6 +945,8 @@ const menu = createMenu(ui, {
   tracks: TRACK_DEFS.map(trackCard),
   cars: CAR_SPECS,
   save,
+  /** Time and weather per track (track screen), saved; the next run on that track uses them. */
+  conditions: { get: (id) => save.conditions(id), set: (id, c) => save.setConditions(id, c) },
   view: {
     min: FOV_MIN, max: FOV_MAX,
     fov: () => chase.fov,
@@ -1000,12 +1072,13 @@ function finishRace(e) {
   const { trackId, mode, carId } = { ...game.config, trackId: track.def.id };
   // The class of the spec the car raced with (a stock build drives CAR_SPECS itself), not of a later edit.
   const cls = cars[0].spec === CAR_SPECS[cars[0].spec.id] ? 'stock' : 'tuned';
-  const before = save.best(trackId, mode, cls);
-  const newRecord = save.record(trackId, mode, e.time, carId, cls);
+  const road = roadNow();
+  const before = save.best(trackId, mode, cls, road);
+  const newRecord = save.record(trackId, mode, e.time, carId, cls, road);
   ghostSplit(e, e.time);
   if (newRecord) {
     const run = ghost.recorder.finish(e.time, { carId: cars[0].spec.id, build: buildOf(cars[0].spec.id) }); // the look; a paint-only build keeps the stock spec
-    save.setGhost(trackId, mode, cls, encodeGhost(run)); // false when storage is full: the record stays, without a ghost
+    save.setGhost(trackId, mode, cls, encodeGhost(run), road); // false when storage is full: the record stays, without a ghost
   }
   hud.onRaceEvent(e);
   if (newRecord) hud.setRecord(e.time);
@@ -1021,9 +1094,10 @@ function finishRace(e) {
 /** Drift zones of the finished run for the result screen; saves each zone's best grade. */
 function zoneResult(trackId, mode, cls) {
   if (!zoneJudge || !zones.length) return {};
-  const before = save.zoneBest(trackId, mode, cls);
+  const road = roadNow();
+  const before = save.zoneBest(trackId, mode, cls, road);
   const list = zoneJudge.results().map((z) => {
-    const newBest = !!z.grade && save.setZoneBest(trackId, mode, cls, z.id, z.grade);
+    const newBest = !!z.grade && save.setZoneBest(trackId, mode, cls, z.id, z.grade, road);
     return { name: z.name, grade: z.grade, best: newBest ? z.grade : before[z.id] ?? null, newBest };
   });
   return { zones: list, zoneGrade: zoneJudge.overall() };
@@ -1263,6 +1337,13 @@ function present(dt) {
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
   if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt);
   world.update(dt, car.pos);
+  rain?.setInside(!filming && chase.mode === 'cockpit');
+  rain?.update(dt, camera, world.look.rain, world.look.wind);
+  storm?.update(dt);
+  game.view.rain = world.look.rain;
+  if (rain) game.view.setDropTint(rainTint);
+  world.streaks?.update(camera, wetSpots(car, filming), world.look.wet);
+  wetMarks.value = post?.ssr ? 1 : 0;
   if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode });
   if (post) {
     post.render(scene, camera, {
@@ -1358,6 +1439,8 @@ async function autopilotControls(options = {}) {
 // Debugging helpers for the console and automated checks.
 window.DRIFTLINE = {
   get track() { return track; },
+  /** Weather of the loaded world: time, weather, road and whether rain is falling (checks). */
+  weather() { return world ? { ...world.conditions, road: roadNow(), rain: !!rain?.mesh.visible, puddles: track.puddles.length } : null; },
   get race() { return race; },
   get world() { return world; },
   get view() { return game.view; },
@@ -1366,7 +1449,7 @@ window.DRIFTLINE = {
   get post() { return post; },
   /** Switch the graphics tier like the Settings screen does; scenery follows at the next start(). */
   graphics(tier) { setGraphics(tier); return this.info().graphics; },
-  cars, drift, chase, renderer, scene, save, attract,
+  cars, drift, chase, renderer, scene, save, attract, audio,
   renderCamera: camera,
   /** Simulate `seconds` synchronously with a fixed input, or input = (car, t) => input. `shift` acts as one key press. */
   sim(seconds, controls = {}) {
@@ -1386,6 +1469,8 @@ window.DRIFTLINE = {
   /** Race at once, without the menu. config: { trackId, carId, mode, manual }, all optional. */
   start(config = {}) {
     const id = config.trackId ? defOf(config.trackId).id : track.def.id;
+    // time / weather: kept as the player's choice for that track, as the track screen does.
+    if (config.time || config.weather) save.setConditions(id, { ...save.conditions(id), ...(config.time && { time: config.time }), ...(config.weather && { weather: config.weather }) });
     const fresh = id !== track.def.id || worldOutdated() || !views.has(specOf(config.carId ?? game.config.carId).id);
     if (id !== track.def.id) loadTrack(id);
     else if (worldOutdated()) loadTrack(id, true); // the graphics tier changed since this world was built

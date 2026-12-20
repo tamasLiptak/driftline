@@ -24,6 +24,12 @@ const HOLD_MS = [0, 900, 1700, 1700];
  * CSS tone of a drift zone grade: 's' (violet, best), 'a' (white), 'b' (dim white), 'c' (dim), 'none'.
  * @param {string|null|undefined} grade 'S'|'A'|'B'|'C' or null
  */
+/** Label of the best time row: 'Best' on a circuit, 'Record' on a pass, with the road when it is not dry. */
+export function recordLabel(pass, road = 'dry') {
+  const base = pass ? 'Record' : 'Best';
+  return road === 'damp' ? `${base} · Damp` : road === 'wet' ? `${base} · Wet` : base;
+}
+
 export function gradeTone(grade) {
   const g = typeof grade === 'string' ? grade.toUpperCase() : '';
   return g === 'S' || g === 'A' || g === 'B' || g === 'C' ? g.toLowerCase() : 'none';
@@ -368,11 +374,12 @@ export function createHud(root, track, { zones = [] } = {}) {
   root.append(el);
   let place = null;    // online race: { place, of }, shown instead of the progress
   let session = false; // online session: endless laps, lap progress, no finish calls (setSession)
+  let road = 'dry';     // road state of the run: the record shown is the one of this road (setTrack)
 
   function labelRows() {
     lapLabel.textContent = shape.pass ? 'To finish' : 'Lap';
     lastLabel.textContent = 'Last';
-    bestLabel.textContent = shape.pass ? 'Record' : 'Best';
+    bestLabel.textContent = recordLabel(shape.pass, road);
     for (const node of lastRow) node.hidden = shape.pass;
   }
   labelRows();
@@ -619,6 +626,7 @@ export function createHud(root, track, { zones = [] } = {}) {
       runTrack = track;
       shape = raceShape(track);
       record = o.record ?? null;
+      road = o.road ?? 'dry';
       const old = map;
       map = createMinimap(track, { zones: o.zones ?? [] });
       old.el.replaceWith(map.el);

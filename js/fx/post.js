@@ -18,6 +18,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CopyShader } from 'three/addons/shaders/CopyShader.js';
+import { SsrPass } from './ssr.js';
 
 /** Graphics tiers, lowest first. */
 export const GRAPHICS = ['low', 'medium', 'high'];
@@ -25,7 +26,7 @@ export const GRAPHICS = ['low', 'medium', 'high'];
 const PASSES = {
   low: ['render', 'grade', 'output'],
   medium: ['render', 'bloom', 'grade', 'blur', 'output'],
-  high: ['render', 'gtao', 'bloom', 'grade', 'blur', 'output'],
+  high: ['render', 'gtao', 'ssr', 'bloom', 'grade', 'blur', 'output'],
 };
 const tierOf = (t) => (GRAPHICS.includes(t) ? t : 'medium'); // the default tier (save.js DEFAULT_GRAPHICS)
 
@@ -52,6 +53,9 @@ export function capBloomInput(bloom) {
  * @returns {string[]}
  */
 export const passesFor = (tier) => [...PASSES[tierOf(tier)]];
+
+/** Screen-space reflections run on a tier that has them, and only while the road is wet. */
+export const ssrOn = (tier, wet) => !!wet && PASSES[tierOf(tier)].includes('ssr');
 
 const clamp01 = (v) => (v > 1 ? 1 : v > 0 ? v : 0); // NaN -> 0
 const BLUR_FROM = 0.55;      // speed01 where the speed blur starts
@@ -381,8 +385,10 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
   const grade = new ShaderPass(GradeShader);
   const blur = new ShaderPass(SpeedBlurShader);
   const output = new OutputPass();
-  for (const p of [scenePass, gtao, bloom, grade, blur, output]) composer.addPass(p);
-  const byName = { render: scenePass, gtao, bloom, grade, blur, output };
+  const ssr = new SsrPass(scenePass);
+  for (const p of [scenePass, gtao, ssr, bloom, grade, blur, output]) composer.addPass(p);
+  const byName = { render: scenePass, gtao, ssr, bloom, grade, blur, output };
+  let wet = false;          // setWet: the road is wet, reflections are worth their cost
 
   let current = tierOf(tier);
   let blurAllowed = true;
@@ -393,6 +399,7 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
   function applyTier() {
     const on = new Set(PASSES[current]);
     for (const [name, pass] of Object.entries(byName)) pass.enabled = on.has(name);
+    ssr.enabled = ssrOn(current, wet);
     blurAllowed = on.has('blur');
     // Without GTAO the scene pass copies its picture into the chain itself.
     scenePass.needsSwap = !gtao.enabled;
@@ -433,6 +440,12 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
       current = tierOf(t);
       applyTier();
     },
+
+    /** The road is wet (world look's wet > 0): turns screen-space reflections on where the tier has them. */
+    setWet(on) { wet = !!on; applyTier(); },
+
+    /** Reflections run now: the road must then mark its wet pixels (js/world/road.js wetMarks). */
+    get ssr() { return ssr.enabled; },
 
     /** Colour grade and bloom of a mood (Mood.grade). */
     setGrade(g) { chosen = g ?? NEUTRAL; },

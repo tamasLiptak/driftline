@@ -440,3 +440,54 @@ test('zones: broken storage never throws, grades still work in memory', () => {
   assert.equal(none.setZoneBest('proving-ground', 'arcade', 'stock', 'proving-ground:4', 'B'), true);
   assert.deepEqual(none.zoneBest('proving-ground', 'arcade'), { 'proving-ground:4': 'B' });
 });
+
+test('save: old records, zone grades and ghosts count as the dry road', () => {
+  const storage = fakeStorage({
+    'driftline.save': JSON.stringify({
+      best: { 'redline-circuit|arcade|stock': { time: 91.5, carId: 'kaido86' } },
+      zones: { 'redline-circuit|arcade|stock': { grades: { 'redline-circuit:2': 'A' } } },
+    }),
+    'driftline.ghost.redline-circuit|arcade|stock': 'GHOST',
+  });
+  const s = createSave(storage);
+  assert.deepEqual(s.best('redline-circuit', 'arcade', 'stock', 'dry'), { time: 91.5, carId: 'kaido86' });
+  assert.deepEqual(s.best('redline-circuit', 'arcade', 'stock'), { time: 91.5, carId: 'kaido86' });
+  assert.equal(s.best('redline-circuit', 'arcade', 'stock', 'wet'), null);
+  assert.deepEqual(s.zoneBest('redline-circuit', 'arcade', 'stock', 'dry'), { 'redline-circuit:2': 'A' });
+  assert.deepEqual(s.zoneBest('redline-circuit', 'arcade', 'stock', 'damp'), {});
+  assert.equal(s.ghost('redline-circuit', 'arcade', 'stock', 'dry'), 'GHOST');
+  assert.equal(s.ghost('redline-circuit', 'arcade', 'stock', 'wet'), null);
+});
+
+test('save: records, zone grades and ghosts are kept per road state', () => {
+  const storage = fakeStorage();
+  const s = createSave(storage);
+  assert.equal(s.record('kurogane-pass', 'arcade', 200, 'raijinGt', 'stock', 'wet'), true);
+  assert.equal(s.best('kurogane-pass', 'arcade', 'stock', 'dry'), null);
+  assert.equal(s.record('kurogane-pass', 'arcade', 180, 'raijinGt', 'stock', 'dry'), true);
+  assert.equal(s.record('kurogane-pass', 'arcade', 210, 'raijinGt', 'stock', 'wet'), false);
+  assert.equal(s.best('kurogane-pass', 'arcade', 'stock', 'wet').time, 200);
+  assert.equal(s.record('kurogane-pass', 'arcade', 100, 'raijinGt', 'stock', 'slush'), false, 'unknown road never stored');
+  assert.equal(s.setGhost('kurogane-pass', 'arcade', 'stock', 'W', 'wet'), true);
+  assert.equal(s.ghost('kurogane-pass', 'arcade', 'stock', 'dry'), null);
+  assert.equal(s.ghost('kurogane-pass', 'arcade', 'stock', 'wet'), 'W');
+  assert.equal(s.setZoneBest('kurogane-pass', 'arcade', 'stock', 'kurogane-pass:3', 'S', 'damp'), true);
+  assert.deepEqual(s.zoneBest('kurogane-pass', 'arcade', 'stock'), {});
+  const again = createSave(storage);
+  assert.equal(again.best('kurogane-pass', 'arcade', 'stock', 'wet').time, 200);
+  assert.equal(again.best('kurogane-pass', 'arcade', 'stock', 'dry').time, 180);
+  assert.deepEqual(again.zoneBest('kurogane-pass', 'arcade', 'stock', 'damp'), { 'kurogane-pass:3': 'S' });
+});
+
+test('save: time and weather per track, repaired, defaults from the track', () => {
+  const storage = fakeStorage({ 'driftline.save': JSON.stringify({ conditions: { 'kurogane-pass': { time: 'x', weather: 'rain' }, nope: { time: 'night' } } }) });
+  const s = createSave(storage);
+  assert.deepEqual(s.conditions('kurogane-pass'), { time: 'dusk', weather: 'rain' });
+  assert.deepEqual(s.conditions('redline-circuit'), { time: 'afternoon', weather: 'clear' });
+  assert.deepEqual(s.conditions('proving-ground'), { time: 'noon', weather: 'clear' });
+  s.setConditions('redline-circuit', { time: 'night', weather: 'storm' });
+  s.setConditions('nope', { time: 'night' });
+  const again = createSave(storage);
+  assert.deepEqual(again.conditions('redline-circuit'), { time: 'night', weather: 'storm' });
+  assert.equal(JSON.parse(storage.data.get('driftline.save')).conditions.nope, undefined);
+});

@@ -14,7 +14,7 @@ const clamp01 = (v) => clamp(Number.isFinite(v) ? v : 0, 0, 1);
 
 const LOOP_TIMEOUT = 0.35; // s without update() until engine, tires and wind fade out by themselves
 const MIN_GAP = { wall: 0.07, contact: 0.12, land: 0.08, shift: 0.05, click: 0.03 };
-const ROAD = { asphalt: 'dry', curb: 'dry', wet: 'wet', gravel: 'gravel', grass: 'grass' };
+const ROAD = { asphalt: 'dry', curb: 'dry', wet: 'wet', damp: 'wet', puddle: 'wet', gravel: 'gravel', grass: 'grass' };
 const GRAIN_AHEAD = 0.1;   // s of squeal grains scheduled ahead of the audio clock
 const GRAIN_RATE = [0.7, 1.3]; // playback rate range of the squeal recording (before per-grain jitter)
 
@@ -35,7 +35,9 @@ const HANDBRAKE = { pull: 0.5, release: 0.2, gap: 0.35 };
  * it recovers over `window` s. Outside the car the lever is mostly drowned out (`outside`). */
 const HANDBRAKE_HABIT = { window: 2.5, step: 0.72, floor: 0.32, outside: 0.45 };
 const BOTTOM = { compression: 0.9, rate: 2, gap: 0.25 }; // bottoming: above 90 %, rising > 2/s, <= 4/s per wheel
-const BUMP = { rate: 1.5, gap: 0.15 };                  // small bumps (cockpit only): rising > 1.5/s, per wheel
+const BUMP = { rate: 1.5, gap: 0.15 };
+/** Weather: rain bed level at full rain, thunder closer than `near` s cracks, puddle splash above `splash` m/s. */
+const WEATHER = { rain: 0.32, near: 1.2, splash: 6, splashGap: 0.25 };                  // small bumps (cockpit only): rising > 1.5/s, per wheel
 
 /**
  * Gear whine pitch in Hz: rear wheel speed x gear ratio x final drive (the gearbox shaft speed) times the
@@ -245,6 +247,8 @@ export function createAudio(opts = {}) {
   let preview = null;    // garage preview: { voice, bus, end }
   const previewVoices = new Set(); // preview voices not stopped yet (one at most)
   let others = null;     // voices of the other cars in a room, built on first use
+  const weather = { rain: 0, wet: false }; // setWeather(), remembered before unlock()
+  let rainVoice = null;  // { out, srcs } while rain plays
   const habit = createHabituation();
   const lastPlayed = {};
   const rand = seededRandom(17); // variation of the newer sounds, kept off Math.random
@@ -253,8 +257,9 @@ export function createAudio(opts = {}) {
     burn: 0, curbPhase: 0.999, lastGear: null, whineCut: 0,
     hbUp: false, hbPlayed: false, lastPull: -1, lastRelease: -1,
     comp: null, lastBottom: [-1, -1, -1, -1], lastBump: [-1, -1, -1, -1],
+    puddle: false, lastSplash: -1,
   };
-  const counts = { handbrake: 0, release: 0, knock: 0, bottom: [0, 0, 0, 0], land: 0, grains: { tireSqueal: 0, tireSqueal2: 0 }, nitro: { start: 0, resume: 0, end: 0, empty: 0 } };
+  const counts = { thunder: 0, splash: 0, handbrake: 0, release: 0, knock: 0, bottom: [0, 0, 0, 0], land: 0, grains: { tireSqueal: 0, tireSqueal2: 0 }, nitro: { start: 0, resume: 0, end: 0, empty: 0 } };
   const running = () => ac !== null && !paused && (ac === opts.context || ac.state === 'running');
 
   // --- graph -----------------------------------------------------------------------------
@@ -357,6 +362,10 @@ export function createAudio(opts = {}) {
     g.others = gain(0, master);                     // other cars of an online room, see updateOthers()
     g.view.others = filter('lowpass', open, -3, g.others);
     g.others.connect(gain(0.5, verbIn));
+    // Rain bed (setWeather): its own bus, independent of driving; the cockpit roof takes the highs off.
+    g.rain = gain(1, master);
+    g.view.rainLp = filter('lowpass', open, -3, g.rain);
+    g.view.rain = gain(1, g.view.rainLp);
 
     g.tires = gain(1, g.view.tiresLp);
     g.scrub = layer([filter('bandpass', 420, 0.7)], 0.1, g.tires);
@@ -420,6 +429,8 @@ export function createAudio(opts = {}) {
       [g.view.tiresLp.frequency, c ? 2600 : g.open, true],
       [g.view.windLp.frequency, c ? 800 : g.open, true],
       [g.view.others.frequency, c ? 1300 : g.open, true],
+      [g.view.rainLp.frequency, c ? 1100 : g.open, true], // drumming on the roof
+      [g.view.rain.gain, c ? 1.4 : 1],
       [g.verbView.gain, c ? 0.5 : 1],
       [g.mechLoop.gain, c ? 1.5 : 1],         // +3.5 dB
       [g.mechShot.gain, c ? 1.5 : 1],
@@ -449,6 +460,55 @@ export function createAudio(opts = {}) {
     for (const level of g.layers) set(level.gain, 0, 0.02);
     g.others.gain.cancelScheduledValues(t);
     g.others.gain.setTargetAtTime(0, t, 0.015);
+  }
+
+  // --- weather -------------------------------------------------------------------------------
+  /**
+   * Rain bed: a fine hiss, the patter of drops on the road and a low wash, three noise bands from
+   * different points of the shared noise. Built when rain starts, stopped and dropped when it ends.
+   */
+  function applyWeather() {
+    if (!g) return;
+    const t = ac.currentTime;
+    if (weather.rain > 0 && !rainVoice) {
+      const out = gain(0, g.view.rain);
+      const band = (type, freq, q, level, offset) => {
+        const src = ac.createBufferSource();
+        src.buffer = g.noise;
+        src.loop = true;
+        src.connect(filter(type, freq, q, gain(level, out)));
+        src.start(t, offset);
+        return src;
+      };
+      rainVoice = { out, srcs: [band('bandpass', 5200, 0.6, 0.9, 0.3), band('bandpass', 1500, 0.9, 1.1, 1.4), band('lowpass', 420, 0.5, 1.6, 2.2)] };
+    }
+    if (!rainVoice) return;
+    set(rainVoice.out.gain, WEATHER.rain * weather.rain, 0.25);
+    if (weather.rain > 0) return;
+    const { out, srcs } = rainVoice;
+    rainVoice = null;
+    out.gain.cancelScheduledValues(t);
+    out.gain.setTargetAtTime(0, t, 0.08);
+    for (const s of srcs) { s.stop(t + 0.8); s.onended = () => s.disconnect(); }
+    if (ac !== opts.context) setTimeout(() => out.disconnect(), 1200);
+  }
+
+  /**
+   * Thunder `delay` s after the flash (sound is slower than light). A near strike first cracks, high and
+   * short; every strike rolls: a low rumble that swells and fades over seconds, with a second roll behind it.
+   */
+  function playThunder(power, delay) {
+    const near = clamp01(1 - delay / WEATHER.near);
+    const long = 2.4 + 1.6 * power;
+    if (near > 0) burst(0.28, { type: 'highpass', freq: 2600, q: 0.6, level: 0.45 * power * near, when: delay, to: 1400 });
+    burst(long, { freq: 220, q: 0.8, level: 2.2 * power * (0.65 + 0.35 * near), when: delay, attack: 0.03 + 0.25 * (1 - near), to: 55, offset: spot() });
+    burst(long * 0.8, { freq: 140, q: 0.9, level: 1.6 * power, when: delay + 0.35 + 0.5 * rand(), attack: 0.3, to: 45, offset: spot() });
+  }
+
+  /** Tires driving through standing water: a heavy slosh and a spray that hisses away. */
+  function playSplash(power) {
+    burst(0.35, { type: 'bandpass', freq: 1300, q: 0.9, level: 0.55 * power, to: 450, offset: spot() });
+    burst(0.55, { type: 'highpass', freq: 3200, q: 0.5, level: 0.22 * power, when: 0.03, attack: 0.03, to: 2200, offset: spot() });
   }
 
   /** Cut nitro one-shots that are still ringing (stopEngine): a fresh bus takes over. */
@@ -881,6 +941,17 @@ export function createAudio(opts = {}) {
     set(g.squealHigh.filters[0].frequency, pitch * 2.13, 0.06);
     for (const { param, ratio } of g.tones) set(param, pitch * ratio, 0.06);
 
+    // A wheel entering standing water at speed splashes once (wheels entering together share one splash).
+    let puddle = false;
+    for (const w of car.wheels ?? []) if (w.grounded && w.surface === 'puddle') puddle = true;
+    const speed = Number.isFinite(car.speed) ? car.speed : 0;
+    if (puddle && !drive.puddle && speed > WEATHER.splash && ac.currentTime - drive.lastSplash > WEATHER.splashGap) {
+      drive.lastSplash = ac.currentTime;
+      counts.splash++;
+      playSplash(clamp01(speed / 30));
+    }
+    drive.puddle = puddle;
+
     set(g.hiss.level, loud(mix.wet) * 0.24 + mix.wetRoll * speed01 * 0.09);
     set(g.hiss.filters[1].frequency, 3300 + 1700 * loud(mix.wet), 0.08);
     set(g.gravel.level, mix.gravelRoll * Math.min(1, speed01 * 3) * 0.34 + loud(mix.gravel) * 0.3);
@@ -976,6 +1047,7 @@ export function createAudio(opts = {}) {
     unlock() {
       if (!ac && !build()) return;
       loadOnce();
+      applyWeather();
       audio.resume();
     },
 
@@ -1000,7 +1072,7 @@ export function createAudio(opts = {}) {
      */
     get debug() {
       const previewing = !!preview && ac.currentTime < preview.end;
-      return { graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
+      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0 }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
     },
 
     /**
@@ -1127,6 +1199,31 @@ export function createAudio(opts = {}) {
       if (t - (lastPlayed[name] ?? -1) < (MIN_GAP[name] ?? 0.02)) return;
       lastPlayed[name] = t;
       SFX[name](clamp01(intensity));
+    },
+
+    /**
+     * Weather of the loaded world: rain 0..1 (0 stops the rain bed fully), wet road. Plays without the engine,
+     * through pause it follows the master. Remembered if called before unlock(). Tires already hiss on wet
+     * surfaces by themselves; `wet` is kept for the debug view.
+     */
+    setWeather({ rain = 0, wet = false } = {}) {
+      weather.rain = clamp01(rain);
+      weather.wet = !!wet;
+      applyWeather();
+    },
+
+    /** Thunder after `delay` s (0..6), power 0..1.2. Near strikes (delay < 1.2 s) crack first. */
+    thunder(power = 1, delay = 0) {
+      if (!running()) return;
+      counts.thunder++;
+      playThunder(clamp(Number.isFinite(power) ? power : 1, 0, 1.2), clamp(Number.isFinite(delay) ? delay : 0, 0, 6));
+    },
+
+    /** Splash of a car through a puddle, power 0..1 (update() plays it by itself when a wheel enters one). */
+    splash(power = 1) {
+      if (!running()) return;
+      counts.splash++;
+      playSplash(clamp01(power));
     },
 
     /** Master volume 0..1. */

@@ -1,7 +1,8 @@
 // View test bench: both cars in a faked drift, without physics.
 // ?track=fake uses the small oval below, otherwise the real test track is loaded.
 // Buttons switch car, scene and camera. window.VIEW offers the same for scripted checks.
-// &mood=day|afternoon|dusk overrides the track's light; &zones=1 paints drift zone gates (js/world/zoneMarks.js)
+// &mood=day|afternoon|dusk overrides the track's light, &time=<js/world/conditions.js TIMES>&weather=<WEATHERS>
+// pick time of day and weather (they win over &mood); &zones=1 paints drift zone gates (js/world/zoneMarks.js)
 // on the tightest corners, VIEW.zones(list) repaints them with hand-made zones.
 import * as THREE from 'three';
 import { createWorld } from '../js/world/world.js';
@@ -139,7 +140,7 @@ else {
 }
 if (query.get('mood')) track.mood = query.get('mood');
 const t0 = performance.now();
-const world = createWorld(scene, track, { quality: query.get('quality') ?? 'medium' });
+const world = createWorld(scene, track, { quality: query.get('quality') ?? 'medium', time: query.get('time') ?? undefined, weather: query.get('weather') ?? undefined });
 const worldMs = performance.now() - t0;
 /** Stand-in zones: the four tightest corners of a real track, 10 m of lead before the arc. */
 function handZones() {

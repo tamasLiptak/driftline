@@ -4,6 +4,7 @@
 import { CAR_IDS, cleanBuild } from '../car/build.js';
 import { FRAME_SIZE } from '../physics/frame.js';
 import { TRACK_DEFS } from '../track/trackDefs.js';
+import { cleanConditions } from '../world/conditions.js';
 
 export const NET_PATH = '/net';
 export const MAX_PLAYERS = 8;
@@ -163,10 +164,13 @@ function msg(t, fields) {
   return { t, ...fields };
 }
 
+/** Time and weather of a room, repaired against its track; a page or server from before them sends neither. */
+const conditionsFor = (o) => cleanConditions({ time: o.time, weather: o.weather }, TRACK_DEFS.find((d) => d.id === o.track));
+
 const carAndLook = (o) => { const car = carId(o.car); return { car, look: car === null ? null : cleanLook(o.look, car) }; };
 
 const CLIENT = {
-  create: (o) => msg('create', { name: cleanName(o.name), ...carAndLook(o), track: trackId(o.track) }),
+  create: (o) => msg('create', { name: cleanName(o.name), ...carAndLook(o), track: trackId(o.track), ...conditionsFor(o) }),
   join: (o) => msg('join', { code: code(o.code), name: cleanName(o.name), ...carAndLook(o) }),
   state: (o) => msg('state', { f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p) }),
   race: (o) => msg('race', { on: drift(o.on) }),
@@ -210,7 +214,7 @@ function results(list) {
 }
 
 const SERVER = {
-  welcome: (o) => msg('welcome', { id: id(o.id), code: code(o.code), track: trackId(o.track), host: id(o.host), players: players(o.players) }),
+  welcome: (o) => msg('welcome', { id: id(o.id), code: code(o.code), track: trackId(o.track), ...conditionsFor(o), host: id(o.host), players: players(o.players) }),
   joined: (o) => msg('joined', { player: player(o.player) }),
   left: (o) => msg('left', { id: id(o.id) }),
   host: (o) => msg('host', { id: id(o.id) }),

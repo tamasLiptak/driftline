@@ -87,6 +87,23 @@ Bounds are in `docs/superpowers/specs/2026-12-17-garage-design.md`. Drift must b
 `node dev/balance.mjs --build=all` (stock, full-grip, full-drift, drift-tires). The pass is the touchy one:
 neighbouring drift-tire values fail it through a single wall touch, so rerun it after any part change.
 
+### Weather road states
+
+The weather sets the road (`js/world/conditions.js` `roadOf`): drizzle makes paved surfaces `damp` (grip .88 arcade / .80 sim),
+heavy rain and storm make them `wet`, plus `puddle` (.6 / .5) at the fixed spots of `js/track/puddles.js`. `track.setRoad(road,
+withPuddles)` switches the cached track; the physics reads the surface ids only. Balance per road:
+`node dev/balance.mjs --road=all --build=all` (wet runs with puddles). Stock margins (grip minus drift+boost, s), 2026-12-20:
+
+| Track | dry | damp | wet |
+|---|---|---|---|
+| Redline | 3.67 / 8.60 / 4.21 | 4.98 / 12.05 / 4.34 | 9.39 / 12.62 / 12.07 |
+| Kurogane | 3.74 / 12.48 / 4.31 | 4.29 / 17.48 / 9.71 | 16.56 / 18.83 / 19.99 |
+| Proving | 1.72 / 5.34 / 2.31 | 2.70 / 5.93 / 2.83 | 5.82 / 7.78 / 4.22 |
+
+(kaido86 / brawlerV8 / raijinGt.) Wet widens the margin: grip lines lose more time than drift lines. The one hole: Kurogane,
+brawlerV8, full-grip build, damp and wet: the bot finds no clean drift+boost run (too much power on low grip); plain drift still
+beats grip there by 6.1 s (damp) and 11.9 s (wet).
+
 ## Diagnose a complaint
 
 | Symptom | First suspects |

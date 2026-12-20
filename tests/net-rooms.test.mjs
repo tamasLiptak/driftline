@@ -22,9 +22,9 @@ function setup() {
     c.take = () => c.inbox.splice(0);
     return c;
   };
-  const create = (name = 'Host', track = 'redline-circuit') => {
+  const create = (name = 'Host', track = 'redline-circuit', extra = {}) => {
     const c = client();
-    c.send({ t: 'create', name, car: 'kaido86', look, track });
+    c.send({ t: 'create', name, car: 'kaido86', look, track, ...extra });
     return c;
   };
   const join = (code, name = 'Guest') => {
@@ -228,4 +228,19 @@ test('a throwing send does not break the room', () => {
   let w;
   rooms.connect((t) => { w = JSON.parse(t); }).receive(J({ t: 'join', code, name: 'B', car: 'kaido86', look }));
   assert.equal(w.t, 'welcome');
+});
+
+test('a room keeps the time and weather it was created with and welcomes joiners with them', () => {
+  const { create, join } = setup();
+  const a = create('Kai', 'redline-circuit', { time: 'night', weather: 'rain' });
+  const w = a.last();
+  assert.equal(w.time, 'night');
+  assert.equal(w.weather, 'rain');
+  const b = join(w.code, 'Bo');
+  const wb = b.take().find((m) => m.t === 'welcome');
+  assert.equal(wb.time, 'night');
+  assert.equal(wb.weather, 'rain');
+  const old = create('Old', 'kurogane-pass');
+  assert.equal(old.last().time, 'dusk');
+  assert.equal(old.last().weather, 'clear');
 });

@@ -15,7 +15,7 @@ registerHooks({
 });
 
 const {
-  GRAPHICS, passesFor, speedBlurAmount, createPost, capBloomInput, BLOOM_MAX,
+  GRAPHICS, passesFor, speedBlurAmount, createPost, capBloomInput, BLOOM_MAX, ssrOn,
   distortUv, distortionAmount, LOW_DISTORTION,
 } = await import('../js/fx/post.js');
 const { UnrealBloomPass } = await import('../vendor/addons/postprocessing/UnrealBloomPass.js');
@@ -29,7 +29,7 @@ test('graphics tiers are low, medium, high', () => {
 test('passesFor lists the passes of each tier in order', () => {
   assert.deepEqual(passesFor('low'), ['render', 'grade', 'output']);
   assert.deepEqual(passesFor('medium'), ['render', 'bloom', 'grade', 'blur', 'output']);
-  assert.deepEqual(passesFor('high'), ['render', 'gtao', 'bloom', 'grade', 'blur', 'output']);
+  assert.deepEqual(passesFor('high'), ['render', 'gtao', 'ssr', 'bloom', 'grade', 'blur', 'output']);
 });
 
 test('speedBlurAmount: none when slow, grows with speed and boost, small in the cockpit', () => {
@@ -140,4 +140,14 @@ test('post: nitro amount reaches the shader only on blur-capable tiers, scaled b
       assert.ok(Number.isFinite(v) && v >= 0 && v <= 1, `distortionAmount(${n}, ${c}) = ${v}`);
     }
   }
+});
+
+test('post: screen-space reflections only on high, and only on a wet road', () => {
+  assert.deepEqual(passesFor('high'), ['render', 'gtao', 'ssr', 'bloom', 'grade', 'blur', 'output']);
+  assert.ok(!passesFor('medium').includes('ssr'));
+  assert.ok(!passesFor('low').includes('ssr'));
+  assert.equal(ssrOn('high', true), true);
+  assert.equal(ssrOn('high', false), false);
+  assert.equal(ssrOn('medium', true), false);
+  assert.equal(ssrOn('low', true), false);
 });

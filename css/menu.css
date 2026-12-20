@@ -183,6 +183,8 @@
 .track-card.is-focus .track-finish { fill: var(--ink); stroke: var(--text); }
 .card-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-kind { margin-top: 0.25em; font: 500 0.72em/1.2 var(--body); letter-spacing: 0.04em; opacity: 0.72; }
+.card-look { margin-top: 0.15em; font: 600 0.68em/1.2 var(--body); letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.85; }
+.cond-rows { display: grid; gap: 0.2em; }
 
 /* --- segmented toggles (mode, gearbox, graphics) --- */
 .seg-group { display: flex; flex-direction: column; gap: 0.45em; }

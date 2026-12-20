@@ -7,7 +7,7 @@ import { derive } from './state.js';
 const TAU = Math.PI * 2;
 const WHEELS = 16;
 const DISCRETE = WHEELS + 12;
-const SURFACE_IDS = ['asphalt', 'wet', 'curb', 'grass', 'gravel'];
+const SURFACE_IDS = ['asphalt', 'wet', 'curb', 'grass', 'gravel', 'damp', 'puddle']; // new names at the end: old ids keep their meaning
 
 export const FRAME_SIZE = DISCRETE + 5;
 

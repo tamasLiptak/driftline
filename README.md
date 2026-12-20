@@ -39,6 +39,12 @@ tier Low / Medium / High (default Medium, which keeps every track under 7 ms per
 | Kurogane Pass | narrow mountain pass, one downhill run, 8 hairpins, dense roadside | 4.9 km | dusk, headlights on |
 | Proving Ground | circuit, 3 laps, with a practice pad | 1.6 km | day |
 
+The Mood column is each track's default. On the track screen, Time (morning, noon, afternoon, dusk, night) and
+Weather (clear, cloudy, drizzle, heavy rain, storm) can be picked per track and are saved. Drizzle makes the road
+damp, heavy rain and storm make it wet with puddles: less grip, so records and ghosts are kept per road state.
+Storms bring lightning and thunder. On High, wet roads get real reflections; Medium and Low fake the shine.
+An online room uses the time and weather its creator picked.
+
 ## Run
 
 ```
@@ -92,6 +98,8 @@ DRIFTLINE.info();
 DRIFTLINE.parts({ turbo: true, intake: 'cold-air' }); // hear the engine parts without changing the build
 DRIFTLINE.build('kaido86', { turbo: true, tires: 'drift' }); // change a garage build (saved)
 DRIFTLINE.ghost();                             // loaded ghost, whether it is drawn, next split
+DRIFTLINE.start({ trackId: 'redline-circuit', time: 'night', weather: 'storm' }); // saved for that track
+DRIFTLINE.weather();                           // time, weather, road state, rain on, puddle count
 ```
 
 ## Credits

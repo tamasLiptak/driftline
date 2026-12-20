@@ -2,6 +2,9 @@
 import * as THREE from 'three';
 import { moodOf } from './moods.js';
 
+/** Lightning: how fast a flash fades (1/s), and how much it lifts the sky light at full power. */
+const FLASH_FADE = 1 / 0.15, FLASH_FILL = 7;
+
 const SKY_VERT = /* glsl */`
   varying vec3 vDir;
   void main() {
@@ -17,6 +20,8 @@ const SKY_FRAG = /* glsl */`
   uniform vec3 uFog;
   uniform float uTime;
   uniform float uEnv;
+  uniform float uStars;
+  uniform float uFlash;
   uniform sampler2D uNoise;
   uniform vec3 uHorizon, uZenith, uGlow, uCloudDark, uCloudLit, uCloudSun, uDisc, uEnvSun, uEnvLine, uEnvGround0, uEnvGround1;
   uniform vec2 uGlowAmount, uCover;
@@ -37,6 +42,13 @@ const SKY_FRAG = /* glsl */`
     float sd = max(dot(d, uSun), 0.0);
     vec3 col = mix(uHorizon, uZenith, 1.0 - exp(-up * 3.4));
     col += uGlow * (uGlowAmount.x * pow(sd, 6.0) + uGlowAmount.y * pow(sd, 60.0));
+    if (uStars > 0.0 && uEnv < 0.5 && d.y > 0.04) {
+      // Point stars from a hashed grid of directions, fading toward the horizon, twinkling slowly.
+      vec3 g = floor(d * 380.0);
+      float h = h21(g.xz + g.y * 17.0);
+      float star = step(0.9965, h) * (0.4 + 0.6 * h21(g.zy + 3.0)) * (0.75 + 0.25 * sin(uTime * 1.7 + h * 60.0));
+      col += vec3(0.85, 0.9, 1.0) * star * uStars * 0.9 * smoothstep(0.04, 0.3, d.y);
+    }
     if (d.y > 0.015) {
       vec2 q = d.xz / (d.y + 0.16) * 1.5 + vec2(uTime * 0.0025, 0.0);
       float c = clouds(q + 3.1);
@@ -45,7 +57,9 @@ const SKY_FRAG = /* glsl */`
       float lit = clamp(0.62 + (c - under) * 2.6, 0.25, 1.15);
       vec3 cloud = mix(uCloudDark, uCloudLit, lit) + uCloudSun * pow(sd, 10.0) * 0.5;
       col = mix(col, cloud, cover * 0.85);
+      col += vec3(0.55, 0.6, 0.75) * uFlash * (0.25 + 0.75 * cover) * (0.5 + lit);
     }
+    col += vec3(0.25, 0.28, 0.36) * uFlash * (1.0 - up) * 0.6;
     if (uEnv > 0.5) {
       // Reflection version: bright sun blob, dark ground, uneven tree line.
       col += uEnvSun * smoothstep(0.985, 0.998, sd);
@@ -85,6 +99,8 @@ function skyMaterial(env, noise, mood) {
       uFog: { value: new THREE.Vector3(srgb.r, srgb.g, srgb.b) },
       uTime: { value: 0 },
       uEnv: { value: env ? 1 : 0 },
+      uStars: { value: k.stars ?? 0 },
+      uFlash: { value: 0 },
       uNoise: { value: noise },
     },
     side: THREE.BackSide, depthWrite: false, fog: false,
@@ -92,11 +108,11 @@ function skyMaterial(env, noise, mood) {
 }
 
 /**
- * Build sky, lights, fog and reflections for a mood (see moods.js).
+ * Build sky, lights, fog and reflections for a mood (see moods.js): a Mood object, or a mood name.
  * Uses `scene.userData.renderer` for PMREM; without it the scene simply has no environment map.
  */
-export function createSky(scene, quality, noise, moodName = 'day') {
-  const mood = moodOf(moodName);
+export function createSky(scene, quality, noise, look = 'day') {
+  const mood = typeof look === 'string' ? moodOf(look) : look;
   const SUN_DIR = mood.sunDir;
   const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 20), skyMaterial(false, noise, mood));
   dome.frustumCulled = false;
@@ -150,9 +166,17 @@ export function createSky(scene, quality, noise, moodName = 'day') {
   const texel = (range * 2) / size;
   const f = new THREE.Vector3();
 
+  const fillBase = fill.intensity;
+  let flash = 0;
   return {
     sunDir: SUN_DIR,
+    /** Lightning: the sky and the sky light flash up, then fade over about 0.15 s. No light is added. */
+    flash(power = 1) { flash = Math.max(flash, Math.min(1.5, power)); },
+    get flashLevel() { return flash; },
     update(dt, focus) {
+      flash = Math.max(0, flash - flash * FLASH_FADE * dt - 0.02 * dt);
+      dome.material.uniforms.uFlash.value = flash;
+      fill.intensity = fillBase * (1 + flash * FLASH_FILL);
       dome.material.uniforms.uTime.value += dt;
       dome.position.set(focus.x, focus.y * 0.2, focus.z);
       f.set(focus.x, focus.y, focus.z);

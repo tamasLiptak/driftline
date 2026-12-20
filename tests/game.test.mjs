@@ -688,3 +688,10 @@ test('a pass finishes even when the road end projects a hair short of the finish
   assert.ok(finish, 'finish event');
   assert.equal(race.finished, true);
 });
+
+test('a drift counts on a damp road and through a puddle', () => {
+  for (const s of ['damp', 'puddle']) {
+    const d = createDrift();
+    assert.deepEqual(run(d, fakeCar(20, 80, s), DT), [{ type: 'start' }], s);
+  }
+});

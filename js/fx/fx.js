@@ -55,7 +55,7 @@ export function createFx(scene) {
         w.x = c.pos.x; w.y = c.pos.y; w.z = c.pos.z;
         w.spin = c.spin; w.debt = 0; w.heat = 0; w.seen = true;
       }
-      const onTar = c.surface === 'asphalt' || c.surface === 'curb', wet = c.surface === 'wet';
+      const onTar = c.surface === 'asphalt' || c.surface === 'curb' || c.surface === 'damp', wet = c.surface === 'wet' || c.surface === 'puddle';
       const load = c.grounded ? Math.min(1.6, c.load / quarter) : 0;
       const slip = clamp01((c.slip - 0.12) / 0.88);
       // The spin of another car is an estimate (js/net/bodies.js): its driven wheels spin up with slip and throttle.

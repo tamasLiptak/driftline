@@ -1,5 +1,6 @@
 // Turns a TrackDef into the Track object described in CONTRACT.md. Pure JS, deterministic.
 // A circuit is a closed loop; a pass is an open road from `start` to `finish`.
+import { findPuddles } from './puddles.js';
 import {
   filletLoop, resampleLoop, smoothLoop, differentiateLoop,
   filletOpen, resampleOpen, smoothOpen, differentiateOpen,
@@ -274,13 +275,22 @@ export function buildTrack(def) {
     return out;
   }
 
+  // Road state (setRoad): the weather wets the paved road; puddles only on a wet road.
+  let road = 'dry', puddlesOn = false, puddles = [];
+  const paved = () => (road === 'dry' ? 'asphalt' : road);
   function surfaceAt(x, z) {
     locate(x, z);
     const over = Math.abs(locLateral) - width[locIndex] / 2;
-    if (over <= 0) return wet[locIndex] ? 'wet' : 'asphalt';
-    if (inside(pad, x, z) || inside(entrance, x, z)) return 'asphalt';
+    if (over <= 0) {
+      if (puddlesOn) for (let i = 0; i < puddles.length; i++) {
+        const q = puddles[i];
+        if ((x - q.x) ** 2 + (z - q.z) ** 2 < q.r * q.r) return 'puddle';
+      }
+      return wet[locIndex] ? 'wet' : paved();
+    }
+    if (inside(pad, x, z) || inside(entrance, x, z)) return paved();
     const left = locLateral > 0;
-    if (over <= CURB && (left ? curbL : curbR)[locIndex]) return 'curb';
+    if (over <= CURB && (left ? curbL : curbR)[locIndex]) return road === 'wet' ? 'wet' : 'curb';
     return over <= RUNOFF_OUTSIDE + 1 && (left ? gravelL : gravelR)[locIndex] ? 'gravel' : 'grass';
   }
 
@@ -365,7 +375,7 @@ export function buildTrack(def) {
   const spawnDist = closed ? length - SPAWN_BACK : startDist - SPAWN_BACK;
   const start = pointAt(spawnDist);
 
-  return {
+  const track = {
     def, closed, length, points, bounds,
     laps: def.laps ?? (closed ? 3 : 1), mood: def.mood ?? 'day', startDist,
     pad: pad ? { ...pad } : null, entrance: entrance ? { ...entrance } : null, curbWidth: CURB, tilt,
@@ -378,5 +388,19 @@ export function buildTrack(def) {
     walls, wallsNear: createWallIndex(walls, bounds),
     project, pointAt, yawAt, checkpoints,
     spawn: { pos: { x: start.x, y: heightAt(start.x, start.z), z: start.z }, yaw: yawAt(spawnDist) },
+    /** Fixed puddle spots (js/track/puddles.js); wet only after setRoad('wet', true). */
+    puddles: [],
+    get road() { return road; },
+    /**
+     * Road state of the next run: 'dry' (as built), 'damp' or 'wet' paved road; `withPuddles` turns the
+     * puddles on, on a wet road only. The track object is cached between runs: every run sets it.
+     */
+    setRoad(next, withPuddles = false) {
+      road = next === 'damp' || next === 'wet' ? next : 'dry';
+      puddlesOn = road === 'wet' && !!withPuddles;
+    },
   };
+  puddles = findPuddles(track);
+  track.puddles = puddles.map((q) => Object.freeze({ ...q }));
+  return track;
 }
