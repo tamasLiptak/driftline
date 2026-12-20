@@ -20,7 +20,7 @@ const STUDIO_GRADE = Object.freeze({
 // --- Garage camera: pure math, exported for the tests ---------------------------------------------
 
 /** Parts the camera can show; anything else means 'overview'. */
-export const FOCUS_PARTS = Object.freeze(['overview', 'paint', 'wheel', 'suspension', 'engine', 'rear']);
+export const FOCUS_PARTS = Object.freeze(['overview', 'paint', 'wheel', 'suspension', 'engine', 'rear', 'front', 'exhaust']);
 export const FOCUS_TIME = 0.6;  // s for the ease between views
 const FOV = 28;                 // vertical, degrees
 const DEG = Math.PI / 180;
@@ -78,6 +78,8 @@ export function focusView(part, d, aspect, out) {
     case 'suspension': tx = side; ty = 1.45 * r; tz = af; az = 95; el = -2; dist = 10 * r; break;       // low, side-on: tire to arch, sill
     case 'engine':     ty = 0.45 * H; tz = mid + 0.3 * L; az = 30; el = 27; dist = 1.2 * L; break;       // nose and bonnet from above
     case 'rear':       ty = 0.45 * H; tz = mid - 0.12 * L; az = 148; el = 13; dist = 1.7 * L; break;    // rear three-quarter
+    case 'front':      ty = 0.24 * H; tz = mid + 0.42 * L; az = 32; el = 5; dist = 1.0 * L; break;      // nose low: lip and splitter
+    case 'exhaust':    ty = 0.22 * H; tz = mid - 0.42 * L; az = 150; el = 7; dist = 1.15 * L; break;     // tail low: pipes and diffuser
     default:           ty = 0.42 * H; tz = mid; az = 66; el = 10; dist = 2.25 * L;                      // paint: whole car, three-quarter side
   }
   const wide = aspect > 1.05;

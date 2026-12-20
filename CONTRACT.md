@@ -148,7 +148,9 @@ export function createCarView(scene, spec, opts?: { color?: string }): {
 // js/car/flames.js: layered nitro (blue, shock diamonds) and pop (orange) flames, 24 embers per car, one PointLight per car
 // that always exists (intensity 0 when idle, so the light count never changes). Hidden in the cockpit view.
 export function createFlames(tips, parent, { light = true } = {}): { update(dt, nitroPower), flare(intensity), reset(),
-  compile(renderer, camera), dispose(), light, pools, setHidden(on) };
+  compile(renderer, camera), dispose(), light, pools, setHidden(on), setTips(tips) };
+// setTips: new pipe positions (garage exhaust): one flame per tip, old flame materials disposed, the one light moves
+// between the pipes. pools.bursts = the number of tips.
 export function flameLook(kind: 'nitro'|'pop', t): { length, width, glow, core, edge };
 // js/car/backfire.js: exhaust pops after a throttle lift; one event drives the flame and the bang.
 export function createBackfire(spec, seed = 1): { update(car, dt): Array<{ kind: 'pop', intensity }>, reset() };
@@ -477,9 +479,14 @@ Spec `docs/superpowers/specs/2026-12-17-garage-design.md`, plan `docs/superpower
 
 ```js
 // Build = { paint: 0..11, livery: boolean, wheel: 'stock'|'six'|'split'|'mesh'|'dish', wheelColor: 0..2,
+//           wing, front, bonnet, exhaust: body part ids per car (BODY_PARTS), 'stock' first = today's car,
 //           turbo: boolean, intake: 'stock'|'cold-air', suspension: 'stock'|'coilover', tires: 'street'|'grip'|'drift' }
 CAR_IDS, PAINTS /* 13 {id,name,hex} */, DEFAULT_PAINT /* per car */, WHEELS, WHEEL_NAMES, WHEEL_COLORS /* 3 */,
 INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BUILD_KEYS, PERFORMANCE_KEYS
+BODY_SLOTS /* wing, front, bonnet, exhaust */, BODY_PARTS /* slot -> carId -> ids */, BODY_NAMES /* slot -> id -> label */
+bodyParts(slot, carId) -> string[]           // three per car and slot, 'stock' first
+bodyOf(build) -> { wing, front, bonnet, exhaust } // 'stock' where missing; body parts are look only: not in
+                                             // PERFORMANCE_KEYS, no effect on physics, sound or record class
 defaultBuild(carId) -> Build                 // today's look and parts
 cleanBuild(carId, raw) -> Build              // field by field, never throws
 isStock(build) -> boolean                    // no performance part (the look does not count)
@@ -510,7 +517,11 @@ COILOVER_DROP = 0.015                           // carView.js: extra body drop w
 createWheels(design, id, { wheel, wheelColor }) // wheels.js; wheelSet.setLook(look) -> boolean, swaps geometry in place
 WHEEL_PRESETS, wheelStyle(id, look), rimGeometry(design, style)
 paintTexture(body, id, color, livery = true), repaintTexture(tex, body, id, color, livery), paintLayers(id, livery)
-buildModel(spec, color, livery = true)          // model.setPaint(hex, livery) -> boolean; model.sticker (hidden with livery off)
+buildModel(spec, color, livery = true, parts?)  // model.setPaint(hex, livery) -> boolean; model.sticker (hidden with livery off)
+                                                // parts = a build (bodyOf); stock parts build the same mesh as no parts
+model.setParts(build) -> boolean                // rebuilds the geometry of every bucket into the same meshes and materials;
+                                                // false when the body parts did not change. model.parts, model.tips (pipe ends)
+// carView.setLook also swaps body parts and moves the flames (flames.setTips); ghostView.setLook swaps them too.
 createShowroom(renderer, specs, { colors?, post })
 showroom.show(carId, dir = 1, build?), showroom.setLook(build)
 ```
@@ -545,7 +556,8 @@ createMenu(root, { ...,
   garage?: { get(carId) -> Build, set(carId, build, changed), stats(carId, build) -> Array<{ label, value, delta, bar, stockBar }>,
              recordClass(build) -> 'Stock'|'Tuned' } })
 // screen 'garage': from the car screen by the Garage button, G or pad Y; back (Esc, pad B) returns to 'cars'.
-// Tabs Paint / Wheels / Parts (Q/E, bumpers). Without o.garage the button is hidden.
+// Tabs Paint / Wheels / Body / Parts (Q/E, bumpers). Without o.garage the button is hidden. A row's values may be a
+// function of the car id (Body: the wing, front, bonnet and exhaust choices of that car).
 showResult(r)   // r.recordClass ('Stock'|'Tuned') shows beside the record line
 ```
 
@@ -568,7 +580,7 @@ createMenu(root, { ...,
   garage: { ..., focus?(part) } })                  // the garage zooms the turntable camera to the part being changed
 // The garage is also a title tile; back returns to where it came from. A "Car" row switches the car in the garage.
 // Q/E (and the bumpers) switch the mode on the tracks screen and the tile in the garage.
-showroom.focus(part)   // 'overview' | 'paint' | 'wheel' | 'suspension' | 'engine' | 'rear': the table stops and turns,
+showroom.focus(part)   // 'overview' | 'paint' | 'wheel' | 'suspension' | 'engine' | 'rear' | 'front' | 'exhaust': the table stops and turns,
                        // the camera eases there in 0.6 s (cut with reduced motion); 'overview' spins again
 showroom.focused       // the current part
 save.get().volume      // 0..1, default 0.8; main.js applies it with audio.setVolume
@@ -649,6 +661,7 @@ createNetClient({ url }) -> { connect(), create(o), join(o), sendState(frame, dr
   on(type, fn) -> off, id, code, track, host, players: Map, frameAt(id, out) -> bool, drifting(id), connected, serverNow() }
 // create/join reject after REQUEST_TIMEOUT (10 s) with code 'closed'; drifting(id) is false once its newest state is DRIFT_STALE (500 ms) old
 // js/net/remote.js
+// one shared model per car and look (paint, livery, wheels, the four body parts); a look change builds the new one, frees the old
 createRemoteCars(scene, overlay) -> { sync(players, selfId), update(net, camera, dt), dispose(), count }
 // js/game/tandem.js
 createTandem(track) -> { reset(), update(car, drift, others, dt) -> points, active, partner, gap }
@@ -663,7 +676,8 @@ main.js: `beginRun(config, session)` starts any run from the menu; `enterSession
 its start 2.5 s after the finish), turns the ghost off, builds the other cars and sends the own car. Each step adds zone points
 (sent to the room on every graded exit) and tandem points; each frame sends the car state (the client throttles to 20 Hz),
 refreshes the player list 4 times a second, and Tab or the pad's View button shows the scoreboard. `leaveRoom()` on Leave room,
-Quit, a normal race start, or a lost connection. `?room=CODE` opens the online screen with the code. Debug: `DRIFTLINE.online()`.
+Quit, a normal race start, or a lost connection. `?room=CODE` opens the online screen with the code. Debug: `DRIFTLINE.online()`
+(its `players` list each player's car and look).
 
 ### Rooms on Cloudflare (2026-12-19)
 

@@ -6,7 +6,7 @@
 // names and values, big square tiles at the bottom, one line of key hints at the bottom edge.
 import { h, formatCentis, toCentis } from './dom.js';
 import { gradeTone } from './hud.js';
-import { PAINTS, WHEELS, WHEEL_NAMES, WHEEL_COLORS, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, defaultBuild } from '../car/build.js';
+import { PAINTS, WHEELS, WHEEL_NAMES, WHEEL_COLORS, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BODY_NAMES, bodyParts, defaultBuild } from '../car/build.js';
 
 const PS_PER_KW = 1.35962; // metric horsepower
 
@@ -54,6 +54,7 @@ const PAD = { confirm: 0, back: 1, y: 3, lb: 4, rb: 5, start: 9, up: 12, down: 1
 
 // Garage: three tabs, each a short list of rows. Left and right change a row's value at once.
 // `part` is where the turntable camera looks while the row has the focus (o.garage.focus).
+// `values` is a list, or a function of the car id for choices that differ per car (body parts).
 const onOff = (v) => (v ? 'On' : 'Off');
 const indexes = (n) => Array.from({ length: n }, (_, i) => i);
 const GARAGE_TABS = [
@@ -65,6 +66,12 @@ const GARAGE_TABS = [
     { key: 'wheel', label: 'Design', part: 'wheel', values: [...WHEELS], name: (v) => WHEEL_NAMES[v] ?? String(v) },
     { key: 'wheelColor', label: 'Finish', part: 'wheel', values: indexes(WHEEL_COLORS.length), name: (v) => WHEEL_COLORS[v]?.name ?? '',
       hex: (v) => WHEEL_COLORS[v]?.hex, hide: (b) => b.wheel === 'stock' },
+  ] },
+  { id: 'body', name: 'Body', icon: 'body', rows: [
+    { key: 'wing', label: 'Wing', part: 'rear', values: (id) => bodyParts('wing', id), name: (v) => BODY_NAMES.wing[v] ?? v },
+    { key: 'front', label: 'Front', part: 'front', values: (id) => bodyParts('front', id), name: (v) => BODY_NAMES.front[v] ?? v },
+    { key: 'bonnet', label: 'Bonnet', part: 'engine', values: (id) => bodyParts('bonnet', id), name: (v) => BODY_NAMES.bonnet[v] ?? v },
+    { key: 'exhaust', label: 'Exhaust', part: 'exhaust', values: (id) => bodyParts('exhaust', id), name: (v) => BODY_NAMES.exhaust[v] ?? v },
   ] },
   { id: 'parts', name: 'Parts', icon: 'parts', rows: [
     { key: 'turbo', label: 'Turbo', part: 'engine', values: [false, true], name: (v) => PART_NAMES.turbo[String(v)] },
@@ -104,6 +111,8 @@ const ICONS = {
     ['circle', { cx: 32, cy: 21.5, r: 1.7, class: 'icon-fill' }], ['circle', { cx: 35.8, cy: 25.5, r: 1.7, class: 'icon-fill' }]],
   paint: [['path', { d: 'M24 6c6.5 9.5 12.5 15.5 12.5 23a12.5 12.5 0 0 1-25 0C11.5 21.5 17.5 15.5 24 6z' }], ['path', { d: 'M18.5 30.5a5.5 5.5 0 0 0 5.5 5.5' }]],
   wheel: [['circle', { cx: 24, cy: 24, r: 16 }], ['circle', { cx: 24, cy: 24, r: 5 }], ['path', { d: spokes }]],
+  body: [['path', { d: 'M9.5 33H5v-5c0-1.2.8-2.1 2-2.3l7.4-1.5 5.6-6.2h10.4l6.6 6.4 4 1c1.2.3 2 1.3 2 2.5V33h-3.5M19.5 33h11' }],
+    ['circle', { cx: 14.5, cy: 33, r: 4.2 }], ['circle', { cx: 35, cy: 33, r: 4.2 }], ['path', { d: 'M33 11h11M38 11v7' }]],
   parts: [['path', { d: 'M14 8h20v15H14z' }], ['path', { d: 'M14 13h20M14 17h20' }], ['path', { d: 'M24 23v7' }], ['circle', { cx: 24, cy: 35, r: 5 }]],
   // A signal: a dot with two arcs on each side.
   online: [['circle', { cx: 24, cy: 24, r: 3.4, class: 'icon-fill' }],
@@ -381,18 +390,19 @@ export function createMenu(root, o) {
   /** One row: label, ‹ value ›, and for colours a strip of swatches. */
   function optionRow(def) {
     const value = h('span.gar-value');
+    const values = () => (typeof def.values === 'function' ? def.values(garageCar) : def.values);
     const step = (dir) => {
-      const n = def.values.length;
-      const i = Math.max(0, def.values.indexOf(build?.[def.key]));
-      setValue(def.key, def.values[(i + dir + n) % n]);
+      const list = values(), n = list.length;
+      const i = Math.max(0, list.indexOf(build?.[def.key]));
+      setValue(def.key, list[(i + dir + n) % n]);
     };
     const arrow = (text, dir, label) => arrowButton('gar-arrow', text, label, () => { step(dir); focusOn(row); });
-    const swatches = def.hex ? def.values.map((v) => {
+    const swatches = def.hex ? values().map((v) => {
       const s = h('span.gar-swatch', { title: def.name(v), on: { click: () => { setValue(def.key, v); focusOn(row); } } });
       s.style.background = def.hex(v);
       return s;
     }) : [];
-    const row = h('div.gar-row', { tabindex: '0', role: 'slider', 'aria-label': def.label, 'aria-valuemin': 0, 'aria-valuemax': def.values.length - 1 },
+    const row = h('div.gar-row', { tabindex: '0', role: 'slider', 'aria-label': def.label, 'aria-valuemin': 0, 'aria-valuemax': values().length - 1 },
       h('span.gar-label', null, def.label),
       h('span.gar-pick', null, arrow('‹', -1, `Previous ${def.label.toLowerCase()}`), value, arrow('›', 1, `Next ${def.label.toLowerCase()}`)),
       swatches.length ? h('span.gar-swatches', { 'aria-hidden': 'true' }, swatches) : null);
@@ -400,8 +410,9 @@ export function createMenu(root, o) {
     row._confirm = () => step(1); // Enter / A steps forward too
     row._onFocus = () => garageFocus(def.part);
     row._refresh = () => {
-      const v = build[def.key];
-      const i = def.values.indexOf(v);
+      const v = build[def.key], list = values();
+      const i = list.indexOf(v);
+      row.setAttribute('aria-valuemax', String(list.length - 1));
       value.textContent = def.name(v);
       row.setAttribute('aria-valuenow', String(Math.max(0, i)));
       row.setAttribute('aria-valuetext', def.name(v));

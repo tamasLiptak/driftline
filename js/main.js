@@ -1419,7 +1419,7 @@ window.DRIFTLINE = {
   online() {
     const n = online.net;
     return { active: online.active, connected: !!n?.connected, id: n?.id ?? null, code: n?.code ?? null, track: n?.track ?? null,
-      players: n ? [...n.players.values()].map((p) => ({ id: p.id, name: p.name, score: p.score })) : [],
+      players: n ? [...n.players.values()].map((p) => ({ id: p.id, name: p.name, car: p.car, look: p.look, score: p.score })) : [],
       zonePoints: Math.round(online.zonePoints), tandemPoints: Math.round(online.tandemPoints), remotes: online.remotes?.count ?? 0,
       race: n?.race ? { toGo: Math.round(n.race.go - n.serverNow()), slots: n.race.slots, done: [...n.race.done.keys()], on: roomRace.on,
         launched: roomRace.launched, raced: race.raced, order: standings(n.race, n.players) } : null, isHost: !!n && n.host === n.id,

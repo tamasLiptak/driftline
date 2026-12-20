@@ -43,7 +43,7 @@ function shadowTexture() {
  */
 export function createCarView(scene, spec, { build, color } = {}) {
   let look = build ? cleanBuild(spec.id, build) : null;
-  const model = buildModel(spec, look ? PAINTS[look.paint].hex : color ?? DEFAULT_COLOR[spec.id] ?? '#c9ccd0', look ? look.livery : true);
+  const model = buildModel(spec, look ? PAINTS[look.paint].hex : color ?? DEFAULT_COLOR[spec.id] ?? '#c9ccd0', look ? look.livery : true, look);
   const wheelSet = createWheels(model.design, model.id, look ?? {});
   const group = new THREE.Group(), lean = new THREE.Group();
   let rest = spec.restHeight ?? 0.5;
@@ -193,6 +193,8 @@ export function createCarView(scene, spec, { build, color } = {}) {
       }
       const painted = model.setPaint(PAINTS[b.paint].hex, b.livery);
       const rims = wheelSet.setLook(b);
+      const shaped = model.setParts(b);
+      if (shaped) exhaust.setTips(model.tips);
       const d2 = dropOf(b), lowered = d2 !== drop;
       if (lowered) {
         eyeY += drop - d2;
@@ -201,7 +203,7 @@ export function createCarView(scene, spec, { build, color } = {}) {
         drop = d2;
       }
       look = b;
-      return painted || rims || lowered || raised;
+      return painted || rims || shaped || lowered || raised;
     },
 
     /** The build on show (a copy), or null for a car made with a plain colour. */

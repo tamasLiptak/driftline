@@ -71,6 +71,7 @@ the plan outline: 0 at the middle of the nose, `body.outline.length` at the midd
 | Ride height, wheel offset, camber | `js/car/stance.js` | `STANCE[id]` |
 | Switching lamps, garage look, light sources | `js/car/carView.js` | `LAMPS[id]`, `update` (brake), `setHeadlights`, `setLook` |
 | Paint colours | `js/car/build.js` | `PAINTS`: saves store the index, new ones go at the end |
+| Garage body parts (wing, front, bonnet, exhaust) | `js/car/build.js`, `js/car/model.js` | `BODY_PARTS[slot][carId]` (three ids, `stock` first), `BODY_NAMES`. In `BUILD[id]` read `k.parts`; shared builders `proWing`, `duckTail`, `frontLip`, `splitter`, `pipes` (returns the flame tips). Photo a variant with `node dev/photos.mjs <id> --parts=wing:race,front:splitter` |
 
 Paint map scale: 2.7 to 3.1 mm per pixel along the flank, 1.8 mm up and down. Details under 6 mm vanish there:
 build them as geometry.
@@ -113,6 +114,9 @@ cars have lamps of this kind; a new car gets `cuts` and the lamp function closes
 - New colour or livery must repaint in place (`setPaint`): draw baked shading inside `drawPaint`, after the base
   colour and before the gaps.
 - The paint mesh is drawn a second time from the inside as cockpit lining. Stickers stay in the `sticker` bucket.
+- Body parts: `stock` must build exactly today's car (the photo round against the stock label shows 0.00 %). A part goes
+  into an existing bucket, never a new mesh; `model.setParts` swaps geometry only. Flames only point along -z, so pipes
+  end at the tail. A splitter or lip stays in front of the front wheels: keep `half` (distance along the outline) small.
 
 ## Common mistakes
 

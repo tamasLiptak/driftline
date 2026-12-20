@@ -35,6 +35,28 @@ export const WHEEL_COLORS = Object.freeze([
   { id: 'black', name: 'Satin Black', hex: '#24272b' },
 ]);
 
+/**
+ * Body parts: the look only, never the driving. Per slot and car the allowed values, 'stock' first (the car as it was
+ * before body parts existed). A value one car does not offer is repaired to 'stock'.
+ */
+export const BODY_SLOTS = Object.freeze(['wing', 'front', 'bonnet', 'exhaust']);
+export const BODY_PARTS = Object.freeze({
+  wing: Object.freeze({ kaido86: ['stock', 'clean', 'race'], brawlerV8: ['stock', 'clean', 'duck'], raijinGt: ['stock', 'clean', 'race'] }),
+  front: Object.freeze({ kaido86: ['stock', 'deep', 'splitter'], brawlerV8: ['stock', 'street', 'deep'], raijinGt: ['stock', 'deep', 'splitter'] }),
+  bonnet: Object.freeze({ kaido86: ['stock', 'vented', 'scoop'], brawlerV8: ['stock', 'smooth', 'vented'], raijinGt: ['stock', 'smooth', 'scoop'] }),
+  exhaust: Object.freeze({ kaido86: ['stock', 'twin', 'big'], brawlerV8: ['stock', 'quad', 'center'], raijinGt: ['stock', 'twin', 'quad'] }),
+});
+for (const slot of BODY_SLOTS) for (const list of Object.values(BODY_PARTS[slot])) Object.freeze(list);
+/** The values of a slot on a car (the Kaido's for an unknown car). */
+export const bodyParts = (slot, carId) => BODY_PARTS[slot]?.[carId] ?? BODY_PARTS[slot]?.kaido86 ?? ['stock'];
+/** Display names of the body part values. */
+export const BODY_NAMES = Object.freeze({
+  wing: { stock: 'Stock', clean: 'None', race: 'Race wing', duck: 'Duck tail' },
+  front: { stock: 'Stock', deep: 'Deep lip', splitter: 'Splitter', street: 'Street lip' },
+  bonnet: { stock: 'Stock', vented: 'Vented', scoop: 'Scoop', smooth: 'Smooth' },
+  exhaust: { stock: 'Stock', twin: 'Twin', big: 'Big bore', quad: 'Quad', center: 'Centre pair' },
+});
+
 export const INTAKES = Object.freeze(['stock', 'cold-air']);
 export const SUSPENSIONS = Object.freeze(['stock', 'coilover']);
 export const TIRES = Object.freeze(['street', 'grip', 'drift']);
@@ -48,7 +70,8 @@ export const PART_NAMES = Object.freeze({
 });
 
 /**
- * @typedef {{ paint: number, livery: boolean, wheel: string, wheelColor: number, turbo: boolean,
+ * @typedef {{ paint: number, livery: boolean, wheel: string, wheelColor: number,
+ *   wing: string, front: string, bonnet: string, exhaust: string, turbo: boolean,
  *   intake: 'stock'|'cold-air', suspension: 'stock'|'coilover', tires: 'street'|'grip'|'drift' }} Build
  */
 
@@ -56,18 +79,23 @@ export const PART_NAMES = Object.freeze({
 export function defaultBuild(carId) {
   return {
     paint: DEFAULT_PAINT[carId] ?? 0, livery: true, wheel: 'stock', wheelColor: 0,
+    wing: 'stock', front: 'stock', bonnet: 'stock', exhaust: 'stock',
     turbo: false, intake: 'stock', suspension: 'stock', tires: 'street',
   };
 }
 
 const index = (v, n) => Number.isInteger(v) && v >= 0 && v < n;
 
-/** Per field: is this value acceptable? */
+/** Per field: is this value acceptable on this car? */
 const VALID = {
   paint: (v) => index(v, PAINTS.length),
   livery: (v) => typeof v === 'boolean',
   wheel: (v) => WHEELS.includes(v),
   wheelColor: (v) => index(v, WHEEL_COLORS.length),
+  wing: (v, id) => bodyParts('wing', id).includes(v),
+  front: (v, id) => bodyParts('front', id).includes(v),
+  bonnet: (v, id) => bodyParts('bonnet', id).includes(v),
+  exhaust: (v, id) => bodyParts('exhaust', id).includes(v),
   turbo: (v) => typeof v === 'boolean',
   intake: (v) => INTAKES.includes(v),
   suspension: (v) => SUSPENSIONS.includes(v),
@@ -86,7 +114,7 @@ export function cleanBuild(carId, raw) {
   for (const key of BUILD_KEYS) {
     let v;
     try { v = raw[key]; } catch { continue; }
-    if (VALID[key](v)) out[key] = v;
+    if (VALID[key](v, carId)) out[key] = v;
   }
   return out;
 }
@@ -99,6 +127,11 @@ export function isStock(build) {
 
 /** Best times are kept per class. */
 export const recordClass = (build) => (isStock(build) ? 'stock' : 'tuned');
+
+/** The body parts of a build, stock for anything missing. @returns {{ wing, front, bonnet, exhaust }} */
+export function bodyOf(build) {
+  return Object.fromEntries(BODY_SLOTS.map((k) => [k, typeof build?.[k] === 'string' ? build[k] : 'stock']));
+}
 
 /** Engine parts for js/audio/audio.js setParts() / startEngine(). */
 export function audioParts(build) {

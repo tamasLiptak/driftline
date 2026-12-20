@@ -81,7 +81,7 @@ function shadowTexture() {
 }
 
 const carIdOf = (id) => (CAR_SPECS[id] ? id : 'kaido86');
-const lookKey = (carId, b) => `${carId}|${b.paint}|${b.livery}|${b.wheel}|${b.wheelColor}`;
+const lookKey = (carId, b) => `${carId}|${b.paint}|${b.livery}|${b.wheel}|${b.wheelColor}|${b.wing}|${b.front}|${b.bonnet}|${b.exhaust}`;
 
 /**
  * @param {THREE.Scene} scene
@@ -110,7 +110,7 @@ export function createRemoteCars(scene, overlay) {
     const key = lookKey(carId, b);
     let t = templates.get(key);
     if (!t) {
-      const model = buildModel(CAR_SPECS[carId], PAINTS[b.paint].hex, b.livery);
+      const model = buildModel(CAR_SPECS[carId], PAINTS[b.paint].hex, b.livery, b);
       model.group.remove(model.inner); // the cockpit lining is for the player's own seat only
       t = { key, model, wheelSet: createWheels(model.design, model.id, b), refs: 0 };
       templates.set(key, t);

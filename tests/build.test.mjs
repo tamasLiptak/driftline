@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CAR_IDS, PAINTS, DEFAULT_PAINT, WHEELS, WHEEL_NAMES, WHEEL_COLORS, PART_NAMES, BUILD_KEYS,
+  CAR_IDS, PAINTS, DEFAULT_PAINT, WHEELS, WHEEL_NAMES, WHEEL_COLORS, PART_NAMES, BODY_NAMES, BUILD_KEYS,
   defaultBuild, cleanBuild, isStock, recordClass, audioParts, sameBuild,
 } from '../js/car/build.js';
 
@@ -53,8 +53,34 @@ test('build: any performance part makes it tuned, the look never does', () => {
 
 test('build: names are generic, no brands', () => {
   const words = [...PAINTS.map((p) => p.name), ...Object.values(WHEEL_NAMES), ...WHEEL_COLORS.map((c) => c.name),
-    ...Object.values(PART_NAMES).flatMap((o) => Object.values(o))].join(' ').toLowerCase();
+    ...Object.values(PART_NAMES).flatMap((o) => Object.values(o)), ...Object.values(BODY_NAMES).flatMap((o) => Object.values(o))].join(' ').toLowerCase();
   for (const brand of ['toyota', 'nissan', 'ford', 'bbs', 'rays', 'volk', 'enkei', 'garrett', 'hks', 'k&n', 'bilstein', 'tein', 'kw ', 'ohlins', 'yokohama', 'michelin', 'pirelli', 'bridgestone', 'nitto', 'falken', 'work ', 'advan']) {
     assert.ok(!words.includes(brand), brand);
   }
+});
+
+test('build: body parts are per car, stock first, the look only', async () => {
+  const { BODY_SLOTS, BODY_PARTS, BODY_NAMES, bodyParts, bodyOf } = await import('../js/car/build.js');
+  assert.deepEqual([...BODY_SLOTS], ['wing', 'front', 'bonnet', 'exhaust']);
+  for (const slot of BODY_SLOTS) for (const id of CAR_IDS) {
+    const list = bodyParts(slot, id);
+    assert.equal(list[0], 'stock', `${slot} ${id}`);
+    assert.equal(list.length, 3, `${slot} ${id}: three variants`);
+    for (const v of list) assert.ok(BODY_NAMES[slot][v], `${slot} ${v} has a name`);
+    assert.equal(defaultBuild(id)[slot], 'stock');
+    for (const v of list) assert.equal(cleanBuild(id, { [slot]: v })[slot], v);
+    assert.ok(Object.isFrozen(list));
+  }
+  // A value another car offers, or junk, is repaired to stock on this car.
+  assert.equal(cleanBuild('brawlerV8', { wing: 'race' }).wing, 'stock');
+  assert.equal(cleanBuild('kaido86', { exhaust: 'center' }).exhaust, 'stock');
+  for (const junk of [null, 1, 'STOCK', ['twin'], {}]) assert.equal(cleanBuild('kaido86', { exhaust: junk }).exhaust, 'stock');
+  // Old saves without body parts load as stock; body parts never make a build tuned.
+  const old = { paint: 3, livery: false, wheel: 'mesh', wheelColor: 1, turbo: false, intake: 'stock', suspension: 'stock', tires: 'street' };
+  assert.deepEqual(bodyOf(cleanBuild('raijinGt', old)), { wing: 'stock', front: 'stock', bonnet: 'stock', exhaust: 'stock' });
+  const body = { wing: 'clean', front: 'splitter', bonnet: 'scoop', exhaust: 'big' };
+  assert.ok(isStock({ ...defaultBuild('kaido86'), ...body }));
+  assert.equal(sameBuild(defaultBuild('kaido86'), { ...defaultBuild('kaido86'), wing: 'clean' }), false);
+  assert.deepEqual(bodyOf(undefined), { wing: 'stock', front: 'stock', bonnet: 'stock', exhaust: 'stock' });
+  assert.ok(BODY_PARTS.wing.kaido86.includes('race'));
 });

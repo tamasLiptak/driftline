@@ -1,5 +1,6 @@
 // Developer tool: the fixed photo round for car models. Same six views every time, by day and at dusk with the lamps on.
 // Usage: node dev/photos.mjs [carId ...] [--label=now] [--before=<label>] [--paint=<index>] [--no-livery]
+//   [--parts=wing:race,front:splitter,...] body parts (js/car/build.js BODY_PARTS); a value a car does not offer is stock
 //   --label   folder the pictures go to: dev/photos/<label>/ (ignored by git)
 //   --before  an earlier label: also writes before | after sheets and says how much of each picture changed
 // Needs the dev server (npm start, or URL=http://host:port) and Chrome (or CHROME=<path>). No packages.
@@ -10,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CAR_IDS, PAINTS } from '../js/car/build.js';
+import { BODY_SLOTS, CAR_IDS, PAINTS } from '../js/car/build.js';
 import { DESIGNS } from '../js/car/designs.js';
 
 const W = 1280, H = 720, MOODS = ['day', 'dusk'];
@@ -45,6 +46,11 @@ async function main() {
   if (before === label) throw new Error('--before must be another label, otherwise the old pictures are overwritten');
   if (before && !existsSync(folder(before))) throw new Error(`no pictures in ${folder(before)}`);
   const look = { livery: !args.includes('--no-livery') };
+  for (const pair of option('parts')?.split(',') ?? []) {
+    const [slot, value] = pair.split(':');
+    if (!BODY_SLOTS.includes(slot) || !value) throw new Error(`--parts: slot:value pairs, slots ${BODY_SLOTS.join(', ')}`);
+    look[slot] = value;
+  }
   if (option('paint') !== undefined) {
     look.paint = Number(option('paint'));
     if (!PAINTS[look.paint]) throw new Error(`--paint is 0 to ${PAINTS.length - 1}`);

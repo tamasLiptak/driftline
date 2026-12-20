@@ -8,6 +8,7 @@ import { interiorTextures, metricUv } from './interiorTextures.js';
 import { boxLamp, headLamp, ribbed, roundLamp, tailLamp } from './lamps.js';
 import { loftRings, proGrid, proSweep } from './solids.js';
 import { sportCabin } from './seats.js';
+import { bodyOf } from './build.js';
 
 /** Boxes that close the car from below and behind the wheels. */
 function underbody(b, d) {
@@ -369,8 +370,8 @@ function withUv(g) {
 }
 
 /** Big wing on two swan-neck stands, with end plates and a gurney flap; end plates carry stickers. */
-function proWing(k) {
-  const { body, out } = k, span = 1.68, chord = 0.32, aoa = 0.2, zLE = -2.2, yLE = 1.3;
+function proWing(k, { span = 1.68, zLE = -2.2, yLE = 1.3, x = 0.4, sticker = true } = {}) {
+  const { body, out } = k, chord = 0.32, aoa = 0.2;
   const foil = wingSection(zLE, yLE, chord, aoa);
   out.gloss.add(proSweep(2, foil.length, (i, j) => [span / 2 * (i ? -1 : 1), foil[j][1], foil[j][0]]));
   const te = [zLE - chord * Math.cos(aoa), yLE + chord * Math.sin(aoa)];
@@ -378,12 +379,14 @@ function proWing(k) {
   // End plates, with a sticker on the outer face.
   const zc = zLE - chord / 2, yc = yLE + 0.01;
   out.gloss.add(roundBox(0.012, 0.2, 0.4, 0.012, 2).rotateX(-0.08).translate(span / 2 + 0.006, yc, zc - 0.01), true);
-  const from = out.sticker.size;
-  out.sticker.add(new THREE.PlaneGeometry(0.22, 0.11).rotateY(Math.PI / 2).rotateX(-0.08).translate(span / 2 + 0.014, yc, zc - 0.01), true);
-  proRemap(out.sticker, from, 'arcline', true);
+  if (sticker) {
+    const from = out.sticker.size;
+    out.sticker.add(new THREE.PlaneGeometry(0.22, 0.11).rotateY(Math.PI / 2).rotateX(-0.08).translate(span / 2 + 0.014, yc, zc - 0.01), true);
+    proRemap(out.sticker, from, 'arcline', true);
+  }
   // Swan necks: rise from the deck lid, arc over the wing and hold it from above.
-  const x = 0.4, foot = body.topAt(x, -2.2), N = 28, tan = new THREE.Vector3(), nrm = new THREE.Vector3();
-  const path = new THREE.CatmullRomCurve3([[x, foot - 0.03, -2.19], [x, 1.16, -2.17], [x, 1.37, -2.2], [x, 1.44, -2.28], [x, 1.41, -2.36], [x, 1.33, -2.38]]
+  const foot = body.topAt(x, zLE), N = 28, tan = new THREE.Vector3(), nrm = new THREE.Vector3();
+  const path = new THREE.CatmullRomCurve3([[x, foot - 0.03, zLE + 0.01], [x, yLE - 0.14, zLE + 0.03], [x, yLE + 0.07, zLE], [x, yLE + 0.14, zLE - 0.08], [x, yLE + 0.11, zLE - 0.16], [x, yLE + 0.03, zLE - 0.18]]
     .map(([a, b, c]) => new THREE.Vector3(a, b, c)));
   const pts = path.getSpacedPoints(N - 1), sec = [[-0.007, -1], [-0.007, -1], [0.007, -1], [0.007, -1], [0.007, 1], [0.007, 1], [-0.007, 1], [-0.007, 1]];
   out.trim.add(proSweep(N, sec.length, (i, j) => {
@@ -392,7 +395,46 @@ function proWing(k) {
     const half = 0.03 - 0.008 * i / (N - 1), [dx, s] = sec[j];
     return [pts[i].x + dx, pts[i].y + nrm.y * half * s, pts[i].z + nrm.z * half * s];
   }), true);
-  out.trim.add(roundBox(0.05, 0.012, 0.11, 0.004, 1).translate(x, foot - 0.002, -2.2), true);
+  out.trim.add(roundBox(0.05, 0.012, 0.11, 0.004, 1).translate(x, foot - 0.002, zLE), true);
+}
+
+/** Duck tail in body colour along the edge of the boot or hatch, `half` wide each way, on a deck edge at height y0. */
+function duckTail(k, half, y0) {
+  const { body, out } = k, L = body.outline.length, N = 60, o = { x: 0, z: 0, nx: 0, nz: 0 };
+  const section = [[-0.16, 0.888], [-0.1, 0.905], [-0.045, 0.93], [-0.014, 0.944], [-0.004, 0.943], [-0.005, 0.934], [-0.03, 0.918], [-0.062, 0.885], [-0.075, 0.85], [-0.16, 0.85]];
+  out.paint.add(plainUv(withUv(loftRings(N, section.length, (i, j) => {
+    const s = half * (1 - 2 * i / (N - 1)), e = Math.min(1, (half - Math.abs(s)) / 0.16), up = e * (2 - e), [off, y] = section[j];
+    body.outline.at(L - s, o);
+    return [o.x + o.nx * off, y0 + (y - 0.86) * (0.2 + 0.8 * up), o.z + o.nz * off];
+  })), body));
+}
+
+/**
+ * Lip under the front bumper, `half` along the outline each way, its top at the bumper's lower edge y.
+ * 'street' is the Kaido's own small lip, 'deep' reaches further down and out.
+ */
+function frontLip(k, kind, y, half) {
+  const sec = kind === 'deep'
+    ? [[0, 0], [0.02, -0.006], [0.045, -0.026], [0.08, -0.042], [0.09, -0.054], [0.088, -0.08], [0.072, -0.092], [-0.12, -0.094], [-0.12, 0]]
+    : [[0, 0], [0.014, -0.004], [0.03, -0.021], [0.056, -0.034], [0.064, -0.044], [0.062, -0.066], [0.05, -0.076], [-0.1, -0.078], [-0.1, 0]];
+  k.out.trim.add(k.body.sweep(-half, half, sec.map(([a, b]) => [a, y + b]), { taper: kind === 'deep' ? 0.14 : 0.12 }));
+}
+
+/** Flat splitter well out in front on two rods, a stepped lip above it; top of the lip at y, rods from the bumper at rodY. */
+function splitter(k, y, half, rodY) {
+  const { body, d, out } = k;
+  out.trim.add(body.sweep(-half - 0.1, half + 0.1, [[0.075, y - 0.086], [0.078, y - 0.08], [0.075, y - 0.072], [-0.12, y - 0.07], [-0.12, y - 0.086]], { taper: 0.25, follow: false }));
+  out.trim.add(body.sweep(-half, half, [[0.012, y - 0.07], [0.026, y - 0.064], [0.028, y - 0.046], [0.014, y - 0.02], [-0.004, y], [-0.12, y], [-0.12, y - 0.07]], { taper: 0.2 }));
+  const rod = [body.wall(0.44, rodY, -0.01, new THREE.Vector3()), new THREE.Vector3(0.45, y - 0.074, d.outline[0][1] + 0.052)];
+  out.chrome.add(new THREE.TubeGeometry(new THREE.LineCurve3(...rod), 2, 0.0055, 10), true);
+  out.chrome.add(new THREE.SphereGeometry(0.011, 12, 8).translate(...rod[1].toArray()), true);
+}
+
+/** Exhaust tips: one pipe at x, or a mirrored pair at ±x for each entry of xs. */
+function pipes(k, xs, y, z, r, pair = true) {
+  const tips = [];
+  for (const x of xs) for (const side of pair ? [1, -1] : [1]) tips.push(exhaust(k.out.chrome, k.out.dark, x * side, y, z, r));
+  return tips;
 }
 
 /** Per car: tail lamp glow map, seat cloth, seat accents (belts), cage. */
@@ -408,6 +450,7 @@ const BUILD = {
     const bar = (bucket, s, section) => out[bucket].add(body.sweep(-s, s, section, { div: 0.06 }));
     // Nose: one dark row with a square lamp, an amber corner and a slatted grille between the lamps.
     frame(k, cut('nose'), 0.05);
+    const p = k.parts;
     k.picture('head', 'lampHead');
     boxLamp(k, [[0.43, 0.577], [0.742, 0.577], [0.736, 0.675], [0.43, 0.68]]);
     out.trim.add(body.loft({ round: 0.012, pts: [[0.756, 0.577], [0.936, 0.577], [0.918, 0.671], [0.752, 0.675]] }, [[1, -0.04], [1, -0.001]]), true);
@@ -425,7 +468,8 @@ const BUILD = {
     bar('trim', 0.63, [[-0.012, 0.276], [-0.01, 0.282], [-0.012, 0.288], [-0.05, 0.286], [-0.05, 0.278]]);
     out.trim.add(body.loft(cut('marker'), [[1, 0], [1, -0.012]]), true);
     ribbed(k, 'lampAmber', [[0.474, 0.39], [0.746, 0.39], [0.746, 0.428], [0.474, 0.428]], { off: -0.001, ribs: 22 });
-    out.trim.add(body.sweep(-1.1, 1.1, [[0, 0.226], [0.014, 0.222], [0.03, 0.205], [0.056, 0.192], [0.064, 0.182], [0.062, 0.16], [0.05, 0.15], [-0.1, 0.148], [-0.1, 0.226]], { taper: 0.12 }));
+    if (p.front === 'splitter') splitter(k, 0.226, 0.8, 0.36);
+    else frontLip(k, p.front === 'deep' ? 'deep' : 'street', 0.226, 1.1);
     // Flanks: black bolt-on arches that run into the skirts, a rubber strip along the waist.
     const s0 = body.outline.sAtZ(d.axle - d.arch - 0.02), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.02);
     for (const z of [d.axle, -d.axle]) proFender(k, z, { section: [[0.002, -0.006], [0.002, 0.014], [0.002, 0.014], [0.007, 0.021], [0.02, 0.0225], [0.046, 0.014], [0.056, 0.006], [0.06, -0.006], [0.06, -0.006]], rivets: 0 });
@@ -443,13 +487,11 @@ const BUILD = {
     out.trim.add(body.sweep(L - 0.33, L + 0.33, [[-0.03, 0.727], [0.002, 0.728], [0.004, 0.742], [-0.03, 0.744]], { div: 0.06 }));
     for (const y of [0.452, 0.474]) out.trim.add(body.sweep(L - 1.24, L + 1.24, groove(y), { taper: 0.03 }));
     out.trim.add(body.sweep(L - 0.98, L + 0.98, [[0, 0.262], [0.01, 0.256], [0.014, 0.212], [0.008, 0.19], [-0.08, 0.186], [-0.08, 0.262]], { taper: 0.08 }));
-    // Duck tail along the edge of the hatch.
-    const N = 60, half = 0.735, section = [[-0.16, 0.888], [-0.1, 0.905], [-0.045, 0.93], [-0.014, 0.944], [-0.004, 0.943], [-0.005, 0.934], [-0.03, 0.918], [-0.062, 0.885], [-0.075, 0.85], [-0.16, 0.85]], o = { x: 0, z: 0, nx: 0, nz: 0 };
-    out.paint.add(plainUv(withUv(loftRings(N, section.length, (i, j) => {
-      const s = half * (1 - 2 * i / (N - 1)), e = Math.min(1, (half - Math.abs(s)) / 0.16), up = e * (2 - e), [off, y] = section[j];
-      body.outline.at(L - s, o);
-      return [o.x + o.nx * off, 0.86 + (y - 0.86) * (0.2 + 0.8 * up), o.z + o.nz * off];
-    })), body));
+    // Wing: duck tail along the edge of the hatch, none, or a race wing on the hatch.
+    if (p.wing === 'stock') duckTail(k, 0.735, 0.86);
+    else if (p.wing === 'race') proWing(k, { span: 1.42, zLE: -1.94, yLE: 1.17, x: 0.34, sticker: false });
+    if (p.bonnet === 'vented') louvres(k, 0.36, 0.52, 1.45, 1.2);
+    else if (p.bonnet === 'scoop') scoop(k, { half: 0.22, z0: 1.5, z1: 1.0, h: 0.05 });
     doorMirrors(k, 0.885, 0.965, 0.42, { w: 0.175, h: 0.112, square: 0.36, shell: 'trim' });
     doorHandles(out.dark, out.trim, body, -0.36, 0.752, 0.13);
     // Stickers: windscreen banner, one on each front wing and rear quarter.
@@ -459,6 +501,8 @@ const BUILD = {
     for (const x of [0.28, -0.26]) out.trim.add(roundBox(0.5, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.905, 0.73));
     cowl(k);
     hatchWiper(k);
+    if (p.exhaust === 'twin') return pipes(k, [0.48], 0.225, -2.19, 0.046);
+    if (p.exhaust === 'big') return pipes(k, [0.46], 0.235, -2.19, 0.062, false);
     return [exhaust(out.chrome, out.dark, 0.48, 0.225, -2.19, 0.046)];
   },
 
@@ -466,6 +510,7 @@ const BUILD = {
     const { body, d, out } = k, L = body.outline.length, cut = (name) => d.cuts.find((c) => c.name === name);
     const bar = (bucket, s, section) => out[bucket].add(body.sweep(-s, s, section, { div: 0.06 }));
     // Nose: one deep black mouth under the bonnet edge, two round lamps a side, a framed mesh between them.
+    const p = k.parts;
     frame(k, cut('grille'), 0.085);
     k.picture('head', 'lampHead');
     for (const s of [0.6, 0.765]) roundLamp(k, s, 0.624, 0.0585, { set: 0.026 + (s > 0.7 ? 0.004 : 0), projector: s > 0.7 });
@@ -483,15 +528,13 @@ const BUILD = {
     out.trim.add(body.loft({ round: 0.008, pts: [[0.985, 0.448], [1.115, 0.448], [1.115, 0.482], [0.985, 0.482]] }, [[1, -0.004], [1, 0.004], [0.97, 0.005], [0.95, -0.002]]), true);
     ribbed(k, 'lampAmber', [[0.99, 0.452], [1.11, 0.452], [1.11, 0.478], [0.99, 0.478]], { off: 0.005, ribs: 12 });
     // Pro-drift kit: flat splitter well out in front on two rods, a stepped lip above it, canards on the corners.
-    out.trim.add(body.sweep(-1.22, 1.22, [[0.075, 0.146], [0.078, 0.152], [0.075, 0.16], [-0.12, 0.162], [-0.12, 0.146]], { taper: 0.25, follow: false }));
-    out.trim.add(body.sweep(-1.12, 1.12, [[0.012, 0.162], [0.026, 0.168], [0.028, 0.186], [0.014, 0.212], [-0.004, 0.232], [-0.12, 0.232], [-0.12, 0.162]], { taper: 0.2 }));
-    for (const [y, s] of [[0.33, 0.9], [0.415, 0.96]]) out.gloss.add(body.sweep(s, 1.13, [[0.05, y], [0.05, y + 0.007], [-0.02, y + 0.03], [-0.02, y]], { taper: 0.08 }), true);
-    const rod = [body.wall(0.44, 0.42, -0.01, new THREE.Vector3()), new THREE.Vector3(0.45, 0.158, d.outline[0][1] + 0.052)];
-    out.chrome.add(new THREE.TubeGeometry(new THREE.LineCurve3(...rod), 2, 0.0055, 10), true);
-    out.chrome.add(new THREE.SphereGeometry(0.011, 12, 8).translate(...rod[1].toArray()), true);
+    if (p.front === 'stock') {
+      splitter(k, 0.232, 1.12, 0.42);
+      for (const [y, s] of [[0.33, 0.9], [0.415, 0.96]]) out.gloss.add(body.sweep(s, 1.13, [[0.05, y], [0.05, y + 0.007], [-0.02, y + 0.03], [-0.02, y]], { taper: 0.08 }), true);
+    } else frontLip(k, p.front === 'deep' ? 'deep' : 'street', 0.232, 1.12);
     // Bonnet: an open scoop in the middle, outlets beside it, a quick-release pin on each front corner.
-    scoop(k, { half: 0.25, z0: 1.6, z1: 0.96, h: 0.062 });
-    louvres(k, 0.44, 0.6, 1.42, 1.14);
+    if (p.bonnet === 'stock') scoop(k, { half: 0.25, z0: 1.6, z1: 0.96, h: 0.062 });
+    if (p.bonnet !== 'smooth') louvres(k, 0.44, 0.6, 1.42, 1.14);
     for (const r of [[0.024, 0.004, 'trim'], [0.016, 0.008, 'chrome'], [0.005, 0.02, 'chrome']]) out[r[2]].add(new THREE.CylinderGeometry(r[0] * 0.94, r[0], r[1], 24).translate(0.6, body.topAt(0.6, 2.02) + r[1] / 2 - 0.001, 2.02), true);
     // Flanks: bolted arches, a skirt with a flat blade under it, a race cap on the left quarter.
     for (const z of [d.axle, -d.axle]) proFender(k, z);
@@ -518,7 +561,8 @@ const BUILD = {
     recess(k, cut('valance'), 0.14);
     for (const x of [0, 0.15, 0.3]) out.gloss.add(roundBox(0.01, 0.17, 0.34, 0.004, 1).rotateX(0.14).translate(x, 0.225, zR + 0.13), x > 0);
     out.trim.add(body.sweep(L - 0.96, L + 0.96, [[0.02, 0.2], [0.028, 0.19], [0.02, 0.178], [-0.3, 0.15], [-0.3, 0.2]], { taper: 0.12 }));
-    proWing(k);
+    if (p.wing === 'stock') proWing(k);
+    else if (p.wing === 'duck') duckTail(k, 0.8, 0.985);
     // Stickers: plate, race number on doors and bonnet, sponsors, windscreen banner.
     proSticker(k, 'number', 0.2, -0.27, 0.44, 0.8);
     out.plate.add(new THREE.PlaneGeometry(0.36, 0.115).rotateY(Math.PI).translate(0, 0.556, body.wall(L, 0.556, -0.018, new THREE.Vector3()).z));
@@ -533,11 +577,13 @@ const BUILD = {
     doorHandles(out.dark, out.trim, body, -0.58, 0.82, 0.15);
     cowl(k);
     for (const x of [0.32, -0.28]) out.trim.add(roundBox(0.54, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.975, 0.54));
+    if (p.exhaust === 'quad') return pipes(k, [0.44, 0.6], 0.3, -2.47, 0.044);
+    if (p.exhaust === 'center') return pipes(k, [0.075], 0.3, -2.47, 0.044);
     return [exhaust(out.chrome, out.dark, 0.52, 0.3, -2.47, 0.052), exhaust(out.chrome, out.dark, -0.52, 0.3, -2.47, 0.052)];
   },
 
   raijinGt(k) {
-    const { body, d, out } = k, L = body.outline.length;
+    const { body, d, out } = k, L = body.outline.length, p = k.parts;
     const painted = (a, b, section, taper) => skinUv(body.sweep(a, b, section, { taper }), body, (u, v, y) => [a + (b - a) * u, y]);
     const cut = (name) => d.cuts.find((c) => c.name === name);
     // Nose: deep lamps in the corners, a framed grille between them, the cooler deep in the mouth, side intakes
@@ -554,7 +600,9 @@ const BUILD = {
     k.patch('trim', null, [[body.outline.sAtZ(0.872), 0.69], [body.outline.sAtZ(0.808), 0.69], [body.outline.sAtZ(0.808), 0.722], [body.outline.sAtZ(0.872), 0.722]], 0.002);
     k.patch('lampAmber', null, [[body.outline.sAtZ(0.867), 0.695], [body.outline.sAtZ(0.813), 0.695], [body.outline.sAtZ(0.813), 0.717], [body.outline.sAtZ(0.867), 0.717]], 0.005);
     // Black lip under the bumper, painted skirts over a black sill, painted corners at the tail.
-    out.trim.add(body.sweep(-1.14, 1.14, [[0, 0.224], [0.016, 0.22], [0.034, 0.205], [0.062, 0.198], [0.07, 0.19], [0.07, 0.166], [0.058, 0.152], [-0.1, 0.148], [-0.1, 0.224]], { taper: 0.14 }));
+    if (p.front === 'stock') out.trim.add(body.sweep(-1.14, 1.14, [[0, 0.224], [0.016, 0.22], [0.034, 0.205], [0.062, 0.198], [0.07, 0.19], [0.07, 0.166], [0.058, 0.152], [-0.1, 0.148], [-0.1, 0.224]], { taper: 0.14 }));
+    else if (p.front === 'deep') frontLip(k, 'deep', 0.224, 1.14);
+    else splitter(k, 0.224, 0.86, 0.4);
     const s0 = body.outline.sAtZ(d.axle - d.arch - 0.015), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.015);
     out.paint.add(painted(s0, s1, [[0, 0.278], [0.014, 0.272], [0.03, 0.25], [0.038, 0.225], [0.034, 0.202], [0, 0.194], [-0.02, 0.194], [-0.02, 0.278]], 0.12), true);
     out.trim.add(body.sweep(s0, s1, [[0.03, 0.2], [0.046, 0.192], [0.046, 0.172], [0.03, 0.16], [-0.03, 0.16], [-0.03, 0.2]], { taper: 0.12 }), true);
@@ -574,31 +622,39 @@ const BUILD = {
     const zR = d.outline[d.outline.length - 1][1];
     for (const x of [0.085, 0.235]) out.gloss.add(roundBox(0.01, 0.12, 0.26, 0.004, 1).rotateX(0.16).translate(x, 0.228, zR + 0.12), true);
     out.trim.add(body.sweep(L - 0.6, L + 0.6, [[0.006, 0.206], [0.012, 0.196], [0.006, 0.186], [-0.3, 0.16], [-0.3, 0.206]], { taper: 0.1 }));
-    louvres(k, 0.42, 0.57, 1.36, 1.1);
-    gtWing(k);
+    if (p.bonnet === 'stock') louvres(k, 0.42, 0.57, 1.36, 1.1);
+    else if (p.bonnet === 'scoop') scoop(k, { half: 0.24, z0: 1.55, z1: 1.0, h: 0.055 });
+    if (p.wing === 'stock') gtWing(k);
+    else if (p.wing === 'race') proWing(k, { span: 1.6, zLE: -1.98, yLE: 1.27, x: 0.42, sticker: false });
     doorMirrors(k, 0.955, 1.0, 0.3);
     doorHandles(out.dark, out.paint, body, -0.44, 0.795, 0.16);
     banner(out.sticker, k.cabin, 0.8, 0.925, 80, ATLAS_DECALS.banner);
     decal(out.sticker, body, 0.5, 0.2, 0.6, 0.644, ATLAS_DECALS.wing);
     for (const x of [0.3, -0.27]) out.trim.add(roundBox(0.52, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.948, 0.7));
+    if (p.exhaust === 'twin') return pipes(k, [0.5], 0.245, -2.385, 0.054);
+    if (p.exhaust === 'quad') return pipes(k, [0.43, 0.57], 0.245, -2.385, 0.046);
     return [exhaust(out.chrome, out.dark, 0.5, 0.245, -2.385, 0.06)];
   },
 };
 
 /**
  * Build the body of `spec` in body space (y = 0 ground, z = 0 midway between the axles).
- * @returns {{ group, cabin, inner, seat: {eye, wheel}, tail, reverse, tips: THREE.Vector3[], design, dispose() }}
+ * `parts`: the body parts (js/car/build.js bodyOf; a whole build works too), stock when left out.
+ * @returns {{ group, cabin, inner, seat: {eye, wheel}, tail, reverse, tips: THREE.Vector3[], design, parts,
+ *   setPaint(color, livery): boolean, setParts(parts): boolean, dispose() }}
  */
-export function buildModel(spec, color, livery = true) {
+export function buildModel(spec, color, livery = true, parts) {
   const id = DESIGNS[spec.id] ? spec.id : 'kaido86';
   const d = DESIGNS[id];
   const body = new Body(d);
-  const names = ['paint', 'trim', 'gloss', 'dark', 'chrome', 'mirror', 'grille', 'head', 'tail', 'reverse', 'lampAmber', 'cooler', 'lens', 'plate', 'sticker', 'cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage'];
-  const out = Object.fromEntries(names.map((n) => [n, new Bucket()]));
+  const NAMES = ['paint', 'trim', 'gloss', 'dark', 'chrome', 'mirror', 'grille', 'head', 'tail', 'reverse', 'lampAmber', 'cooler', 'lens', 'plate', 'sticker', 'cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage'];
   const textures = [], extra = [];
   const art = (name, ...args) => { const t = ART[name](...args); textures.push(t); return t; };
-  const tex = {};
+  const tex = {}; // pictures, made once: a rebuild with other parts finds them here
 
+  /** All geometry of the car with these parts, in buckets by material. */
+  function shape(p) {
+  const out = Object.fromEntries(NAMES.map((n) => [n, new Bucket()]));
   for (const g of body.skin()) out.paint.add(g, true);
   for (const g of body.liners(d.size.trackWidth / 2 - d.tireWidth / 2 - 0.06)) out.dark.add(g, true);
   underbody(out.dark, d);
@@ -609,7 +665,7 @@ export function buildModel(spec, color, livery = true) {
   const seat = interior(out, body, cabin, d, id);
 
   const kit = {
-    body, d, out, cabin,
+    body, d, out, cabin, parts: p,
     patch(bucket, artName, corners, off, { rear = false, nu, nv, rep } = {}) {
       const g = body.patch(corners, off, { rear, nu, nv });
       if (artName && bucket !== 'grille') tex[bucket] ??= art(artName);
@@ -632,10 +688,15 @@ export function buildModel(spec, color, livery = true) {
       const g = new THREE.PlaneGeometry(w, h);
       if (end < 0) g.rotateY(Math.PI);
       out.plate.add(g.translate(0, y, p.z));
-      tex.plate = art('plate', text);
+      tex.plate ??= art('plate', text);
     },
   };
   const tips = BUILD[id](kit);
+  return { out, cabin, seat, tips };
+  }
+  let current = bodyOf(parts);
+  const first = shape(current), { cabin, seat } = first;
+  let tips = first.tips;
 
   const paintMap = paintTexture(body, id, color, livery);
   textures.push(paintMap);
@@ -676,13 +737,15 @@ export function buildModel(spec, color, livery = true) {
   group.add(cabinGroup);
   const IN_CABIN = new Set(['cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage']);
   const CAST = new Set(['paint', 'cabinPaint', 'cabinTrim', 'gloss', 'dark', 'glass']);
-  const geos = [], built = {}, meshes = {};
-  for (const [name, b] of Object.entries(out)) {
-    if (!b.size) continue;
-    const g = b.build(), mesh = new THREE.Mesh(g, mats[name]);
-    geos.push(g);
+  // One mesh per material, also for a bucket that is empty with these parts (hidden then): a part change only swaps
+  // geometry, so meshes, materials and the scene stay as they are and nothing compiles.
+  const built = {}, meshes = {};
+  const geometryOf = (b) => (b.size ? b.build() : new THREE.BufferGeometry());
+  for (const name of NAMES) {
+    const b = first.out[name], g = geometryOf(b), mesh = new THREE.Mesh(g, mats[name]);
     built[name] = g;
     meshes[name] = mesh;
+    mesh.visible = b.size > 0;
     mesh.castShadow = CAST.has(name);
     const clear = name === 'glass' || name === 'lens';
     mesh.receiveShadow = !clear;
@@ -694,7 +757,8 @@ export function buildModel(spec, color, livery = true) {
   const inner = new THREE.Group();
   inner.visible = false;
   const lining = M(S, { color: '#34363b', emissive: '#1e1f22', roughness: 0.9, envMapIntensity: 0.6, side: THREE.BackSide });
-  for (const name of ['paint', 'cabinPaint', 'cabinTrim']) if (built[name]) inner.add(new THREE.Mesh(built[name], lining));
+  const lined = {};
+  for (const name of ['paint', 'cabinPaint', 'cabinTrim']) inner.add(lined[name] = new THREE.Mesh(built[name], lining));
   group.add(inner);
 
   // Fit small deviations between the design and the physics spec.
@@ -702,12 +766,36 @@ export function buildModel(spec, color, livery = true) {
   group.scale.set((spec.width ?? n.width) / n.width, (spec.height ?? n.height) / n.height, (spec.wheelbase ?? n.wheelbase) / n.wheelbase);
 
   // Livery off: the sticker mesh is hidden (compiles nothing) and the paint map is drawn without the livery layer.
-  const sticker = meshes.sticker ?? null;
-  if (sticker) sticker.visible = livery !== false;
+  const sticker = meshes.sticker;
+  sticker.visible = livery !== false && first.out.sticker.size > 0;
   let look = { color, livery: livery !== false };
 
   return {
-    group, cabin: cabinGroup, inner, seat, paint, tail: tailMat, reverse: reverseMat, head: mats.head, tips, design: d, id, sticker,
+    group, cabin: cabinGroup, inner, seat, paint, tail: tailMat, reverse: reverseMat, head: mats.head, design: d, id, sticker,
+    /** Exhaust tip positions in body space; new ones after setParts(). */
+    get tips() { return tips; },
+    /** The body parts on show. */
+    get parts() { return { ...current }; },
+    /**
+     * Show other body parts: the car is built again and the new geometry goes into the same meshes. Materials,
+     * textures, seat and cabin stay. No-op when the parts are the same. @returns {boolean} whether anything changed
+     */
+    setParts(next) {
+      const p = bodyOf(next);
+      if (Object.keys(p).every((k) => p[k] === current[k])) return false;
+      current = p;
+      const s = shape(p);
+      for (const name of NAMES) {
+        const b = s.out[name], g = geometryOf(b), old = built[name];
+        meshes[name].geometry = g;
+        if (lined[name]) lined[name].geometry = g;
+        meshes[name].visible = b.size > 0 && (name !== 'sticker' || look.livery);
+        built[name] = g;
+        old.dispose();
+      }
+      tips = s.tips;
+      return true;
+    },
     /** Repaint in place: same texture and material, only the canvas is redrawn. No-op when nothing changes. */
     setPaint(c, on = true) {
       on = on !== false;
@@ -715,10 +803,10 @@ export function buildModel(spec, color, livery = true) {
       look = { color: c, livery: on };
       repaintTexture(paintMap, body, id, c, on);
       paint.userData.setColor?.(c);
-      if (sticker) sticker.visible = on;
+      sticker.visible = on && built.sticker.attributes.position !== undefined;
       return true;
     },
     get look() { return { ...look }; },
-    dispose() { for (const x of [...geos, ...extra, ...textures]) x.dispose(); },
+    dispose() { for (const x of [...Object.values(built), ...extra, ...textures]) x.dispose(); },
   };
 }

@@ -12,7 +12,8 @@
 // RTX 4060, 1920x1080, nitro and pops: the light costs 0.10 ms on Medium and 0.09 ms on High (mean of
 // 500 frames, light in vs out of the light count), under the 0.3 ms that would call for a fake glow.
 //
-// Nothing here is built or compiled after compile(): pools are fixed, flares only move numbers.
+// Nothing here is built or compiled after compile(): pools are fixed, flares only move numbers. setTips() (a body part
+// change in the garage) makes new flame materials of the same shader, which three.js finds in its program cache.
 // Importing this module must not touch WebGL: tests build flames in Node.
 import * as THREE from 'three';
 import { REIGNITE_GAP } from '../fx/nitro.js';
@@ -229,7 +230,7 @@ export function createFlames(tips, parent, { light = true } = {}) {
 
   const geometry = flameGeometry();
   const shared = { uTime: { value: 0 }, uTip: { value: new THREE.Color().fromArray(NITRO_TIP) } };
-  const flames = tips.map((tip, i) => {
+  const makeFlame = (tip, i) => {
     const material = new THREE.ShaderMaterial({
       name: 'flame',
       vertexShader: VERT, fragmentShader: FRAG,
@@ -255,7 +256,8 @@ export function createFlames(tips, parent, { light = true } = {}) {
       at: new THREE.Vector3(tip.x * ws.x, tip.y * ws.y, tip.z * ws.z),
       pop: { wait: -1, age: 0, dur: 0.1, size: 1, power: 0 },
     };
-  });
+  };
+  let flames = tips.map(makeFlame);
 
   // Embers in metres of car space; the Points object undoes the parent's scale.
   const ePos = new Float32Array(EMBERS * 3), eLife = new Float32Array(EMBERS), eSize = new Float32Array(EMBERS);
@@ -286,13 +288,17 @@ export function createFlames(tips, parent, { light = true } = {}) {
 
   let lamp = null;
   const center = new THREE.Vector3();
-  for (const t of tips) center.add(t);
-  if (tips.length) center.multiplyScalar(1 / tips.length);
+  const placeLamp = (list) => {
+    center.set(0, 0, 0);
+    for (const t of list) center.add(t);
+    if (list.length) center.multiplyScalar(1 / list.length);
+    lamp?.position.set(center.x, center.y + 0.08 * inv.y, center.z - LIGHT_BACK * inv.z);
+  };
   if (light) {
     lamp = new THREE.PointLight(0xffffff, 0, LIGHT_RANGE, 2);
     lamp.name = 'flames.light';
     lamp.castShadow = false;
-    lamp.position.set(center.x, center.y + 0.08 * inv.y, center.z - LIGHT_BACK * inv.z);
+    placeLamp(tips);
     // Outside the flame group: hiding the flames must never take the light out of the light count.
     parent.add(lamp);
   }
@@ -357,7 +363,18 @@ export function createFlames(tips, parent, { light = true } = {}) {
     /** The glow light, or null with { light: false }. Always in the scene; intensity 0 when idle. */
     light: lamp,
 
-    /** Pool sizes, constant for the life of the flames (for tests and debugging). */
+    /**
+     * Other exhaust tips (a body part change): one flame per tip, the light moves to their middle and stays the only one.
+     * Running flames and embers go out.
+     */
+    setTips(next) {
+      clearAll();
+      for (const f of flames) { root.remove(f.mesh); f.mesh.material.dispose(); }
+      flames = next.map(makeFlame);
+      placeLamp(next);
+    },
+
+    /** Pool sizes, constant until setTips() (for tests and debugging). */
     get pools() { return { bursts: flames.length, embers: EMBERS }; },
 
     /**

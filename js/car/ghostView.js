@@ -51,7 +51,7 @@ export function ghostOpacity(distance) {
  */
 export function createGhostView(scene, spec, build) {
   let look = cleanBuild(spec.id, build);
-  const model = buildModel(spec, PAINTS[look.paint].hex, look.livery);
+  const model = buildModel(spec, PAINTS[look.paint].hex, look.livery, look);
   const wheelSet = createWheels(model.design, model.id, look);
   const group = new THREE.Group(), lean = new THREE.Group();
   group.name = 'ghost';
@@ -195,11 +195,12 @@ export function createGhostView(scene, spec, build) {
       const rest2 = (carSpec ?? buildSpec(spec.id, b))?.restHeight ?? rest;
       const painted = model.setPaint(PAINTS[b.paint].hex, b.livery);
       const rims = wheelSet.setLook(b);
+      const shaped = model.setParts(b); // same meshes with their ghost materials, new geometry
       const d2 = dropOf(b), changed = d2 !== drop || rest2 !== rest;
       drop = d2; rest = rest2;
       lean.position.y = -rest - drop;
       look = b;
-      return painted || rims || changed;
+      return painted || rims || shaped || changed;
     },
 
     /** The build on show (a copy). */

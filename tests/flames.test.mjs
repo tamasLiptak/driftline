@@ -152,3 +152,22 @@ function visibleChain(o, top) {
   for (let p = o; p && p !== top; p = p.parent) if (!p.visible) return false;
   return true;
 }
+
+test('flames: setTips makes one flame per new tip and keeps the one light', () => {
+  const parent = new THREE.Group();
+  const f = createFlames(tips(), parent);
+  const light = f.light;
+  f.update(1 / 60, 1);
+  f.setTips([new THREE.Vector3(0.4, 0.3, -2.4), new THREE.Vector3(-0.4, 0.3, -2.4), new THREE.Vector3(0.6, 0.3, -2.4), new THREE.Vector3(-0.6, 0.3, -2.4)]);
+  assert.equal(f.pools.bursts, 4);
+  assert.equal(f.light, light, 'the same light');
+  assert.ok(Math.abs(light.position.x) < 1e-9, 'light between the pipes');
+  let lights = 0;
+  parent.traverse((o) => { if (o.isLight) lights++; });
+  assert.equal(lights, 1);
+  f.update(1 / 60, 1);
+  assert.equal(drawn(parent).filter((o) => o.isMesh).length, 4, 'four flames burn');
+  f.setTips([new THREE.Vector3(0.5, 0.25, -2.2)]);
+  assert.equal(f.pools.bursts, 1);
+  f.dispose();
+});

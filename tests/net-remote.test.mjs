@@ -156,3 +156,20 @@ test('remote cars: shared model per look, no lights, no shadow casters, rebuilt 
   assert.equal(remote.templates.size, 0);
   assert.equal(scene.children.length, 0);
 });
+
+test('remote cars: body parts are part of the look, a part change builds the car with that part', () => {
+  const scene = new THREE.Scene();
+  const remote = createRemoteCars(scene, { clientWidth: 1280, clientHeight: 720, ...element() });
+  const look = defaultBuild('brawlerV8');
+  const players = new Map([[2, { id: 2, name: 'Two', car: 'brawlerV8', look }]]);
+  remote.sync(players, 1);
+  const before = [...remote.templates.keys()];
+  players.set(2, { id: 2, name: 'Two', car: 'brawlerV8', look: { ...look, wing: 'duck', exhaust: 'quad' } });
+  remote.sync(players, 1);
+  const after = [...remote.templates.keys()];
+  assert.equal(after.length, 1, 'the old shared model is freed');
+  assert.notDeepEqual(after, before);
+  assert.deepEqual(remote.templates.get(after[0]).model.parts, { wing: 'duck', front: 'stock', bonnet: 'stock', exhaust: 'quad' });
+  assert.equal(lightsIn(scene), 0);
+  remote.dispose?.();
+});

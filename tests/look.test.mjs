@@ -159,3 +159,47 @@ test('carView.setLook with the driven spec: the body sits COILOVER_DROP low what
     a.dispose(); b.dispose();
   }
 });
+
+test('body parts: every variant swaps geometry in the same meshes and materials, moves the flames, never adds a light', async () => {
+  const { BODY_SLOTS, bodyParts } = await import('../js/car/build.js');
+  const PIPES = { kaido86: { stock: 1, twin: 2, big: 1 }, brawlerV8: { stock: 2, quad: 4, center: 2 }, raijinGt: { stock: 1, twin: 2, quad: 4 } };
+  for (const id of IDS) {
+    const scene = new THREE.Scene();
+    const view = createCarView(scene, CAR_SPECS[id], { build: defaultBuild(id) });
+    const meshes = () => { const a = []; view.group.traverse((o) => { if (o.isMesh && o.parent?.name !== 'flames') a.push(o); }); return a; };
+    const mats = () => new Set(meshes().map((o) => o.material));
+    const lights = () => { let n = 0; scene.traverse((o) => { if (o.isLight) n++; }); return n; };
+    const before = meshes(), m0 = mats(), n0 = lights();
+    for (const slot of BODY_SLOTS) for (const v of bodyParts(slot, id).slice(1)) {
+      const paint = meshes().find((o) => o.material === m0.values().next().value) ?? before[0];
+      const old = before.map((o) => o.geometry), gone = old.map(disposed);
+      assert.equal(view.setLook({ ...defaultBuild(id), [slot]: v }), true, `${id} ${slot} ${v}`);
+      assert.equal(view.setLook({ ...defaultBuild(id), [slot]: v }), false, 'same parts twice');
+      const now = meshes().filter((o) => o.parent?.name !== 'flames');
+      for (const o of before) assert.ok(now.includes(o), 'same mesh objects');
+      assert.deepEqual(mats(), m0, `${id} ${slot} ${v}: same material instances`);
+      assert.equal(lights(), n0, 'no new light');
+      assert.ok(gone.some((g) => g.hit), 'old geometry disposed');
+      for (const o of now) if (o.visible && o.geometry.attributes.position) assert.ok(finite(o.geometry), `${id} ${slot} ${v}: finite`);
+      const want = slot === 'exhaust' ? PIPES[id][v] : PIPES[id].stock;
+      assert.equal(view.flames.pools.bursts, want, `${id} ${slot} ${v}: one flame per pipe`);
+      assert.ok(paint);
+      view.setLook(defaultBuild(id));
+      assert.equal(view.flames.pools.bursts, PIPES[id].stock);
+    }
+    view.dispose();
+  }
+});
+
+test('body parts: stock parts build exactly the model without parts', async () => {
+  const { buildModel } = await import('../js/car/model.js');
+  for (const id of IDS) {
+    const a = buildModel(CAR_SPECS[id], '#c2181b', true), b = buildModel(CAR_SPECS[id], '#c2181b', true, defaultBuild(id));
+    const sizes = (m) => { const s = []; m.group.traverse((o) => { if (o.isMesh) s.push(o.geometry.attributes.position?.count ?? 0); }); return s; };
+    assert.deepEqual(sizes(b), sizes(a), id);
+    assert.equal(b.tips.length, a.tips.length);
+    const c = buildModel(CAR_SPECS[id], '#c2181b', true, { wing: 'clean' });
+    assert.ok(sizes(c).reduce((x, y) => x + y) < sizes(a).reduce((x, y) => x + y), `${id}: no wing, fewer vertices`);
+    for (const m of [a, b, c]) m.dispose();
+  }
+});
