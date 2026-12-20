@@ -122,6 +122,8 @@ function drawPaint(g, body, id, color, livery) {
       gap([[side(0.56), py(0.89)], [side(0.6), py(0.6)], [side(0.56), py(0.265)], [side(-0.66), py(0.265)], [side(-0.78), py(0.42)], [side(-0.8), py(0.92)]]);
       gap([[px(0), py(0.528)], [px(0.98), py(0.545)], [side(d.axle + arch + 0.03), py(0.6)]], 4);
       gap([[ATLAS.w, py(0.585)], [side(-d.axle - arch - 0.02), py(0.6)]], 4);
+      // Boot lid between the tail lamps.
+      gap([[ATLAS.w - px(0.56), py(0.935)], [ATLAS.w - px(0.42), py(0.87)], [ATLAS.w - px(0.365), py(0.8)], [ATLAS.w - px(0.35), py(0.672)], [ATLAS.w, py(0.668)]]);
       gap([[side(-1.22), py(0.76)], [side(-1.22), py(0.86)], [side(-1.35), py(0.86)], [side(-1.35), py(0.76)], [side(-1.22), py(0.76)]], 2.4);
       // Outlet behind the front wheel.
       for (let k = 0; k < 3; k++) line([[side(0.86 - k * 0.05), py(0.52)], [side(0.82 - k * 0.05), py(0.62)]], 8, black);
@@ -327,22 +329,27 @@ function proDraw(g, w, h) {
   g.textAlign = 'left';
 }
 
-/** Raijin tail: two round lamps per side, the outer one bigger: [x, y, radius] on 1024 × 224, u = 0 at the car's centre. */
-const RAIJIN_TAIL = [[540, 113, 92], [824, 112, 108]];
-function roundLamp(g, x, y, r, glow) {
-  const disc = (rr, style) => { g.fillStyle = style; g.beginPath(); g.arc(x, y, rr, 0, 7); g.fill(); };
-  if (!glow) { disc(r, '#b9c0c6'); disc(r * 0.93, '#1d2024'); }
-  const k = g.createRadialGradient(x, y, r * 0.1, x, y, r * 0.88);
-  k.addColorStop(0, glow ? '#ff5a3a' : '#c81c14'); k.addColorStop(0.6, glow ? '#ee1208' : '#9c0b0b'); k.addColorStop(1, glow ? '#8a0503' : '#4e0303');
-  disc(r * 0.88, k);
-  // Inner ring and centre lens.
-  g.strokeStyle = glow ? '#ff8a66' : 'rgba(255,190,175,0.5)'; g.lineWidth = r * 0.07;
-  g.beginPath(); g.arc(x, y, r * 0.52, 0, 7); g.stroke();
-  disc(r * 0.34, glow ? '#ff7a55' : '#b8231a');
-  if (glow) return;
-  g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 2;
-  for (const f of [0.64, 0.74]) { g.beginPath(); g.arc(x, y, r * f, 0, 7); g.stroke(); }
-  g.fillStyle = 'rgba(255,255,255,0.24)'; g.beginPath(); g.ellipse(x - r * 0.22, y - r * 0.5, r * 0.45, r * 0.14, -0.3, 0, 7); g.fill();
+/** Lamp picture for js/car/lamps.js, 512 x 288: two round cells and a strip of metal shades, only faintly lit when `glow`. */
+const lampPicture = (base, left, right, glow = false) => canvasTexture(512, 288, (g, w, h) => {
+  g.fillStyle = base; g.fillRect(0, 0, w, h);
+  lampCell(g, false, left); lampCell(g, true, right);
+  const k = g.createLinearGradient(0, 0, w, 0);
+  k.addColorStop(0, '#07080a'); k.addColorStop(0.35, '#3c4248'); k.addColorStop(1, '#c3c9ce');
+  g.fillStyle = k; g.globalAlpha = glow ? 0.16 : 1; g.fillRect(0, 256, w, 32); g.globalAlpha = 1;
+});
+
+/** Half of a lamp picture for js/car/lamps.js: a circle of radius 125 around (128 or 384, 128). */
+function lampCell(g, right, draw) {
+  g.save(); g.translate(right ? 384 : 128, 128); g.beginPath(); g.arc(0, 0, 128, 0, 7); g.clip();
+  draw((r, stops) => {
+    const k = g.createRadialGradient(0, 0, 0, 0, 0, r * 125);
+    for (const [at, c] of stops) k.addColorStop(at, c);
+    g.fillStyle = k; g.beginPath(); g.arc(0, 0, r * 125, 0, 7); g.fill();
+  }, (n, r0, r1, width, style) => {
+    g.strokeStyle = style; g.lineWidth = width;
+    for (let a = 0; a < n; a++) { const c = Math.cos(a / n * Math.PI * 2) * 125, s = Math.sin(a / n * Math.PI * 2) * 125; g.beginPath(); g.moveTo(c * r0, s * r0); g.lineTo(c * r1, s * r1); g.stroke(); }
+  });
+  g.restore();
 }
 
 /** Textures for patches; drawn once per car type. All are used as colour and as emission map. */
@@ -374,30 +381,19 @@ export const ART = {
     }
   }),
   // Raijin headlamp, u = 0 at the inner end: a small high beam, a big projector, amber at the corner, all under one clear lens.
-  raijinHead: () => canvasTexture(768, 192, (g, w, h) => {
-    g.fillStyle = '#0a0b0d'; g.fillRect(0, 0, w, h);
-    const k = g.createLinearGradient(0, 0, 0, h);
-    k.addColorStop(0, '#aab1b8'); k.addColorStop(0.5, '#4c5258'); k.addColorStop(1, '#8d949a');
-    g.fillStyle = k; round(g, 12, 14, w - 24, h - 28, 22); g.fill();
-    g.fillStyle = '#14161a'; round(g, 24, 26, w - 48, h - 52, 16); g.fill();
-    bowl(g, 118, h / 2, 62, 0);
-    bowl(g, 330, h / 2, 68, 0);
-    g.strokeStyle = '#dfeaff'; g.lineWidth = 7; g.beginPath(); g.arc(330, h / 2, 74, 2.2, 7.2); g.stroke();
-    const a = g.createLinearGradient(0, 26, 0, h - 26);
-    a.addColorStop(0, '#f3a552'); a.addColorStop(0.5, '#d86f12'); a.addColorStop(1, '#ee983e');
-    g.fillStyle = a; round(g, 470, 36, 250, h - 72, 14); g.fill();
-    g.fillStyle = 'rgba(80,30,0,0.35)';
-    for (let x = 484; x < 710; x += 14) g.fillRect(x, 38, 3, h - 76);
-    g.fillStyle = 'rgba(255,255,255,0.16)'; round(g, 30, 30, w - 60, 24, 10); g.fill();
-  }),
-  raijinTail: () => canvasTexture(1024, 224, (g, w, h) => {
-    g.fillStyle = '#0a0b0c'; g.fillRect(0, 0, w, h);
-    for (const l of RAIJIN_TAIL) roundLamp(g, ...l, false);
-  }),
-  raijinTailGlow: () => canvasTexture(1024, 224, (g, w, h) => {
-    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
-    for (const l of RAIJIN_TAIL) roundLamp(g, ...l, true);
-  }),
+  /** Raijin lamps: reflector bowl or red outer ring in the left cell, the lens in the right one; *Glow is the lit part only. */
+  raijinHead: () => lampPicture('#8d949b',
+    (disc, rays) => { disc(1.02, [[0, '#70777e'], [0.35, '#9aa2a9'], [0.75, '#c9cfd4'], [1, '#e6eaed']]); rays(18, 0.2, 1, 3, 'rgba(30,36,42,0.5)'); },
+    (disc) => disc(1.02, [[0, '#e8f0f6'], [0.5, '#9fb0bd'], [0.82, '#3d4a55'], [1, '#12171c']])),
+  raijinHeadGlow: () => lampPicture('#000',
+    (disc, rays) => { disc(1.02, [[0, '#ffffff'], [0.4, '#9a9a9a'], [1, '#4c4c4c']]); rays(18, 0.2, 1, 3, 'rgba(0,0,0,0.45)'); },
+    (disc) => disc(1.02, [[0, '#ffffff'], [0.7, '#f0f0f0'], [0.9, '#6a6a6a'], [1, '#1c1c1c']]), true),
+  raijinTail: () => lampPicture('#4a0405',
+    (disc, rays) => { disc(1.02, [[0, '#2a0203'], [0.5, '#4a0405'], [0.62, '#a30d10'], [0.85, '#b91216'], [1, '#6d0608']]); rays(60, 0.55, 0.97, 1.6, 'rgba(40,0,0,0.35)'); },
+    (disc, rays) => { disc(1.02, [[0, '#d8322a'], [0.5, '#b5171a'], [1, '#5c0507']]); rays(24, 0.3, 0.95, 1.6, 'rgba(40,0,0,0.3)'); }),
+  raijinTailGlow: () => lampPicture('#000',
+    (disc, rays) => { disc(1.02, [[0, '#000000'], [0.52, '#120000'], [0.6, '#b80f06'], [0.8, '#f01a0a'], [1, '#5a0502']]); rays(60, 0.55, 0.97, 1.6, 'rgba(0,0,0,0.3)'); },
+    (disc) => disc(1.02, [[0, '#ff7a50'], [0.45, '#f02a12'], [1, '#6a0603']]), true),
   /** Intercooler core behind the lower intake: bright tubes with fine fins between them. */
   cooler: () => canvasTexture(512, 192, (g, w, h) => {
     g.fillStyle = '#26292d'; g.fillRect(0, 0, w, h);

@@ -4,6 +4,7 @@ import { ATLAS, Body, Bucket, buildCabin, roundBox } from './shell.js';
 import { DESIGNS } from './designs.js';
 import { paintTexture, repaintTexture, ART, ATLAS_DECALS } from './paint.js';
 import { interiorTextures, metricUv } from './interiorTextures.js';
+import { headLamp, tailLamp } from './lamps.js';
 
 /** Boxes that close the car from below and behind the wheels. */
 function underbody(b, d) {
@@ -352,7 +353,7 @@ function proWing(k) {
 const CABIN = {
   kaido86: { glow: 'kaidoTailGlow', cloth: '#3b3e45', accent: '#9b2420', cage: '#a8251d' },
   brawlerV8: { glow: 'brawlerTailGlow', cloth: '#2a2c31', accent: '#d06a1c', cage: '#3a3e43' },
-  raijinGt: { glow: 'raijinTailGlow', cloth: '#353c4a', accent: '#2a63bd', cage: '#3a3e43' },
+  raijinGt: { glow: 'raijinTailGlow', headGlow: 'raijinHeadGlow', cloth: '#353c4a', accent: '#2a63bd', cage: '#3a3e43' },
 };
 
 const BUILD = {
@@ -434,10 +435,12 @@ const BUILD = {
 
   raijinGt(k) {
     const { body, d, out } = k, L = body.outline.length;
-    // Front: slim lamps that wrap around the corner, a shallow grille between them, a wide mouth with the intercooler.
-    k.patch('trim', null, [[0, 0.572], [0.97, 0.585], [0.95, 0.715], [0, 0.69]], 0.002, { nu: 26 });
-    k.patch('grille', 'grille', [[0, 0.585], [0.4, 0.588], [0.4, 0.682], [0, 0.678]], 0.004, { rep: [4.5, 1] });
-    k.patch('head', 'raijinHead', [[0.425, 0.59], [0.985, 0.612], [0.955, 0.706], [0.425, 0.688]], 0.009, { nu: 24 });
+    const cut = (name) => d.cuts.find((c) => c.name === name);
+    // Front: deep lamps in the corners, a shallow grille between them, a wide mouth with the intercooler.
+    k.patch('trim', null, [[0, 0.58], [0.395, 0.583], [0.385, 0.69], [0, 0.686]], 0.002, { nu: 14 });
+    k.patch('grille', 'grille', [[0, 0.59], [0.38, 0.593], [0.371, 0.68], [0, 0.676]], 0.004, { rep: [4.5, 1] });
+    k.picture('head', 'raijinHead');
+    headLamp(k, cut('head'), { depth: 0.07, bulbs: [[0.7, 0.654, 0.05, 'projector'], [0.555, 0.649, 0.045, 'reflector'], [0.832, 0.658, 0.034, 'amber']] });
     k.patch('trim', null, [[0, 0.228], [0.66, 0.228], [0.6, 0.445], [0, 0.445]], 0.002, { nu: 20 });
     k.patch('cooler', 'cooler', [[0, 0.262], [0.44, 0.262], [0.44, 0.418], [0, 0.418]], 0.004);
     k.patch('grille', 'grille', [[0.455, 0.245], [0.63, 0.245], [0.58, 0.43], [0.455, 0.43]], 0.004, { rep: [2, 1.5] });
@@ -448,9 +451,10 @@ const BUILD = {
     const s0 = body.outline.sAtZ(d.axle - d.arch - 0.02), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.02);
     out.trim.add(body.sweep(s0, s1, [[0.028, 0.148], [0.042, 0.165], [0.03, 0.212], [0.0, 0.256], [-0.06, 0.256], [-0.06, 0.148]], { taper: 0.1 }), true);
     scoop(k, 1.4, 0.98, 0.46, 0.052);
-    // Rear: dark lamp band, two round lamps a side in chrome rings, plate in the bumper.
-    k.patch('trim', null, [[0, 0.672], [0.885, 0.672], [0.885, 0.872], [0, 0.872]], 0.002, { rear: true, nu: 26 });
-    k.patch('tail', 'raijinTail', [[0, 0.678], [0.855, 0.678], [0.855, 0.866], [0, 0.866]], 0.006, { rear: true, nu: 34 });
+    // Rear: two round lamps a side set into the painted panel, the outer one bigger; plate in the bumper.
+    k.picture('tail', 'raijinTail');
+    tailLamp(k, cut('tailOuter'));
+    tailLamp(k, cut('tailInner'));
     k.patch('reverse', null, [[0.5, 0.505], [0.64, 0.505], [0.64, 0.535], [0.5, 0.535]], 0.005, { rear: true });
     k.plate('RJN-GT', 0.47, -1, 0.36, 0.115);
     // Rear valance: dark panel with four fins, one big round pipe.
@@ -477,7 +481,7 @@ export function buildModel(spec, color, livery = true) {
   const id = DESIGNS[spec.id] ? spec.id : 'kaido86';
   const d = DESIGNS[id];
   const body = new Body(d);
-  const names = ['paint', 'trim', 'gloss', 'dark', 'chrome', 'mirror', 'grille', 'head', 'tail', 'reverse', 'lampAmber', 'cooler', 'plate', 'sticker', 'cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage'];
+  const names = ['paint', 'trim', 'gloss', 'dark', 'chrome', 'mirror', 'grille', 'head', 'tail', 'reverse', 'lampAmber', 'cooler', 'lens', 'plate', 'sticker', 'cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage'];
   const out = Object.fromEntries(names.map((n) => [n, new Bucket()]));
   const textures = [], extra = [];
   const art = (name, ...args) => { const t = ART[name](...args); textures.push(t); return t; };
@@ -507,6 +511,8 @@ export function buildModel(spec, color, livery = true) {
       }
       out[bucket].add(g, true);
     },
+    /** Picture of a material whose parts are solid geometry, not patches. */
+    picture(bucket, artName) { tex[bucket] ??= art(artName); },
     /** Flat number plate on the centre line at the front (+1) or rear (−1). */
     plate(text, y, end, w, h) {
       const p = body.wall(end > 0 ? 0 : body.outline.length, y, 0.014, new THREE.Vector3());
@@ -534,13 +540,14 @@ export function buildModel(spec, color, livery = true) {
     mirror: M(S, { color: '#aeb6bd', metalness: 1, roughness: 0.05 }),
     grille: M(S, { map: tex.grille, roughness: 0.7, metalness: 0.2, envMapIntensity: 0.6 }),
     slats: M(S, { map: tex.slats ?? null, roughness: 0.6, envMapIntensity: 0.7 }),
-    head: M(S, { map: tex.head, emissiveMap: tex.head, emissive: '#fff4dc', emissiveIntensity: 0.55, metalness: 0.2, roughness: 0.2 }),
+    head: M(S, { map: tex.head, emissiveMap: CABIN[id].headGlow ? art(CABIN[id].headGlow) : tex.head, emissive: '#fff4dc', emissiveIntensity: 0.55, metalness: 0.2, roughness: 0.2 }),
     tail: tailMat, reverse: reverseMat,
     lampAmber: M(S, { color: '#e07a16', emissive: '#a34a00', emissiveIntensity: 0.25, roughness: 0.3 }),
     cooler: M(S, { map: tex.cooler ?? null, roughness: 0.45, metalness: 0.5 }),
     plate: M(S, { map: tex.plate ?? tex.sticker ?? null, roughness: 0.5 }),
     sticker: paint,   // livery stickers: Kaido and Raijin on the paint atlas; the cockpit lining must not copy them (it would cover the windscreen banner)
     glass: M(S, { color: '#0a0d0f', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.4, side: THREE.FrontSide, depthWrite: false }),
+    lens: M(S, { color: '#ffffff', roughness: 0.04, metalness: 1, transparent: true, opacity: 0.17, envMapIntensity: 1.3, side: THREE.FrontSide, depthWrite: false }), // clear lamp cover: a thin mirror film, so only its reflections show
     interior: M(S, { color: '#1c1d20', map: interiorTextures().leather, roughness: 0.75, envMapIntensity: 0.4, side: THREE.DoubleSide }),
     seatCloth: M(S, { color: CABIN[id].cloth, map: interiorTextures().cloth, roughness: 0.95, envMapIntensity: 0.3 }),
     seatAccent: M(S, { color: CABIN[id].accent, roughness: 0.7 }),
@@ -561,8 +568,9 @@ export function buildModel(spec, color, livery = true) {
     built[name] = g;
     meshes[name] = mesh;
     mesh.castShadow = CAST.has(name);
-    mesh.receiveShadow = name !== 'glass';
-    mesh.renderOrder = name === 'glass' ? 5 : -5;
+    const clear = name === 'glass' || name === 'lens';
+    mesh.receiveShadow = !clear;
+    mesh.renderOrder = clear ? 5 : -5;
     (IN_CABIN.has(name) ? cabinGroup : group).add(mesh);
   }
 

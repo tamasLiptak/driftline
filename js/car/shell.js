@@ -99,17 +99,40 @@ export class Bucket {
 }
 
 /** Left-half grid from sample(i, j) → {p, n, u, v}; returns an indexed geometry facing outward. */
-function grid(cols, rows, sample, flip = false) {
+function grid(cols, rows, sample, flip = false, skip = null) {
   const b = new Bucket(), o = { x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, u: 0, v: 0 };
   for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { sample(i, j, o); b.vert(o.x, o.y, o.z, o.nx, o.ny, o.nz, o.u, o.v); }
   for (let i = 0; i < cols - 1; i++) {
     for (let j = 0; j < rows - 1; j++) {
+      if (skip?.(i, j)) continue;
       const a = i * rows + j, c = a + rows;
       if (flip) b.quad(a, a + 1, c + 1, c); else b.quad(a, c, c + 1, a + 1);
     }
   }
   return b.build();
 }
+
+/**
+ * Opening in the skin as a closed loop of [s, y] points, counter-clockwise seen from outside at the nose.
+ * `cut`: { c: [s, y], r } for a circle or { pts: [[s, y], …], round } for a rounded polygon; `rear` counts s from
+ * the middle of the tail. The centre must see the whole edge.
+ */
+function cutLoop(cut, L) {
+  const out = [];
+  if (cut.r) {
+    for (let k = 0; k < 40; k++) { const a = k / 40 * Math.PI * 2; out.push([cut.c[0] + Math.cos(a) * cut.r, cut.c[1] + Math.sin(a) * cut.r]); }
+  } else {
+    const P = cut.pts, n = P.length, toward = (a, b, d) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]), t = Math.min(0.48, d / l); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
+    for (let i = 0; i < n; i++) {
+      const p = P[i], a = toward(p, P[(i + n - 1) % n], cut.round), b = toward(p, P[(i + 1) % n], cut.round), next = toward(P[(i + 1) % n], p, cut.round);
+      for (let k = 0; k <= 6; k++) { const t = k / 6, u = 1 - t; out.push([u * u * a[0] + 2 * u * t * p[0] + t * t * b[0], u * u * a[1] + 2 * u * t * p[1] + t * t * b[1]]); }
+      const m = Math.ceil(Math.hypot(next[0] - b[0], next[1] - b[1]) / 0.03);
+      for (let k = 1; k < m; k++) out.push([b[0] + (next[0] - b[0]) * k / m, b[1] + (next[1] - b[1]) * k / m]);
+    }
+  }
+  return cut.rear ? out.map(([s, y]) => [L - s, y]).reverse() : out;
+}
+const middle = (loop) => { const a = loop.map((p) => p[0]), b = loop.map((p) => p[1]); return [(Math.min(...a) + Math.max(...a)) / 2, (Math.min(...b) + Math.max(...b)) / 2]; };
 
 /** Atlas layout shared by the body UVs and the paint canvas: flank on top, plan view below. */
 export const ATLAS = { w: 2048, h: 1024, split: 560, yMin: 0.1, yMax: 1.12, xMax: 1.0 };
@@ -129,6 +152,8 @@ export class Body {
     this.zMin = d.outline[d.outline.length - 1][1] - 0.05;
     this.zMax = d.outline[0][1] + 0.05;
     this._o = { x: 0, z: 0, nx: 0, nz: 0 };
+    /** Openings for lamps: skin() leaves them out, loft() builds what sits in them. */
+    this.cuts = (d.cuts ?? []).map((cut) => cutLoop(cut, this.outline.length));
     this._a = new THREE.Vector3(); this._b = new THREE.Vector3(); this._c = new THREE.Vector3(); this._e = new THREE.Vector3();
   }
 
@@ -209,6 +234,8 @@ export class Body {
       keep.push(this.outline.sAtZ(z + d.arch + 0.002), this.outline.sAtZ(z - d.arch - 0.002));
       for (let k = 0; k <= 30; k++) keep.push(this.outline.sAtZ(z + (d.arch - 0.001) * Math.cos(k / 30 * Math.PI)));
     }
+    // A line just outside each end of an opening, so neighbouring openings never share a cell.
+    for (const loop of this.cuts) { const s = loop.map((p) => p[0]); keep.push(Math.min(...s) - 0.008, Math.max(...s) + 0.008); }
     return keep.sort((a, b) => a - b);
   }
 
@@ -236,6 +263,21 @@ export class Body {
     };
     const lo = cols.map((s) => this.bottom(s)), hi = cols.map((s) => this.shoulder(s));
 
+    const rowY = (i, j) => lo[i] + (hi[i] - lo[i]) * (j / (WALL - 1));
+    // Cells left out per opening: columns i0..i1, rows j0..j1.
+    const gone = this.cuts.map((loop) => {
+      const s = loop.map((p) => p[0]), y = loop.map((p) => p[1]), s0 = Math.min(...s), s1 = Math.max(...s), y0 = Math.min(...y), y1 = Math.max(...y);
+      const i0 = cols.findLastIndex((v) => v < s0), i1 = cols.findIndex((v) => v > s1);
+      let j0 = WALL - 1, j1 = 0;
+      for (let i = i0; i <= i1; i++) {
+        let a = 0, b = WALL - 1;
+        while (a < WALL - 1 && rowY(i, a + 1) < y0 - 0.003) a++;
+        while (b > 0 && rowY(i, b - 1) > y1 + 0.003) b--;
+        j0 = Math.min(j0, a); j1 = Math.max(j1, b);
+        if (rowY(i, b) <= y1) throw new Error(`opening at s ${s0.toFixed(2)} reaches into the shoulder`);
+      }
+      return { loop, i0, i1, j0, j1 };
+    });
     const flank = grid(cols.length, WALL + ROUND, (i, j, o) => {
       const s = cols[i];
       if (j < WALL) {
@@ -247,6 +289,14 @@ export class Body {
         round(s, a, p); roundNormal(s, a, n);
         put(o, this.uvWall(s, p.y));
       }
+    }, false, (i, j) => gone.some((g) => i >= g.i0 && i < g.i1 && j >= g.j0 && j < g.j1));
+    const rims = gone.map(({ loop, i0, i1, j0, j1 }) => {
+      const edge = [];
+      for (let i = i0; i < i1; i++) edge.push([cols[i], rowY(i, j0)]);
+      for (let j = j0; j < j1; j++) edge.push([cols[i1], rowY(i1, j)]);
+      for (let i = i1; i > i0; i--) edge.push([cols[i], rowY(i, j1)]);
+      for (let j = j1; j > j0; j--) edge.push([cols[i0], rowY(i0, j)]);
+      return this.rim(edge, loop);
     });
     const zHi = this.zMax - 0.55, zLo = this.zMin + 0.55;
     const top = grid(cols.length, CAP, (i, j, o) => {
@@ -260,7 +310,63 @@ export class Body {
       if (t === 1) { n.x = 0; n.normalize(); }
       put(o, this.uvTop(p.x, p.z));
     });
-    return [flank, top];
+    return [flank, top, ...rims];
+  }
+
+  /** Skin between a closed loop of grid points and the opening inside it, sharing the points of both. */
+  rim(edge, loop) {
+    const b = new Bucket(), c = middle(loop), p = new THREE.Vector3(), n = new THREE.Vector3();
+    const kS = 1 / (Math.max(...loop.map((q) => q[0])) - c[0]), kY = 1 / (Math.max(...loop.map((q) => q[1])) - c[1]);
+    const ring = (pts) => {
+      const list = pts.map(([s, y]) => ({ s, y, a: Math.atan2((y - c[1]) * kY, (s - c[0]) * kS) })).sort((u, v) => u.a - v.a);
+      for (const q of list) { this.wall(q.s, q.y, 0, p); this.wallNormal(q.s, q.y, n); q.i = b.vert(p.x, p.y, p.z, n.x, n.y, n.z, ...this.uvWall(q.s, q.y)); }
+      return list;
+    };
+    const A = ring(edge), B = ring(loop);
+    /** Smallest height-to-side ratio of a triangle in (s, y): negative when it is turned over, small for a sliver. */
+    const shape = (u, v, w) => ((v.s - u.s) * (w.y - u.y) - (v.y - u.y) * (w.s - u.s)) / Math.max((v.s - u.s) ** 2 + (v.y - u.y) ** 2, (w.s - v.s) ** 2 + (w.y - v.y) ** 2, (u.s - w.s) ** 2 + (u.y - w.y) ** 2);
+    // Walk both rings at once. Of all ways to do so take the one whose worst triangle is best.
+    const nA = A.length, nB = B.length, best = new Float64Array((nA + 1) * (nB + 1)).fill(-Infinity), viaA = new Uint8Array(best.length), id = (i, j) => i * (nB + 1) + j;
+    best[0] = Infinity;
+    for (let i = 0; i <= nA; i++) {
+      for (let j = 0; j <= nB; j++) {
+        if (i) { const q = Math.min(best[id(i - 1, j)], shape(A[i - 1], A[i % nA], B[j % nB])); if (q > best[id(i, j)]) { best[id(i, j)] = q; viaA[id(i, j)] = 1; } }
+        if (j) { const q = Math.min(best[id(i, j - 1)], shape(A[i % nA], B[j % nB], B[j - 1])); if (q > best[id(i, j)]) { best[id(i, j)] = q; viaA[id(i, j)] = 0; } }
+      }
+    }
+    for (let i = nA, j = nB; i || j;) {
+      if (viaA[id(i, j)]) { b.i.push(A[i - 1].i, A[i % nA].i, B[j % nB].i); i--; } else { b.i.push(A[i % nA].i, B[j % nB].i, B[j - 1].i); j--; }
+    }
+    return b.build();
+  }
+
+  /**
+   * Surface between copies of an opening's edge. Rows are [scale about the centre, offset from the skin, extra margin];
+   * with `smooth` the normals are those of the skin (covers), otherwise those of the surface itself (housings).
+   */
+  loft(cut, rows, { smooth = false } = {}) {
+    const loop = cutLoop(cut, this.outline.length), c = middle(loop), N = loop.length, M = rows.length, b = new Bucket();
+    const p = new THREE.Vector3(), n = new THREE.Vector3(), P = rows.map(([k, off, margin = 0]) => loop.map(([s, y]) => {
+      const l = Math.hypot(s - c[0], y - c[1]) || 1, g = k + margin / l, q = [c[0] + (s - c[0]) * g, c[1] + (y - c[1]) * g];
+      this.wall(q[0], q[1], off, p);
+      if (smooth) this.wallNormal(q[0], q[1], n);
+      return { v: p.clone(), n: smooth ? n.clone() : null };
+    }));
+    const e = new THREE.Vector3(), f = new THREE.Vector3();
+    for (let j = 0; j < M; j++) {
+      for (let i = 0; i <= N; i++) {
+        const q = P[j][i % N];
+        if (smooth) n.copy(q.n);
+        else {
+          e.subVectors(P[j][(i + 1) % N].v, P[j][(i + N - 1) % N].v);
+          f.subVectors(P[Math.min(M - 1, j + 1)][i % N].v, P[Math.max(0, j - 1)][i % N].v);
+          n.crossVectors(e, f).normalize();
+        }
+        b.vert(q.v.x, q.v.y, q.v.z, n.x, n.y, n.z, i / N, j / (M - 1));
+      }
+    }
+    for (let j = 0; j < M - 1; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i; b.quad(a, a + 1, a + N + 2, a + N + 1); }
+    return b.build();
   }
 
   /** Wheel arch liners of the left half, from the skin inward to x = inner. */

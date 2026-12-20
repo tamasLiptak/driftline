@@ -61,6 +61,12 @@ export const DESIGNS = {
     front: [[0.18, 0.115], [0.22, 0.03], [0.27, 0.002], [0.5, 0], [0.535, 0.016], [0.56, 0.042], [0.6, 0.046], [0.72, 0.056], [0.78, 0.07]],
     rear: [[0.18, 0.14], [0.25, 0.03], [0.3, 0.002], [0.56, 0], [0.59, 0.012], [0.62, 0.042], [0.66, 0.046], [0.88, 0.054], [0.97, 0.07]],
     flare: [0.056, 0.068], flareWidth: 0.125,
+    // Openings for the lamps, [s, y]: s runs along the outline from the middle of the nose, or of the tail with `rear`.
+    cuts: [
+      { name: 'head', round: 0.03, pts: [[0.44, 0.6], [0.89, 0.59], [0.965, 0.625], [0.95, 0.722], [0.45, 0.697]] },
+      { name: 'tailOuter', rear: true, c: [0.664, 0.773], r: 0.094 },
+      { name: 'tailInner', rear: true, c: [0.474, 0.768], r: 0.073 },
+    ],
     cabin: {
       base: { front: 0.72, a: [0.735, 0.47], c: [0.73, -1.42], rear: -1.78, bow: 0.022 },
       top: { front: -0.02, a: [0.56, -0.12], c: [0.545, -0.98], rear: -1.1, bow: 0.018 },

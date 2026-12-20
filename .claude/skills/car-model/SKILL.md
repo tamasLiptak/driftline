@@ -59,7 +59,8 @@ the plan outline: 0 at the middle of the nose, `body.outline.length` at the midd
 |---|---|---|
 | Body shape, cabin, roof, arches | `js/car/designs.js` | `DESIGNS[id]`: `outline` from above, `topY` bonnet and belt line, `side`/`front`/`rear` how far the skin sits inside the outline at a height, `relief` raised areas, `cabin` |
 | How shapes become a mesh | `js/car/shell.js` | `body.patch(corners, off)` lies on the skin, `body.sweep(s0, s1, section)` runs along it (lips, skirts), `roundBox`, `Bucket` |
-| Lamps, grilles, mirrors, wings, pipes, materials | `js/car/model.js` | `BUILD[id]`, `kit.patch(bucket, art, corners, off)`, `mats` in `buildModel` |
+| Lamps with depth | `js/car/lamps.js` | `headLamp`, `tailLamp`; the openings are `DESIGNS[id].cuts`, `Body.rim` closes the skin around them, `body.loft(cut, rows)` builds walls and covers |
+| Grilles, flat lamps, mirrors, wings, pipes, materials | `js/car/model.js` | `BUILD[id]`, `kit.patch(bucket, art, corners, off)`, `mats` in `buildModel` |
 | Panel gaps, vents, livery, lamp pictures | `js/car/paint.js` | `drawPaint` (one map per car), `ART` |
 | Rims, tires, brakes | `js/car/wheels.js` | `STYLE[id]`, `WHEEL_PRESETS` (shared by all cars), `rimGeometry` |
 | Ride height, wheel offset, camber | `js/car/stance.js` | `STANCE[id]` |
@@ -71,7 +72,7 @@ build them as geometry.
 
 ## What to build
 
-The order is the order of gain: the first rows change how the car reads from the chase camera.
+The order is the order of gain. The chase camera sees the tail, the garage and the photos the nose.
 
 | Part | Looks generated | Looks real |
 |---|---|---|
@@ -88,11 +89,11 @@ Proportions that make a coupe believable (our three cars hold them): wheelbase a
 about 2.1 wheel diameters, cabin above the belt line about 30 % of the height, rear overhang longer than the front
 one. The tire fills its arch with 20 to 40 mm of air.
 
-Example: a deep lamp instead of a picture. Sweep or patch a dark housing behind the skin, put lathed bowls into
-the `chrome` bucket, keep the glowing part in the `head` bucket, so `setHeadlights` and the garage keep working,
-then close it with a clear `patch` 2 mm above the skin. The `glass` bucket is the dark window film and would blacken
-the lamp: the cover needs one new `lens` bucket (clear, opacity about 0.15, sharp reflections), shared by head and
-tail lamps.
+Example: the Raijin's lamps. An opening in `cuts` (below the shoulder, the centre must see the whole edge), a housing
+that runs from bright to dark metal, turned bowls and domes, a `lens` cover that is a thin mirror film. The `glass`
+bucket is the dark window film and would blacken a lamp. Everything that lights up sits in `head` or `tail` with its
+own glow picture, so brake light, `setHeadlights`, ghosts and remote cars work without a change. The Kaido and the
+Brawler still have flat lamps: give them `cuts` and the same two functions.
 
 ## Fixed limits
 
