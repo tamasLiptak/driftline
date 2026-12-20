@@ -27,6 +27,10 @@ Project-own skill (not from that repository): `vehicle-physics` explains DRIFTLI
 `dev/balance.mjs`, Godot port notes). Load it for any handling question. Physics changes still
 need the user's yes. Keep it in step with `js/physics/*`.
 
+Project-own skill: `car-model`, for anything about how a car looks (body, gaps, lamps, paint, rims, a new car).
+Load it before touching `js/car/*` for looks. It needs reference pictures in `dev/photos/reference/<carId>/`
+(ignored by git) or in the chat, and uses the fixed photo round `node dev/photos.mjs`.
+
 ## Project rules the skills do not know
 
 - Plain ES modules, no build step. three.js r170 is vendored in `vendor/` through the import map in
