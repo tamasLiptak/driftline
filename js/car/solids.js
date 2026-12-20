@@ -2,12 +2,12 @@
 import * as THREE from 'three';
 import { Bucket } from './shell.js';
 
-/** Grid of cols × rows vertices from f(u, v) → [x, y, z, nx, ny, nz]; faces turned toward the given normals. */
+/** Grid of cols × rows vertices from f(u, v) → [x, y, z, nx, ny, nz]; faces turned toward the given normal in the middle. */
 export function proGrid(cols, rows, f) {
   const b = new Bucket();
   for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { const u = i / (cols - 1), v = j / (rows - 1); b.vert(...f(u, v), u, v); }
-  const p = (k) => new THREE.Vector3(b.p[k * 3], b.p[k * 3 + 1], b.p[k * 3 + 2]), o = p(0);
-  const out = p(rows).sub(o).cross(p(rows + 1).sub(o)).dot(new THREE.Vector3(b.n[0], b.n[1], b.n[2])) > 0;
+  const p = (k) => new THREE.Vector3(b.p[k * 3], b.p[k * 3 + 1], b.p[k * 3 + 2]), m = ((cols - 1) >> 1) * rows + ((rows - 1) >> 1), o = p(m);
+  const out = p(m + rows).sub(o).cross(p(m + rows + 1).sub(o)).dot(new THREE.Vector3(b.n[m * 3], b.n[m * 3 + 1], b.n[m * 3 + 2])) > 0;
   for (let i = 0; i < cols - 1; i++) {
     for (let j = 0; j < rows - 1; j++) { const a = i * rows + j, c = a + rows; if (out) b.quad(a, c, c + 1, a + 1); else b.quad(a, a + 1, c + 1, c); }
   }

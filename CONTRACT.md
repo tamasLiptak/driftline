@@ -157,7 +157,9 @@ export function createBackfire(spec, seed = 1): { update(car, dt): Array<{ kind:
 export function createNitro(): { update(firing, held, bar, dt): { amount 0..1, moment: null|'start'|'resume'|'end'|'empty' }, reset() };
 // js/car/carPaint.js: createCarPaint({ map, relief }) → MeshPhysicalMaterial with metal flakes and panel relief;
 // userData.setColor(hex), userData.open(box | null) leaves out the skin under the glass (box in body space: seat.open).
-// js/car/cockpitGt.js, seats.js: cabin of the Raijin. gtCabin() returns { group, update(car), geos, mats, textures };
+// js/car/cockpitGt.js, cockpitRetro.js, cockpitMuscle.js: the cabins of the Raijin, the Kaido and the Brawler, chosen by
+// STYLE[id].cabin ('gt' | 'retro' | 'muscle') in cockpit.js; shared parts in cockpitParts.js, seats in seats.js (LOOKS).
+// gtCabin(), retroCabin() and muscleCabin() return { group, update(car), geos, mats, textures };
 // the owner disposes the last three. Remote cars get the seats but no dash, and their skin stays closed.
 // js/car/stance.js: pure data. The view lowers the body by drop, pushes each wheel out by spacer and tilts it by
 // camber (front, rear). A bump stop lifts body and eye when a tire would rise more than 12 mm into its arch.

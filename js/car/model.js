@@ -5,8 +5,8 @@ import { DESIGNS } from './designs.js';
 import { paintTexture, reliefTexture, repaintTexture, ART, ATLAS_DECALS } from './paint.js';
 import { createCarPaint } from './carPaint.js';
 import { interiorTextures, metricUv } from './interiorTextures.js';
-import { headLamp, tailLamp } from './lamps.js';
-import { proGrid, proSweep } from './solids.js';
+import { boxLamp, headLamp, ribbed, roundLamp, tailLamp } from './lamps.js';
+import { loftRings, proGrid, proSweep } from './solids.js';
 import { sportCabin } from './seats.js';
 
 /** Boxes that close the car from below and behind the wheels. */
@@ -27,31 +27,14 @@ function underbody(b, d) {
 }
 
 /**
- * Bucket seats (cloth centres, leather bolsters, harness belts) and, on the Kaido, a cage; visible through the glass.
+ * Seats, carpet and rear bench (seats.js) and, on the Kaido, a cage; visible through the glass.
  * Dash, doors, console and steering wheel are the cockpit (cockpit.js); this returns the measurements it is built
  * from, all in body space.
  */
 function interior(out, body, cabin, d, id) {
-  const b = out.interior, cloth = out.seatCloth, accent = out.seatAccent, cage = out.cage;
-  const belt = body.topAt(0, -0.3), seatZ = d.cabin.top.a[1] - 0.42, head = d.size.height;
+  const { cage } = out, belt = body.topAt(0, -0.3), seatZ = d.cabin.top.a[1] - 0.42, head = d.size.height;
   const floor = d.floor ?? d.topY[d.topY.length - 1][1] - 0.12; // top of the dark core under the cabin
-  if (id === 'raijinGt') { sportCabin(out, body, d, { seatZ, floor }); return seatMeasures(cabin, d, belt, seatZ, head, floor); }
-  const uv = (g) => metricUv(g, 9);
-  for (const x of [0.34, -0.34]) {
-    b.add(uv(roundBox(0.48, 0.12, 0.5, 0.05, 3).rotateX(0.08).translate(x, floor + 0.08, seatZ + 0.2)));       // cushion
-    cloth.add(uv(roundBox(0.3, 0.03, 0.42, 0.014, 2).rotateX(0.08).translate(x, floor + 0.14, seatZ + 0.2)));  // cushion insert
-    const lo = floor + 0.1, hi = head - 0.27, mid = (lo + hi) / 2, back = seatZ - 0.05 - (hi - lo) * 0.1;
-    b.add(uv(roundBox(0.48, hi - lo, 0.13, 0.05, 3).rotateX(-0.2).translate(x, mid, back))); // back
-    cloth.add(uv(roundBox(0.3, hi - lo - 0.12, 0.03, 0.014, 2).rotateX(-0.2).translate(x, mid + 0.02, back + 0.065)));  // back insert
-    for (const s of [1, -1]) {
-      b.add(uv(roundBox(0.075, hi - lo - 0.05, 0.19, 0.035, 3).rotateX(-0.2).translate(x + s * 0.22, mid, seatZ - 0.03 - (hi - lo) * 0.1))); // bolsters
-      b.add(uv(roundBox(0.07, 0.1, 0.46, 0.035, 3).rotateX(0.08).translate(x + s * 0.205, floor + 0.15, seatZ + 0.2)));                        // thigh bolsters
-      // Harness: two shoulder straps over the back and the seat edge.
-      accent.add(roundBox(0.045, hi - lo - 0.1, 0.008, 0.003, 1).rotateX(-0.2).translate(x + s * 0.07, mid + 0.03, back + 0.085));
-    }
-    accent.add(roundBox(0.3, 0.012, 0.012, 0.004, 1).rotateX(-0.2).translate(x, hi - 0.04, back + 0.06)); // top stripe
-    b.add(uv(roundBox(0.25, 0.17, 0.1, 0.045, 3).rotateX(-0.15).translate(x, head - 0.17, seatZ - 0.12)));
-  }
+  sportCabin(out, body, d, { seatZ, floor, ...CABIN[id].seats });
   if (id !== 'kaido86') return seatMeasures(cabin, d, belt, seatZ, head, floor);
   const tube = (pts) => cage.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'catmullrom', 0.15), 24, 0.018, 7), false);
   const zb = seatZ - 0.22, top = cabin.roofAt(0.4, zb) - 0.07, xt = d.cabin.top.c[0] - 0.06, xb = d.cabin.base.c[0] - 0.1;
@@ -103,17 +86,6 @@ function exhaust(chrome, dark, x, y, z, r) {
     .rotateX(-Math.PI / 2).translate(x, y, z));
   dark.add(new THREE.CircleGeometry(r * 0.84, 16).rotateY(Math.PI).translate(x, y, z + 0.06));
   return new THREE.Vector3(x, y, z);
-}
-
-/** Bullet mirrors: painted half-egg housing, glass in a dark bezel facing back, slim arm down to the door. */
-function mirrors(paint, glass, dark, body, x, y, z, w, h) {
-  for (const s of [1, -1]) {
-    const at = (g) => g.rotateY(-0.12 * s).translate(x * s, y, z);
-    paint.add(at(plainUv(new THREE.SphereGeometry(1, 20, 12, 0, Math.PI).scale(w / 2, h / 2, 0.085), body)));
-    dark.add(at(new THREE.RingGeometry(0.9, 1, 24).rotateY(Math.PI).scale(w / 2, h / 2, 1).translate(0, 0, -0.001)));
-    glass.add(at(new THREE.CircleGeometry(0.9, 24).rotateY(Math.PI).scale(w / 2, h / 2, 1).translate(0, 0, -0.004)));
-    dark.add(roundBox(0.1, 0.018, 0.03, 0.008, 2).rotateZ(0.45 * s).translate((x - w / 2 - 0.02) * s, y - h * 0.42, z + 0.03));
-  }
 }
 
 /** Door handle on both flanks at (z, y): dark recess with a slim lever, set on the skin. */
@@ -189,7 +161,7 @@ function proRemap(b, from, cell, mirrored) {
  */
 function proSticker(k, cell, z0, z1, y0, y1) {
   const b = k.out.sticker, from = b.size, s0 = k.body.outline.sAtZ(z0), s1 = k.body.outline.sAtZ(z1);
-  k.patch('sticker', 'proSheet', [[s0, y0], [s1, y0], [s1, y1], [s0, y1]], 0.003, { nu: 10 });
+  k.patch('sticker', 'proSheet', [[s0, y0], [s1, y0], [s1, y1], [s0, y1]], 0.003, { nu: 14, nv: 20 });
   proRemap(b, from, cell, true);
 }
 
@@ -219,20 +191,22 @@ function proBanner(k) {
   proRemap(k.out.sticker, from, 'banner', false);
 }
 
+// Lip of a bolt-on fender [radial, outward]: upright inner face, rounded crest, sloping back onto the flare.
+const WIDE_LIP = [[0.002, -0.006], [0.002, 0.026], [0.002, 0.026], [0.01, 0.036], [0.026, 0.036], [0.07, 0.008], [0.08, -0.006], [0.08, -0.006]];
+
 /** Bolt-on fender over the arch at axle `z`: a lip around the opening and a ring of rivets on the flare. */
-function proFender(k, z) {
+function proFender(k, z, { section: sec = WIDE_LIP, rivets = 9 } = {}) {
   const { body, d, out } = k, p = new THREE.Vector3(), n = new THREE.Vector3();
   const a0 = Math.asin((d.sill - 0.01 - d.wheelY) / d.arch), span = Math.PI - 2 * a0;
   const at = (a, r, off) => {
     const zz = z + Math.cos(a) * (d.arch + r), y = d.wheelY + Math.sin(a) * (d.arch + r);
     return body.wall(body.outline.sAtZ(zz), y, off, p).toArray();
   };
-  // Lip section [radial, outward]: upright inner face, rounded crest, sloping back onto the flare.
-  const sec = [[0.002, -0.006], [0.002, 0.026], [0.002, 0.026], [0.01, 0.036], [0.026, 0.036], [0.07, 0.008], [0.08, -0.006], [0.08, -0.006]];
   out.trim.add(proSweep(40, sec.length, (i, j) => at(a0 + span * i / 39, ...sec[j])), true);
+  if (!rivets) return;
   const dome = new THREE.SphereGeometry(0.011, 10, 4, 0, Math.PI * 2, 0, Math.PI / 2), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion();
-  for (let r = 0; r < 9; r++) {
-    const a = a0 + 0.12 + (span - 0.24) * r / 8, zz = z + Math.cos(a) * (d.arch + 0.105), y = d.wheelY + Math.sin(a) * (d.arch + 0.105), s = body.outline.sAtZ(zz);
+  for (let r = 0; r < rivets; r++) {
+    const a = a0 + 0.12 + (span - 0.24) * r / (rivets - 1), zz = z + Math.cos(a) * (d.arch + 0.105), y = d.wheelY + Math.sin(a) * (d.arch + 0.105), s = body.outline.sAtZ(zz);
     body.wall(s, y, 0.001, p); body.wallNormal(s, y, n);
     out.chrome.add(dome.clone().applyQuaternion(q.setFromUnitVectors(up, n)).translate(p.x, p.y, p.z), true);
   }
@@ -303,6 +277,65 @@ function recess(k, cut, depth, { edge = 0.014, floor = null, rep = 10 } = {}) {
   (out[floor] ??= new Bucket()).add(g, true);
 }
 
+/** Edge of an opening that holds a whole row of parts: painted lip, dark walls and a black back that follows the skin. */
+function frame(k, cut, depth) {
+  const { body, out } = k, s = cut.pts.map((p) => p[0]), y = cut.pts.map((p) => p[1]), s1 = Math.max(...s), y0 = Math.min(...y), y1 = Math.max(...y);
+  out.paint.add(skinUv(body.loft(cut, [[1, 0], [1, -0.004, -0.0015], [1, -0.01, -0.002]], { flat: true }), body, (a, b) => [a, b]), true);
+  out.trim.add(body.loft(cut, [[1, -0.01, -0.002], [1, -depth]]), true);
+  k.patch('dark', null, [[0, y0], [s1, y0], [s1, y1], [0, y1]], -depth, { rear: !!cut.rear, nu: 30 });
+}
+
+/** Black panel with air slots between bonnet and windscreen, as wide as the screen. */
+function cowl(k, depth = 0.1) {
+  const { body, d, out } = k, { front, a } = d.cabin.base, half = a[0] - 0.02, zAt = (x) => front + (a[1] - front) * (x / a[0]) ** 2;
+  const sheet = (x0, x1, v0, v1, h) => proGrid(30, 4, (u, v) => {
+    const x = x0 + (x1 - x0) * u, z = zAt(x) + depth * (v0 + (v1 - v0) * v) * (1 - 0.35 * (x / half) ** 4), e = 0.01;
+    return [x, body.topAt(x, z) + h, z, ...new THREE.Vector3(body.topAt(x - e, z) - body.topAt(x + e, z), 2 * e, body.topAt(x, z - e) - body.topAt(x, z + e)).normalize().toArray()];
+  });
+  out.trim.add(sheet(-half, half, -0.2, 1, 0.003));
+  for (const [p, q] of [[0.06, 0.3], [0.34, 0.56]]) for (const v of [0.45, 0.62, 0.79]) out.dark.add(sheet(p, q, v, v + 0.07, 0.0045), true);
+}
+
+/** Bonnet scoop, open to the front: a hump in body colour over a dark duct with a mesh and a bar in the middle. */
+function scoop(k, { half, z0, z1, h }) {
+  const { body, out } = k, ease = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const rise = (x, z) => h * (1 - ease(half * 0.7, half, Math.abs(x))) * ease(z1, z0 - 0.2, z), top = (x, z) => body.topAt(x, z) + 0.0015 + rise(x, z);
+  const from = (x) => z0 - 0.05 * (x / half) ** 2, e = 0.006; // the mouth is bowed
+  const nrm = (x, z) => new THREE.Vector3(top(x - e, z) - top(x + e, z), 2 * e, top(x, z - e) - top(x, z + e)).normalize().toArray();
+  const hump = proGrid(48, 30, (u, v) => { const x = half * (2 * u - 1), z = from(x) + (z1 - from(x)) * v; return [x, top(x, z), z, ...nrm(x, z)]; });
+  const p = hump.attributes.position, uv = hump.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, ...body.uvTop(p.getX(i), p.getZ(i)));
+  out.paint.add(hump);
+  // Rolled lip, then the roof of the duct and its end.
+  const wide = half * 0.96, skin = (x) => Math.min(0.011, rise(x, from(x)) * 0.4);
+  out.paint.add(plainUv(proGrid(48, 5, (u, v) => { const x = half * (2 * u - 1), a = v * Math.PI / 2, t = skin(x); return [x, top(x, from(x)) - t * (1 - Math.cos(a)), from(x) + t * 0.6 * Math.sin(a * 2), 0, Math.cos(a), Math.sin(a) + 0.1]; }), body));
+  out.dark.add(proGrid(40, 2, (u, v) => { const x = wide * (2 * u - 1); return [x, top(x, from(x)) - skin(x) - 0.001, from(x) - 0.12 * v, 0, -1, 0]; }));
+  const mesh = proGrid(40, 4, (u, v) => { const x = wide * (2 * u - 1), z = from(x) - 0.05, lo = body.topAt(x, z), hi = top(x, from(x)) - skin(x); return [x, lo + (hi - lo) * v, z, 0, 0, 1]; }), q = mesh.attributes.uv;
+  k.art('grille');
+  for (let i = 0; i < q.count; i++) q.setXY(i, q.getX(i) * 6, q.getY(i) * 0.75);
+  out.grille.add(mesh);
+  out.trim.add(roundBox(0.012, h * 0.94, 0.07, 0.004, 2).translate(0, body.topAt(0, z0) + h * 0.44, z0 - 0.047));
+}
+
+/** Racing fuel cap on the left flank: black seat, polished flip lid with a ring of screws. */
+function fuelCap(k, z, y, r = 0.058) {
+  const { body, out } = k, s = body.outline.sAtZ(z), p = body.wall(s, y, 0, new THREE.Vector3()), n = body.wallNormal(s, y, new THREE.Vector3());
+  const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n), put = (g) => g.applyQuaternion(turn).translate(p.x, p.y, p.z);
+  const lathe = (pts) => put(new THREE.LatheGeometry(pts.map(([a, b]) => new THREE.Vector2(a * r, b)), 40));
+  out.trim.add(lathe([[1.22, -0.012], [1.2, 0.004], [1.0, 0.006]]));
+  out.chrome.add(lathe([[1.02, 0], [1.02, 0.012], [0.98, 0.015], [0.84, 0.015], [0.8, 0.01], [0.74, 0.01], [0.7, 0.016], [0.3, 0.02], [0.0001, 0.021]]));
+  for (let i = 0; i < 8; i++) { const a = (i + 0.5) / 8 * Math.PI * 2; out.trim.add(put(new THREE.CylinderGeometry(0.0032, 0.0032, 0.003, 10).translate(Math.cos(a) * r * 0.91, 0.0155, Math.sin(a) * r * 0.91))); }
+}
+
+/** Wiper lying on the hatch glass. */
+function hatchWiper(k) {
+  const { cabin, out } = k, at = (i, t, off) => { const c = cabin.columns, p = cabin.point(c + i, t, new THREE.Vector3()), a = cabin.point(c + i + 1, t, new THREE.Vector3()).sub(cabin.point(c + i - 1, t, new THREE.Vector3())), b = cabin.point(c + i, t + 0.01, new THREE.Vector3()).sub(cabin.point(c + i, t - 0.01, new THREE.Vector3())), n = a.cross(b).normalize(); if (n.y < 0) n.negate(); return p.addScaledVector(n, off); };
+  const line = (pts, r) => out.trim.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, r, 6));
+  line([at(0, 0.03, 0.012), at(4, 0.16, 0.016), at(12, 0.3, 0.012)], 0.0055);
+  line([at(-22, 0.2, 0.007), at(6, 0.28, 0.008), at(38, 0.4, 0.007)], 0.005);
+  out.trim.add(new THREE.SphereGeometry(0.016, 14, 8).translate(...at(0, 0.03, 0.006).toArray()));
+}
+
 /** Bonnet outlet on each side: a black frame sunk behind a thin edge, with slats that open backwards. */
 function louvres(k, x0, x1, z0, z1, n = 5) {
   const { body, out } = k, at = (x, z, h) => [x, body.topAt(x, z) + h, z], nrm = (x, z) => { const e = 0.01, v = new THREE.Vector3(body.topAt(x - e, z) - body.topAt(x + e, z), 2 * e, body.topAt(x, z - e) - body.topAt(x, z + e)).normalize(); return v.toArray(); };
@@ -317,12 +350,12 @@ function louvres(k, x0, x1, z0, z1, n = 5) {
   }
 }
 
-/** Door mirrors: a painted shell with a flat glass in a dark frame, on a foot at the corner of the side window. */
-function doorMirrors(k, x, y, z) {
-  const { body, out } = k, w = 0.2, h = 0.125, N = 10, M = 24;
-  const ring = (t, i) => { const a = i / M * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), f = (v) => Math.sign(v) * Math.abs(v) ** 0.62, r = Math.cos(t * Math.PI / 2) ** 0.55; return [f(c) * w / 2 * r - 0.012 * t * (c > 0 ? 1 : 0), f(s) * h / 2 * r + 0.004 * t, 0.1 * Math.sin(t * Math.PI / 2)]; };
+/** Door mirrors: a shell with a flat glass in a dark frame, on a foot at the corner of the side window. `square`: 1 oval, 0 a box. */
+function doorMirrors(k, x, y, z, { w = 0.2, h = 0.125, square = 0.62, shell = 'paint' } = {}) {
+  const { body, out } = k, N = 10, M = 24;
+  const ring = (t, i) => { const a = i / M * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), f = (v) => Math.sign(v) * Math.abs(v) ** square, r = Math.cos(t * Math.PI / 2) ** 0.55; return [f(c) * w / 2 * r - 0.012 * t * (c > 0 ? 1 : 0), f(s) * h / 2 * r + 0.004 * t, 0.1 * Math.sin(t * Math.PI / 2)]; };
   const at = (g) => g.rotateY(-0.16).translate(x, y, z);
-  out.paint.add(at(plainUv(withUv(proSweep(N, M, (i, j) => ring(i / (N - 1) * 0.985, j))), body)), true);
+  out[shell].add(at(plainUv(withUv(proSweep(N, M, (i, j) => ring(i / (N - 1) * 0.985, j))), body)), true);
   out.trim.add(at(proSweep(2, M, (i, j) => { const q = ring(0, j); return [q[0] * 0.985, q[1] * 0.985, -0.012 * i - 0.0005]; })), true);
   const glass = new THREE.Shape(Array.from({ length: M }, (_, j) => { const q = ring(0, j); return new THREE.Vector2(-q[0] * 0.91, q[1] * 0.88); }));
   out.mirror.add(at(new THREE.ShapeGeometry(glass).rotateY(Math.PI).translate(0, 0, -0.0135)), true);
@@ -364,84 +397,141 @@ function proWing(k) {
 
 /** Per car: tail lamp glow map, seat cloth, seat accents (belts), cage. */
 const CABIN = {
-  kaido86: { glow: 'kaidoTailGlow', cloth: '#3b3e45', accent: '#9b2420', cage: '#a8251d' },
-  brawlerV8: { glow: 'brawlerTailGlow', cloth: '#2a2c31', accent: '#d06a1c', cage: '#3a3e43' },
-  raijinGt: { glow: 'raijinTailGlow', headGlow: 'raijinHeadGlow', cloth: '#353c4a', accent: '#2a63bd', cage: '#3a3e43' },
+  kaido86: { glow: 'kaidoTailGlow', headGlow: 'lampHeadGlow', cloth: '#5c6672', accent: '#a8251d', cage: '#a8251d', seats: { look: 'retro', carpet: 'interior', belts: 'harness' } },
+  brawlerV8: { glow: 'brawlerTailGlow', headGlow: 'lampHeadGlow', cloth: '#33353b', accent: '#c9641c', cage: '#3a3e43', seats: { look: 'muscle', carpet: 'interior', belts: 'harness' } },
+  raijinGt: { glow: 'raijinTailGlow', headGlow: 'lampHeadGlow', cloth: '#353c4a', accent: '#2a63bd', cage: '#3a3e43', seats: {} },
 };
 
 const BUILD = {
   kaido86(k) {
-    const { body, d, out } = k;
-    // Front: square lamps, slatted grille between them, black chin with an intake.
-    k.patch('grille', 'slats', [[0, 0.562], [0.43, 0.562], [0.43, 0.682], [0, 0.682]], 0.004, { rep: [6, 1] });
-    k.patch('trim', null, [[0.42, 0.552], [0.845, 0.552], [0.845, 0.692], [0.42, 0.692]], 0.002);
-    k.patch('head', 'kaidoHead', [[0.435, 0.56], [0.835, 0.56], [0.835, 0.685], [0.435, 0.685]], 0.008, { nu: 20 });
-    k.patch('grille', 'grille', [[0, 0.225], [0.5, 0.225], [0.46, 0.335], [0, 0.335]], 0.004, { rep: [5, 1.1] });
-    k.patch('lampAmber', null, [[0.56, 0.4], [0.72, 0.4], [0.72, 0.45], [0.56, 0.45]], 0.004);
-    // Street kit: deep front lip with a flat blade, wide side skirts, ducktail.
-    out.trim.add(body.sweep(0, 1.04, [[0.06, 0.142], [0.066, 0.156], [0.03, 0.19], [0.0, 0.215], [-0.1, 0.205], [-0.1, 0.142]], { taper: 0.16 }), true);
-    out.trim.add(body.sweep(0, 0.98, [[0.012, 0.352], [0.014, 0.372], [-0.02, 0.378], [-0.02, 0.346]], { taper: 0.04 }), true);
-    const s0 = body.outline.sAtZ(d.axle - d.arch - 0.02), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.02), L = body.outline.length;
-    out.trim.add(body.sweep(s0, s1, [[0.03, 0.142], [0.042, 0.158], [0.036, 0.2], [0.0, 0.255], [-0.06, 0.255], [-0.06, 0.142]], { taper: 0.08 }), true);
-    // Rear: wide lamps with a plate panel between them.
-    k.patch('trim', null, [[0, 0.585], [0.83, 0.585], [0.83, 0.745], [0, 0.745]], 0.002, { rear: true, nu: 20 });
-    k.patch('tail', 'kaidoTail', [[0.335, 0.6], [0.815, 0.6], [0.815, 0.73], [0.335, 0.73]], 0.007, { rear: true, nu: 20 });
-    k.patch('reverse', null, [[0.235, 0.612], [0.318, 0.612], [0.318, 0.718], [0.235, 0.718]], 0.007, { rear: true });
-    k.plate('86-DRFT', 0.665, -1, 0.34, 0.11);
-    out.trim.add(body.sweep(L - 0.96, L, [[0.012, 0.355], [0.014, 0.378], [-0.02, 0.384], [-0.02, 0.35]], { taper: 0.04 }), true);
-    // Ducktail: kicks up from the hatch edge.
-    out.paint.add(plainUv(body.sweep(L - 0.8, L, [[-0.075, 0.84], [-0.022, 0.94], [-0.038, 0.947], [-0.26, 0.886]], { taper: 0, follow: false }), body), true);
-    mirrors(out.paint, out.mirror, out.trim, body, 0.875, 0.955, 0.42, 0.15, 0.095);
-    doorHandles(out.dark, out.chrome, body, -0.4, 0.74, 0.12);
+    const { body, d, out } = k, L = body.outline.length, cut = (name) => d.cuts.find((c) => c.name === name);
+    const bar = (bucket, s, section) => out[bucket].add(body.sweep(-s, s, section, { div: 0.06 }));
+    // Nose: one dark row with a square lamp, an amber corner and a slatted grille between the lamps.
+    frame(k, cut('nose'), 0.05);
+    k.picture('head', 'lampHead');
+    boxLamp(k, [[0.43, 0.577], [0.742, 0.577], [0.736, 0.675], [0.43, 0.68]]);
+    out.trim.add(body.loft({ round: 0.012, pts: [[0.756, 0.577], [0.936, 0.577], [0.918, 0.671], [0.752, 0.675]] }, [[1, -0.04], [1, -0.001]]), true);
+    ribbed(k, 'lampAmber', [[0.758, 0.579], [0.934, 0.579], [0.916, 0.669], [0.754, 0.673]], { off: 0.0005, ribs: 14 });
+    k.patch('grille', 'grille', [[0, 0.57], [0.42, 0.57], [0.42, 0.69], [0, 0.69]], -0.042, { nu: 16, rep: [5, 1.4] });
+    bar('trim', 0.412, [[-0.002, 0.672], [0.002, 0.677], [0.002, 0.686], [-0.03, 0.689], [-0.03, 0.668]]);
+    bar('trim', 0.412, [[-0.002, 0.573], [0.002, 0.576], [0.002, 0.594], [-0.004, 0.599], [-0.03, 0.6], [-0.03, 0.571]]);
+    for (const y of [0.618, 0.636, 0.654]) bar('trim', 0.412, [[-0.01, y - 0.0035], [-0.008, y], [-0.01, y + 0.0035], [-0.032, y + 0.0015], [-0.032, y - 0.0055]]);
+    for (const s of [0.415]) out.trim.add(body.loft({ round: 0.003, pts: [[s - 0.008, 0.572], [s + 0.006, 0.572], [s + 0.006, 0.688], [s - 0.008, 0.688]] }, [[1, -0.045], [1, 0], [0.9, 0.002], [0.02, 0.002]]), true);
+    // Bumper: grooved rubber band, a slot with the marker lamps beside it, a low intake over the lip.
+    const groove = (y) => [[-0.004, y - 0.002], [0.008, y], [0.011, y + 0.004], [0.011, y + 0.01], [0.008, y + 0.014], [-0.004, y + 0.016]];
+    for (const y of [0.442, 0.4615]) out.trim.add(body.sweep(-1.15, 1.15, groove(y), { taper: 0.03 }));
+    recess(k, cut('slot'), 0.05, { floor: 'grille', rep: 13 });
+    recess(k, cut('mouth'), 0.08, { floor: 'grille', rep: 13 });
+    bar('trim', 0.63, [[-0.012, 0.276], [-0.01, 0.282], [-0.012, 0.288], [-0.05, 0.286], [-0.05, 0.278]]);
+    out.trim.add(body.loft(cut('marker'), [[1, 0], [1, -0.012]]), true);
+    ribbed(k, 'lampAmber', [[0.474, 0.39], [0.746, 0.39], [0.746, 0.428], [0.474, 0.428]], { off: -0.001, ribs: 22 });
+    out.trim.add(body.sweep(-1.1, 1.1, [[0, 0.226], [0.014, 0.222], [0.03, 0.205], [0.056, 0.192], [0.064, 0.182], [0.062, 0.16], [0.05, 0.15], [-0.1, 0.148], [-0.1, 0.226]], { taper: 0.12 }));
+    // Flanks: black bolt-on arches that run into the skirts, a rubber strip along the waist.
+    const s0 = body.outline.sAtZ(d.axle - d.arch - 0.02), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.02);
+    for (const z of [d.axle, -d.axle]) proFender(k, z, { section: [[0.002, -0.006], [0.002, 0.014], [0.002, 0.014], [0.007, 0.021], [0.02, 0.0225], [0.046, 0.014], [0.056, 0.006], [0.06, -0.006], [0.06, -0.006]], rivets: 0 });
+    out.trim.add(body.sweep(s0, s1, [[0.028, 0.146], [0.038, 0.158], [0.036, 0.196], [0.026, 0.232], [0.012, 0.25], [-0.004, 0.256], [-0.06, 0.256], [-0.06, 0.146]], { taper: 0.05 }), true);
+    out.trim.add(body.sweep(s0 + 0.04, s1 - 0.04, [[-0.004, 0.546], [0.006, 0.548], [0.0085, 0.556], [0.006, 0.564], [-0.004, 0.566]], { taper: 0.02 }), true);
+    // Tail: wide lamps in a dark band, amber outside, the plate between them.
+    frame(k, cut('band'), 0.03);
+    k.picture('tail', 'kaidoTail');
+    const rear = (c) => ({ rear: true, round: 0.01, pts: c }), lamp = (a, b, y0 = 0.609, y1 = 0.733) => [[a, y0], [b, y0], [b - (b > 0.9 ? 0.016 : 0), y1], [a, y1]];
+    out.trim.add(body.loft(rear(lamp(0.35, 0.93, 0.606, 0.736)), [[1, -0.035], [1, 0], [0.9, -0.004], [0.5, -0.004], [0.02, -0.004]]), true);
+    for (const [bucket, p, q, ribs, rect] of [['tail', 0.356, 0.436, 9, [0.75, 0, 1, 1]], ['reverse', 0.441, 0.508, 9, [0, 0, 1, 1]], ['tail', 0.513, 0.728, 9, [0, 0, 0.75, 1]], ['lampAmber', 0.733, 0.924, 9, [0, 0, 1, 1]]]) ribbed(k, bucket, lamp(p, q), { off: 0.0015, ribs, lying: true, rear: true, amp: 0.0011, rect });
+    k.patch('trim', null, [[0, 0.6], [0.345, 0.6], [0.345, 0.742], [0, 0.742]], -0.026, { rear: true });
+    for (let i = 0; i < 4; i++) out.trim.add(body.sweep(L - 0.34, L + 0.34, [[-0.027, 0.618 + i * 0.032], [-0.021, 0.62 + i * 0.032], [-0.021, 0.63 + i * 0.032], [-0.027, 0.632 + i * 0.032]], { div: 0.08 }));
+    k.plate('86-DRFT', 0.668, -1, 0.33, 0.108, -0.016);
+    out.trim.add(body.sweep(L - 0.33, L + 0.33, [[-0.03, 0.727], [0.002, 0.728], [0.004, 0.742], [-0.03, 0.744]], { div: 0.06 }));
+    for (const y of [0.452, 0.474]) out.trim.add(body.sweep(L - 1.24, L + 1.24, groove(y), { taper: 0.03 }));
+    out.trim.add(body.sweep(L - 0.98, L + 0.98, [[0, 0.262], [0.01, 0.256], [0.014, 0.212], [0.008, 0.19], [-0.08, 0.186], [-0.08, 0.262]], { taper: 0.08 }));
+    // Duck tail along the edge of the hatch.
+    const N = 60, half = 0.735, section = [[-0.16, 0.888], [-0.1, 0.905], [-0.045, 0.93], [-0.014, 0.944], [-0.004, 0.943], [-0.005, 0.934], [-0.03, 0.918], [-0.062, 0.885], [-0.075, 0.85], [-0.16, 0.85]], o = { x: 0, z: 0, nx: 0, nz: 0 };
+    out.paint.add(plainUv(withUv(loftRings(N, section.length, (i, j) => {
+      const s = half * (1 - 2 * i / (N - 1)), e = Math.min(1, (half - Math.abs(s)) / 0.16), up = e * (2 - e), [off, y] = section[j];
+      body.outline.at(L - s, o);
+      return [o.x + o.nx * off, 0.86 + (y - 0.86) * (0.2 + 0.8 * up), o.z + o.nz * off];
+    })), body));
+    doorMirrors(k, 0.885, 0.965, 0.42, { w: 0.175, h: 0.112, square: 0.36, shell: 'trim' });
+    doorHandles(out.dark, out.trim, body, -0.36, 0.752, 0.13);
     // Stickers: windscreen banner, one on each front wing and rear quarter.
     banner(out.sticker, k.cabin, 0.8, 0.925, 80, ATLAS_DECALS.banner);
-    decal(out.sticker, body, 1.2, 0.86, 0.67, 0.73, ATLAS_DECALS.wing);
-    decal(out.sticker, body, -0.62, -0.92, 0.64, 0.7, ATLAS_DECALS.quarter);
-    // Wipers.
+    decal(out.sticker, body, 1.2, 0.86, 0.685, 0.742, ATLAS_DECALS.wing);
+    decal(out.sticker, body, -0.62, -0.92, 0.69, 0.742, ATLAS_DECALS.quarter);
     for (const x of [0.28, -0.26]) out.trim.add(roundBox(0.5, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.905, 0.73));
-    return [exhaust(out.chrome, out.dark, 0.48, 0.235, -2.16, 0.042)];
+    cowl(k);
+    hatchWiper(k);
+    return [exhaust(out.chrome, out.dark, 0.48, 0.225, -2.19, 0.046)];
   },
 
   brawlerV8(k) {
-    const { body, d, out } = k;
-    // Front: one wide dark mouth under an overhanging nose, twin round lamps inside.
-    k.patch('grille', 'grille', [[0, 0.545], [0.86, 0.565], [0.84, 0.712], [0, 0.725]], 0.003, { nu: 24, rep: [7, 1.4] });
-    k.patch('head', 'brawlerHead', [[0.49, 0.568], [0.82, 0.575], [0.81, 0.705], [0.49, 0.71]], 0.012, { nu: 16 });
-    out.chrome.add(body.sweep(0, 0.88, [[0.014, 0.722], [0.018, 0.733], [0.0, 0.74], [-0.02, 0.73]], { taper: 0.03 }), true);
-    k.patch('grille', 'grille', [[0, 0.255], [0.62, 0.255], [0.56, 0.4], [0, 0.4]], 0.004, { nu: 18, rep: [5, 1.3] });
-    k.patch('lampAmber', null, [[0.95, 0.46], [1.06, 0.46], [1.06, 0.49], [0.95, 0.49]], 0.004);
-    // Pro-drift kit: flat splitter well out in front, canards on the bumper corners, wide fenders, wing, diffuser.
-    out.trim.add(body.sweep(0, 1.22, [[0.065, 0.148], [0.065, 0.162], [-0.1, 0.162], [-0.1, 0.148]], { taper: 0.25, follow: false }), true);
-    out.trim.add(body.sweep(0, 1.1, [[0.02, 0.162], [0.026, 0.178], [0.0, 0.2], [-0.1, 0.2], [-0.1, 0.162]], { taper: 0.2 }), true);
-    out.gloss.add(body.sweep(0.9, 1.12, [[0.05, 0.33], [0.05, 0.338], [-0.02, 0.36], [-0.02, 0.33]], { taper: 0.08 }), true);
+    const { body, d, out } = k, L = body.outline.length, cut = (name) => d.cuts.find((c) => c.name === name);
+    const bar = (bucket, s, section) => out[bucket].add(body.sweep(-s, s, section, { div: 0.06 }));
+    // Nose: one deep black mouth under the bonnet edge, two round lamps a side, a framed mesh between them.
+    frame(k, cut('grille'), 0.085);
+    k.picture('head', 'lampHead');
+    for (const s of [0.6, 0.765]) roundLamp(k, s, 0.624, 0.0585, { set: 0.026 + (s > 0.7 ? 0.004 : 0), projector: s > 0.7 });
+    for (const y of [0.578, 0.6, 0.622, 0.644, 0.666]) out.trim.add(body.sweep(0.47, 0.83, [[-0.062, y - 0.0045], [-0.056, y], [-0.062, y + 0.0045], [-0.084, y + 0.002], [-0.084, y - 0.006]]), true);
+    k.patch('grille', 'grille', [[0, 0.56], [0.475, 0.56], [0.475, 0.69], [0, 0.69]], -0.052, { nu: 18, rep: [6, 1.6] });
+    const hoop = { centre: true, round: 0.03, pts: [[0, 0.566], [0.485, 0.568], [0.475, 0.682], [0, 0.686]] };
+    out.trim.add(body.loft(hoop, [[1, -0.084], [1, -0.026], [0.985, -0.022], [0.962, -0.024], [0.955, -0.05]]), true);
+    out.chrome.add(body.loft(hoop, [[0.985, -0.0215], [0.975, -0.0195], [0.965, -0.0235]]), true);
+    bar('gloss', 0.46, [[-0.034, 0.619], [-0.03, 0.623], [-0.03, 0.63], [-0.034, 0.634], [-0.052, 0.634], [-0.052, 0.619]]);
+    // Bumper in body colour with a black insert, the cooler deep in the chin, a duct for the brakes on each corner.
+    bar('trim', 0.94, [[-0.004, 0.447], [0.006, 0.45], [0.009, 0.457], [0.009, 0.469], [0.006, 0.476], [-0.004, 0.479]]);
+    recess(k, cut('chin'), 0.1, { floor: 'cooler', rep: [1.4, 4.6, 0.25] });
+    bar('gloss', 0.555, [[-0.02, 0.31], [-0.017, 0.316], [-0.02, 0.322], [-0.06, 0.32], [-0.06, 0.312]]);
+    recess(k, cut('duct'), 0.07, { floor: 'grille', rep: 13 });
+    out.trim.add(body.loft({ round: 0.008, pts: [[0.985, 0.448], [1.115, 0.448], [1.115, 0.482], [0.985, 0.482]] }, [[1, -0.004], [1, 0.004], [0.97, 0.005], [0.95, -0.002]]), true);
+    ribbed(k, 'lampAmber', [[0.99, 0.452], [1.11, 0.452], [1.11, 0.478], [0.99, 0.478]], { off: 0.005, ribs: 12 });
+    // Pro-drift kit: flat splitter well out in front on two rods, a stepped lip above it, canards on the corners.
+    out.trim.add(body.sweep(-1.22, 1.22, [[0.075, 0.146], [0.078, 0.152], [0.075, 0.16], [-0.12, 0.162], [-0.12, 0.146]], { taper: 0.25, follow: false }));
+    out.trim.add(body.sweep(-1.12, 1.12, [[0.012, 0.162], [0.026, 0.168], [0.028, 0.186], [0.014, 0.212], [-0.004, 0.232], [-0.12, 0.232], [-0.12, 0.162]], { taper: 0.2 }));
+    for (const [y, s] of [[0.33, 0.9], [0.415, 0.96]]) out.gloss.add(body.sweep(s, 1.13, [[0.05, y], [0.05, y + 0.007], [-0.02, y + 0.03], [-0.02, y]], { taper: 0.08 }), true);
+    const rod = [body.wall(0.44, 0.42, -0.01, new THREE.Vector3()), new THREE.Vector3(0.45, 0.158, d.outline[0][1] + 0.052)];
+    out.chrome.add(new THREE.TubeGeometry(new THREE.LineCurve3(...rod), 2, 0.0055, 10), true);
+    out.chrome.add(new THREE.SphereGeometry(0.011, 12, 8).translate(...rod[1].toArray()), true);
+    // Bonnet: an open scoop in the middle, outlets beside it, a quick-release pin on each front corner.
+    scoop(k, { half: 0.25, z0: 1.6, z1: 0.96, h: 0.062 });
+    louvres(k, 0.44, 0.6, 1.42, 1.14);
+    for (const r of [[0.024, 0.004, 'trim'], [0.016, 0.008, 'chrome'], [0.005, 0.02, 'chrome']]) out[r[2]].add(new THREE.CylinderGeometry(r[0] * 0.94, r[0], r[1], 24).translate(0.6, body.topAt(0.6, 2.02) + r[1] / 2 - 0.001, 2.02), true);
+    // Flanks: bolted arches, a skirt with a flat blade under it, a race cap on the left quarter.
     for (const z of [d.axle, -d.axle]) proFender(k, z);
     const s0 = body.outline.sAtZ(d.axle - d.arch - 0.03), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.03);
-    out.trim.add(body.sweep(s0, s1, [[0.03, 0.165], [0.05, 0.19], [0.0, 0.27], [-0.06, 0.27], [-0.06, 0.165]], { taper: 0.12 }), true);
-    // Rear: full-width dark panel, three upright lamps per side, twin pipes.
-    k.patch('trim', null, [[0, 0.655], [0.88, 0.665], [0.88, 0.868], [0, 0.872]], 0.003, { rear: true, nu: 24 });
-    k.patch('tail', 'brawlerTail', [[0.36, 0.672], [0.86, 0.676], [0.86, 0.858], [0.36, 0.862]], 0.008, { rear: true, nu: 20 });
-    k.patch('reverse', null, [[0.46, 0.585], [0.6, 0.585], [0.6, 0.607], [0.46, 0.607]], 0.008, { rear: true });
-    // Diffuser: dark panel, a ramp rising to the rear and seven deep fins under it.
+    out.trim.add(body.sweep(s0, s1, [[0.028, 0.168], [0.044, 0.18], [0.046, 0.2], [0.032, 0.232], [0.012, 0.262], [-0.004, 0.27], [-0.06, 0.27], [-0.06, 0.168]], { taper: 0.1 }), true);
+    out.trim.add(body.sweep(s0 + 0.02, s1 - 0.02, [[0.085, 0.15], [0.085, 0.158], [-0.06, 0.16], [-0.06, 0.148]], { taper: 0.2 }), true);
+    fuelCap(k, -1.83, 0.865);
+    // Tail: a black band across the whole car with two long light bars a side and a ribbed panel in the middle.
+    frame(k, cut('band'), 0.04);
+    k.picture('tail', 'brawlerTail');
+    for (const [a, b] of [[0.315, 0.592], [0.606, 0.882]]) {
+      const lens = [[a, 0.729], [b, 0.729], [b - (b > 0.8 ? 0.012 : 0), 0.847], [a, 0.847]];
+      out.trim.add(body.loft({ rear: true, round: 0.026, pts: [[a - 0.007, 0.722], [b + 0.006, 0.722], [b + (b > 0.8 ? -0.006 : 0.006), 0.854], [a - 0.007, 0.854]] }, [[1, -0.038], [1, -0.006], [0.97, -0.004], [0.9, -0.01], [0.02, -0.01]]), true);
+      ribbed(k, 'tail', lens, { off: -0.003, ribs: 7, lying: true, rear: true, amp: 0.0012, edge: 0.006 });
+    }
+    k.patch('gloss', null, [[0, 0.715], [0.295, 0.715], [0.295, 0.861], [0, 0.861]], -0.03, { rear: true });
+    for (let i = 0; i < 5; i++) out.trim.add(body.sweep(L - 0.29, L + 0.29, [[-0.03, 0.727 + i * 0.027], [-0.02, 0.73 + i * 0.027], [-0.02, 0.738 + i * 0.027], [-0.03, 0.741 + i * 0.027]], { div: 0.08 }));
+    out.chrome.add(body.sweep(L - 0.86, L + 0.86, [[-0.006, 0.867], [0.004, 0.869], [0.005, 0.873], [0.003, 0.877], [-0.006, 0.878]], { div: 0.06, taper: 0.05 }));
+    recess(k, cut('plate'), 0.028);
+    out.trim.add(body.loft({ rear: true, round: 0.008, pts: [[0.385, 0.55], [0.585, 0.55], [0.585, 0.59], [0.385, 0.59]] }, [[1, 0], [1, 0.003], [0.95, 0.003], [0.02, 0.003]]), true);
+    ribbed(k, 'reverse', [[0.39, 0.554], [0.58, 0.554], [0.58, 0.586], [0.39, 0.586]], { off: 0.004, ribs: 20, rear: true });
+    // Valance: an open black tunnel with deep fins, a pipe in each end of it.
     const zR = d.outline[d.outline.length - 1][1];
-    k.patch('trim', null, [[0, 0.205], [0.72, 0.205], [0.62, 0.385], [0, 0.385]], 0.003, { rear: true, nu: 18 });
-    out.gloss.add(new THREE.BoxGeometry(0.98, 0.01, 0.42).rotateX(0.28).translate(0, 0.205, zR + 0.06));
-    const fin = new THREE.Shape([[zR + 0.26, 0.15], [zR - 0.09, 0.15], [zR - 0.09, 0.27], [zR + 0.26, 0.17]].map(([a, b]) => new THREE.Vector2(a, b)));
-    const fins = new THREE.ExtrudeGeometry(fin, { depth: 0.012, bevelEnabled: false }).rotateY(-Math.PI / 2);
-    for (const x of [0, 0.16, -0.16, 0.32, -0.32, 0.46, -0.46]) out.gloss.add(fins.clone().translate(x + 0.006, 0, 0));
-    fins.dispose();
+    recess(k, cut('valance'), 0.14);
+    for (const x of [0, 0.15, 0.3]) out.gloss.add(roundBox(0.01, 0.17, 0.34, 0.004, 1).rotateX(0.14).translate(x, 0.225, zR + 0.13), x > 0);
+    out.trim.add(body.sweep(L - 0.96, L + 0.96, [[0.02, 0.2], [0.028, 0.19], [0.02, 0.178], [-0.3, 0.15], [-0.3, 0.2]], { taper: 0.12 }));
     proWing(k);
     // Stickers: plate, race number on doors and bonnet, sponsors, windscreen banner.
     proSticker(k, 'number', 0.2, -0.27, 0.44, 0.8);
-    out.plate.add(new THREE.PlaneGeometry(0.36, 0.115).rotateY(Math.PI).translate(0, 0.48, body.wall(body.outline.length, 0.48, 0.014, new THREE.Vector3()).z));
+    out.plate.add(new THREE.PlaneGeometry(0.36, 0.115).rotateY(Math.PI).translate(0, 0.556, body.wall(L, 0.556, -0.018, new THREE.Vector3()).z));
     proRemap(out.plate, out.plate.size - 4, 'plate', false);
     proSticker(k, 'torqwerk', 0.42, -0.12, 0.83, 0.9);
     proSticker(k, 'sideways', 0.38, -0.3, 0.29, 0.355);
     proSticker(k, 'moonshift', -1.92, -2.25, 0.54, 0.6);
     proTopSticker(k, 'number', 0.42, 2.04, 1.69);
-    proTopSticker(k, 'hexgrip', 0.62, 1.0, 0.88);
+    proTopSticker(k, 'hexgrip', 0.5, 0.93, 0.83);
     proBanner(k);
-    mirrors(out.paint, out.mirror, out.trim, body, 0.975, 1.02, 0.1, 0.16, 0.1);
-    for (const s of [1, -1]) out.trim.add(roundBox(0.02, 0.03, 0.17, 0.009, 2).translate(0.915 * s, 0.8, -0.6));
+    doorMirrors(k, 1.0, 1.025, 0.16, { w: 0.185, h: 0.104, square: 0.5 });
+    doorHandles(out.dark, out.trim, body, -0.58, 0.82, 0.15);
+    cowl(k);
     for (const x of [0.32, -0.28]) out.trim.add(roundBox(0.54, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.975, 0.54));
     return [exhaust(out.chrome, out.dark, 0.52, 0.3, -2.47, 0.052), exhaust(out.chrome, out.dark, -0.52, 0.3, -2.47, 0.052)];
   },
@@ -452,7 +542,7 @@ const BUILD = {
     const cut = (name) => d.cuts.find((c) => c.name === name);
     // Nose: deep lamps in the corners, a framed grille between them, the cooler deep in the mouth, side intakes
     // and a brake duct in front of each wheel.
-    k.picture('head', 'raijinHead');
+    k.picture('head', 'lampHead');
     headLamp(k, cut('head'), { depth: 0.075, bulbs: [[0.715, 0.64, 0.053, 'projector'], [0.553, 0.64, 0.047, 'reflector'], [0.868, 0.64, 0.036, 'amber']] });
     recess(k, cut('grille'), 0.05, { floor: 'grille', rep: 13 });
     out.gloss.add(body.sweep(-0.352, 0.352, [[-0.016, 0.632], [-0.016, 0.645], [-0.034, 0.648], [-0.034, 0.629]], { div: 0.06 }));
@@ -520,15 +610,14 @@ export function buildModel(spec, color, livery = true) {
 
   const kit = {
     body, d, out, cabin,
-    patch(bucket, artName, corners, off, { rear = false, nu, rep } = {}) {
-      const g = body.patch(corners, off, { rear, nu });
+    patch(bucket, artName, corners, off, { rear = false, nu, nv, rep } = {}) {
+      const g = body.patch(corners, off, { rear, nu, nv });
       if (artName && bucket !== 'grille') tex[bucket] ??= art(artName);
       if (bucket === 'grille') {
         const uv = g.attributes.uv;
         for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * rep[0], uv.getY(i) * rep[1]);
         if (!tex[artName]) { tex[artName] = art(artName); tex[artName].wrapS = tex[artName].wrapT = THREE.RepeatWrapping; }
-        out[artName === 'slats' ? 'slats' : 'grille'] ??= new Bucket();
-        out[artName === 'slats' ? 'slats' : 'grille'].add(g, true);
+        out.grille.add(g, true);
         return;
       }
       out[bucket].add(g, true);
@@ -566,7 +655,6 @@ export function buildModel(spec, color, livery = true) {
     chrome: M(S, { color: '#c9cdd1', metalness: 1, roughness: 0.18, side: THREE.DoubleSide }),
     mirror: M(S, { color: '#aeb6bd', metalness: 1, roughness: 0.05 }),
     grille: M(S, { map: tex.grille, roughness: 0.7, metalness: 0.2, envMapIntensity: 0.6 }),
-    slats: M(S, { map: tex.slats ?? null, roughness: 0.6, envMapIntensity: 0.7 }),
     head: M(S, { map: tex.head, emissiveMap: CABIN[id].headGlow ? art(CABIN[id].headGlow) : tex.head, emissive: '#fff4dc', emissiveIntensity: 0.55, metalness: 0.2, roughness: 0.2 }),
     tail: tailMat, reverse: reverseMat,
     lampAmber: M(S, { color: '#e07a16', emissive: '#a34a00', emissiveIntensity: 0.25, roughness: 0.3 }),
@@ -583,7 +671,7 @@ export function buildModel(spec, color, livery = true) {
 
   // Brawler stickers sit on the sticker sheet, which the plate material carries: same material, own mesh to hide.
   if (id === 'brawlerV8') mats.sticker = mats.plate;
-  if (relief) mats.sticker = M(S, { map: paintMap, roughness: 0.3 }); // printed film: no flakes
+  else if (relief) mats.sticker = M(S, { map: paintMap, roughness: 0.3 }); // printed film: no flakes
   const group = new THREE.Group(), cabinGroup = new THREE.Group();
   group.add(cabinGroup);
   const IN_CABIN = new Set(['cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage']);

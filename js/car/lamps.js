@@ -2,6 +2,7 @@
 // bowls and lenses as geometry, a clear cover flush with the skin. The openings are data: DESIGNS[id].cuts.
 // Lit parts go into the `head` and `tail` buckets, so switching lamps, remote cars and ghosts work as before.
 import * as THREE from 'three';
+import { proGrid } from './solids.js';
 
 /**
  * Cells of the 512 x 288 lamp pictures (lampPicture() in paint.js): reflector or ring left, lens right, below them a
@@ -66,6 +67,28 @@ export function headLamp(k, cut, { depth, bulbs }) {
   out.lens.add(body.loft(cut, [[1, 0.0006], [0.75, 0.0015], [0.5, 0.002], [0.25, 0.002], [0.02, 0.002]], { smooth: true }), true);
 }
 
+/**
+ * Round headlamp standing free in a wider opening: black bezel, chrome ring, a thin light ring, reflector bowl with its
+ * bulb or a projector, domed glass. `set` is how far the bezel sits behind the skin.
+ */
+export function roundLamp(k, s, y, r, { set = 0.02, projector = false } = {}) {
+  const { body, out } = k, at = new THREE.Vector3(), n = new THREE.Vector3();
+  body.wall(s, y, -set, at); body.wallNormal(s, y, n);
+  const yaw = Math.atan2(n.x, n.z) * 0.6, put = (g) => place(g, at, yaw), deep = r * 0.62;
+  out.trim.add(put(turned([[r * 1.14, -0.07], [r * 1.14, 0.002], [r * 1.1, 0.007], [r * 1.03, 0.008], [r, 0.003]], 'left', r, 44)), true);
+  out.chrome.add(put(turned([[r * 1.005, -0.004], [r * 1.005, 0.005], [r * 0.97, 0.007], [r * 0.94, 0.002]], 'left', r, 44)), true);
+  out.head.add(put(turned([[r * 0.94, 0.001], [r * 0.92, 0.004], [r * 0.86, 0.004], [r * 0.84, -0.001]], 'right', r * 3, 44)), true);
+  out.head.add(put(turned(bowl(r * 0.85, r * 0.16, deep), 'left', r * 0.85, 44)), true);
+  if (projector) {
+    out.trim.add(put(turned([[r * 0.56, -deep], [r * 0.54, -0.006], [r * 0.46, -0.004]], 'left', r)), true);
+    out.head.add(put(turned(dome(r * 0.47, -0.008, r * 0.24), 'right', r * 0.47)), true);
+  } else {
+    out.chrome.add(put(turned([[r * 0.24, -deep * 0.42], [r * 0.2, -deep * 0.34], [0.001, -deep * 0.28]], 'left', r, 20)), true);
+    out.head.add(put(turned(dome(r * 0.17, -deep, r * 0.4, 5), 'right', r * 0.5, 16)), true);
+  }
+  out.lens.add(put(turned(dome(r * 0.95, 0.003, r * 0.2, 6), 'left', r, 44)), true);
+}
+
 /** Round tail lamp: chrome ring, red outer lens with a raised lip, dark groove, bright core lens. */
 export function tailLamp(k, cut, depth = 0.03) {
   const { body, out } = k, [s, y] = cut.c, r = cut.r * 0.985, at = new THREE.Vector3(), n = new THREE.Vector3();
@@ -78,4 +101,44 @@ export function tailLamp(k, cut, depth = 0.03) {
   const rim = r * 0.925, groove = r * 0.5;
   out.tail.add(put(turned([[rim, -0.009], [rim * 0.97, -0.002], [rim * 0.9, 0.0025], [rim * 0.78, 0.004], [rim * 0.66, 0.002], [groove * 1.03, -0.005], [groove, -0.013]], 'left', r, 40)), true);
   out.tail.add(put(turned(dome(groove * 0.88, -0.013, 0.0165), 'right', groove * 0.88, 32)), true);
+}
+
+/**
+ * Moulded lens with ribs: lies `off` above the skin over the four corners [s, y] (inner low, outer low, outer high,
+ * inner high), its edge rolls in by `edge`. `ribs` upright flutes, or lying ones with `lying`. `rect` is the part
+ * [u0, v0, u1, v1] of the lamp picture it shows.
+ */
+export function ribbed(k, bucket, c, { off = 0.001, ribs = 24, amp = 0.0012, lying = false, rear = false, edge = 0.007, rect = [0, 0, 1, 1] } = {}) {
+  const { body, out } = k, L = body.outline.length, at = new THREE.Vector3(), n = new THREE.Vector3(), lip = [0, 0.004, 0.012, 0.03];
+  const nu = (lying ? 14 : ribs * 4) + 7, nv = (lying ? ribs * 4 : 6) + 7;
+  /** Even steps with a few close ones at both ends for the rolled edge. */
+  const step = (i, m) => (i < 4 ? lip[i] : i > m - 5 ? 1 - lip[m - 1 - i] : 0.03 + 0.94 * (i - 3) / (m - 7));
+  const g = proGrid(nu, nv, (a, b) => {
+    const u = step(Math.round(a * (nu - 1)), nu), v = step(Math.round(b * (nv - 1)), nv), s = (c[0][0] * (1 - u) + c[1][0] * u) * (1 - v) + (c[3][0] * (1 - u) + c[2][0] * u) * v, y = (c[0][1] * (1 - u) + c[1][1] * u) * (1 - v) + (c[3][1] * (1 - u) + c[2][1] * u) * v;
+    const d = Math.min(u, 1 - u, v, 1 - v), roll = edge * (1 - Math.min(1, d / 0.012)) ** 2, rib = amp * Math.abs(Math.sin(Math.PI * ribs * (lying ? v : u)));
+    body.wall(rear ? L - s : s, y, off + rib - roll, at); body.wallNormal(rear ? L - s : s, y, n);
+    return [...at.toArray(), ...n.toArray()];
+  });
+  g.computeVertexNormals();
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, rect[0] + (rect[2] - rect[0]) * step(Math.round(uv.getX(i) * (nu - 1)), nu), rect[1] + (rect[3] - rect[1]) * step(Math.round(uv.getY(i) * (nv - 1)), nv));
+  out[bucket].add(g, true);
+}
+
+/**
+ * Rectangular headlamp of the eighties: a metal box with a square-cut reflector, a bulb behind a small shield and a
+ * ribbed cover glass. `c` as in ribbed(); `bulb` is the radius of the bulb shield.
+ */
+export function boxLamp(k, c, { depth = 0.055, round = 0.012, ribs = 26, bulb = 0.02 } = {}) {
+  const { body, out } = k, cut = { pts: c, round }, at = new THREE.Vector3(), n = new THREE.Vector3();
+  const s0 = (c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4, y0 = (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4;
+  out.chrome.add(body.loft(cut, [[1.0, -0.014], [1.0, 0.0005], [0.985, 0.0015], [0.97, -0.004]]), true);
+  const rows = [[0.97, -0.004], [0.95, -depth * 0.3], [0.86, -depth * 0.6], [0.7, -depth * 0.82], [0.48, -depth * 0.95], [0.04, -depth]], g = body.loft(cut, rows), uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) { const a = uv.getX(i) * Math.PI * 2, r = rows[Math.round(uv.getY(i) * (rows.length - 1))][0]; uv.setXY(i, CELL.left + Math.cos(a) * r * HALF[0], MID + Math.sin(a) * r * HALF[1]); }
+  out.head.add(g, true);
+  body.wall(s0, y0, -depth * 0.96, at); body.wallNormal(s0, y0, n);
+  const yaw = Math.atan2(n.x, n.z), put = (q) => place(q, at, yaw);
+  out.chrome.add(put(turned([[bulb, 0.022], [bulb * 0.96, 0.026], [bulb * 0.5, 0.031], [0.001, 0.032]], 'left', bulb, 20)), true);
+  out.head.add(put(turned(dome(bulb * 0.62, 0, bulb * 0.9, 5), 'right', bulb, 16)), true);
+  ribbed(k, 'lens', c.map(([s, y]) => [s + (s0 - s) * 0.02, y + (y0 - y) * 0.03]), { off: -0.0005, ribs, amp: 0.0016, edge: 0.003 });
 }

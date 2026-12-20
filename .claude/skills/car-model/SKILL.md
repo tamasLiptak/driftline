@@ -59,13 +59,13 @@ the plan outline: 0 at the middle of the nose, `body.outline.length` at the midd
 |---|---|---|
 | Body shape, cabin, roof, arches | `js/car/designs.js` | `DESIGNS[id]`: `outline` from above, `topY` bonnet and belt line, `side`/`front`/`rear` how far the skin sits inside the outline at a height, `relief` raised areas, `cabin` |
 | How shapes become a mesh | `js/car/shell.js` | `body.patch(corners, off)` lies on the skin, `body.sweep(s0, s1, section)` runs along it (lips, skirts), `roundBox`, `Bucket` |
-| Lamps with depth | `js/car/lamps.js` | `headLamp`, `tailLamp`; the openings are `DESIGNS[id].cuts`, `Body.rim` closes the skin around them, `body.loft(cut, rows)` builds walls and covers |
+| Lamps with depth | `js/car/lamps.js` | `headLamp`, `tailLamp` (Raijin), `boxLamp`, `ribbed` (Kaido), `roundLamp` (Brawler); the openings are `DESIGNS[id].cuts`, `Body.rim` closes the skin around them, `body.loft(cut, rows)` builds walls and covers |
 | Intakes, plate recess, diffuser | `js/car/model.js` | `recess(kit, cut, …)` behind a `cuts` opening. `centre: true` runs an opening across the centre line: its points start and end at s = 0 (nose) or s = L (tail) |
-| Grilles, flat lamps, mirrors, wings, pipes, materials | `js/car/model.js` | `BUILD[id]`, `kit.patch(bucket, art, corners, off)`, `mats` in `buildModel` |
+| Grilles, cowl, bonnet scoop, fuel cap, mirrors, wings, pipes, materials | `js/car/model.js` | `BUILD[id]`, `cowl`, `scoop`, `fuelCap`, `kit.patch(bucket, art, corners, off)`, `mats` in `buildModel` |
 | Panel gaps, vents, livery, lamp pictures | `js/car/paint.js` | `drawPaint` (one map per car), `ART` |
-| Metallic paint, opening under the glass | `js/car/carPaint.js` | `createCarPaint`, used by cars with a `reliefTexture` (Raijin); `userData.setColor`, `userData.open(box)` |
-| Dash, console, doors, steering wheel | `js/car/cockpit.js`, `js/car/cockpitGt.js` | `STYLE[id]`; `gt: true` uses the detailed cabin of the Raijin |
-| Seats, bench, shelf, belts | `js/car/seats.js`, `interior()` in `model.js` | `sportCabin`; needs `DESIGNS[id].floor` and `consoleH` |
+| Metallic paint, opening under the glass | `js/car/carPaint.js` | `createCarPaint`, used by cars with a `reliefTexture` (all three: needs `GAPS[id]` in `paint.js`); `userData.setColor`, `userData.open(box)` |
+| Dash, console, doors, steering wheel | `js/car/cockpit.js`, `cockpitGt.js`, `cockpitRetro.js`, `cockpitMuscle.js` | `STYLE[id].cabin`: `gt` (Raijin), `retro` (Kaido), `muscle` (Brawler). Shared vents, pedals, boots, door skins: `cockpitParts.js` |
+| Seats, bench, shelf, belts | `js/car/seats.js`, `interior()` in `model.js` | `sportCabin` with a look from `LOOKS` (`sport`, `retro`, `muscle`), chosen in `CABIN[id].seats`; needs `DESIGNS[id].floor` and `consoleH` |
 | Solids from a formula | `js/car/solids.js` | `proSweep` (rings that are roughly convex), `loftRings` (hollow rings such as seat padding), `proGrid` |
 | Rims, tires, brakes | `js/car/wheels.js` | `STYLE[id]` (`forged`, `brake: 'sport'`), `WHEEL_PRESETS` (shared by all cars), `rimGeometry` |
 | Ride height, wheel offset, camber | `js/car/stance.js` | `STANCE[id]` |
@@ -97,8 +97,8 @@ one. The tire fills its arch with 20 to 40 mm of air.
 Example: the Raijin's lamps. An opening in `cuts` (below the shoulder, the centre must see the whole edge), a housing
 that runs from bright to dark metal, turned bowls and domes, a `lens` cover that is a thin mirror film. The `glass`
 bucket is the dark window film and would blacken a lamp. Everything that lights up sits in `head` or `tail` with its
-own glow picture, so brake light, `setHeadlights`, ghosts and remote cars work without a change. The Kaido and the
-Brawler still have flat lamps: give them `cuts` and the same two functions.
+own glow picture, so brake light, `setHeadlights`, ghosts and remote cars work without a change. All three
+cars have lamps of this kind; a new car gets `cuts` and the lamp function closest to its shape.
 
 ## Fixed limits
 
@@ -107,7 +107,7 @@ Brawler still have flat lamps: give them `cuts` and the same two functions.
 - Everything is made in code. The reference gives proportion, depth and mood. Badge, grille emblem, model name,
   lettering and the exact outline of a real car stay out, and reference pictures are never committed
   (`dev/photos/` is ignored by git).
-- One car is about 65 meshes and 100k triangles, the Raijin with its full cabin 172k. A room or a ghost puts more cars on screen, so new parts go into
+- One car is about 60 to 65 meshes and 170k to 230k triangles with its full cabin. A room or a ghost puts more cars on screen, so new parts go into
   an existing bucket. A new bucket is a new draw call per car: only for a material that does not exist yet.
 - No `transmission` on any material (it renders the scene a second time). No new light sources per car.
 - New colour or livery must repaint in place (`setPaint`): draw baked shading inside `drawPaint`, after the base

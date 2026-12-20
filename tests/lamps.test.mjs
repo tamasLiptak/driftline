@@ -58,7 +58,8 @@ test('the skin leaves the inside of every opening free and faces outwards around
         for (let t = 0; t < ix.count; t++) { const i = ix.getX(t), [u, v] = body.uvWall(...c); best = Math.min(best, Math.hypot((uv.getX(i) - u) * L, uv.getY(i) - v)); }
         return best;
       }));
-      assert.ok(near > 0.02, `${id}: skin at the middle of an opening`);
+      const [, low] = body.uvWall(0, Math.min(...loop.map((p) => p[1]))), [, high] = body.uvWall(0, c[1]);
+      assert.ok(near > 0.7 * (high - low), `${id}: skin at the middle of an opening`);
     }
     for (const g of parts.slice(2)) {
       const p = g.attributes.position, n = g.attributes.normal, ix = g.index, at = (i) => [p.getX(i), p.getY(i), p.getZ(i)];

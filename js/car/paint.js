@@ -45,12 +45,6 @@ function drawPaint(g, body, id, color, livery) {
     g.fillStyle = color;
     g.fillRect(0, 0, ATLAS.w, ATLAS.h);
     g.lineJoin = g.lineCap = 'round';
-    /** Panel gap: dark groove with a lit lower edge. */
-    const gap = (pts, width = 3.4) => {
-      const path = (o) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x + o, y + o) : g.moveTo(x + o, y + o))); g.stroke(); };
-      g.lineWidth = width * 0.6; g.strokeStyle = 'rgba(255,255,255,0.30)'; path(width * 0.62);
-      g.lineWidth = width; g.strokeStyle = 'rgba(6,6,8,0.92)'; path(0);
-    };
     const line = (pts, width, style) => { g.lineWidth = width; g.strokeStyle = style; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
     const arch = d.arch, sF = d.axle - arch, sR = -d.axle + arch;
 
@@ -60,32 +54,33 @@ function drawPaint(g, body, id, color, livery) {
     };
     const poly = (pts, style) => { g.fillStyle = style; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); };
 
+    /** Gaps with their baked shade: along the gaps, under the waist crease at height `waist`, around the arches and the openings. */
+    const bake = (gaps, waist) => {
+      for (const { pts, r, closed } of gaps) soft(g, (c) => corner(c, pts, r, closed), 22, 0.2);
+      soft(g, (c) => { c.moveTo(0, py(waist)); c.lineTo(ATLAS.w, py(waist)); }, 26, 0.12);
+      for (const z of [d.axle, -d.axle]) soft(g, (c) => c.ellipse(side(z), py(d.wheelY), (side(z - arch) - side(z + arch)) / 2, arch * (py(0) - py(1)), 0, Math.PI, Math.PI * 2), 46, 0.3);
+      for (const loop of body.cuts) soft(g, (c) => corner(c, loop.map(([a, b]) => [px(a), py(b)]), 0, !loop.centre), 26, 0.26);
+      for (const { pts, r, closed, width } of gaps) {
+        g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,0.28)';
+        g.save(); g.translate(1.6, 2); g.beginPath(); corner(g, pts, r, closed); g.stroke(); g.restore();
+        g.lineWidth = width; g.strokeStyle = 'rgba(4,4,6,0.95)'; g.beginPath(); corner(g, pts, r, closed); g.stroke();
+      }
+    };
+
     if (id === 'kaido86') {
       const black = '#101113';
-      // Two-tone: everything below the waist line is black, bumpers keep a body-coloured cap.
+      // Two-tone: everything below the waist line is black, the bumpers keep a stripe in body colour at their top edge.
       g.fillStyle = black;
-      g.fillRect(0, py(0.555), ATLAS.w, ATLAS.split - py(0.555));
-      line([[0, py(0.565)], [ATLAS.w, py(0.565)]], 3, 'rgba(0,0,0,0.55)');
+      g.fillRect(0, py(0.556), ATLAS.w, ATLAS.split - py(0.556));
       g.fillStyle = color;
-      g.fillRect(0, py(0.475), px(0.93), py(0.36) - py(0.475));
-      g.fillRect(ATLAS.w - px(0.95), py(0.48), px(0.95), py(0.36) - py(0.48));
+      g.fillRect(0, py(0.5), side(d.axle + arch), py(0.483) - py(0.5));
+      g.fillRect(side(-d.axle - arch), py(0.517), ATLAS.w, py(0.5) - py(0.517));
       // Pinstripe above the waist line.
       if (layer.pinstripe) {
         g.fillStyle = '#b3261e';
-        g.fillRect(side(d.axle + arch + 0.02), py(0.592), side(-d.axle - arch - 0.02) - side(d.axle + arch + 0.02), 5);
+        g.fillRect(side(d.axle - arch - 0.07), py(0.586), side(-d.axle + arch + 0.07) - side(d.axle - arch - 0.07), 5);
       }
-      // Door, wing and bumper gaps.
-      gap([[side(0.71), py(0.86)], [side(0.73), py(0.5)], [side(0.70), py(0.24)], [side(-0.42), py(0.24)], [side(-0.52), py(0.4)], [side(-0.54), py(0.88)]]);
-      gap([[px(0), py(0.508)], [side(d.axle + arch), py(0.508)]], 4);
-      gap([[ATLAS.w, py(0.54)], [side(-d.axle - arch), py(0.54)]], 4);
-      gap([[side(-1.28), py(0.72)], [side(-1.28), py(0.79)], [side(-1.39), py(0.79)], [side(-1.39), py(0.72)], [side(-1.28), py(0.72)]], 2.4);
-      // Plan view: bonnet, cowl and hatch.
-      gap([[tx(1.99), ty(0)], [tx(1.97), ty(0.6)], [tx(1.9), ty(0.665)], [tx(0.86), ty(0.715)], [tx(0.83), ty(0.68)], [tx(0.87), ty(0)]]);
-      g.fillStyle = black;
-      g.fillRect(tx(0.85), ty(0), tx(0.74) - tx(0.85), ty(0.66) - ty(0));
-      gap([[tx(-2.06), ty(0)], [tx(-2.05), ty(0.62)], [tx(-1.98), ty(0.68)], [tx(-1.5), ty(0.74)]]);
-      // Bonnet vents.
-      for (let k = 0; k < 4; k++) line([[tx(1.2 + k * 0.035), ty(0.44)], [tx(1.2 + k * 0.035), ty(0.58)]], 7, black);
+      bake(GAPS.kaido86({ px, py, tx, ty, side, d, arch }), 0.67);
       // Stickers (invented names), each on its own backing so they read on any paint colour.
       if (layer.stickers) {
       let [x, y, w, h] = ATLAS_DECALS.banner;
@@ -128,17 +123,7 @@ function drawPaint(g, body, id, color, livery) {
         const top = (x, z0, z1, c, x1) => { g.fillStyle = c; g.fillRect(tx(z0), ty(x), tx(z1) - tx(z0), ty(x1) - ty(x)); };
         top(0, 2.03, 0.86, carbon, 0.3); top(0.312, 2.03, 0.86, ice, 0.322); top(0.331, 2.03, 0.86, cyan, 0.336);
       }
-      const G = raijinGaps({ px, py, tx, ty, side, d, arch });
-      // Baked shade: along the gaps, under the waist crease, above the sill, around the arches and the openings.
-      for (const { pts, r, closed } of G.gaps) soft(g, (c) => corner(c, pts, r, closed), 22, 0.2);
-      soft(g, (c) => { c.moveTo(0, py(0.655)); c.lineTo(ATLAS.w, py(0.655)); }, 26, 0.12);
-      for (const z of [d.axle, -d.axle]) soft(g, (c) => c.ellipse(side(z), py(d.wheelY), (side(z - arch) - side(z + arch)) / 2, arch * (py(0) - py(1)), 0, Math.PI, Math.PI * 2), 46, 0.3);
-      for (const loop of body.cuts) soft(g, (c) => corner(c, loop.map(([a, b]) => [px(a), py(b)]), 0, !loop.centre), 26, 0.26);
-      for (const { pts, r, closed, width } of G.gaps) {
-        g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,0.28)';
-        g.save(); g.translate(1.6, 2); g.beginPath(); corner(g, pts, r, closed); g.stroke(); g.restore();
-        g.lineWidth = width; g.strokeStyle = 'rgba(4,4,6,0.95)'; g.beginPath(); corner(g, pts, r, closed); g.stroke();
-      }
+      bake(GAPS.raijinGt({ px, py, tx, ty, side, d, arch }), 0.655);
       // Cowl under the windscreen wipers.
       g.fillStyle = black;
       g.fillRect(tx(0.86), ty(0), tx(0.7) - tx(0.86), ty(0.71) - ty(0));
@@ -163,38 +148,20 @@ function drawPaint(g, body, id, color, livery) {
       const black = '#0d0e10', white = '#f3f2ee';
       // Flank: black lower body that kicks up behind the door, a white flash and a thin pinstripe above its edge.
       if (layer.flank) {
-        const edge = [[2.6, 0.4], [0.75, 0.37], [-0.5, 0.39], [-0.9, 0.62], [-1.05, 0.68], [-2.6, 0.64]];
+        const edge = [[2.6, 0.4], [0.75, 0.37], [-0.5, 0.39], [-0.9, 0.58], [-1.05, 0.63], [-2.6, 0.6]];
         const run = (dy) => edge.map(([z, y]) => [z > 2.3 ? 0 : z < -2.4 ? ATLAS.w : side(z), py(y + dy)]);
         poly([...run(0), [ATLAS.w, ATLAS.split], [0, ATLAS.split]], black);
         poly([...run(0.035), ...run(0.075).reverse()], white);
         line(run(0.1), 4, black);
-        // Nose and tail faces: black up to the lamp line.
-        g.fillStyle = black;
-        g.fillRect(0, py(0.5), px(0.6), ATLAS.split - py(0.5));
-        g.fillRect(ATLAS.w - px(0.75), py(0.56), px(0.75), ATLAS.split - py(0.56));
       }
-      // Bolt-on fenders: seam around each arch.
-      for (const z of [d.axle, -d.axle]) {
-        const r = arch + 0.13, pts = [];
-        for (let k = 0; k <= 32; k++) { const a = -0.3 + k / 32 * (Math.PI + 0.6); pts.push([side(z + Math.cos(a) * r), py(d.wheelY + Math.sin(a) * r)]); }
-        gap(pts, 3);
-      }
-      // Long doors; bonnet, cowl and deck lid.
-      gap([[side(0.60), py(0.9)], [side(0.63), py(0.55)], [side(0.58), py(0.28)], [side(-0.62), py(0.28)], [side(-0.74), py(0.45)], [side(-0.76), py(0.95)]]);
-      gap([[px(0.8), py(0.505)], [side(d.axle + arch + 0.13), py(0.52)]], 4);
-      gap([[ATLAS.w - px(0.0), py(0.595)], [ATLAS.w - px(0.9), py(0.6)], [side(-d.axle - arch - 0.13), py(0.62)]], 4);
-      gap([[tx(2.22), ty(0)], [tx(2.2), ty(0.6)], [tx(2.1), ty(0.74)], [tx(0.80), ty(0.80)], [tx(0.70), ty(0.74)], [tx(0.76), ty(0)]]);
-      gap([[tx(-2.15), ty(0)], [tx(-2.12), ty(0.72)], [tx(-2.36), ty(0.74)], [tx(-2.4), ty(0)]]);
-      // Plan view: black cowl (a vent, always), black glasshouse and white pinstripes along the bonnet (livery), scoop mouths.
-      g.fillStyle = black;
-      g.fillRect(tx(0.74), ty(0), tx(0.55) - tx(0.74), ty(0.72) - ty(0));
+      bake(GAPS.brawlerV8({ px, py, tx, ty, side, d, arch }), 0.71);
+      // Plan view: black glasshouse and white pinstripes along the bonnet.
       if (layer.flank) {
+        g.fillStyle = black;
         g.fillRect(tx(0.36), ty(0) - 3, tx(-1.86) - tx(0.36), ty(0.78) - ty(0) + 3);
         g.fillStyle = white;
         g.fillRect(tx(2.15), ty(0.25), tx(0.82) - tx(2.15), ty(0.27) - ty(0.25));
       }
-      g.fillStyle = '#060607';
-      g.beginPath(); g.roundRect(tx(1.62), ty(0.33), tx(1.38) - tx(1.62), ty(0.46) - ty(0.33), 12); g.fill();
     }
     // Road grime and shade toward the sills.
     const shade = g.createLinearGradient(0, py(0.42), 0, ATLAS.split);
@@ -228,12 +195,42 @@ function soft(g, path, width, alpha, rgb = '0,0,0') {
 }
 
 /**
- * Panel gaps of the Raijin in atlas pixels: long doors, wings, bumpers, sills, bonnet, boot lid and fuel flap. Used by the colour map and by the relief map, so shade and edge always lie on each other.
+ * Panel gaps per car in atlas pixels. Used by the colour map and by the relief map, so shade and edge always lie on
+ * each other.
  */
-function raijinGaps({ px, py, tx, ty, side, d, arch }) {
-  const end = ATLAS.w, f = (z, y) => [side(z), py(y)];
-  return {
-    gaps: [
+const GAPS = {
+  /** Doors, bumpers, bonnet, hatch and fuel flap. */
+  kaido86({ px, py, tx, ty, side, d, arch }) {
+    const end = ATLAS.w, f = (z, y) => [side(z), py(y)];
+    return [
+      { pts: [f(0.6, 0.93), f(0.67, 0.8), f(0.7, 0.66), f(0.69, 0.42), f(0.655, 0.272), f(-0.4, 0.272), f(-0.52, 0.4), f(-0.545, 0.64), f(-0.52, 0.94)], r: 42, width: 2.7 },
+      { pts: [[px(0), py(0.508)], f(d.axle + arch, 0.508)], r: 0, width: 2.6 },
+      { pts: [[px(0.99), py(0.545)], [px(0.99), py(0.71)], [px(0.96), py(0.73)]], r: 10, width: 2.3 },
+      { pts: [[end, py(0.54)], f(-d.axle - arch, 0.54)], r: 0, width: 2.6 },
+      { pts: [[end - px(0.97), py(0.92)], [end - px(0.97), py(0.77)], [end - px(0.95), py(0.757)], [end, py(0.757)]], r: 10, width: 2.6 },
+      { pts: [f(-1.3, 0.735), f(-1.3, 0.83), f(-1.42, 0.83), f(-1.42, 0.735)], r: 10, closed: true, width: 2 },
+      { pts: [[tx(2.0), ty(0)], [tx(1.99), ty(0.56)], [tx(1.92), ty(0.66)], [tx(0.87), ty(0.725)], [tx(0.8), ty(0.7)]], r: 26, width: 2.6 },
+    ];
+  },
+  /** Long doors, bolt-on fenders, bumpers, bonnet and boot lid. */
+  brawlerV8({ px, py, tx, ty, side, d, arch }) {
+    const end = ATLAS.w, f = (z, y) => [side(z), py(y)], r = arch + 0.13, M = 32;
+    const fender = (z) => ({ pts: Array.from({ length: M + 1 }, (_, k) => { const a = -0.3 + k / M * (Math.PI + 0.6); return f(z + Math.cos(a) * r, d.wheelY + Math.sin(a) * r); }), r: 0, width: 2.4 });
+    return [
+      { pts: [f(0.5, 0.96), f(0.58, 0.82), f(0.615, 0.68), f(0.6, 0.42), f(0.555, 0.29), f(-0.6, 0.29), f(-0.73, 0.42), f(-0.76, 0.68), f(-0.73, 0.98)], r: 46, width: 2.7 },
+      { pts: [[px(0), py(0.522)], [px(0.99), py(0.522)], f(d.axle + r, 0.522)], r: 0, width: 2.6 },
+      { pts: [[px(0.985), py(0.53)], [px(0.985), py(0.72)], [px(0.95), py(0.76)]], r: 12, width: 2.4 },
+      { pts: [[end, py(0.69)], [end - px(0.99), py(0.69)], f(-d.axle - r, 0.66)], r: 20, width: 2.6 },
+      { pts: [[end - px(0.975), py(0.99)], [end - px(0.97), py(0.78)], [end - px(0.99), py(0.7)]], r: 12, width: 2.4 },
+      { pts: [[tx(2.24), ty(0)], [tx(2.22), ty(0.56)], [tx(2.12), ty(0.71)], [tx(0.78), ty(0.8)], [tx(0.7), ty(0.77)]], r: 26, width: 2.7 },
+      { pts: [[tx(-2.17), ty(0)], [tx(-2.15), ty(0.7)], [tx(-2.25), ty(0.735)], [tx(-2.42), ty(0.66)]], r: 18, width: 2.6 },
+      fender(d.axle), fender(-d.axle),
+    ];
+  },
+  /** Long doors, wings, bumpers, sills, bonnet, boot lid and fuel flap. */
+  raijinGt({ px, py, tx, ty, side, d, arch }) {
+    const end = ATLAS.w, f = (z, y) => [side(z), py(y)];
+    return [
       { pts: [f(0.62, 0.95), f(0.7, 0.8), f(0.735, 0.66), f(0.72, 0.4), f(0.665, 0.285), f(-0.44, 0.285), f(-0.575, 0.42), f(-0.6, 0.66), f(-0.575, 0.97)], r: 46, width: 2.7 },
       { pts: [[px(0.99), py(0.556)], f(d.axle + arch + 0.02, 0.548)], r: 0, width: 2.7 },
       { pts: [[px(0), py(0.549)], [px(1.0), py(0.556)]], r: 0, width: 2.4 },
@@ -242,20 +239,20 @@ function raijinGaps({ px, py, tx, ty, side, d, arch }) {
       { pts: [f(-1.2, 0.765), f(-1.2, 0.885), f(-1.335, 0.885), f(-1.335, 0.765)], r: 10, closed: true, width: 2 },
       { pts: [[tx(2.15), ty(0)], [tx(2.14), ty(0.5)], [tx(2.06), ty(0.685)], [tx(0.84), ty(0.765)], [tx(0.75), ty(0.74)]], r: 26, width: 2.6 },
       { pts: [[tx(-1.87), ty(0)], [tx(-1.86), ty(0.68)], [tx(-1.98), ty(0.715)], [tx(-2.3), ty(0.63)]], r: 18, width: 2.6 },
-    ],
-  };
-}
+    ];
+  },
+};
 
 /** Height map of the panel gaps for `id` (grey, gaps dark), or null when the car has none. */
 export function reliefTexture(body, id) {
-  if (id !== 'raijinGt') return null;
+  if (!GAPS[id]) return null;
   const t = canvasTexture(ATLAS.w, ATLAS.h, (g) => {
     const d = body.d, L = body.outline.length, arch = d.arch;
     const px = (s) => s / L * ATLAS.w, py = (y) => (ATLAS.yMax - y) / (ATLAS.yMax - ATLAS.yMin) * ATLAS.split;
     const tx = (z) => (body.zMax - z) / (body.zMax - body.zMin) * ATLAS.w, ty = (x) => ATLAS.split + 2 + x / ATLAS.xMax * (ATLAS.h - ATLAS.split - 4);
-    const side = (z) => px(body.outline.sAtZ(z)), G = raijinGaps({ px, py, tx, ty, side, d, arch });
+    const side = (z) => px(body.outline.sAtZ(z)), gaps = GAPS[id]({ px, py, tx, ty, side, d, arch });
     g.fillStyle = '#ffffff'; g.fillRect(0, 0, ATLAS.w, ATLAS.h); g.lineJoin = g.lineCap = 'round';
-    for (const { pts, r, closed } of G.gaps) soft(g, (c) => corner(c, pts, r, closed), 13, 0.75);
+    for (const { pts, r, closed } of gaps) soft(g, (c) => corner(c, pts, r, closed), 13, 0.75);
   });
   t.colorSpace = THREE.NoColorSpace;
   return t;
@@ -263,52 +260,11 @@ export function reliefTexture(body, id) {
 
 const round = (g, x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
 
-/** Reflector lamp: faceted chrome bowl, projector lens in the middle, lens gloss on top. */
-function bowl(g, x, y, r, warm = 1) {
-  let k = g.createRadialGradient(x, y, r * 0.05, x, y, r);
-  k.addColorStop(0, '#ffffff'); k.addColorStop(0.22, warm ? '#fff3d6' : '#e8f1ff'); k.addColorStop(0.45, '#b9c0c6');
-  k.addColorStop(0.75, '#5b6166'); k.addColorStop(0.93, '#d5d9dc'); k.addColorStop(1, '#1b1d20');
-  g.fillStyle = k;
-  g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
-  // Reflector facets: rings and rays.
-  g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.clip();
-  g.strokeStyle = 'rgba(20,24,28,0.35)'; g.lineWidth = 1.5;
-  for (const f of [0.5, 0.68, 0.84]) { g.beginPath(); g.arc(x, y, r * f, 0, 7); g.stroke(); }
-  for (let a = 0; a < 16; a++) { const c = Math.cos(a / 16 * Math.PI * 2), s = Math.sin(a / 16 * Math.PI * 2); g.beginPath(); g.moveTo(x + c * r * 0.5, y + s * r * 0.5); g.lineTo(x + c * r, y + s * r); g.stroke(); }
-  g.restore();
-  // Projector: black barrel, chrome ring, glass lens with a bright core.
-  const p = r * 0.42;
-  g.fillStyle = '#0d0f12'; g.beginPath(); g.arc(x, y, p * 1.18, 0, 7); g.fill();
-  g.strokeStyle = '#e4e8eb'; g.lineWidth = Math.max(2, p * 0.12); g.beginPath(); g.arc(x, y, p * 1.05, 0, 7); g.stroke();
-  k = g.createRadialGradient(x - p * 0.25, y - p * 0.3, p * 0.05, x, y, p);
-  k.addColorStop(0, '#ffffff'); k.addColorStop(0.35, warm ? '#fff6e2' : '#eef5ff'); k.addColorStop(0.8, warm ? '#9aa6b4' : '#8ea4c4'); k.addColorStop(1, '#2a3440');
-  g.fillStyle = k; g.beginPath(); g.arc(x, y, p, 0, 7); g.fill();
-  // Outer lens gloss.
-  g.fillStyle = 'rgba(255,255,255,0.22)';
-  g.beginPath(); g.ellipse(x - r * 0.3, y - r * 0.45, r * 0.55, r * 0.16, -0.5, 0, 7); g.fill();
+/** Fine grid of reflector prisms over a lamp picture. */
+function prisms(g, w, h) {
+  g.strokeStyle = 'rgba(30,0,0,0.28)'; g.lineWidth = 1.5;
+  for (let x = 4; x < w; x += 8) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
 }
-
-/** Lamp chamber: dark frame, chrome inner rim, coloured lens with flutes; `glow` draws only the lit lens. */
-function chamber(g, x, y, w, h, color, glow) {
-  if (!glow) {
-    g.fillStyle = '#2a2d31'; round(g, x - 4, y - 4, w + 8, h + 8, 10); g.fill();
-    g.fillStyle = '#8e959b'; round(g, x, y, w, h, 8); g.fill();
-  }
-  const k = g.createRadialGradient(x + w / 2, y + h / 2, 4, x + w / 2, y + h / 2, Math.max(w, h) * 0.62);
-  k.addColorStop(0, glow ? '#ff6a48' : color[0]); k.addColorStop(0.55, glow ? '#f01408' : color[1]); k.addColorStop(1, glow ? '#6e0402' : color[2]);
-  g.fillStyle = k; round(g, x + 4, y + 4, w - 8, h - 8, 6); g.fill();
-  if (glow) return;
-  // Inner reflector ring and flutes.
-  g.strokeStyle = 'rgba(255,160,140,0.35)'; g.lineWidth = 3;
-  g.beginPath(); g.ellipse(x + w / 2, y + h / 2, w * 0.3, h * 0.3, 0, 0, 7); g.stroke();
-  g.strokeStyle = 'rgba(0,0,0,0.22)'; g.lineWidth = 2;
-  for (let xx = x + 10; xx < x + w - 6; xx += 9) { g.beginPath(); g.moveTo(xx, y + 6); g.lineTo(xx, y + h - 6); g.stroke(); }
-  g.fillStyle = 'rgba(255,255,255,0.16)'; round(g, x + 8, y + 8, w - 16, h * 0.18, 4); g.fill();
-}
-
-// Tail lamp chambers: [x, width] on the Kaido, [y, height] per Brawler lamp.
-const KAIDO_TAIL = [[16, 86], [110, 86], [204, 176]];
-const BRAWLER_TAIL = [[30, 92], [130, 96]];
 
 /** Cells of the Brawler sticker sheet, [x, y, w, h] in pixels; model.js maps the sticker UVs onto them. */
 const PRO_CELLS = {
@@ -416,40 +372,20 @@ function lampCell(g, right, draw) {
   g.restore();
 }
 
+/** Light bar of a tail lamp, 512 x 128: three strokes from wide to narrow around ribs in `inner`. */
+const barPicture = (base, strokes, inner) => canvasTexture(512, 128, (g, w, h) => {
+  g.fillStyle = base; g.fillRect(0, 0, w, h);
+  g.fillStyle = inner; for (let y = 34; y < h - 30; y += 9) g.fillRect(40, y, w - 80, 5);
+  strokes.forEach((style, i) => { g.strokeStyle = style; g.lineWidth = [26, 19, 8][i]; round(g, 20, 19, w - 40, h - 38, 22); g.stroke(); });
+});
+
 /** Textures for patches; drawn once per car type. All are used as colour and as emission map. */
 export const ART = {
-  kaidoHead: () => canvasTexture(512, 256, (g, w, h) => {
-    g.fillStyle = '#0b0c0d'; g.fillRect(0, 0, w, h);
-    g.fillStyle = '#9aa1a6'; round(g, 14, 18, 330, h - 36, 14); g.fill();
-    const k = g.createLinearGradient(0, 0, 0, h);
-    k.addColorStop(0, '#f4f6f7'); k.addColorStop(0.5, '#8e969c'); k.addColorStop(1, '#eef1f2');
-    g.fillStyle = k; round(g, 26, 30, 306, h - 60, 10); g.fill();
-    bowl(g, 180, h / 2, 88);
-    // Clear lens flutes over the reflector, a light bar under it.
-    g.fillStyle = 'rgba(40,46,52,0.16)';
-    for (let x = 30; x < 330; x += 13) g.fillRect(x, 30, 2, h - 60);
-    g.fillStyle = '#f4f8ff'; round(g, 40, h - 50, 280, 9, 4); g.fill();
-    g.fillStyle = '#5a3008'; round(g, 362, 22, 136, h - 44, 12); g.fill();
-    const a = g.createLinearGradient(0, 22, 0, h - 22);
-    a.addColorStop(0, '#f5a04a'); a.addColorStop(0.5, '#e07612'); a.addColorStop(1, '#f39a3c');
-    g.fillStyle = a; round(g, 368, 28, 124, h - 56, 9); g.fill();
-    g.fillStyle = 'rgba(90,30,0,0.35)';
-    for (let y = 34; y < h - 30; y += 12) g.fillRect(370, y, 120, 3);
-    g.fillStyle = 'rgba(255,255,255,0.18)'; round(g, 374, 32, 112, 22, 6); g.fill();
-  }),
-  brawlerHead: () => canvasTexture(512, 256, (g, w, h) => {
-    g.fillStyle = '#08090a'; g.fillRect(0, 0, w, h);
-    for (const x of [140, 372]) {
-      g.strokeStyle = '#e9f2ff'; g.lineWidth = 12; g.beginPath(); g.arc(x, h / 2, 100, 0, 7); g.stroke();
-      bowl(g, x, h / 2, 82, 0);
-    }
-  }),
-  // Raijin headlamp, u = 0 at the inner end: a small high beam, a big projector, amber at the corner, all under one clear lens.
-  /** Raijin lamps: reflector bowl or red outer ring in the left cell, the lens in the right one; *Glow is the lit part only. */
-  raijinHead: () => lampPicture('#8d949b',
+  /** Lamps built in lamps.js: reflector bowl or red outer ring in the left cell, the lens in the right one; *Glow is the lit part only. */
+  lampHead: () => lampPicture('#8d949b',
     (disc, rays) => { disc(1.02, [[0, '#70777e'], [0.35, '#9aa2a9'], [0.75, '#c9cfd4'], [1, '#e6eaed']]); rays(18, 0.2, 1, 3, 'rgba(30,36,42,0.5)'); },
     (disc) => disc(1.02, [[0, '#e8f0f6'], [0.5, '#9fb0bd'], [0.82, '#3d4a55'], [1, '#12171c']])),
-  raijinHeadGlow: () => lampPicture('#000',
+  lampHeadGlow: () => lampPicture('#000',
     (disc, rays) => { disc(1.02, [[0, '#ffffff'], [0.4, '#9a9a9a'], [1, '#4c4c4c']]); rays(18, 0.2, 1, 3, 'rgba(0,0,0,0.45)'); },
     (disc) => disc(1.02, [[0, '#ffffff'], [0.7, '#f0f0f0'], [0.9, '#6a6a6a'], [1, '#1c1c1c']]), true),
   raijinTail: () => lampPicture('#4a0405',
@@ -476,34 +412,20 @@ export const ART = {
       }
     }
   }),
-  slats: () => canvasTexture(64, 128, (g, w, h) => {
-    g.fillStyle = '#060607'; g.fillRect(0, 0, w, h);
-    for (let y = 8; y < h; y += 22) { g.fillStyle = '#34383d'; g.fillRect(0, y, w, 7); g.fillStyle = '#16181a'; g.fillRect(0, y + 7, w, 5); }
+  /** Kaido tail: red prisms, u 0 to 0.75 the main lamp, the rest the small inner one; *Glow has a bulb behind each. */
+  kaidoTail: () => canvasTexture(512, 128, (g, w, h) => {
+    g.fillStyle = '#7d0c0c'; g.fillRect(0, 0, w, h);
+    for (const [x, r] of [[192, 170], [448, 80]]) { const k = g.createRadialGradient(x, 60, 4, x, 60, r); k.addColorStop(0, 'rgba(214,44,36,0.95)'); k.addColorStop(1, 'rgba(120,10,12,0)'); g.fillStyle = k; g.fillRect(x < 384 ? 0 : 384, 0, x < 384 ? 384 : 128, h); }
+    prisms(g, w, h);
   }),
-  // Kaido tail, u = 0 at the inner end: two small red chambers, a big red one, amber outside.
-  kaidoTail: () => canvasTexture(512, 192, (g, w, h) => {
-    g.fillStyle = '#0c0d0e'; g.fillRect(0, 0, w, h);
-    const RED = ['#d4221a', '#a80d0d', '#5c0404'];
-    for (const [x, ww] of KAIDO_TAIL) chamber(g, x, 20, ww, h - 40, RED);
-    chamber(g, 392, 20, 104, h - 40, ['#f39a3c', '#c9640f', '#6a3004']);
+  kaidoTailGlow: () => canvasTexture(512, 128, (g, w, h) => {
+    g.fillStyle = '#260101'; g.fillRect(0, 0, w, h);
+    for (const [x, r] of [[192, 190], [448, 80]]) { const k = g.createRadialGradient(x, 60, 4, x, 60, r); k.addColorStop(0, '#ff6a44'); k.addColorStop(0.3, '#ee2210'); k.addColorStop(1, '#4a0202'); g.fillStyle = k; g.fillRect(x < 384 ? 0 : 384, 0, x < 384 ? 384 : 128, h); }
+    prisms(g, w, h);
   }),
-  kaidoTailGlow: () => canvasTexture(512, 192, (g, w, h) => {
-    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
-    for (const [x, ww] of KAIDO_TAIL) chamber(g, x, 20, ww, h - 40, null, true);
-  }),
-  brawlerTail: () => canvasTexture(512, 256, (g, w, h) => {
-    g.fillStyle = '#070809'; g.fillRect(0, 0, w, h);
-    // Three upright lamps, each split into an upper and a lower chamber.
-    for (let k = 0; k < 3; k++) {
-      const x = 60 + k * 145;
-      g.fillStyle = '#42474c'; round(g, x - 6, 24, 112, h - 48, 16); g.fill();
-      for (const [y, hh] of BRAWLER_TAIL) chamber(g, x, y, 100, hh, ['#d4221a', '#a50b0b', '#560303']);
-    }
-  }),
-  brawlerTailGlow: () => canvasTexture(512, 256, (g, w, h) => {
-    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
-    for (let k = 0; k < 3; k++) for (const [y, hh] of BRAWLER_TAIL) chamber(g, 60 + k * 145, y, 100, hh, null, true);
-  }),
+  /** Brawler tail: a closed light bar around a dark ribbed middle; *Glow is the lit bar. */
+  brawlerTail: () => barPicture('#2b0506', ['#7a0d0d', '#c81f1a', '#e2473a'], 'rgba(120,12,12,0.5)'),
+  brawlerTailGlow: () => barPicture('#140101', ['#7a0a04', '#f0200e', '#ff8a5c'], 'rgba(90,4,2,0.6)'),
   /** Brawler livery sticker sheet (1024²): race number, plate and invented sponsors; `cells` are [x, y, w, h] in pixels. */
   proSheet: Object.assign(() => canvasTexture(1024, 1024, proDraw), { cells: PRO_CELLS }),
   plate: (text) => canvasTexture(256, 96, (g, w, h) => {

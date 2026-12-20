@@ -135,8 +135,8 @@ function sportBrake(rim, discX) {
 
 // rim: rim radius / tire radius. lipW: visible width of the stepped outer lip. concave: hub sinks this far behind the lip.
 const STYLE = {
-  kaido86: { rim: 0.72, spokes: 6, wIn: 0.018, wOut: 0.03, dish: 0.05, lipW: 0.026, concave: 0.012, split: false, color: '#9a7a3c', lip: '#e6e8ea', rough: 0.3, tire: 'DRIFTLINE GRIP 200' },
-  brawlerV8: { rim: 0.78, spokes: 5, wIn: 0.03, wOut: 0.06, dish: 0.035, lipW: 0.012, concave: 0.02, split: true, color: '#24272b', lip: '#8d9399', rough: 0.34, tire: 'DRIFTLINE GRIP 240' },
+  kaido86: { rim: 0.72, spokes: 8, wIn: 0.021, wMid: 0.0165, wOut: 0.026, dish: 0.052, lipW: 0.026, concave: 0.016, split: false, forged: true, brake: 'sport', color: '#a3813f', side: '#4d3c1c', lip: '#e6e8ea', rough: 0.3, tire: 'DRIFTLINE GRIP 200' },
+  brawlerV8: { rim: 0.78, spokes: 10, wIn: 0.018, wMid: 0.0125, wOut: 0.026, dish: 0.04, lipW: 0.013, concave: 0.034, split: false, forged: true, brake: 'sport', color: '#6f5a3e', side: '#2a2219', lip: '#85704f', rough: 0.34, tire: 'DRIFTLINE GRIP 240' },
   raijinGt: { rim: 0.77, spokes: 6, wIn: 0.033, wMid: 0.027, wOut: 0.05, dish: 0.03, lipW: 0.014, concave: 0.03, split: false, forged: true, brake: 'sport', color: '#8f959b', side: '#33373c', lip: '#c9ced2', rough: 0.3, tire: 'DRIFTLINE GRIP 235' },
 };
 const CALIPER = { kaido86: '#b5281f', brawlerV8: '#d6a21a', raijinGt: '#1f63c8' };

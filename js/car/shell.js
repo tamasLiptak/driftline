@@ -250,7 +250,7 @@ export class Body {
 
   /** Flank, shoulder and top surface of the left half. */
   skin() {
-    const cols = this.columns(), WALL = 24, ROUND = 6, CAP = 12, L = this.outline.length;
+    const cols = this.columns(), WALL = 30, ROUND = 6, CAP = 12, L = this.outline.length;
     const p = new THREE.Vector3(), n = new THREE.Vector3(), q = new THREE.Vector3(), o2 = { x: 0, z: 0, nx: 0, nz: 0 };
     const put = (o, uv) => { o.x = p.x; o.y = p.y; o.z = p.z; o.nx = n.x; o.ny = n.y; o.nz = n.z; [o.u, o.v] = uv; };
     /** Point on the rounded shoulder, a = 0 at the flank, π/2 on top. */
@@ -272,7 +272,8 @@ export class Body {
     };
     const lo = cols.map((s) => this.bottom(s)), hi = cols.map((s) => this.shoulder(s));
 
-    const rowY = (i, j) => lo[i] + (hi[i] - lo[i]) * (j / (WALL - 1));
+    // Rows keep their height over the wheel arches and end at the edge: slanted rows would give jagged reflections there.
+    const rowY = (i, j) => Math.max(lo[i], this.d.sill + (hi[i] - this.d.sill) * (j / (WALL - 1)));
     // Cells left out per opening: columns i0..i1, rows j0..j1.
     const gone = this.cuts.map((loop) => {
       const s = loop.map((p) => p[0]), y = loop.map((p) => p[1]), s0 = Math.min(...s), s1 = Math.max(...s), y0 = Math.min(...y), y1 = Math.max(...y);
@@ -291,7 +292,7 @@ export class Body {
     const flank = grid(cols.length, WALL + ROUND, (i, j, o) => {
       const s = cols[i];
       if (j < WALL) {
-        const y = lo[i] + (hi[i] - lo[i]) * (j / (WALL - 1));
+        const y = rowY(i, j);
         this.wall(s, y, 0, p); this.wallNormal(s, y, n);
         put(o, this.uvWall(s, y));
       } else {

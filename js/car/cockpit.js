@@ -8,6 +8,8 @@ import { createSteeringHands, createWheelMotion, WHEEL_RATIO } from './steeringH
 import { createArm } from './hands.js';
 import { interiorTextures, metricUv } from './interiorTextures.js';
 import { gtCabin, gtWheel } from './cockpitGt.js';
+import { retroCabin, retroWheel } from './cockpitRetro.js';
+import { muscleCabin, muscleWheel, twinHood } from './cockpitMuscle.js';
 
 const RIM = 0.17;            // m, rim radius (to the tube centre)
 const TUBE = 0.0175;         // m, rim tube radius
@@ -23,12 +25,13 @@ const BRAKE_LEN = 0.24;              // m, hydraulic drift handbrake lever on th
 const BRAKE_REST = 0.25, BRAKE_PULLED = -0.38; // rad about x: + leans the top forward
 const FILL = 2.6;            // cd, cabin fill light seen from the seat
 
-/** Per car: plain with a cage (kaido86), wider with orange accents (brawlerV8), grey with blue accents (raijinGt). */
+/** Per car: colours, and `cabin`, the builder of its dash, doors and steering wheel (CABINS; none = the plain one). */
 const STYLE = {
-  kaido86: { accent: '#b3261e', thread: 'grey', dash: '#26272a', panel: '#3a3c40', cloth: '#4a4c52', spoke: '#2b2d31', carbon: false },
-  brawlerV8: { accent: '#d06a1c', thread: 'orange', dash: '#1d1e21', panel: '#2a2b2f', cloth: '#303238', spoke: '#a3a8ae', carbon: true },
-  raijinGt: { accent: '#2a5db4', thread: 'blue', dash: '#24262a', panel: '#1d1f23', cloth: '#3a3f49', spoke: '#8d9399', carbon: true, gt: true },
+  kaido86: { accent: '#b3261e', thread: 'grey', dash: '#24262a', panel: '#3b4048', cloth: '#59636f', spoke: '#4a4e54', carbon: false, cabin: 'retro' },
+  brawlerV8: { accent: '#d06a1c', thread: 'orange', dash: '#1d1e21', panel: '#2a2b2f', cloth: '#303238', spoke: '#a3a8ae', carbon: false, cabin: 'muscle' },
+  raijinGt: { accent: '#2a5db4', thread: 'blue', dash: '#24262a', panel: '#1d1f23', cloth: '#3a3f49', spoke: '#8d9399', carbon: true, cabin: 'gt' },
 };
+const CABINS = { gt: [gtCabin, gtWheel], retro: [retroCabin, retroWheel], muscle: [muscleCabin, muscleWheel] };
 
 /**
  * @param {object} seat cabin measurements from buildModel (eye, wheel, header, dashTop, dashRear, outline, floor, side, seatZ)
@@ -58,7 +61,7 @@ export function createCockpit(seat, spec) {
   const spin = new THREE.Group();
   mount.add(spin);
   const W = { rim: new Bucket(), spoke: new Bucket(), dark: new Bucket(), marker: new Bucket() };
-  if (style.gt) gtWheel(W, { rim: RIM, tube: TUBE, dish: DISH });
+  if (style.cabin) CABINS[style.cabin][1](W, { rim: RIM, tube: TUBE, dish: DISH });
   else {
   W.rim.add(new THREE.TorusGeometry(RIM, TUBE, 24, 96));
   // Three drilled spokes (9, 3 and 6 o'clock), dished: the hub sits DISH in front of the rim.
@@ -79,7 +82,7 @@ export function createCockpit(seat, spec) {
   W.marker.add(new THREE.TorusGeometry(0.03, 0.0022, 6, 32).translate(0, 0, DISH - 0.0165));
   }
   // Top-centre marker band.
-  if (!style.gt) W.marker.add(new THREE.TorusGeometry(RIM, TUBE * 1.06, 16, 6, 0.12).rotateZ(Math.PI / 2 - 0.06));
+  if (!style.cabin) W.marker.add(new THREE.TorusGeometry(RIM, TUBE * 1.06, 16, 6, 0.12).rotateZ(Math.PI / 2 - 0.06));
   const wheelMats = { rim: leather, spoke: spokeMat, dark, marker };
   for (const [name, b] of Object.entries(W)) {
     const mesh = new THREE.Mesh(keep(b.build()), wheelMats[name]);
@@ -88,7 +91,7 @@ export function createCockpit(seat, spec) {
   }
   // Column and quick release into the dash.
   const column = new Bucket();
-  column.add(new THREE.CylinderGeometry(0.024, 0.03, 0.24, 14).rotateX(Math.PI / 2).translate(0, 0, DISH + 0.14));
+  column.add(new THREE.CylinderGeometry(0.024, 0.03, 0.1, 18).rotateX(Math.PI / 2).translate(0, 0, DISH + 0.07));
   column.add(new THREE.CylinderGeometry(0.034, 0.034, 0.03, 20).rotateX(Math.PI / 2).translate(0, 0, DISH + 0.04));
   mount.add(new THREE.Mesh(keep(column.build()), dark));
   group.add(mount);
@@ -98,7 +101,7 @@ export function createCockpit(seat, spec) {
   own.push(dial);
   const glassMat = mat(S, { color: '#0b0d10', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.6, depthWrite: false });
   const gauge = new THREE.Group();
-  gauge.position.set(seat.wheel.x, seat.dashTop - 0.03, seat.dashRear - 0.02);
+  gauge.position.set(seat.wheel.x, seat.dashTop - (style.cabin === 'muscle' ? 0.043 : 0.03), seat.dashRear - 0.02);
   gauge.rotation.x = -0.24;
   const faceH = FACE_W * GAUGE_H / GAUGE_W;
   gauge.add(dial.group);
@@ -110,7 +113,7 @@ export function createCockpit(seat, spec) {
     bezel.add(new THREE.CylinderGeometry(r + 0.006, r + 0.006, 0.012, 40, 1, true).rotateX(Math.PI / 2).translate(x, y, 0.002));
     glass.add(new THREE.CircleGeometry(r + 0.002, 36).rotateY(Math.PI).translate(x, y, -0.007));
   }
-  gauge.add(new THREE.Mesh(keep(bezel.build()), chrome));
+  gauge.add(new THREE.Mesh(keep(bezel.build()), style.cabin === 'retro' ? dark : chrome));
   const glassMesh = new THREE.Mesh(keep(glass.build()), glassMat);
   glassMesh.renderOrder = 6;
   gauge.add(glassMesh);
@@ -118,7 +121,7 @@ export function createCockpit(seat, spec) {
   gauge.updateMatrix();
   const trim = buildCabinTrim(seat, spec, style, tex, gauge, mats, geos);
   group.add(trim.group);
-  if (trim.gt) own.push({ dispose() { for (const x of [...trim.gt.geos, ...trim.gt.mats, ...trim.gt.textures]) x.dispose(); } });
+  if (trim.own) own.push({ dispose() { for (const x of [...trim.own.geos, ...trim.own.mats, ...trim.own.textures]) x.dispose(); } });
   // Daylight bouncing around the cabin: a soft light over the driver's shoulder, on only from the seat (it is
   // always in the scene, so switching views does not rebuild shaders).
   const fill = new THREE.PointLight('#fff3e2', 0, 1.9, 1.6);
@@ -134,8 +137,8 @@ export function createCockpit(seat, spec) {
   lever.add(new THREE.CylinderGeometry(0.022, 0.022, 0.03, 16).rotateZ(Math.PI / 2));
   grip.add(new THREE.CylinderGeometry(0.019, 0.019, 0.1, 16).translate(0, BRAKE_LEN - 0.03, 0));
   grip.add(new THREE.SphereGeometry(0.021, 14, 10).translate(0, BRAKE_LEN + 0.02, 0));
-  if (style.gt) for (const y of [-0.076, 0.012]) lever.add(new THREE.CylinderGeometry(0.0205, 0.0205, 0.006, 20).translate(0, BRAKE_LEN + y, 0)); // metal rings on a leather grip
-  brake.add(new THREE.Mesh(keep(lever.build()), chrome), new THREE.Mesh(keep(grip.build()), style.gt ? leather : marker));
+  if (style.cabin) for (const y of [-0.076, 0.012]) lever.add(new THREE.CylinderGeometry(0.0205, 0.0205, 0.006, 20).translate(0, BRAKE_LEN + y, 0)); // metal rings on a leather grip
+  brake.add(new THREE.Mesh(keep(lever.build()), chrome), new THREE.Mesh(keep(grip.build()), style.cabin !== 'retro' ? leather : marker));
   group.add(brake);
   const brakeGrip = new THREE.Vector3(0, BRAKE_LEN - 0.03, 0); // the hand closes around the grip here, lever space
 
@@ -259,7 +262,7 @@ export function createCockpit(seat, spec) {
         a.arm.pose(a.shoulder, a.drawn, h.open);
       }
       dial.update(car);
-      trim.gt?.update(car);
+      trim.own?.update(car);
     },
 
     /** Arms and gauges only make sense from the driver's seat. */
@@ -305,7 +308,8 @@ function glyphTexture() {
 }
 
 function createDials(spec, style) {
-  const layout = [{ x: 74, y: 124, r: 50 }, { x: 236, y: 118, r: 102 }, { x: 418, y: 124, r: 78 }];
+  const twin = style.cabin === 'muscle'; // two big dials, the small one between their feet
+  const layout = twin ? [{ x: 256, y: 208, r: 42 }, { x: 118, y: 128, r: 112 }, { x: 394, y: 128, r: 112 }] : [{ x: 74, y: 124, r: 50 }, { x: 236, y: 118, r: 102 }, { x: 418, y: 124, r: 78 }];
   const [temp, tach, speedo] = layout;
   const faceH = FACE_W * GAUGE_H / GAUGE_W, px = FACE_W / GAUGE_W;
   const at = (x, y, z = 0) => new THREE.Vector3((0.5 - x / GAUGE_W) * FACE_W, (0.5 - y / GAUGE_H) * faceH, z);
@@ -319,6 +323,7 @@ function createDials(spec, style) {
   function face(d, ticks, label, red) {
     const g = b.createRadialGradient(d.x, d.y - d.r * 0.3, d.r * 0.1, d.x, d.y, d.r);
     g.addColorStop(0, '#1b1d21'); g.addColorStop(1, '#07080a');
+    if (twin && d !== temp) { g.addColorStop(0.72, '#0d0e11'); g.addColorStop(0.9, '#4a0d0a'); }
     b.fillStyle = g;
     b.beginPath(); b.arc(d.x, d.y, d.r, 0, Math.PI * 2); b.fill();
     if (red) {
@@ -359,9 +364,9 @@ function createDials(spec, style) {
   const GAUGE_LIFT = 1.5;
   const basic = (o) => { const m = new THREE.MeshBasicMaterial({ toneMapped: false, ...o }); m.color.multiplyScalar(GAUGE_LIFT); mats.push(m); return m; };
   const add = (g, m, pos) => { geos.push(g); const mesh = new THREE.Mesh(g, m); if (pos) mesh.position.copy(pos); group.add(mesh); return mesh; };
-  if (style.gt) {
-    // The hood is round: the face loses its upper corners, which hold no dial.
-    const w = FACE_W / 2, h = faceH / 2, c = 0.03, g = new THREE.ShapeGeometry(new THREE.Shape([[-w, -h], [w, -h], [w, h - c], [w - c, h], [c - w, h], [-w, h - c]].map(([x, y]) => new THREE.Vector2(x, y))));
+  if (style.cabin !== 'retro') {
+    // The hoods are round: the face loses the corners that hold no dial.
+    const w = FACE_W / 2, h = faceH / 2, c = 0.03, g = new THREE.ShapeGeometry(new THREE.Shape((twin ? twinHood(h + 0.002) : [[-w, -h], [w, -h], [w, h - c], [w - c, h], [c - w, h], [-w, h - c]]).map(([x, y]) => new THREE.Vector2(x, y))));
     const p = g.attributes.position, uv = g.attributes.uv;
     for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / FACE_W + 0.5, p.getY(i) / faceH + 0.5);
     add(g.rotateY(Math.PI), basic({ map: faceTex }));
@@ -450,7 +455,7 @@ function buildCabinTrim(seat, spec, style, tex, gauge, mats, geos) {
   const B = { dash: new Bucket(), panel: new Bucket(), cloth: new Bucket(), dark: new Bucket(), metal: new Bucket(), accent: new Bucket(), mirror: new Bucket(), seam: new Bucket() };
   if (style.carbon) B.carbon = new Bucket();
   const insert = B.carbon ?? B.dark;
-  const uv = (g, k = 10) => metricUv(g, k), lining = style.gt ? 30 : 12; // headliner cloth, repeats per metre
+  const uv = (g, k = 10) => metricUv(g, k), lining = style.cabin ? 30 : 12; // headliner cloth, repeats per metre
   /** Stitched seam strip of length `len` along x, facing −z (toward the driver). */
   const seam = (len, h = 0.005) => {
     const g = new THREE.PlaneGeometry(len, h).rotateY(Math.PI);
@@ -470,8 +475,8 @@ function buildCabinTrim(seat, spec, style, tex, gauge, mats, geos) {
     }
     return dashRear;
   };
-  let gt = null;
-  if (style.gt) gt = gtCabin({ B, seat, gauge, faceW: FACE_W, faceH: FACE_W * GAUGE_H / GAUGE_W, wide, uv, seam, surface, glassZ, pivot: brakePivot(seat) });
+  let own = null;
+  if (style.cabin) own = CABINS[style.cabin][0]({ B, seat, gauge, faceW: FACE_W, faceH: FACE_W * GAUGE_H / GAUGE_W, wide, uv, seam, surface, glassZ, pivot: brakePivot(seat) });
   else {
   B.dash.add(uv(surface(48, 12, (u, v, o) => {
     const x = (u * 2 - 1) * xmax, z = dashRear + (glassZ(Math.abs(x)) - dashRear) * v;
@@ -585,8 +590,8 @@ function buildCabinTrim(seat, spec, style, tex, gauge, mats, geos) {
     mesh.receiveShadow = true;
     out.add(mesh);
   }
-  if (gt) out.add(gt.group);
-  return { group: out, gt };
+  if (own) out.add(own.group);
+  return { group: out, own };
 }
 
 /**
