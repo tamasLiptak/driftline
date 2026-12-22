@@ -1,6 +1,7 @@
 // Sky dome, sun, sky light, fog and the environment map for reflections.
 import * as THREE from 'three';
 import { moodOf } from './moods.js';
+import { attachHaze, HAZE_GLSL, hazeUniforms } from './haze.js';
 
 /** Lightning: how fast a flash fades (1/s), and how much it lifts the sky light at full power. */
 const FLASH_FADE = 1 / 0.15, FLASH_FILL = 7;
@@ -20,44 +21,84 @@ const SKY_FRAG = /* glsl */`
   uniform vec3 uFog;
   uniform float uTime;
   uniform float uEnv;
-  uniform float uStars;
   uniform float uFlash;
   uniform sampler2D uNoise;
-  uniform vec3 uHorizon, uZenith, uGlow, uCloudDark, uCloudLit, uCloudSun, uDisc, uEnvSun, uEnvLine, uEnvGround0, uEnvGround1;
+  uniform vec3 uHorizon, uAway, uZenith, uGlow, uCloudDark, uCloudLit, uCloudSun, uGap, uDisc, uEnvSun, uEnvLine, uEnvGround0, uEnvGround1;
   uniform vec2 uGlowAmount, uCover;
+  uniform float uStars, uMoon, uCirrus, uVeil, uBow, uMeet;
   varying vec3 vDir;
+  ${HAZE_GLSL}
   float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
   float vn(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
   }
+  const mat2 TURN = mat2(0.8, 0.6, -0.6, 0.8);
+  // Heaps of cloud: baked noise at unrelated scales and angles, bent by a slow layer, so no tiling shows.
   float clouds(vec2 p) {
-    // Two layers of the baked noise at unrelated scales and angles, so no tiling shows.
-    return 0.64 * texture2D(uNoise, p * 0.075).r + 0.36 * texture2D(uNoise, mat2(0.8, 0.6, -0.6, 0.8) * p * 0.31).g;
+    p += (texture2D(uNoise, p * 0.031).ba - 0.5) * 1.6;
+    return 0.56 * texture2D(uNoise, p * 0.068).r + 0.27 * texture2D(uNoise, TURN * p * 0.19).g
+      + 0.12 * texture2D(uNoise, TURN * TURN * p * 0.53).b + 0.05 * texture2D(uNoise, p * 1.37).a;
   }
   void main() {
     vec3 d = normalize(vDir);
     float up = max(d.y, 0.0);
     float sd = max(dot(d, uSun), 0.0);
-    vec3 col = mix(uHorizon, uZenith, 1.0 - exp(-up * 3.4));
+    // 1 toward the sun, 0 on the far side of the sky.
+    float toward = dot(normalize(d.xz + 1e-5), normalize(uSun.xz + 1e-5)) * 0.5 + 0.5;
+    vec3 col = mix(mix(uAway, uHorizon, smoothstep(0.1, 0.95, toward)), uZenith, 1.0 - exp(-up * 3.4));
     col += uGlow * (uGlowAmount.x * pow(sd, 6.0) + uGlowAmount.y * pow(sd, 60.0));
-    if (uStars > 0.0 && uEnv < 0.5 && d.y > 0.04) {
-      // Point stars from a hashed grid of directions, fading toward the horizon, twinkling slowly.
+    float night = 0.0;
+    if (uStars > 0.0 && uEnv < 0.5 && d.y > 0.02) {
+      // Point stars from a hashed grid of directions: many faint, few bright, twinkling slowly; and the milky way.
       vec3 g = floor(d * 380.0);
-      float h = h21(g.xz + g.y * 17.0);
-      float star = step(0.9965, h) * (0.4 + 0.6 * h21(g.zy + 3.0)) * (0.75 + 0.25 * sin(uTime * 1.7 + h * 60.0));
-      col += vec3(0.85, 0.9, 1.0) * star * uStars * 0.9 * smoothstep(0.04, 0.3, d.y);
+      float h = h21(g.xz + g.y * 17.0), size = h21(g.zy + 3.0);
+      float band = exp(-pow(dot(d, vec3(0.52, 0.38, 0.765)) / 0.17, 2.0));
+      float star = step(0.9965 - 0.004 * band, h) * (0.12 + 1.5 * pow(size, 5.0)) * (0.75 + 0.25 * sin(uTime * 1.7 + h * 60.0));
+      vec2 q = vec2(atan(d.z, d.x), d.y * 1.6);
+      float dust = texture2D(uNoise, q * 0.45).r * texture2D(uNoise, q * 1.3 + 0.4).g;
+      night = uStars * smoothstep(0.02, 0.3, d.y);
+      col += (mix(vec3(0.7, 0.82, 1.0), vec3(1.0, 0.86, 0.7), size * size) * star + vec3(0.05, 0.055, 0.085) * band * smoothstep(0.12, 0.5, dust)) * night;
     }
-    if (d.y > 0.015) {
-      vec2 q = d.xz / (d.y + 0.16) * 1.5 + vec2(uTime * 0.0025, 0.0);
-      float c = clouds(q + 3.1);
-      float cover = smoothstep(uCover.x, uCover.y, c) * smoothstep(0.015, 0.16, d.y);
-      float under = clouds(q + 3.1 + uSun.xz * 0.22);
-      float lit = clamp(0.62 + (c - under) * 2.6, 0.25, 1.15);
-      vec3 cloud = mix(uCloudDark, uCloudLit, lit) + uCloudSun * pow(sd, 10.0) * 0.5;
-      col = mix(col, cloud, cover * 0.85);
+    if (uMoon > 0.0 && uEnv < 0.5) {
+      // The moon: a disc with dark seas, and a wide soft halo.
+      vec3 r = normalize(cross(uSun, vec3(0.0, 1.0, 0.0)));
+      vec2 m = vec2(dot(d, r), dot(d, cross(r, uSun))) / 0.021;
+      float disc = smoothstep(1.03, 0.95, length(m)) * step(0.5, sd);
+      float seas = 0.62 + 0.55 * smoothstep(0.3, 0.7, texture2D(uNoise, m * 0.11 + 0.37).r);
+      col = mix(col, uDisc * seas * (1.0 - 0.25 * dot(m, m)), disc * uMoon);
+      col += uGlow * uMoon * (0.35 * pow(sd, 700.0) + 0.09 * pow(sd, 40.0)) * (1.0 - disc);
+    }
+    if (d.y > 0.01) {
+      vec2 q = d.xz / (d.y + 0.16) * 1.5;
+      // High thin streaks of ice cloud.
+      float wisp = texture2D(uNoise, TURN * q * vec2(0.035, 0.16) + uTime * 0.0004).b * 0.65 + texture2D(uNoise, TURN * q * vec2(0.11, 0.6)).r * 0.35;
+      float thin = smoothstep(0.42, 0.85, wisp) * uCirrus * smoothstep(0.03, 0.3, d.y);
+      col = mix(col, uCloudLit + uCloudSun * pow(sd, 6.0), thin * 0.55);
+      q += vec2(uTime * 0.0035 + 3.1, 3.1);
+      float c = clouds(q);
+      float cover = smoothstep(uCover.x, uCover.y, c) * smoothstep(0.01, 0.12, d.y);
+      float under = clouds(q + uSun.xz * 0.24);
+      float body = smoothstep(uCover.x, uCover.y + 0.22, c);
+      // Bright where the cloud thins toward the sun, dark in its thick belly.
+      float lit = clamp(0.62 + (c - under) * 3.6 - 0.42 * body, 0.0, 1.15);
+      vec3 cloud = mix(uCloudDark, uCloudLit, lit) + uCloudSun * (pow(sd, 10.0) * 0.5 + pow(sd, 5.0) * (1.0 - body) * 0.9);
+      col = mix(col, cloud, cover * 0.94);
       col += vec3(0.55, 0.6, 0.75) * uFlash * (0.25 + 0.75 * cover) * (0.5 + lit);
+    }
+    // Under a closed deck: a band of light far out at the horizon, broken by falling rain.
+    col += uGap * exp(-up * 9.0) * (0.45 + 0.55 * toward);
+    if (uVeil > 0.0) {
+      float a = atan(d.z, d.x) + up * 0.35;
+      float shaft = 0.6 * texture2D(uNoise, vec2(a * 0.35, 0.31 + uTime * 0.0006)).r + 0.4 * texture2D(uNoise, vec2(a * 1.6, 0.77)).g;
+      col = mix(col, uCloudDark * 0.9, uVeil * smoothstep(0.42, 0.68, shaft) * exp(-up * 3.2));
+    }
+    if (uBow > 0.0) {
+      // Rainbow, 42 degrees around the point opposite the sun: red outside, violet inside, lighter within.
+      float t = (acos(clamp(-dot(d, uSun), -1.0, 1.0)) - 0.700) / 0.05;
+      vec3 bow = exp(-pow((vec3(0.80, 0.50, 0.24) - t) * 4.2, vec3(2.0))) + vec3(0.25, 0.0, 0.3) * exp(-pow((t - 0.06) * 6.0, 2.0));
+      col += (bow * 0.34 + 0.05 * smoothstep(0.3, -3.0, t) * step(t, 0.3)) * uBow * smoothstep(0.0, 0.05, d.y) * (0.5 + 0.7 * vn(d.xz * 5.0));
     }
     col += vec3(0.25, 0.28, 0.36) * uFlash * (1.0 - up) * 0.6;
     if (uEnv > 0.5) {
@@ -72,36 +113,37 @@ const SKY_FRAG = /* glsl */`
       gl_FragColor = vec4(col, 1.0);
       return;
     }
-    col += uDisc * smoothstep(0.9994, 0.99975, sd);
+    col += uDisc * smoothstep(0.9994, 0.99975, sd) * (1.0 - uMoon);
+    // Meet the haze of the land exactly at the horizon (the scene is drawn in linear light, js/fx/post.js).
+    col = mix(hazeColor(uFog, d), col, smoothstep(0.0, uMeet, d.y));
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
-    // Meet the fog colour exactly at the horizon (fog is applied after tone mapping).
-    gl_FragColor.rgb = mix(uFog, gl_FragColor.rgb, smoothstep(0.0, 0.17, d.y));
-    gl_FragColor.rgb += (h21(gl_FragCoord.xy) - 0.5) / 255.0;
+    gl_FragColor.rgb += (h21(gl_FragCoord.xy) - 0.5) / 255.0 * min(1.0, 4.0 * dot(gl_FragColor.rgb, vec3(0.33)) + 0.05);
   }
 `;
 
 function skyMaterial(env, noise, mood) {
-  const fog = new THREE.Color(mood.fog.color);
-  const srgb = fog.getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
   const k = mood.sky;
   return new THREE.ShaderMaterial({
     vertexShader: SKY_VERT,
     fragmentShader: SKY_FRAG,
     uniforms: {
-      uHorizon: { value: k.horizon }, uZenith: { value: k.zenith }, uGlow: { value: k.glow },
+      uHorizon: { value: k.horizon }, uAway: { value: k.away }, uZenith: { value: k.zenith }, uGlow: { value: k.glow },
       uGlowAmount: { value: new THREE.Vector2(...k.glowAmount) }, uCover: { value: new THREE.Vector2(...k.cover) },
       uCloudDark: { value: k.cloudDark }, uCloudLit: { value: k.cloudLit }, uCloudSun: { value: k.cloudSun },
       uDisc: { value: k.disc }, uEnvSun: { value: k.envSun }, uEnvLine: { value: k.envLine },
       uEnvGround0: { value: k.envGround[0] }, uEnvGround1: { value: k.envGround[1] },
       uSun: { value: mood.sunDir.clone() },
-      uFog: { value: new THREE.Vector3(srgb.r, srgb.g, srgb.b) },
+      uFog: { value: new THREE.Color(mood.fog.color) },
       uTime: { value: 0 },
       uEnv: { value: env ? 1 : 0 },
-      uStars: { value: k.stars ?? 0 },
+      uStars: { value: k.stars ?? 0 }, uMoon: { value: k.moon ?? 0 }, uCirrus: { value: k.cirrus ?? 0 },
+      uGap: { value: k.gap ?? new THREE.Color(0, 0, 0) }, uVeil: { value: k.veil ?? 0 }, uBow: { value: k.bow ?? 0 },
+      uMeet: { value: k.meet ?? 0.1 },
       uFlash: { value: 0 },
       uNoise: { value: noise },
+      ...hazeUniforms,
     },
     side: THREE.BackSide, depthWrite: false, fog: false,
   });
@@ -121,6 +163,7 @@ export function createSky(scene, quality, noise, look = 'day') {
 
   const fog = new THREE.Fog(mood.fog.color, mood.fog.near, mood.fog.far);
   scene.fog = fog;
+  const haze = attachHaze(scene, { sunDir: SUN_DIR, glow: mood.haze.glow, mist: mood.haze.mist, mistHeight: mood.haze.height });
 
   const sun = new THREE.DirectionalLight(mood.sunColor, mood.sunIntensity);
   const size = quality === 'low' ? 1024 : quality === 'high' ? 4096 : 2048;
@@ -180,6 +223,7 @@ export function createSky(scene, quality, noise, look = 'day') {
       dome.material.uniforms.uTime.value += dt;
       dome.position.set(focus.x, focus.y * 0.2, focus.z);
       f.set(focus.x, focus.y, focus.z);
+      haze.setBase(focus.y);
       const r = f.dot(right), u = f.dot(upv);
       f.addScaledVector(right, Math.round(r / texel) * texel - r);
       f.addScaledVector(upv, Math.round(u / texel) * texel - u);
@@ -196,6 +240,7 @@ export function createSky(scene, quality, noise, look = 'day') {
       fill.dispose();
       if (env && scene.environment === env.texture) scene.environment = null;
       env?.dispose();
+      haze.dispose();
       if (scene.fog === fog) scene.fog = null;
       delete scene.userData.tone;
     },

@@ -226,6 +226,18 @@ const SpeedBlurShader = {
     }`,
 };
 
+/** Size of the frame copy for the drops on the glass, and its shader: four taps, bright points capped so drops do not flicker. */
+const VIEW_W = 480, VIEW_H = 270;
+const ViewShader = {
+  name: 'DriftlineView', blending: THREE.NoBlending, depthTest: false, depthWrite: false,
+  vertexShader: CopyShader.vertexShader,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    vec3 tap(vec2 o) { return min(texture2D(tDiffuse, vUv + o / vec2(${VIEW_W}.0, ${VIEW_H}.0)).rgb, vec3(4.0)); }
+    void main() { gl_FragColor = vec4(0.25 * (tap(vec2(-0.25)) + tap(vec2(0.25)) + tap(vec2(-0.25, 0.25)) + tap(vec2(0.25, -0.25))), 1.0); }`,
+};
+
 /** Draws the scene into its own MSAA target; copies it on unless GTAO reads it directly. */
 class ScenePass extends Pass {
   constructor() {
@@ -389,6 +401,12 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
   for (const p of [scenePass, gtao, ssr, bloom, grade, blur, output]) composer.addPass(p);
   const byName = { render: scenePass, gtao, ssr, bloom, grade, blur, output };
   let wet = false;          // setWet: the road is wet, reflections are worth their cost
+  // Small copy of the last frame in linear light: rain drops on the car's glass show it upside down.
+  const view = new THREE.WebGLRenderTarget(VIEW_W, VIEW_H, { type: THREE.HalfFloatType, depthBuffer: false });
+  view.texture.name = 'post.view';
+  const viewMaterial = new THREE.ShaderMaterial(ViewShader);
+  viewMaterial.uniforms = { tDiffuse: { value: scenePass.target.texture } };
+  const viewQuad = new FullScreenQuad(viewMaterial);
 
   let current = tierOf(tier);
   let blurAllowed = true;
@@ -429,6 +447,13 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
     blur.uniforms.aspect.value = aspect;
   }
 
+  function copyView() {
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(view);
+    viewQuad.render(renderer);
+    renderer.setRenderTarget(prev);
+  }
+
   applyTier();
   setAspect();
 
@@ -447,6 +472,9 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
     /** Reflections run now: the road must then mark its wet pixels (js/world/road.js wetMarks). */
     get ssr() { return ssr.enabled; },
 
+    /** Texture of the last frame drawn with opts.glass, small and in linear light. */
+    get view() { return view.texture; },
+
     /** Colour grade and bloom of a mood (Mood.grade). */
     setGrade(g) { chosen = g ?? NEUTRAL; },
 
@@ -464,9 +492,10 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
 
     /**
      * Draw a frame. scene and camera may change from call to call (race, attract, showroom).
-     * opts.grade overrides the grade for this frame (the showroom has its own).
+     * opts.grade overrides the grade for this frame (the showroom has its own). opts.glass keeps a small copy
+     * of this frame in `view` for the rain drops of the next one.
      */
-    render(scene, camera, { speed01 = 0, boost = 0, cockpit = false, grade: frameGrade = null, nitro = 0 } = {}) {
+    render(scene, camera, { speed01 = 0, boost = 0, cockpit = false, grade: frameGrade = null, nitro = 0, glass = false } = {}) {
       scenePass.scene = scene;
       scenePass.camera = camera;
       applyGrade(frameGrade ?? chosen);
@@ -485,8 +514,10 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
         composer.render(0);
         applyTier();
         blur.enabled = blurOn;
+        copyView();
       }
       composer.render(0);
+      if (glass) copyView();
     },
 
     /**
@@ -525,6 +556,9 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
 
     dispose() {
       for (const pass of Object.values(byName)) pass.dispose();
+      view.dispose();
+      viewMaterial.dispose();
+      viewQuad.dispose();
       composer.dispose();
     },
   };

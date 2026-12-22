@@ -41,7 +41,7 @@ tier Low / Medium / High (default Medium, which keeps every track under 7 ms per
 
 The Mood column is each track's default. On the track screen, Time (morning, noon, afternoon, dusk, night) and
 Weather (clear, cloudy, drizzle, heavy rain, storm) can be picked per track and are saved. Drizzle makes the road
-damp, heavy rain and storm make it wet with puddles: less grip, so records and ghosts are kept per road state.
+damp (and can bring a rainbow by day), heavy rain and storm make it wet with puddles: less grip, so records and ghosts are kept per road state.
 Storms bring lightning and thunder. On High, wet roads get real reflections; Medium and Low fake the shine.
 An online room uses the time and weather its creator picked.
 

@@ -61,7 +61,7 @@ export function createCarView(scene, spec, { build, color } = {}) {
   const cockpit = createCockpit(model.seat, spec);
   model.group.add(cockpit.group);
   cockpit.setActive(false);
-  // Rain drops on the windscreen, drawn only from the driver's seat.
+  // Rain on the windscreen and side windows, and the wipers; drawn only from the driver's seat.
   const drops = createGlassDrops(model.group, model.seat);
   let inCockpit = false;
   // Driver's eye in car space (+x left, +y up, +z forward, from the center of mass).
@@ -118,10 +118,12 @@ export function createCarView(scene, spec, { build, color } = {}) {
   return {
     group,
     eye,
-    /** Rain strength 0..1 on the windscreen (world look's rain); drawn only in the cockpit view. */
+    /** Rain strength 0..1 on the glass (world look's rain); drawn only in the cockpit view. */
     rain: 0,
     /** Tint of the drops: the light outside. */
     setDropTint(c) { drops.setTint(c); },
+    /** Small copy of the last frame that the drops bend (post.view), or null. */
+    setGlassScene(t) { drops.setScene(t); },
 
     /** Copy the CarState. dt only drives lamps, flames and the extra lean; 0 freezes them. */
     update(car, dt) {

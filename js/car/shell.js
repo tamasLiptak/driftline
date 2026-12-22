@@ -579,7 +579,9 @@ export function buildCabin(body, c) {
   // columns: last column index (rear centre); sideColumn: middle of the side windows; pillarA: columns of the
   // painted A-pillar between windscreen and side window.
   return { paint: out.paint.build(), trim: out.trim.build(), glass: out.glass.build(), base, roofAt, point, columns: N, sideColumn: A + COUNT[1] * 0.3,
-    pillarA: [f(c.cut.front), s(c.cut.a + 0.012)] };
+    pillarA: [f(c.cut.front), s(c.cut.a + 0.012)],
+    // Side windows of the left half as column ranges, front to rear.
+    windows: [[s(c.cut.a + 0.012), s(c.cut.b[0])], [s(c.cut.b[1]), s(c.cut.c - 0.012)]].filter(([a, b]) => b - a > 1) };
 }
 
 /** Box with rounded edges, centred at the origin. */

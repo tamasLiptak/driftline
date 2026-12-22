@@ -196,7 +196,7 @@ function loadTrack(id, force = false) {
   if (look.rain > 0) {
     // Streaks a little lighter than the air behind them.
     rainTint.set(look.fog.color).lerp(WHITE, 0.22).multiplyScalar(1.15);
-    rain = createRain(scene, { tier: worldTier });
+    rain = createRain(scene, { tier: worldTier, groundAt: track.heightAt });
     rain.setColor(rainTint);
   }
   post?.setWet(look.wet > 0);
@@ -1337,11 +1337,14 @@ function present(dt) {
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
   if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt);
   world.update(dt, car.pos);
-  rain?.setInside(!filming && chase.mode === 'cockpit');
+  const inside = !filming && chase.mode === 'cockpit', glass = inside && !!rain;
+  rain?.setInside(inside);
+  rain?.setBeam({ x: car.pos.x, y: car.pos.y + 0.1, z: car.pos.z }, car.forward, world.headlights ? 1 : 0);
   rain?.update(dt, camera, world.look.rain, world.look.wind);
   storm?.update(dt);
   game.view.rain = world.look.rain;
   if (rain) game.view.setDropTint(rainTint);
+  game.view.setGlassScene(glass ? post?.view ?? null : null);
   world.streaks?.update(camera, wetSpots(car, filming), world.look.wet);
   wetMarks.value = post?.ssr ? 1 : 0;
   if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode });
@@ -1350,7 +1353,8 @@ function present(dt) {
       speed01: car.speed / topSpeed(car.spec),
       boost: car.boosting ?? 0,
       nitro: filming ? 0 : game.nitro ?? 0, // the title and result backgrounds stay calm
-      cockpit: !filming && chase.mode === 'cockpit',
+      cockpit: inside,
+      glass,
     });
   } else renderer.render(scene, camera);
 }

@@ -746,13 +746,21 @@ the choice is saved and used by the next run there. Rain and storm wet the road 
 // js/world/moods.js: MOODS + morning, night (sky.stars, edgeMarkers, headlights, lamps); conditionsMood(time, weather) -> frozen Mood with
 //   wet, rain, wind 0..1, lightning, fog cap, darkening; clear = the time's base mood
 // js/world/world.js: createWorld(scene, track, { quality, time, weather }) -> + look (Mood), conditions, flash(power), streaks, streetLights
-// js/world/sky.js: createSky(scene, quality, noise, look) (Mood or name) -> + flash(power), flashLevel; stars at night
+// js/world/sky.js: createSky(scene, quality, noise, look) (Mood or name) -> + flash(power), flashLevel; two cloud layers, stars, moon, rain shafts, rainbow
+// js/world/haze.js: replaces the fog chunks of three.js for every material: glow toward the sun and ground mist on top of the plain fog.
+//   attachHaze(scene, { sunDir, glow, mist, mistHeight }) -> { setBase(y), dispose }; only that scene gets it (set in onBeforeRender, zero
+//   after), HAZE_GLSL hazeColor(base, dir) keeps sky and land in one colour. Import it before anything compiles (sky.js does).
+//   Mood.haze { glow, mist, height } and Mood.sky.away/cirrus/moon/gap/veil/bow/meet feed both.
 // js/world/road.js: roadWet = { value }, wetMarks = { value } (shader uniforms); createRoad(...).setWet(w)
 // js/world/puddles.js: createPuddles(scene, track) -> { mesh, setVisible, dispose }
 // js/world/streaks.js: createStreaks(scene) -> update(camera, lights [{ x, y, z, h, r, g, b, power, fx, fz }], wet), STREAK_MAX
-// js/fx/rain.js: createRain(scene, { tier, color, random }) -> update(dt, camera, intensity, wind), setVisible, setInside(on), setColor, dispose; RAIN_COUNTS
+// js/fx/rain.js: createRain(scene, { tier, color, random, groundAt }) -> update(dt, camera, intensity, wind), setVisible, setInside(on), setColor,
+//   setBeam(pos, dir, power) (headlights light the drops), splashes (only with groundAt), dispose; RAIN_COUNTS. Streaks follow the
+//   speed of the drop relative to the camera; a camera cut (> 140 m/s) is ignored.
 // js/world/storm.js: createStorm({ random, onFlash(power), onThunder(power, delay) }) -> update(dt), reset(); a strike every 8-20 s
-// js/car/glassDrops.js: createGlassDrops(parent, seat) -> update(dt, intensity, speed), setTint, setVisible, dispose; carView: view.rain, setDropTint(c)
+// js/car/glassDrops.js: createGlassDrops(parent, seat) -> update(dt, intensity, speed), setTint, setScene(texture|null), setVisible, dispose;
+//   wiperTiming(intensity) -> { sweep, period }. Lies on windscreen and side windows (seat.cabin.pillarA, .windows, .point); wipers are
+//   drawn in its shader. carView: view.rain, setDropTint(c), setGlassScene(t). post.render({ glass: true }) copies the frame into post.view for it.
 // js/fx/ssr.js: SsrPass (High only, wet roads); js/fx/post.js: PASSES.high + 'ssr', ssrOn(tier, wet), post.setWet(on), post.ssr
 // js/audio/audio.js: setWeather({ rain 0..1, wet }), thunder(power, delay), splash(power); counts.thunder, counts.splash, debug.weather
 // js/save.js: conditions(trackId), setConditions(trackId, c); best, record, zoneBest, setZoneBest, ghost, setGhost take a last `road`
