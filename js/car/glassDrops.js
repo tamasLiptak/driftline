@@ -200,6 +200,8 @@ export function createGlassDrops(parent, { cabin }) {
   let shown = true;
   return {
     mesh,
+    /** Called at the start of every wiper sweep with its length in s (the wiper sound), or null. */
+    onWipe: null,
     /** intensity 0..1 (rain strength), speed m/s. Safe with dt = 0. */
     update(dt, intensity, speed) {
       const k = Math.min(1, Math.max(0, intensity)), v = Math.abs(speed);
@@ -213,7 +215,9 @@ export function createGlassDrops(parent, { cabin }) {
       uniforms.uBack.value = (uniforms.uBack.value + dt * (0.05 + Math.min(v, 60) * 0.009)) % 1000;
       uniforms.uFill.value = 5.5 - 3.7 * k;
       const { sweep, period } = wiperTiming(k);
-      uniforms.uWipe.value.set((uniforms.uWipe.value.x + dt) % period, period, sweep);
+      const was = uniforms.uWipe.value.x, now = (was + dt) % period;
+      uniforms.uWipe.value.set(now, period, sweep);
+      if (was === 0 || now < was) this.onWipe?.(sweep);
     },
     setVisible(on) { shown = on; if (!on) mesh.visible = false; },
     /** Light outside: highlights on the drops, and their colour while there is no picture of the scene. */

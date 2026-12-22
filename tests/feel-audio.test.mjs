@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { CAR_SPECS } from '../js/physics/car.js';
-import { createAudio, whinePitch, CURB_STRIPE, squealSources } from '../js/audio/audio.js';
+import { createAudio, whinePitch, CURB_STRIPE, squealSources, rainMix } from '../js/audio/audio.js';
 import { SAMPLES, loadSamples } from '../js/audio/samples.js';
 import { TestAudioContext, seeded, withRandom, diff, rms, peak, db, nanCount, onsets, levels, bandPower, peakFrequency } from './helpers/webaudio.mjs';
 
@@ -559,4 +559,119 @@ test('weather audio: driving into a puddle splashes once, the call works too', (
   const { out: o3, audio: a3 } = render({ engine: null, seconds: 0.6, script: (t, c, a) => { if (t === 0) a.splash(1); } });
   assert.equal(a3.debug.counts.splash, 1);
   assert.ok(db(rms(o3, 0, at(0.3))) > -40, 'splash() is heard');
+});
+
+// --- weather recordings and wipers ---------------------------------------------------------------------
+
+const WEATHER_KEYS = ['rainLight', 'rainHeavy', 'thunder', 'splash1', 'splash2', 'splash3'];
+const rainOf = (samples, rain, seconds = 2, view) => render({ samples, view, engine: null, seconds, script: (t, c, a) => { if (t === 0) a.setWeather({ rain, wet: true }); } });
+
+test('weather recordings: they load, mono 44.1 kHz, under 1.6 MB together, the rain loops without a click', async () => {
+  let bytes = 0;
+  for (const k of WEATHER_KEYS) {
+    assert.ok(SAMPLES[k]?.url, k);
+    bytes += statSync(new URL(`../${SAMPLES[k].url}`, import.meta.url)).size;
+  }
+  assert.ok(bytes < 1.6 * 1024 * 1024, `${bytes} bytes`);
+  const samples = await realSamples();
+  for (const k of WEATHER_KEYS) {
+    assert.equal(samples[k]?.numberOfChannels, 1, k);
+    assert.equal(samples[k].sampleRate, 44100, k);
+  }
+  for (const k of ['rainLight', 'rainHeavy']) {
+    const x = samples[k].getChannelData(0), n = x.length;
+    let step = 0;
+    for (let i = 1; i < n; i++) step = Math.max(step, Math.abs(x[i] - x[i - 1]));
+    assert.ok(Math.abs(x[0] - x[n - 1]) < step * 0.8, `${k} jumps at the loop point`);
+  }
+});
+
+test('rain mix: light to heavy at equal power', () => {
+  for (const r of [0, 0.35, 0.7, 1]) { const m = rainMix(r); assert.ok(Math.abs(m.light ** 2 + m.heavy ** 2 - 1) < 1e-9, `power at ${r}`); }
+  assert.ok(rainMix(0.35).light > rainMix(0.35).heavy, 'drizzle is mostly the light recording');
+  assert.ok(rainMix(1).heavy > 0.99, 'a storm is the heavy one');
+  assert.ok(rainMix(0.8).heavy > rainMix(0.5).heavy);
+});
+
+test('rain with recordings: about as loud as the synthesized bed, steady, and gone at rain 0', async () => {
+  const samples = await realSamples();
+  for (const rain of [0.35, 0.8, 1]) {
+    const real = rainOf(samples, rain).out, synth = rainOf({}, rain).out;
+    assert.ok(peak(diff(real, synth)) > 0.005, 'the recording plays');
+    const a = db(rms(real, at(1), at(2))), b = db(rms(synth, at(1), at(2)));
+    assert.ok(Math.abs(a - b) < 3, `rain ${rain}: ${a.toFixed(1)} vs ${b.toFixed(1)} dB`);
+    assert.equal(nanCount(real), 0);
+  }
+  const { audio, ac } = rainOf(samples, 1, 1);
+  assert.ok(audio.debug.weather.voices > 0);
+  audio.setWeather({ rain: 0 });
+  ac.advance(1.5);
+  assert.equal(audio.debug.weather.voices, 0);
+  assert.ok(db(rms(ac.output, ac.output.length - at(0.3))) < -80);
+});
+
+test('rain: recordings that arrive while it rains take over; one missing keeps the synthesized bed', async () => {
+  const all = await realSamples();
+  const ac = new TestAudioContext({ sampleRate: SR });
+  let arrive;
+  const audio = createAudio({ context: ac, samples: new Promise((r) => { arrive = r; }) });
+  audio.unlock();
+  audio.setWeather({ rain: 1, wet: true });
+  ac.advance(1);
+  assert.equal(audio.debug.weather.recorded, false);
+  arrive(all);
+  await audio.loaded();
+  assert.equal(audio.debug.weather.recorded, true);
+  ac.advance(2);
+  const o = ac.output, levelAt = (t) => db(rms(o, at(t), at(t + 0.2)));
+  for (let t = 0.8; t < 2.8; t += 0.2) assert.ok(Math.abs(levelAt(t) - levelAt(0.7)) < 4, `no hole or jump at ${t.toFixed(1)} s: ${levelAt(t).toFixed(1)} dB`);
+  const { rainHeavy, ...rest } = all;
+  assert.equal(rainOf(rest, 1, 0.2).audio.debug.weather.recorded, false);
+});
+
+test('thunder recording: waits, never clips, two strikes differ, near ones crack', async () => {
+  const samples = await realSamples();
+  const strike = (delay, seconds, seed) => render({ samples, seed, engine: null, seconds, script: (t, c, a) => { if (t === 0) a.thunder(1.2, delay); } }).out;
+  const far = strike(1.2, 4);
+  assert.equal(nanCount(far), 0);
+  assert.ok(db(rms(far, 0, at(1.1))) < -80, 'silent before the delay');
+  assert.ok(db(rms(far, at(1.3), at(2.5))) > -30, `${db(rms(far, at(1.3), at(2.5)))}`);
+  assert.ok(peak(far) <= 0.95 && peak(strike(0, 1)) <= 0.95);
+  const synth = render({ engine: null, seconds: 4, script: (t, c, a) => { if (t === 0) a.thunder(1.2, 1.2); } }).out;
+  assert.ok(peak(diff(far, synth)) > 0.05, 'the recording plays');
+  const crack = (d) => bandPower(strike(d, d + 0.6), SR, [[2000, 8000]], at(d), 8192)[0];
+  assert.ok(crack(0.2) > crack(2.8) * 3);
+  const two = render({ samples, engine: null, seconds: 12, script: (t, c, a) => { if (t === 0 || Math.abs(t - 6) < FRAME / 2) a.thunder(1, 0.6); } }).out;
+  const k = Math.round(Math.round(6 / FRAME) * FRAME * SR);
+  assert.ok(peak(diff(two.slice(0, at(5)), two.slice(k, k + at(5)))) > 0.05, 'the second one sounds different');
+});
+
+test('puddle recordings: harder is louder, no two splashes in a row alike', async () => {
+  const samples = await realSamples();
+  const gap = Math.round(1.2 / FRAME);
+  const { out, audio } = render({ samples, engine: null, seconds: 6, script: (t, c, a) => { if (Math.round(t / FRAME) % gap === 0) a.splash(1); } });
+  assert.equal(nanCount(out), 0);
+  assert.ok(peak(out) <= 0.95 && peak(out) > 0.05, `peak ${peak(out)}`);
+  const picks = audio.debug.weather.splashes;
+  assert.ok(picks.length === 5 && new Set(picks).size > 1, `${picks}`);
+  for (let i = 1; i < picks.length; i++) assert.notEqual(picks[i], picks[i - 1]);
+  const hit = (p) => render({ samples, engine: null, seconds: 0.7, script: (t, c, a) => { if (t === 0) a.splash(p); } }).out;
+  assert.ok(db(rms(hit(1), 0, at(0.5))) > db(rms(hit(0.3), 0, at(0.5))) + 5);
+});
+
+test('wipers: a quiet swish up and back, only in the cockpit', async () => {
+  const wipe = (view, o = {}) => render({ engine: null, view, seconds: 1.6, script: (t, c, a) => { if (t === 0) a.wipe(1.2); }, ...o });
+  const { out, audio } = wipe('cockpit');
+  assert.equal(audio.debug.counts.wipe, 1);
+  assert.equal(nanCount(out), 0);
+  const l = (a, b) => db(rms(out, at(a), at(b)));
+  assert.ok(l(0.2, 0.45) > -65 && l(0.8, 1.05) > -65, `both strokes: ${l(0.2, 0.45).toFixed(1)}, ${l(0.8, 1.05).toFixed(1)} dB`);
+  assert.ok(l(1.45, 1.6) < -75, `over after the sweep: ${l(1.45, 1.6).toFixed(1)} dB`);
+  const rain = rainOf(await realSamples(), 1, 1.6, 'cockpit').out;
+  assert.ok(l(0.2, 0.45) < db(rms(rain, at(1), at(1.6))) - 3, 'under the storm rain');
+  assert.equal(peak(wipe('outside').out), 0);
+  assert.equal(wipe('outside').audio.debug.counts.wipe, 0);
+  const none = createAudio();
+  none.wipe(1);
+  assert.equal(none.debug.counts.wipe, 0);
 });

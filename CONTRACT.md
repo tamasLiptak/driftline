@@ -237,7 +237,7 @@ An entry with `loop: [start, end]` (seconds) is already seamless between these p
 
 Recordings (`js/audio/samples.js`, files in `audio/`, credits in `audio/CREDITS.md`):
 `loadSamples(ac)` fetches and decodes `SAMPLES` (`engineFour`, `sixIdle`, `sixLow`, `sixMid`, `sixHigh`, `tireSqueal`, `tireSqueal2`, `nitroIgnite`, `nitroGas`, `nitroFlame`, `nitroBang`, `nitroEnd`,
-`handbrake`, `shifter`, `thud`, `fireRoar`) once after unlock; a file
+`handbrake`, `shifter`, `thud`, `fireRoar`, `rainLight`, `rainHeavy`, `thunder`, `splash1`-`splash3`) once after unlock; a file
 that fails to load is just missing and the synthesized sound plays alone. The engine gets them through
 `createEngineVoice(ac, dest, noise, spec, samples)` and, when loading finishes later, `voice.setSamples(samples)`.
 
@@ -251,6 +251,11 @@ crossfades of 80-120 ms, per-grain rate and level jitter) over the synthesized r
 squeal stays at a quarter level, its tones only play while the recording is missing. Habituation: in a
 steady drift the squeal settles 6 dB lower and darker within about 3 s; a change in slip or slip angle
 (initiation, transition, direction change) brings it back within 0.3 s. Wet, gravel and grass as before.
+
+Weather: `setWeather` mixes `rainLight` and `rainHeavy` by `rainMix(rain)` (equal power), each looped twice at slightly different
+speeds; if one is missing, or until they arrive, three noise bands play. `thunder` plays its recording slower and duller with distance over
+a synthesized rumble, near strikes crack first. `splash` picks one of three recordings, never the last one again. Wipers are synthesized:
+`wipe(sweep)` is called by the glass drops at the start of every sweep and is heard only in the cockpit view.
 
 Reverb: one ConvolverNode fed by the loops (0.6) and sfx (1.0) buses through a 180 Hz highpass, returning
 into the volume stage. Impulses are generated in code (stereo, 1.0-1.6 s) and swapped on change with a short
@@ -758,11 +763,12 @@ the choice is saved and used by the next run there. Rain and storm wet the road 
 //   setBeam(pos, dir, power) (headlights light the drops), splashes (only with groundAt), dispose; RAIN_COUNTS. Streaks follow the
 //   speed of the drop relative to the camera; a camera cut (> 140 m/s) is ignored.
 // js/world/storm.js: createStorm({ random, onFlash(power), onThunder(power, delay) }) -> update(dt), reset(); a strike every 8-20 s
-// js/car/glassDrops.js: createGlassDrops(parent, seat) -> update(dt, intensity, speed), setTint, setScene(texture|null), setVisible, dispose;
+// js/car/glassDrops.js: createGlassDrops(parent, seat) -> update(dt, intensity, speed), setTint, setScene(texture|null), setVisible, onWipe(sweep)|null, dispose;
 //   wiperTiming(intensity) -> { sweep, period }. Lies on windscreen and side windows (seat.cabin.pillarA, .windows, .point); wipers are
-//   drawn in its shader. carView: view.rain, setDropTint(c), setGlassScene(t). post.render({ glass: true }) copies the frame into post.view for it.
+//   drawn in its shader. carView: view.rain, setDropTint(c), setGlassScene(t), setOnWipe(fn). post.render({ glass: true }) copies the frame into post.view for it.
 // js/fx/ssr.js: SsrPass (High only, wet roads); js/fx/post.js: PASSES.high + 'ssr', ssrOn(tier, wet), post.setWet(on), post.ssr
-// js/audio/audio.js: setWeather({ rain 0..1, wet }), thunder(power, delay), splash(power); counts.thunder, counts.splash, debug.weather
+// js/audio/audio.js: setWeather({ rain 0..1, wet }), thunder(power, delay), splash(power), wipe(sweep s); rainMix(rain);
+//   counts.thunder, counts.splash, counts.wipe, debug.weather { rain, wet, voices, recorded, splashes }
 // js/save.js: conditions(trackId), setConditions(trackId, c); best, record, zoneBest, setZoneBest, ghost, setGhost take a last `road`
 //   argument (default 'dry'); the dry keys are the old keys, other roads append '|damp' or '|wet'
 // js/ui/hud.js: recordLabel(pass, road); setTrack({ ..., road })

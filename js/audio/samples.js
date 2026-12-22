@@ -37,6 +37,16 @@ export const SAMPLES = {
   thud: { url: 'audio/thud.wav' },
   /** Low flame roar, seamless 2.5 s loop, almost all energy below 150 Hz. Optional layer under the nitro hiss. */
   fireRoar: { url: 'audio/fire-roar.wav' },
+  /** Light rain, seamless 5.7 s loop; the gain brings it to the RMS of the heavy one. */
+  rainLight: { url: 'audio/rain-light.wav', gain: 1.88 },
+  /** Heavy rain, seamless 5 s loop. */
+  rainHeavy: { url: 'audio/rain-heavy.wav' },
+  /** Thunder, 3.95 s: loud in the first 1.3 s, rolls on, a second swell at 3 s. Almost nothing above 2 kHz. */
+  thunder: { url: 'audio/thunder.wav' },
+  /** Water splashes, 0.4-0.7 s. A car pushes more water than these: play them slower. */
+  splash1: { url: 'audio/splash-1.wav' },
+  splash2: { url: 'audio/splash-2.wav', gain: 1.25 },
+  splash3: { url: 'audio/splash-3.wav' },
 };
 
 /**

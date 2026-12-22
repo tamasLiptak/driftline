@@ -122,6 +122,8 @@ export function createCarView(scene, spec, { build, color } = {}) {
     rain: 0,
     /** Tint of the drops: the light outside. */
     setDropTint(c) { drops.setTint(c); },
+    /** Called at the start of every wiper sweep with its length in s, or null. */
+    setOnWipe(fn) { drops.onWipe = fn; },
     /** Small copy of the last frame that the drops bend (post.view), or null. */
     setGlassScene(t) { drops.setScene(t); },
 

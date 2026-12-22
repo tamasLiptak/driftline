@@ -160,3 +160,18 @@ test('glass drops: runners fall when parked and stream back when driving; time s
   assert.equal(u.uTime.value, t);
   drops.dispose();
 });
+
+test('wipers: onWipe is called once at the start of every sweep, with its length', () => {
+  const drops = createGlassDrops(new THREE.Group(), { cabin }), calls = [];
+  drops.onWipe = (sweep) => calls.push(sweep);
+  const { sweep, period } = wiperTiming(0.8);
+  drops.update(0, 0.8, 20);
+  assert.equal(calls.length, 0, 'not while time stands still');
+  const seconds = period * 3.5;
+  for (let t = 0; t < seconds; t += 1 / 60) drops.update(1 / 60, 0.8, 20);
+  assert.equal(calls.length, 4);
+  for (const s of calls) assert.equal(s, sweep);
+  drops.update(1 / 60, 0, 20);
+  assert.equal(calls.length, 4, 'dry glass: no wiping');
+  drops.dispose();
+});

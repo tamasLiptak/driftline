@@ -35,9 +35,16 @@ const HANDBRAKE = { pull: 0.5, release: 0.2, gap: 0.35 };
  * it recovers over `window` s. Outside the car the lever is mostly drowned out (`outside`). */
 const HANDBRAKE_HABIT = { window: 2.5, step: 0.72, floor: 0.32, outside: 0.45 };
 const BOTTOM = { compression: 0.9, rate: 2, gap: 0.25 }; // bottoming: above 90 %, rising > 2/s, <= 4/s per wheel
-const BUMP = { rate: 1.5, gap: 0.15 };
+const BUMP = { rate: 1.5, gap: 0.15 };                   // small bumps (cockpit only): rising > 1.5/s, per wheel
 /** Weather: rain bed level at full rain, thunder closer than `near` s cracks, puddle splash above `splash` m/s. */
-const WEATHER = { rain: 0.32, near: 1.2, splash: 6, splashGap: 0.25 };                  // small bumps (cockpit only): rising > 1.5/s, per wheel
+const WEATHER = { rain: 0.32, recorded: 2.25, near: 1.2, splash: 6, splashGap: 0.25 };
+const SPLASHES = ['splash1', 'splash2', 'splash3'];
+
+/** Levels of the light and the heavy rain recording for a rain strength 0..1, at equal power. */
+export function rainMix(rain) {
+  const x = clamp01((rain - 0.25) / 0.7) * Math.PI / 2;
+  return { light: Math.cos(x), heavy: Math.sin(x) };
+}
 
 /**
  * Gear whine pitch in Hz: rear wheel speed x gear ratio x final drive (the gearbox shaft speed) times the
@@ -248,7 +255,8 @@ export function createAudio(opts = {}) {
   const previewVoices = new Set(); // preview voices not stopped yet (one at most)
   let others = null;     // voices of the other cars in a room, built on first use
   const weather = { rain: 0, wet: false }; // setWeather(), remembered before unlock()
-  let rainVoice = null;  // { out, srcs } while rain plays
+  let rainVoice = null;  // { out, srcs, recorded, light, heavy } while rain plays
+  const splashes = [];   // the last few splash recordings played
   const habit = createHabituation();
   const lastPlayed = {};
   const rand = seededRandom(17); // variation of the newer sounds, kept off Math.random
@@ -259,7 +267,7 @@ export function createAudio(opts = {}) {
     comp: null, lastBottom: [-1, -1, -1, -1], lastBump: [-1, -1, -1, -1],
     puddle: false, lastSplash: -1,
   };
-  const counts = { thunder: 0, splash: 0, handbrake: 0, release: 0, knock: 0, bottom: [0, 0, 0, 0], land: 0, grains: { tireSqueal: 0, tireSqueal2: 0 }, nitro: { start: 0, resume: 0, end: 0, empty: 0 } };
+  const counts = { thunder: 0, splash: 0, wipe: 0, handbrake: 0, release: 0, knock: 0, bottom: [0, 0, 0, 0], land: 0, grains: { tireSqueal: 0, tireSqueal2: 0 }, nitro: { start: 0, resume: 0, end: 0, empty: 0 } };
   const running = () => ac !== null && !paused && (ac === opts.context || ac.state === 'running');
 
   // --- graph -----------------------------------------------------------------------------
@@ -464,51 +472,112 @@ export function createAudio(opts = {}) {
 
   // --- weather -------------------------------------------------------------------------------
   /**
-   * Rain bed: a fine hiss, the patter of drops on the road and a low wash, three noise bands from
-   * different points of the shared noise. Built when rain starts, stopped and dropped when it ends.
+   * Rain bed. With recordings: light and heavy rain, mixed by strength, each twice at slightly different
+   * speeds so that the loops never line up again. Without them: a fine hiss, the patter of drops on the road
+   * and a low wash, three noise bands from different points of the shared noise.
+   * Built when rain starts, rebuilt when the recordings arrive, stopped and dropped when it ends.
    */
-  function applyWeather() {
-    if (!g) return;
-    const t = ac.currentTime;
-    if (weather.rain > 0 && !rainVoice) {
-      const out = gain(0, g.view.rain);
-      const band = (type, freq, q, level, offset) => {
-        const src = ac.createBufferSource();
-        src.buffer = g.noise;
-        src.loop = true;
-        src.connect(filter(type, freq, q, gain(level, out)));
-        src.start(t, offset);
-        return src;
+  function buildRain(recorded) {
+    const t = ac.currentTime, out = gain(0, g.view.rain);
+    if (recorded) {
+      const shelf = filter('lowshelf', 320, 0, out); // takes back the rumble of the recording place
+      shelf.gain.value = -9;
+      const loops = (key) => {
+        const bus = gain(0, shelf), level = (SAMPLES[key].gain ?? 1) * Math.SQRT1_2;
+        return { bus, srcs: [1, 0.93].map((rate, i) => {
+          const src = ac.createBufferSource();
+          src.buffer = samples[key];
+          src.loop = true;
+          src.playbackRate.value = rate;
+          src.connect(gain(level, bus));
+          src.start(t, i * samples[key].duration * 0.45);
+          return src;
+        }) };
       };
-      rainVoice = { out, srcs: [band('bandpass', 5200, 0.6, 0.9, 0.3), band('bandpass', 1500, 0.9, 1.1, 1.4), band('lowpass', 420, 0.5, 1.6, 2.2)] };
+      const light = loops('rainLight'), heavy = loops('rainHeavy');
+      return { out, recorded, light: light.bus.gain, heavy: heavy.bus.gain, srcs: [...light.srcs, ...heavy.srcs] };
     }
+    const band = (type, freq, q, level, offset) => {
+      const src = ac.createBufferSource();
+      src.buffer = g.noise;
+      src.loop = true;
+      src.connect(filter(type, freq, q, gain(level, out)));
+      src.start(t, offset);
+      return src;
+    };
+    return { out, recorded, srcs: [band('bandpass', 5200, 0.6, 0.9, 0.3), band('bandpass', 1500, 0.9, 1.1, 1.4), band('lowpass', 420, 0.5, 1.6, 2.2)] };
+  }
+
+  function dropRain(tau) {
     if (!rainVoice) return;
-    set(rainVoice.out.gain, WEATHER.rain * weather.rain, 0.25);
-    if (weather.rain > 0) return;
-    const { out, srcs } = rainVoice;
+    const { out, srcs } = rainVoice, t = ac.currentTime;
     rainVoice = null;
     out.gain.cancelScheduledValues(t);
-    out.gain.setTargetAtTime(0, t, 0.08);
-    for (const s of srcs) { s.stop(t + 0.8); s.onended = () => s.disconnect(); }
-    if (ac !== opts.context) setTimeout(() => out.disconnect(), 1200);
+    out.gain.setTargetAtTime(0, t, tau);
+    for (const s of srcs) { s.stop(t + tau * 10); s.onended = () => s.disconnect(); }
+    if (ac !== opts.context) setTimeout(() => out.disconnect(), tau * 10000 + 400);
+  }
+
+  function applyWeather() {
+    if (!g) return;
+    if (!(weather.rain > 0)) { dropRain(0.08); return; }
+    const recorded = !!(samples.rainLight && samples.rainHeavy);
+    if (rainVoice && rainVoice.recorded !== recorded) dropRain(0.25); // the recordings just arrived: fade over
+    rainVoice ??= buildRain(recorded);
+    set(rainVoice.out.gain, WEATHER.rain * weather.rain * (recorded ? WEATHER.recorded : 1), 0.25);
+    if (!recorded) return;
+    const mix = rainMix(weather.rain);
+    set(rainVoice.light, mix.light, 0.05);
+    set(rainVoice.heavy, mix.heavy, 0.05);
   }
 
   /**
    * Thunder `delay` s after the flash (sound is slower than light). A near strike first cracks, high and
-   * short; every strike rolls: a low rumble that swells and fades over seconds, with a second roll behind it.
+   * short; every strike rolls: the recording, slower and duller the farther away it is, over a low rumble that
+   * swells and fades over seconds, with a second roll behind it. Without the recording the rumble plays alone.
    */
   function playThunder(power, delay) {
     const near = clamp01(1 - delay / WEATHER.near);
     const long = 2.4 + 1.6 * power;
     if (near > 0) burst(0.28, { type: 'highpass', freq: 2600, q: 0.6, level: 0.45 * power * near, when: delay, to: 1400 });
-    burst(long, { freq: 220, q: 0.8, level: 2.2 * power * (0.65 + 0.35 * near), when: delay, attack: 0.03 + 0.25 * (1 - near), to: 55, offset: spot() });
-    burst(long * 0.8, { freq: 140, q: 0.9, level: 1.6 * power, when: delay + 0.35 + 0.5 * rand(), attack: 0.3, to: 45, offset: spot() });
+    const under = samples.thunder ? 0.35 : 1; // level of the synthesized rumble
+    if (samples.thunder) {
+      const far = clamp01(delay / 5);
+      sample(samples.thunder, { rate: 1.05 - 0.25 * far + 0.12 * (rand() - 0.5), type: 'lowpass', freq: 3200 - 2400 * far, level: power * (0.62 - 0.2 * far), when: delay });
+    }
+    burst(long, { freq: 220, q: 0.8, level: 2.2 * under * power * (0.65 + 0.35 * near), when: delay, attack: 0.03 + 0.25 * (1 - near), to: 55, offset: spot() });
+    burst(long * 0.8, { freq: 140, q: 0.9, level: 1.6 * under * power, when: delay + 0.35 + 0.5 * rand(), attack: 0.3, to: 45, offset: spot() });
   }
 
-  /** Tires driving through standing water: a heavy slosh and a spray that hisses away. */
+  /**
+   * Tires driving through standing water: a heavy slosh and a spray that hisses away. With recordings one of
+   * them (never the last one again) plays slowed down over a quieter slosh.
+   */
   function playSplash(power) {
-    burst(0.35, { type: 'bandpass', freq: 1300, q: 0.9, level: 0.55 * power, to: 450, offset: spot() });
+    const keys = SPLASHES.filter((k) => samples[k] && k !== splashes.at(-1));
+    const key = keys[Math.floor(rand() * keys.length)];
+    if (key) {
+      splashes.push(key);
+      if (splashes.length > 8) splashes.shift();
+      sample(samples[key], { rate: 0.68 + 0.16 * rand(), type: 'lowpass', freq: 2500 + 6000 * power, level: 0.6 * power * (SAMPLES[key].gain ?? 1) });
+    }
+    burst(0.35, { type: 'bandpass', freq: 1300, q: 0.9, level: (key ? 0.25 : 0.55) * power, to: 450, offset: spot() });
+    if (key) return;
     burst(0.55, { type: 'highpass', freq: 3200, q: 0.5, level: 0.22 * power, when: 0.03, attack: 0.03, to: 2200, offset: spot() });
+  }
+
+  /**
+   * One wiper sweep of `sweep` s: rubber on wet glass up and back, a soft knock where the arms turn, the motor
+   * under it. Quiet and never quite the same, because it repeats for as long as it rains.
+   */
+  function playWipe(sweep) {
+    const half = sweep / 2, bus = g.mechShot;
+    for (const back of [0, 1]) {
+      const f = (back ? 820 : 980) * (0.92 + 0.16 * rand());
+      burst(half * 0.92, { type: 'bandpass', freq: f, to: f * 1.35, q: 1.1, level: 0.065 * (0.8 + 0.4 * rand()), when: back * half, attack: half * 0.35, bus, offset: spot() });
+      tone(88 + 5 * rand(), 0.06, { level: 0.03, to: 60, when: (back + 0.96) * half, attack: 0.006, bus });
+    }
+    burst(sweep, { type: 'lowpass', freq: 190, q: 1, level: 0.06, attack: sweep * 0.2, bus, offset: spot() });
   }
 
   /** Cut nitro one-shots that are still ringing (stopEngine): a fresh bus takes over. */
@@ -583,6 +652,7 @@ export function createAudio(opts = {}) {
       samples = s && typeof s === 'object' ? s : {};
       setupGrains();
       setupRoar();
+      applyWeather();
       engine?.setSamples?.(samples);
       return samples;
     };
@@ -1072,7 +1142,7 @@ export function createAudio(opts = {}) {
      */
     get debug() {
       const previewing = !!preview && ac.currentTime < preview.end;
-      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0 }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
+      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0, recorded: !!rainVoice?.recorded, splashes: [...splashes] }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
     },
 
     /**
@@ -1217,6 +1287,13 @@ export function createAudio(opts = {}) {
       if (!running()) return;
       counts.thunder++;
       playThunder(clamp(Number.isFinite(power) ? power : 1, 0, 1.2), clamp(Number.isFinite(delay) ? delay : 0, 0, 6));
+    },
+
+    /** One sweep of the windscreen wipers, `sweep` s up and back; heard only in the cockpit view. */
+    wipe(sweep = 1.2) {
+      if (!running() || view !== 'cockpit') return;
+      counts.wipe++;
+      playWipe(clamp(Number.isFinite(sweep) ? sweep : 1.2, 0.4, 3));
     },
 
     /** Splash of a car through a puddle, power 0..1 (update() plays it by itself when a wheel enters one). */

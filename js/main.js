@@ -276,6 +276,7 @@ function useView(carId) {
   if (v) v.setLook(buildOf(carId), specOf(carId));
   else {
     v = createCarView(scene, specOf(carId), { build: buildOf(carId) });
+    v.setOnWipe((sweep) => audio.wipe(sweep));
     shareShadowDepth(v.group);
     views.set(carId, v);
     v.setVisible(true);
