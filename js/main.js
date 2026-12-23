@@ -15,6 +15,7 @@ import { audioParts, cleanBuild, recordClass } from './car/build.js';
 import { createBackfire } from './car/backfire.js';
 import { createNitro } from './fx/nitro.js';
 import { createWorld } from './world/world.js';
+import { loadPhotos, photosReady } from './world/photos.js';
 import { sceneryQuality } from './world/quality.js';
 import { createPost, GRAPHICS } from './fx/post.js';
 import { createChaseCamera, FOV_MIN, FOV_MAX } from './fx/camera.js';
@@ -31,6 +32,7 @@ import { createAttract } from './menu/attract.js';
 import { shareShadowDepth, revealAll, lightCount } from './fx/warmup.js';
 import { FRAME_SIZE } from './physics/frame.js';
 import { createRecorder, encodeGhost, decodeGhost, createGhostPlayer } from './game/ghost.js';
+import { createLeaves } from './fx/leaves.js';
 import { createGhostView } from './car/ghostView.js';
 import { trackZones, createZoneJudge } from './game/zones.js';
 import { createZoneMarks } from './world/zoneMarks.js';
@@ -127,7 +129,7 @@ let zones = [], zoneJudge = null, zoneMarks = null;
 
 let worldTier = null; // graphics tier the current world was built with
 /** Weather effects of the current world: falling rain (null when dry and clear) and storm lightning. */
-let rain = null, storm = null;
+let rain = null, storm = null, leaves = null;
 const rainTint = new THREE.Color(), WHITE = new THREE.Color('#ffffff');
 /** Lamps whose streaks show on a wet road this frame (world.streaks): a fixed pool, refilled each frame. */
 const spotPool = Array.from({ length: 64 }, () => ({ x: 0, y: 0, z: 0, h: 0, r: 0, g: 0, b: 0, power: 0, fx: 0, fz: 0 }));
@@ -199,6 +201,8 @@ function loadTrack(id, force = false) {
     rain = createRain(scene, { tier: worldTier, groundAt: track.heightAt });
     rain.setColor(rainTint);
   }
+  leaves?.dispose();
+  leaves = def.kind === 'pass' ? createLeaves(scene, { tier: worldTier, track, groundAt: track.heightAt }) : null;
   post?.setWet(look.wet > 0);
   weatherSound();
   if (look.lightning) storm = createStorm({ onFlash: (p) => world?.flash(p), onThunder: (p, delay) => audio.thunder?.(p, delay) });
@@ -250,6 +254,7 @@ const views = new Map(); // car views by id; only the current one is visible
 let backfire = null;
 const nitroFx = createNitro();
 
+loadPhotos(); // in the background; the pass uses them (js/world/photos.js)
 loadTrack(game.config.trackId);
 hud = createHud(ui, track, { zones });
 hud.setRecord(save.best(track.def.id, game.config.mode, classOf(), roadNow())?.time ?? null);
@@ -401,6 +406,7 @@ function startRun(config) {
 /** After any teleport: no smoke, no skid strip, no camera swing, no leftover time. */
 function clearMotion() {
   fx.clear();
+  leaves?.reset();
   bodies.release();            // put next to or into another car: no contact until they are apart
   hud?.clear();
   chase.snap(cars[0], track);
@@ -1028,6 +1034,7 @@ async function loadRun(config, session) {
     await frames();          // let the note paint before the build blocks the page
     if (rebuild) loadTrack(config.trackId, !other);
     startRun(config);
+    if (track.def.kind === 'pass') await photosReady(6000); // its photo surfaces; the drawn stand-ins do if they are late
     await warmUp();          // every shader of the race, in parallel where the driver can
     menu.loading(null);
   } else startRun(config);
@@ -1343,6 +1350,7 @@ function present(dt) {
   rain?.setBeam({ x: car.pos.x, y: car.pos.y + 0.1, z: car.pos.z }, car.forward, world.headlights ? 1 : 0);
   rain?.update(dt, camera, world.look.rain, world.look.wind);
   storm?.update(dt);
+  leaves?.update(dt, camera, car, online.active && !filming ? bodies.list : null, world.look);
   game.view.rain = world.look.rain;
   if (rain) game.view.setDropTint(rainTint);
   game.view.setGlassScene(glass ? post?.view ?? null : null);
@@ -1425,6 +1433,7 @@ menu.showTitle();
 // Compile the scene's shaders behind the boot screen, in parallel where the driver can, so the first frames do not.
 boot?.step('Preparing shaders', 0.88);
 await nextPaint();
+if (track.def.kind === 'pass') await photosReady(2500);
 await warmUp(); // the title drive, and with it the race shaders of this track and car
 requestAnimationFrame((t) => { last = t; frame(t); });
 frames().then(() => boot?.done());

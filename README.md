@@ -1,8 +1,8 @@
 # DRIFTLINE
 
 A 3D drift racing game for the browser. Race the clock: clean drifts charge a boost, a wall
-hit loses what the current drift has earned. Everything is generated in code, there is no
-build step, and the only asset files are recorded sounds in `audio/` and the UI fonts in `fonts/`.
+hit loses what the current drift has earned. All shapes are generated in code and there is no
+build step. The only asset files are CC0 photo textures in `textures/`, recorded sounds in `audio/` and the UI fonts in `fonts/`.
 
 **Status:** phase 3. Three cars (a lowered street-drift Kaido 86, a pro-drift widebody Brawler V8 and a boxy straight-six coupe, the Raijin GT), three tracks, a cockpit view with hand-over-hand steering, and a full
 menu: title screen, track choice, car turntable, garage, pause and result. In the garage (G or pad Y on the car
@@ -36,7 +36,7 @@ tier Low / Medium / High (default Medium, which keeps every track under 7 ms per
 | Track | Kind | Length | Mood |
 |---|---|---|---|
 | Redline Circuit | circuit, 3 laps | 2.1 km | sunny afternoon |
-| Kurogane Pass | narrow mountain pass, one downhill run, 8 hairpins, dense roadside | 4.9 km | dusk, headlights on |
+| Kurogane Pass | narrow mountain pass, one downhill run, 8 hairpins; cedar, blossom, bamboo, cherry and village sections, shrine, waterfall, tea house | 4.9 km | dusk, headlights on |
 | Proving Ground | circuit, 3 laps, with a practice pad | 1.6 km | day |
 
 The Mood column is each track's default. On the track screen, Time (morning, noon, afternoon, dusk, night) and

@@ -3,13 +3,14 @@
 // per metre so that every distance to the road is right. Everything that looks hard stands beyond
 // the wall line (collisions use track.walls); only flat things (the gutter) lie in front of it.
 import { seeded, noise2 } from './noise.js';
+import { sectionMix, pickSpecies, inView } from './passSections.js';
 
 /** @typedef {'rock'|'retaining'|'gutter'|'undergrowth'|'delineator'|'chevron'|'warning'|'kmpost'|'pole'|'treeNear'} RoadsideKind */
 
 /** Kinds that look like hard obstacles: they never stand on the road or in front of a wall. */
 export const SOLID_KINDS = new Set(['rock', 'retaining', 'delineator', 'chevron', 'warning', 'kmpost', 'pole', 'treeNear']);
 
-/** Variants per kind (the renderer builds one mesh per variant). */
+/** Variants per kind. Rocks and near trees pick their shape while they are built. */
 export const VARIANTS = { rock: 4, retaining: 3, gutter: 1, undergrowth: 4, delineator: 2, chevron: 1, warning: 4, kmpost: 4, pole: 2, treeNear: 3 };
 
 const DENSITY = { low: 0.45, medium: 1, high: 1.4 };
@@ -17,17 +18,26 @@ const HAIRPIN_R = 30;        // corners tighter than this get chevrons
 const WARN_R = 45;           // corners tighter than this get a warning sign
 const GANTRY = 14;           // keep clear around the start and finish gantries, m along the road
 const LAMP_EVERY = 50;       // pass lamps (scenery.js): startDist + 10 + k * 50, valley side
-const VILLAGE = 650;         // last metres of the road: out of the forest
+/** Metres between near trees (at least, plus up to) per section. */
+const TREE_GAP = { cedar: [5, 6], blossom: [6, 8], bamboo: [2.6, 2.6], cherry: [6, 4], village: [13, 16] };
+/** Undergrowth per section: how dense, and shares of fern, grass, bush, bamboo. */
+const UNDER = {
+  cedar: [1, [0.62, 0.1, 0.24, 0.04]], blossom: [0.9, [0.22, 0.42, 0.36, 0]], bamboo: [0.8, [0.4, 0.14, 0.06, 0.4]],
+  cherry: [0.9, [0.12, 0.54, 0.34, 0]], village: [0.5, [0.05, 0.65, 0.3, 0]],
+};
 
 /**
  * @param {object} track contract Track of a pass
  * @param {'low'|'medium'|'high'} [quality]
  * @param {(x: number, z: number) => number} [heightAt] ground height, also beyond the bounds
+ * @param {(x: number, z: number) => boolean} [taken] places that stay free of rocks, walls, plants and poles
  * @returns {Array<{ kind: RoadsideKind, x: number, y: number, z: number, yaw: number, scale: number, variant: number, side: number, dist: number }>}
  *   yaw: rotation about +y; local +z points away from the road for ground items, toward the driver
  *   for signs (delineator, warning, kmpost) and toward the road for chevrons. `side` +1 left, -1 right.
+ *   `treeNear` items also have `species` (passSections.js) and `overhang`: the crown reaches over the road; their
+ *   variant is one of three shapes.
  */
-export function planRoadside(track, quality = 'medium', heightAt = track.heightAt) {
+export function planRoadside(track, quality = 'medium', heightAt = track.heightAt, taken = () => false) {
   const pts = track.points, n = pts.length, L = track.length;
   const density = DENSITY[quality] ?? 1;
   const out = [];
@@ -65,8 +75,8 @@ export function planRoadside(track, quality = 'medium', heightAt = track.heightA
   const lamps = [];
   for (let d = track.startDist + 10; d < L - 5; d += LAMP_EVERY) lamps.push(d);
   const nearLamp = (d, r = 2.5) => lamps.some((l) => Math.abs(l - d) < r);
-  /** 1 in the forest, falling to 0.2 toward the village at the bottom. */
-  const forest = (d) => 1 - 0.8 * Math.min(1, Math.max(0, (d - (L - VILLAGE)) / 250));
+  /** A value per section, blended at the borders. */
+  const blend = (d, of) => { const m = sectionMix(d); let v = 0; for (const id in m) if (m[id] > 0) v += m[id] * of(id); return v; };
 
   /** Ground position at road distance d, side s, lateral l (from the centerline). */
   const place = (d, s, l) => {
@@ -89,8 +99,12 @@ export function planRoadside(track, quality = 'medium', heightAt = track.heightA
   };
   const yawOut = (p, s) => Math.atan2(p.nx * s, p.nz * s);
   const yawBack = (p) => Math.atan2(-p.tx, -p.tz);
+  /** Kinds that make room for the named places (shrine, tea house ...). */
+  const yields = new Set(['rock', 'retaining', 'undergrowth', 'treeNear', 'pole']);
   const push = (kind, x, z, yaw, scale, variant, side, dist, lift = 0) => {
+    if (yields.has(kind) && taken(x, z)) return {};
     out.push({ kind, x: r3(x), y: r3(heightAt(x, z) + lift), z: r3(z), yaw: r3(yaw), scale: r3(scale), variant, side, dist: r3(dist) });
+    return out.at(-1);
   };
   const sideOf = (k) => (k ? -1 : 1);
 
@@ -162,7 +176,7 @@ export function planRoadside(track, quality = 'medium', heightAt = track.heightA
       const i = at(d);
       const k = off[0][i] > 0 && !rock[0][i] ? 0 : off[1][i] > 0 && !rock[1][i] ? 1 : -1;
       const want = noise2(d / 400, 3.7, 0, 41) > 0.42;
-      if (k < 0 || !want || inHairpin(d, 15) || nearLamp(d, 4) || nearGantry(d)) { run = -1; continue; }
+      if (k < 0 || !want || inHairpin(d, 15) || nearLamp(d, 4) || nearGantry(d) || inView(d, sideOf(k), 8)) { run = -1; continue; }
       if (run >= 0 && run !== k) { run = -1; nextP = d + 20; continue; }
       const s = sideOf(k);
       const { x, z, p } = place(d, s, off[k][i] + 1.9 + rnd() * 0.8);
@@ -214,7 +228,7 @@ export function planRoadside(track, quality = 'medium', heightAt = track.heightA
     }
   }
 
-  // ---- near tree row and undergrowth, both sides, thinning out toward the village
+  // ---- near tree row and undergrowth, both sides, by section; open in the views
   {
     const rnd = seeded(1201);
     for (let k = 0; k < 2; k++) {
@@ -223,21 +237,25 @@ export function planRoadside(track, quality = 'medium', heightAt = track.heightA
       for (let d = 1; d < L - 1; d += 0.5) {
         const i = at(d);
         if (!(off[k][i] > 0)) continue;
-        const o = off[k][i], f = forest(d);
+        const o = off[k][i];
         if (d >= nextT) {
-          nextT = d + (5.5 + rnd() * 7) / (Math.min(density, 1.1) * f);
-          if (!nearGantry(d) && !nearLamp(d, 3)) {
+          nextT = d + (blend(d, (id) => TREE_GAP[id][0]) + rnd() * blend(d, (id) => TREE_GAP[id][1])) / Math.min(density, 1.1);
+          const species = pickSpecies(d, rnd());
+          if (!nearGantry(d) && !nearLamp(d, 3) && !inView(d, s)) {
             const { x, z, p } = place(d, s, o + (rock[k][i] ? 1.0 + rnd() : 0.6 + rnd() * 1.4));
-            const lean = !rock[k][i] && rnd() < 0.35;
-            if (free(x, z, 0.5)) push('treeNear', x, z, yawOut(p, s), 0.8 + rnd() * 0.45, lean ? 2 : rnd() < 0.62 ? 0 : 1, s, d, -0.15);
+            const overhang = species === 'cherry' ? rnd() < 0.92 : (species === 'broadleaf' || species === 'maple') && !rock[k][i] && rnd() < 0.35;
+            const scale = 0.85 + rnd() * 0.35, variant = Math.floor(rnd() * 3);
+            if (free(x, z, 0.5)) Object.assign(push('treeNear', x, z, yawOut(p, s), scale, variant, s, d, -0.15), { species, overhang });
           }
         }
         if (d >= nextU) {
-          nextU = d + (1.4 + rnd() * 2.2) / (density * (0.35 + 0.65 * f));
-          const { x, z, p } = place(d, s, o + 0.15 + rnd() * rnd() * 3.2);
+          nextU = d + (1.4 + rnd() * 2.2) / (density * blend(d, (id) => UNDER[id][0]));
+          const { x, z, p } = place(d, s, o + (rock[k][i] ? 3.1 : 0.95) + rnd() * rnd() * 3.2); // on top of a rock face, not inside it
           track.project(x, z, undefined, proj);
           if (Math.abs(proj.lateral) > pts[proj.index].width / 2 + 0.6) {
-            const v = rock[k][i] ? (rnd() < 0.5 ? 0 : 2) : Math.floor(rnd() * 4);
+            let v = 0, r = rnd();
+            while (v < 3 && (r -= blend(d, (id) => UNDER[id][1][v])) >= 0) v++;
+            if (v === 3 && !(sectionMix(d).bamboo > 0.05 || sectionMix(d).cedar > 0.05)) v = 1;
             push('undergrowth', x, z, yawOut(p, s) + rnd() * 6.283, 0.7 + rnd() * 0.7, v, s, d, -0.05);
           }
         }

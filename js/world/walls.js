@@ -1,8 +1,9 @@
 // Barriers from track.walls: steel rails on posts, concrete blocks, tire stacks, rock faces (a pass).
 import * as THREE from 'three';
-import { scatter, extrudeProfile } from './instances.js';
-import { concreteTexture, rockTexture } from './textures.js';
-import { seeded } from './noise.js';
+import { scatter, extrudeProfile, bakeCells } from './instances.js';
+import { concreteTexture, noiseTexture } from './textures.js';
+import { seeded, noise2, fbm2, smooth, clamp01 } from './noise.js';
+import { rockMaterial, ribbon } from './ground.js';
 import { matteMaterial } from './matte.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
@@ -23,13 +24,60 @@ function tireStackGeometry(tires, height) {
   return new THREE.LatheGeometry(pts, 12);
 }
 
+/** Rock face, height 1: x = 0 is the wall line, +x the slope behind it. */
+const FACE = [[-0.12, 0], [-0.1, 0.09], [-0.08, 0.18], [-0.03, 0.3], [0.02, 0.42], [0.08, 0.58], [0.14, 0.69], [0.2, 0.8], [0.27, 0.87], [0.34, 0.93], [0.55, 1], [0.8, 0.98]];
+
+/** The rock faces of a pass: segments that touch are one face, 2.2 to 3.8 m high, with ledges and hollows cut into it. */
+function rockFaces(track, segments) {
+  const lines = [], pieces = [], at = {};
+  for (const w of segments) {
+    const line = lines.at(-1), end = line?.at(-1);
+    if (end && Math.hypot(end.x - w.x1, end.z - w.z1) < 1e-3) line.push({ x: w.x2, z: w.z2 });
+    else lines.push([{ x: w.x1, z: w.z1 }, { x: w.x2, z: w.z2 }]);
+  }
+  for (const line of lines) {
+    // Which side is the slope? The face must rise on the left of its direction to look at the road.
+    const a = line[line.length >> 1], b = line[(line.length >> 1) - 1], r = track.points[track.project(a.x, a.z, undefined, at).index];
+    if ((a.z - b.z) * (a.x - r.x) - (a.x - b.x) * (a.z - r.z) < 0) line.reverse();
+    const pts = [];
+    for (let i = 1; i < line.length; i++) {
+      const p = line[i - 1], q = line[i], n = Math.max(1, Math.round(Math.hypot(q.x - p.x, q.z - p.z) / 0.9));
+      for (let k = i === 1 ? 0 : 1; k <= n; k++) pts.push({ x: p.x + (q.x - p.x) * k / n, z: p.z + (q.z - p.z) * k / n });
+    }
+    let s = 0;
+    const rows = pts.map((p, i) => {
+      const f = pts[Math.max(0, i - 2)], g = pts[Math.min(pts.length - 1, i + 2)], l = Math.hypot(g.x - f.x, g.z - f.z), tx = (g.x - f.x) / l, tz = (g.z - f.z) / l;
+      if (i) s += Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z);
+      const tall = 2.2 + 1.6 * clamp01((fbm2(s * 0.13, line[0].x, 3, 0, 77) - 0.5) * 2 + 0.5);
+      return { ...p, tx, tz, s, tall, y: track.heightAt(p.x, p.z) };
+    });
+    pieces.push(...ribbon(rows.length, FACE.length + 1, (i, j, o) => {
+      const p = rows[i];
+      let out, y, slide = 0;
+      if (j === FACE.length) { // the back goes down to the slope behind
+        out = 3.1;
+        y = Math.min(p.tall, track.heightAt(p.x + p.tz * out, p.z - p.tx * out) - p.y) - 0.3;
+      } else {
+        const [fx, fy] = FACE[j], high = fy * (p.tall + 0.4) - 0.4, cut = smooth(0, 0.9, high);
+        // Hollows between blocks, and ledges: both only take rock away, the front stays where it was.
+        const block = fbm2(p.s * 0.45 + high * 0.25, high * 0.55 + line[0].z, 2, 0, 19), ledge = (high * 1.15 + 1.6 * noise2(p.s * 0.12, 3.3, 0, 29)) % 1;
+        out = fx * p.tall * 0.75 + cut * (0.75 * smooth(0.35, 0.75, block) + 0.22 * ledge * ledge);
+        y = high + cut * (noise2(p.s * 0.7, j * 1.9, 0, 37) - 0.5) * 0.3;
+        slide = cut * (noise2(p.s * 0.8, j * 2.3, 0, 43) - 0.5) * 0.7;
+      }
+      if (i === 0 || i === rows.length - 1) out += 1.2; // the ends turn into the slope
+      o.x = p.x + p.tz * out + p.tx * slide; o.y = p.y + y; o.z = p.z - p.tx * out + p.tz * slide;
+    }));
+  }
+  return pieces;
+}
+
 /** Build all walls with instancing. */
 export function createWalls(scene, track) {
   const group = new THREE.Group();
   const trash = [];
   const keep = (x) => { trash.push(x); return x; };
   const rails = [], posts = [], blocks = [], stacks = [], rocks = [];
-  const proj = { dist: 0, lateral: 0, index: 0, offRoad: false };
   const rnd = seeded(91);
   const dir = new THREE.Vector3(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), X = new THREE.Vector3();
   const basis = new THREE.Matrix4();
@@ -59,22 +107,7 @@ export function createWalls(scene, track) {
       list.push({ m: new THREE.Matrix4().compose(p, q, s), color });
     };
     if (w.rock) {
-      // Rock face leaning back into the slope: the segment runs so that local +X points away from the road.
-      const mx = (w.x1 + w.x2) / 2, mz = (w.z1 + w.z2) / 2;
-      const r = track.points[track.project(mx, mz, undefined, proj).index];
-      const ox = mx - r.x, oz = mz - r.z, flip = (w.z2 - w.z1) * ox - (w.x2 - w.x1) * oz < 0;
-      const n = Math.max(1, Math.round(len / 3));
-      for (let i = 0; i < n; i++) {
-        const u1 = (flip ? n - i : i) / n, u2 = (flip ? n - i - 1 : i + 1) / n;
-        const a = at(u1), b = at(u2), hgt = 2.2 + rnd() * 1.6;
-        dir.set(b.x - a.x, b.y - a.y, b.z - a.z);
-        const l = dir.length();
-        dir.divideScalar(l);
-        orient(dir);
-        p.set(a.x, a.y - 0.4, a.z).addScaledVector(dir, -0.25);
-        s.set(hgt * 0.75, hgt + 0.4, l + 0.5);
-        rocks.push({ m: new THREE.Matrix4().compose(p, q, s), color: tone(0.75 + rnd() * 0.4) });
-      }
+      rocks.push(w);
     } else if (w.kind === 'rail') {
       const n = Math.max(1, Math.round(len / 4));
       for (let i = 0; i < n; i++) piece(i / n, (i + 1) / n, w.h - 0.17, 1, 0.03, rails, tone(0.86 + rnd() * 0.14));
@@ -124,13 +157,11 @@ export function createWalls(scene, track) {
     sets.push(scatter(group, [{ geometry: keep(tireStackGeometry(Math.max(3, Math.round(tireH / 0.24)), 1)), far, material: rubber }], stacks, { cell: 70 }));
   }
   if (rocks.length) {
-    const tex = keep(rockTexture());
-    const mat = keep(matteMaterial({ map: tex }));
-    // Height 1, leaning back; x = 0 is the wall line, +x the slope behind it.
-    const prof = [[-0.12, 0], [-0.08, 0.18], [0.02, 0.42], [0.08, 0.58], [0.2, 0.8], [0.34, 0.93], [0.55, 1], [1.1, 1], [1.1, 0]];
-    const g = keep(extrudeProfile(prof));
-    for (let i = 0; i < g.attributes.uv.count; i++) g.attributes.uv.setXY(i, g.attributes.uv.getX(i) * 0.8, g.attributes.uv.getY(i) * 0.6);
-    sets.push(scatter(group, [{ geometry: g, material: mat }], rocks, opts));
+    const pieces = rockFaces(track, rocks);
+    const set = bakeCells(group, keep(rockMaterial(keep(noiseTexture()))), pieces, { cell: 220, hideAt: 480 });
+    for (const p of pieces) p.geometry.dispose();
+    for (const m of set.meshes) m.castShadow = m.receiveShadow = true;
+    sets.push(set);
   }
   scene.add(group);
   return { update(focus) { for (const x of sets) x.update(focus); }, dispose() { scene.remove(group); for (const x of sets) x.dispose(); for (const t of trash) t.dispose(); } };

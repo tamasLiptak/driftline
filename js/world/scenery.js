@@ -177,25 +177,21 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
     return wallDistance(track.walls, x, z, (bp.x - x) / d, (bp.z - z) / d) < d;
   };
 
-  // ---- trees. A pass runs through a dense cedar forest.
+  // ---- trees (circuits; a pass plants its own forest, forest.js)
   const leafy = [], conifers = [];
-  const want = pass
-    ? (quality === 'low' ? 900 : quality === 'high' ? 3200 : 2300)
-    : (quality === 'low' ? 260 : quality === 'high' ? 1100 : 750);
+  const want = pass ? 0 : quality === 'low' ? 260 : quality === 'high' ? 1100 : 750;
   const spanX = b.maxX - b.minX + 260, spanZ = b.maxZ - b.minZ + 260;
   for (let tries = 0; tries < want * 14 && leafy.length + conifers.length < want; tries++) {
     const x = b.minX - 130 + rnd() * spanX, z = b.minZ - 130 + rnd() * spanZ;
     const inside = x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ;
-    if (!clear(x, z, pass ? 6.5 : 8)) continue;
+    if (!clear(x, z, 8)) continue;
     if (inside && !outside(x, z)) continue;
     const clump = Math.sin(x * 0.045) * Math.cos(z * 0.051) + rnd() * 0.9;
-    if (clump < (pass ? -0.55 : 0.15)) continue;
-    const con = pass
-      ? Math.sin(x * 0.021 + 2) + Math.sin(z * 0.027) + (rnd() - 0.5) > -0.9
-      : Math.sin(x * 0.021 + 2) + Math.sin(z * 0.027) + (rnd() - 0.5) > 0.35;
-    const k = pass ? 0.95 + rnd() * 0.8 : 0.72 + rnd() * 0.75;
+    if (clump < 0.15) continue;
+    const con = Math.sin(x * 0.021 + 2) + Math.sin(z * 0.027) + (rnd() - 0.5) > 0.35;
+    const k = 0.72 + rnd() * 0.75;
     q.setFromAxisAngle(Y, rnd() * 6.283);
-    const tint = pass ? 0.62 + rnd() * 0.35 : 0.78 + rnd() * 0.4;
+    const tint = 0.78 + rnd() * 0.4;
     (con ? conifers : leafy).push({
       m: new THREE.Matrix4().compose(p.set(x, terrain.heightAt(x, z) - 0.15, z), q, s.set(k * (0.9 + rnd() * 0.2), k, k)),
       color: new THREE.Color(tint * (0.95 + rnd() * 0.25), tint, tint * 0.9),
@@ -205,10 +201,9 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
     if (!list.length) continue;
     const near = keep(treeParts(con)), far = keep(treeParts(con, true));
     const mat = keep(leafMaterial(keep(leafTexture(con))));
-    // At dusk the trees neither cast nor receive sun shadows: the low sun is weak, the saving is big.
     sets.push(scatter(group, [
-      { geometry: near, far, farAt: 35, material: mat, order: 2, cast: quality !== 'low' && !pass },
-    ], list, pass ? { cell: 130, receive: false, hideAt: (mood.fog?.far ?? 1e4) * 0.85 } : { cell: 120 }));
+      { geometry: near, far, farAt: 35, material: mat, order: 2, cast: quality !== 'low' },
+    ], list, { cell: 120 }));
   }
 
   // ---- light poles just behind the wall, alternating sides (circuits)

@@ -37,7 +37,9 @@ Load it before touching `js/car/*` for looks. It needs reference pictures in `de
   `index.html`. Keep r170 unless a migration is asked for; skill examples use newer releases and CDNs.
 - `js/physics/*` holds the approved driving feel. Do not change it. If drift does not beat grip,
   change the track layout first.
-- All visuals are generated in code. No real brands, logos, car model names or track names.
+- Shapes are generated in code; surfaces may use CC0 photo textures listed in `textures/CREDITS.md` (made with
+  `dev/textures.html`, each with a drawn stand-in, `js/world/photos.js`). No ready-made models. No real brands, logos,
+  car model names or track names.
 - Interfaces between modules are in `CONTRACT.md`. Keep it up to date.
 - Tests: `npm test` (Node `node --test`). Dev server: `npm start` on port 5174
   (Claude preview config "driftline" in the parent folder's `.claude/launch.json`).

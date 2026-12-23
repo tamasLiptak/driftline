@@ -11,10 +11,13 @@ import { createWalls } from './walls.js';
 import { createScenery } from './scenery.js';
 import { createRoadside } from './roadside.js';
 import { createVista } from './vista.js';
+import { createPlaces } from './places.js';
+import { createLife } from './life.js';
 import { sceneryQuality } from './quality.js';
 import { conditionsMood } from './moods.js';
 import { cleanConditions, moodOfTime } from './conditions.js';
 import { skyLight, skyRadiance } from './matte.js';
+import { setWind, stepWind } from './foliage.js';
 import { asphaltTextures, grassTexture, gravelTexture, noiseTexture } from './textures.js';
 
 /**
@@ -41,6 +44,7 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
   const terrain = createTerrain(scene, track, tex), walls = createWalls(scene, track);
   const scenery = createScenery(scene, track, terrain, quality, mood);
   const road = createRoad(scene, track, tex, terrain.material, terrain.fillAttr);
+  setWind(mood.wind);
   roadWet.value = mood.wet ?? 0;
   road.setWet(mood.wet ?? 0);
   const parts = [sky, terrain, road, walls, scenery];
@@ -49,10 +53,12 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
   const streaks = mood.wet > 0 ? createStreaks(scene) : null;
   if (puddles) parts.push(puddles);
   if (streaks) parts.push(streaks);
-  const roadside = pass ? createRoadside(scene, track, terrain, quality, mood) : null;
+  // Places first: they say where the forest and the roadside leave room.
+  const places = pass ? createPlaces(scene, track, terrain, quality, mood) : null;
+  const roadside = pass ? createRoadside(scene, track, terrain, quality, mood, places.taken) : null;
   const vista = pass ? createVista(scene, track, terrain, quality, mood) : null;
-  if (roadside) parts.push(roadside);
-  if (vista) parts.push(vista);
+  const life = pass ? createLife(scene, track, quality, conditions) : null;
+  for (const p of [places, roadside, vista, life]) if (p) parts.push(p);
   return {
     /** True at dusk, at night and in heavy rain: cars drive with their headlights on. */
     headlights: mood.headlights,
@@ -68,7 +74,7 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
     /** Real street lamp lights (for their streaks). */
     streetLights: scenery.streetLights ?? [],
     /** Move sky, shadows and lamp lights along. Safe with dt = 0. */
-    update(dt, focus) { sky.update(dt, focus); walls.update(focus); scenery.update(focus); roadside?.update(focus); vista?.update(dt, focus); },
+    update(dt, focus) { stepWind(dt); sky.update(dt, focus); walls.update(focus); scenery.update(focus); places?.update(dt, focus); roadside?.update(focus); vista?.update(dt, focus); life?.update(dt, focus); },
     dispose() {
       for (const p of parts) p.dispose();
       roadWet.value = 0;

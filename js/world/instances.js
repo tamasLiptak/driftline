@@ -116,7 +116,7 @@ export function extrudeProfile(profile, caps = true) {
  * @param {THREE.Group} parent
  * @param {THREE.Material} material
  * @param {{geometry: THREE.BufferGeometry, m: THREE.Matrix4, color?: THREE.Color}[]} pieces geometries need
- *   position, normal and uv; they are not disposed here (they are usually shared)
+ *   position, normal and uv (`aTree` is copied as well if they have it); they are not disposed here (they are usually shared)
  * @param {{cell?: number, hideAt?: number, order?: number}} [opts]
  */
 export function bakeCells(parent, material, pieces, { cell = CELL, hideAt = Infinity, order = -2 } = {}) {
@@ -131,6 +131,7 @@ export function bakeCells(parent, material, pieces, { cell = CELL, hideAt = Infi
     let nv = 0, ni = 0;
     for (const p of list) { const c = p.geometry.attributes.position.count; nv += c; ni += p.geometry.index ? p.geometry.index.count : c; }
     const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), col = new Float32Array(nv * 3);
+    const tree = list[0].geometry.attributes.aTree ? new Float32Array(nv * 3) : null;
     const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
     let o = 0, k = 0;
     for (const p of list) {
@@ -145,6 +146,7 @@ export function bakeCells(parent, material, pieces, { cell = CELL, hideAt = Infi
         if (U) { uv[(o + i) * 2] = U.getX(i); uv[(o + i) * 2 + 1] = U.getY(i); }
         col[(o + i) * 3] = r; col[(o + i) * 3 + 1] = gg; col[(o + i) * 3 + 2] = b;
       }
+      if (tree) tree.set(g.attributes.aTree.array, o * 3);
       if (g.index) for (let i = 0; i < g.index.count; i++) idx[k++] = g.index.getX(i) + o;
       else for (let i = 0; i < c; i++) idx[k++] = o + i;
       o += c;
@@ -154,6 +156,7 @@ export function bakeCells(parent, material, pieces, { cell = CELL, hideAt = Infi
     geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    if (tree) geo.setAttribute('aTree', new THREE.BufferAttribute(tree, 3));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, material);

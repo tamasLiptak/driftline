@@ -9,14 +9,14 @@ const { attachWebSocket } = require('./ws.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.wav': 'audio/wav',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.wav': 'audio/wav', '.webp': 'image/webp',
   '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
 };
 
 // The server is reachable from the LAN, so it serves only what the game and its dev pages load. Everything
 // else in the folder (.git, .claude, package.json, docs, CONTRACT.md, audio-sources ...) is never served.
 const ALLOWED_FILES = new Set(['index.html']);
-const ALLOWED_DIRS = new Set(['js', 'css', 'vendor', 'audio', 'fonts', 'dev']);
+const ALLOWED_DIRS = new Set(['js', 'css', 'vendor', 'audio', 'fonts', 'textures', 'dev']);
 
 /**
  * Path segments of a decoded request path, or null when it must be refused: dot segments ('.', '..', .git),

@@ -3,11 +3,15 @@
 // warning signs, distance posts, power poles with sagging wires and a near tree row. All instanced per kind
 // and variant, split into cells that are hidden beyond a per-kind distance.
 import * as THREE from 'three';
-import { scatter, merge, bakeCells } from './instances.js';
+import { merge, bakeCells } from './instances.js';
 import { matteMaterial } from './matte.js';
-import { seeded, fbm2, noise2 } from './noise.js';
-import { rockTexture, leafTexture } from './textures.js';
-import { treeParts, leafMaterial } from './scenery.js';
+import { seeded } from './noise.js';
+import { noiseTexture } from './textures.js';
+import { rockMaterial, wallMaterial, concreteAtlas, gutterTexture, rockShape, ROCK_SHAPES, WALL, chains, along, ribbon, sharp } from './ground.js';
+import { foliageCell } from './photos.js';
+import { foliageMaterial } from './foliage.js';
+import { plantTrees } from './forest.js';
+import { createTreeField } from './treeField.js';
 import { planRoadside } from './roadsidePlan.js';
 
 
@@ -22,112 +26,6 @@ function tex(c, { repeat = false, srgb = true, aniso = 4 } = {}) {
   t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   t.anisotropy = aniso;
   return t;
-}
-
-// The atlases never change: drawn on the first track load, reused by later ones (new textures each time,
-// the world disposes them as before).
-let retainingPixels = null, plantPixels = null;
-
-/** Retaining walls, three looks in one atlas (rows): concrete blocks, shotcrete with drains, stone masonry. */
-function retainingTexture() {
-  retainingPixels ??= drawRetaining();
-  return tex(retainingPixels);
-}
-
-function drawRetaining() {
-  const [c, g] = canvas(256, 768);
-  const rnd = seeded(303);
-  const img = g.createImageData(256, 768);
-  for (let y = 0; y < 768; y++) {
-    for (let x = 0; x < 256; x++) {
-      const row = Math.floor(y / 256), u = x / 256, v = (y % 256) / 256;
-      const n = fbm2(u * 8, v * 8 + row * 9, 4, 8, 61), f = rnd();
-      let r, gg, b;
-      if (row === 0) { // blocks: 4 x 3 grid, each block a slightly different tone, dark joints
-        const bx = Math.floor(u * 4), by = Math.floor(v * 3), tone = noise2(bx * 3.1, by * 5.7 + 2, 0, 5);
-        const joint = Math.min(Math.abs(u * 4 - Math.round(u * 4)), Math.abs(v * 3 - Math.round(v * 3))) < 0.018;
-        const k = joint ? 70 : 132 + (tone - 0.5) * 30 + (n - 0.5) * 34 + (f - 0.5) * 10;
-        r = k; gg = k - 1; b = k - 5;
-      } else if (row === 1) { // shotcrete: lumpy, damp streaks, drain holes in a grid
-        const streak = fbm2(u * 22, v * 1.5, 3, 22, 9);
-        let k = 118 + (n - 0.5) * 50 + (f - 0.5) * 16 - Math.max(0, streak - 0.55) * 90;
-        const hx = (u * 3) % 1 - 0.5, hy = (v * 2) % 1 - 0.5;
-        if (hx * hx + hy * hy < 0.0035) k = 30;
-        r = k * 0.96; gg = k; b = k * 0.93;
-      } else { // stone masonry: irregular cells
-        const cx = u * 6 + noise2(v * 5, u * 5, 0, 3) * 0.7, cy = v * 5 + noise2(u * 5, v * 5, 0, 4) * 0.7;
-        const fx = cx % 1, fy = cy % 1;
-        const edge = Math.min(fx, 1 - fx, fy, 1 - fy);
-        const tone = noise2(Math.floor(cx) * 1.7, Math.floor(cy) * 2.3, 0, 8);
-        const k = edge < 0.06 ? 52 : 96 + (tone - 0.5) * 50 + (n - 0.5) * 40;
-        r = k * 1.02; gg = k; b = k * 0.9;
-      }
-      const moss = Math.max(0, fbm2(u * 3, v * 3 + row, 3, 3, 71) - 0.6) * 3 * (1 - v * 0.6);
-      const i = (y * 256 + x) * 4;
-      img.data[i] = r * (1 - moss * 0.5); img.data[i + 1] = gg * (1 - moss * 0.12); img.data[i + 2] = b * (1 - moss * 0.6); img.data[i + 3] = 255;
-    }
-  }
-  g.putImageData(img, 0, 0);
-  return c;
-}
-
-/** Plants atlas, 2 x 2: fern, grass tuft, bush leaves, bamboo leaves. Transparent ground. */
-function plantTexture() {
-  const S = 512;
-  plantPixels ??= drawPlants(S);
-  const t = new THREE.DataTexture(plantPixels, S, S);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.generateMipmaps = true;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.magFilter = THREE.LinearFilter;
-  t.anisotropy = 4;
-  t.needsUpdate = true;
-  return t;
-}
-
-function drawPlants(S) {
-  const H = S / 2;
-  const [c, g] = canvas(S, S);
-  const rnd = seeded(404);
-  const leaf = (x, y, a, len, w, hue, light) => {
-    g.save(); g.translate(x, y); g.rotate(a);
-    g.fillStyle = `hsl(${hue},${35 + rnd() * 20}%,${light}%)`;
-    g.beginPath(); g.ellipse(len / 2, 0, len / 2, w, 0, 0, 7); g.fill(); g.restore();
-  };
-  // Fern: fronds arching from the bottom centre.
-  for (let f = 0; f < 9; f++) {
-    const a = -Math.PI / 2 + (f - 4) * 0.28 + (rnd() - 0.5) * 0.2, len = 150 + rnd() * 80;
-    for (let k = 0; k < 26; k++) {
-      const t = k / 26, bend = t * t * 0.9 * Math.sign(a + Math.PI / 2 || 1);
-      const x = H / 2 + Math.cos(a + bend) * len * t, y = H - 4 + Math.sin(a + bend) * len * t;
-      const l = (1 - t) * 26 + 6;
-      for (const s of [1, -1]) leaf(x, y, a + bend + s * 1.2, l, 3.2, 95 + rnd() * 25, 18 + rnd() * 16);
-    }
-  }
-  // Grass tuft.
-  for (let k = 0; k < 140; k++) {
-    const x0 = H + H / 2 + (rnd() - 0.5) * 70, a = -Math.PI / 2 + (rnd() - 0.5) * 1.1, len = 90 + rnd() * 140;
-    g.strokeStyle = `hsl(${70 + rnd() * 30},${30 + rnd() * 20}%,${20 + rnd() * 22}%)`;
-    g.lineWidth = 2 + rnd() * 2;
-    g.beginPath(); g.moveTo(x0, H - 2);
-    g.quadraticCurveTo(x0 + Math.cos(a) * len * 0.5, H - 2 + Math.sin(a) * len * 0.5, x0 + Math.cos(a + (rnd() - 0.5) * 0.6) * len, H - 2 + Math.sin(a) * len);
-    g.stroke();
-  }
-  // Bush: dense round leaf mass.
-  for (let k = 0; k < 700; k++) {
-    const a = rnd() * 7, d = Math.pow(rnd(), 0.6) * H * 0.44;
-    leaf(H / 2 + Math.cos(a) * d, H + H / 2 + Math.sin(a) * d * 0.85, rnd() * 7, 14 + rnd() * 8, 5 + rnd() * 2, 80 + rnd() * 30, 14 + rnd() * 20);
-  }
-  // Bamboo leaves: long narrow blades in sprays.
-  for (let k = 0; k < 220; k++) {
-    const x = H + 30 + rnd() * (H - 60), y = H + 20 + rnd() * (H - 60);
-    leaf(x, y, Math.PI * 0.15 + rnd() * 0.9, 34 + rnd() * 22, 3.2, 78 + rnd() * 20, 22 + rnd() * 20);
-  }
-  const img = g.getImageData(0, 0, S, S);
-  for (let i = 0; i < img.data.length; i += 4) {
-    if (img.data[i + 3] < 8) { img.data[i] = 50; img.data[i + 1] = 66; img.data[i + 2] = 34; }
-  }
-  return new Uint8Array(img.data.buffer);
 }
 
 /** Sign atlas, 4 x 2 cells of 128 px: chevron, 4 warning signs, 3 distance plates (+ spare). */
@@ -210,54 +108,27 @@ function flatUv(g, u = 0.999, v = 0.001) {
   return g;
 }
 
-/** Lumpy rock: an icosphere pushed by noise, flattened at the bottom. */
-function rockGeometry(seed) {
-  const g = new THREE.IcosahedronGeometry(1, 1);
-  const p = g.attributes.position, v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    const k = 0.7 + 0.55 * fbm2(v.x * 1.3 + seed * 3.1, v.z * 1.3 + v.y * 0.7, 3, 0, seed + 5);
-    v.multiplyScalar(k);
-    v.x *= 1.35; v.y *= seed % 2 ? 1.1 : 0.8; v.z *= 1.05;
-    if (v.y < -0.2) v.y = -0.2 + (v.y + 0.2) * 0.2;
-    p.setXYZ(i, v.x, v.y + 0.2, v.z);
-  }
-  const out = g.toNonIndexed(); // crisp facets read as broken rock
-  g.dispose();
-  out.computeVertexNormals();
-  const uv = out.attributes.uv, q = out.attributes.position;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, q.getX(i) * 0.45 + q.getZ(i) * 0.2, q.getY(i) * 0.45);
-  return out;
-}
-
-/** Cross of upright cards sampling one cell of the plant atlas. */
-function plantGeometry(cellIndex, w, h, cards = 3) {
-  const list = [];
-  const u0 = (cellIndex % 2) / 2, v0 = 1 - (Math.floor(cellIndex / 2) + 1) / 2;
+/** A clump of leaning cards of one foliage cell: `cards` around a middle, tips outward. aTree as in foliage.js. */
+function plantGeometry(cell, { w, h, cards = 5, lean = 0.45, out = 0.25, seed = 1 }) {
+  const [u, v] = foliageCell(cell), rnd = seeded(seed), pos = [], nrm = [], uv = [], tree = [], idx = [];
   for (let k = 0; k < cards; k++) {
-    const g = new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0).rotateY((k * Math.PI) / cards);
-    const uv = g.attributes.uv, n = g.attributes.normal;
-    for (let i = 0; i < uv.count; i++) { uv.setXY(i, u0 + uv.getX(i) / 2, v0 + uv.getY(i) / 2); n.setXYZ(i, 0, 1, 0); }
-    list.push(g);
-  }
-  return merge(list);
-}
-
-function bambooGeometry() {
-  const parts = [];
-  const rnd = seeded(77);
-  for (let k = 0; k < 7; k++) {
-    const x = (rnd() - 0.5) * 1.2, z = (rnd() - 0.5) * 1.2, h = 4 + rnd() * 3;
-    // Stems sample the dense middle of the bush cell: opaque, green.
-    parts.push(flatUv(new THREE.CylinderGeometry(0.025, 0.035, h, 5, 1, true).translate(x, h / 2, z).rotateZ((rnd() - 0.5) * 0.15), 0.25, 0.25));
-    for (let j = 0; j < 3; j++) {
-      const g = new THREE.PlaneGeometry(1.6, 1.4).rotateY(rnd() * 3).translate(x, h * (0.55 + j * 0.16), z);
-      const uv = g.attributes.uv, n = g.attributes.normal;
-      for (let i = 0; i < uv.count; i++) { uv.setXY(i, 0.5 + uv.getX(i) / 2, uv.getY(i) / 2); n.setXYZ(i, 0, 1, 0); }
-      parts.push(g);
+    const a = (k / cards) * Math.PI * 2 + rnd() * 0.7, dx = Math.cos(a), dz = Math.sin(a), s = 0.75 + rnd() * 0.5, tip = lean * (0.5 + rnd());
+    const mid = k ? out : 0, o = pos.length / 3;
+    for (const [i, j] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
+      const r = mid + (k ? tip : 0.05) * j * h * s;
+      pos.push(dx * r - dz * i * w * s / 2, h * s * j * (1 - (k ? tip * 0.25 : 0)) - 0.04, dz * r + dx * i * w * s / 2);
+      const l = Math.hypot(dx * (0.2 + 0.4 * j), 1, dz * (0.2 + 0.4 * j));
+      nrm.push(dx * (0.2 + 0.4 * j) / l, 1 / l, dz * (0.2 + 0.4 * j) / l);
+      uv.push(u + (i > 0 ? 0.97 : 0.03) / 4, v + (j ? 0.97 : 0.012) / 2);
+      tree.push(j * 0.09 * h, j ? 1 : 0.45, 1);
     }
+    idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
   }
-  return merge(parts);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aTree', new THREE.Float32BufferAttribute(tree, 3));
+  g.setIndex(idx);
+  return g;
 }
 
 /**
@@ -267,14 +138,15 @@ function bambooGeometry() {
  * @param {{ heightAt(x, z): number }} terrain
  * @param {'low'|'medium'|'high'} quality
  * @param {object} mood Mood (fog.far decides how far the cells are drawn)
+ * @param {(x: number, z: number) => boolean} [taken] places kept free of trees
  * @returns {{ items: number, update(focus): void, dispose(): void }}
  */
-export function createRoadside(scene, track, terrain, quality, mood = {}) {
+export function createRoadside(scene, track, terrain, quality, mood = {}, taken = undefined) {
   const group = new THREE.Group();
   group.name = 'roadside';
   const trash = [], sets = [];
   const keep = (x) => { trash.push(x); return x; };
-  const plan = planRoadside(track, quality, terrain.heightAt);
+  const plan = planRoadside(track, quality, terrain.heightAt, taken);
   const far = (mood.fog?.far ?? 900) * 0.85;
   const q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3();
   const rnd = seeded(808);
@@ -286,57 +158,94 @@ export function createRoadside(scene, track, terrain, quality, mood = {}) {
   const tint = (lo, hi, r = 1, g = 1, b = 1) => { const k = lo + rnd() * (hi - lo); return new THREE.Color(k * r, k * g, k * b); };
   const CELL = 220;
   // One baked mesh per material and cell: pieces from every kind that share a material go together.
-  const bake = (material, pieces, hideAt, order = -2) => {
-    if (pieces.length) sets.push(bakeCells(group, material, pieces, { cell: CELL, hideAt: Math.min(far, hideAt), order }));
+  const bake = (material, pieces, hideAt, order = -2, shaded = false) => {
+    if (!pieces.length) return;
+    const set = bakeCells(group, material, pieces, { cell: CELL, hideAt: Math.min(far, hideAt), order });
+    for (const m of set.meshes) m.receiveShadow = shaded;
+    sets.push(set);
   };
   const lit = (params, patch, key) => { const m = keep(matteMaterial(params, patch, key)); m.vertexColors = true; return m; };
 
-  // ---- rock outcrops: four lumpy shapes, rock texture, tone per piece
+  // ---- rock outcrops: broken shapes, pushed back until their front stands where the rock face behind them begins
+  const noise = keep(noiseTexture());
   {
-    const mat = lit({ map: keep(rockTexture()) });
-    const geos = [1, 2, 3, 4].map((v) => keep(rockGeometry(v)));
-    bake(mat, by('rock').map((it) => ({ geometry: geos[it.variant], m: mat4(it, 1, 0.9 + (it.variant % 2) * 0.4, 0.9), color: tint(0.65, 1.05, 1, 1.02, 0.95) })), 280);
-  }
-
-  // ---- retaining walls: 4.1 m panels leaning back, the atlas row picks the look
-  {
-    const mat = lit({ map: keep(retainingTexture()) });
-    const geos = [0, 1, 2].map((v) => {
-      const g = new THREE.BoxGeometry(4.1, 4.2, 0.45).translate(0, 1.9, 0.22);
-      const pos = g.attributes.position, uv = g.attributes.uv;
-      for (let i = 0; i < pos.count; i++) {
-        pos.setZ(i, pos.getZ(i) + Math.max(0, pos.getY(i)) * 0.12); // lean back, away from the road
-        uv.setXY(i, uv.getX(i), (2 - v) / 3 + uv.getY(i) / 3);
+    const geos = Array.from({ length: ROCK_SHAPES }, (_, v) => keep(rockShape(v)));
+    const at = {}, v = new THREE.Vector3();
+    bake(keep(rockMaterial(noise)), by('rock').map((it) => {
+      const geometry = geos[Math.floor(rnd() * ROCK_SHAPES)], P = geometry.attributes.position, m = mat4(it, 1, 0.85 + rnd() * 0.45, 0.9);
+      track.project(it.x, it.z, undefined, at);
+      const r = track.points[at.index], ox = r.nx * it.side, oz = r.nz * it.side;
+      const line = r.width / 2 + (track.def?.runoff ?? 1) - 0.3;
+      for (let round = 0; round < 3; round++) { // in a bend another part comes to the front on the way back
+        let front = Infinity; // of the turned rock, metres from the road's middle
+        for (let i = 0; i < P.count; i++) {
+          v.fromBufferAttribute(P, i).applyMatrix4(m);
+          front = Math.min(front, (v.x - r.x) * ox + (v.z - r.z) * oz);
+          track.project(v.x, v.z, undefined, at);
+          if (Math.abs(at.dist - it.dist) < 40) front = Math.min(front, at.lateral * it.side);
+        }
+        if (front >= line - 0.01) break;
+        m.elements[12] += ox * (line - front); m.elements[14] += oz * (line - front);
       }
-      g.computeVertexNormals();
-      const cap = flatUv(new THREE.BoxGeometry(4.1, 0.25, 0.6).translate(0, 4.05, 0.72), 0.5, (2 - v) / 3 + 0.17);
-      return keep(merge([g, cap]));
-    });
-    bake(mat, by('retaining').map((it) => ({ geometry: geos[it.variant], m: mat4(it), color: tint(0.82, 1.02) })), 380);
+      return { geometry, m, color: tint(0.75, 1.1) };
+    }), 280, -2, true);
   }
 
-  // ---- gutter: flat concrete strip with a dark channel, lying in the runoff
+  // ---- retaining walls: neighbours are one wall that leans back and ends in the slope; the variant picks the look
   {
-    const [c, g] = canvas(16, 64);
-    const grad = g.createLinearGradient(0, 0, 0, 64);
-    grad.addColorStop(0, '#a9a69c'); grad.addColorStop(0.18, '#8b887f'); grad.addColorStop(0.32, '#3c3b36');
-    grad.addColorStop(0.68, '#34332f'); grad.addColorStop(0.82, '#7e7b72'); grad.addColorStop(1, '#a3a096');
-    g.fillStyle = grad; g.fillRect(0, 0, 16, 64);
-    const mat = lit({ map: keep(tex(c)), polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-    const geo = keep(new THREE.BoxGeometry(2.04, 0.06, 0.52).translate(0, 0.02, 0));
-    const uv = geo.attributes.uv, pos = geo.attributes.position;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5, 1 - (pos.getZ(i) + 0.26) / 0.52);
-    bake(mat, by('gutter').map((it) => ({ geometry: geo, m: mat4(it), color: tint(0.75, 1) })), 150, -1);
+    const lean = 0.245, foot = -0.41, H = WALL.height; // in front of the rock face of walls.js, which goes on behind it
+    const mats = [false, true].map((masonry) => keep(wallMaterial(noise, masonry, masonry ? null : keep(concreteAtlas()))));
+    const walls = [[], []];
+    for (const chain of chains(track, by('retaining'), 4.6)) {
+      const { variant } = chain[0], masonry = variant === 2;
+      const frames = along(track, terrain.heightAt, chain, 2.05);
+      const rows = [0, ...frames.keys(), frames.length - 1]; // the ends turn into the slope
+      const v = (h) => (masonry ? h / 1.9 : (variant + h / H * 0.996) * WALL.row), u = 1 / (masonry ? 1.9 : WALL.repeat);
+      const strip = (profile, uv, pieces) => {
+        for (const p of ribbon(rows.length, profile.length, (i, j, o) => {
+          const f = frames[rows[i]], [out, up, t] = profile[j], end = i === 0 || i === rows.length - 1 ? 1.4 : 0;
+          o.x = f.x + f.ox * (out + end); o.y = f.y + up; o.z = f.z + f.oz * (out + end);
+          o.e[0] = (f.s + (i ? end : -end)) * uv; o.e[1] = t;
+        })) { keep(p.geometry); pieces.push({ ...p, color: tint(0.94, 1.04) }); }
+      };
+      strip([[foot - 0.5 * lean, -0.5, v(0)], [foot + (H - 0.5) * lean, H - 0.5, v(H)]], u, walls[+masonry]);
+      // Cap stone: plain concrete, a little proud of the wall.
+      const c = foot + (H - 0.6) * lean, y = H - 0.6, plain = (k) => 2 * WALL.row + 0.01 + k * 0.08;
+      strip(sharp([[c + 0.1, y, plain(0)], [c - 0.07, y, plain(0.2)], [c - 0.07, y + 0.2, plain(0.45)], [c + 0.6, y + 0.22, plain(1)], [c + 0.6, y - 0.4, plain(0.4)]]), 1 / WALL.repeat, walls[0]);
+    }
+    walls.forEach((pieces, k) => bake(mats[k], pieces, 380, -2, true));
+  }
+
+  // ---- gutter: one concrete channel along the runoff, following the road; the ends sink into the ground
+  {
+    const mat = lit({ map: keep(gutterTexture()), polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    const profile = sharp([[-0.29, -0.06, 0], [-0.27, 0.055, 0.08], [-0.16, 0.06, 0.28], [-0.13, 0.036, 0.34], [0.04, 0.036, 0.64], [0.07, 0.075, 0.7], [0.18, 0.085, 0.92], [0.2, -0.06, 1]]);
+    const pieces = [];
+    for (const chain of chains(track, by('gutter'), 2.6)) {
+      const frames = along(track, terrain.heightAt, chain, 1);
+      for (const p of ribbon(frames.length, profile.length, (i, j, o) => {
+        const f = frames[i], [out, up, t] = profile[j], down = i === 0 || i === frames.length - 1 ? 0.12 : 0;
+        o.x = f.x + f.ox * out; o.y = f.y + up - down; o.z = f.z + f.oz * out;
+        o.e[0] = f.s / 2; o.e[1] = t;
+      })) { keep(p.geometry); pieces.push({ ...p, color: tint(0.86, 0.94) }); }
+    }
+    bake(mat, pieces, 220, -1, true);
   }
 
   // ---- undergrowth: fern, grass, bush, bamboo
   {
-    const mat = keep(leafMaterial(keep(plantTexture())));
+    const mat = keep(foliageMaterial({ leaf: [0.95, 1, 0.85], through: 0.45 }));
     mat.vertexColors = true;
-    const geos = [plantGeometry(0, 1.5, 1.1), plantGeometry(1, 1.2, 0.9, 2), plantGeometry(2, 2.0, 1.6), bambooGeometry()].map(keep);
+    // Two looks per plant, so a row of them does not repeat.
+    const geos = [
+      [{ w: 1.5, h: 1.05, lean: 0.7 }, { w: 1.2, h: 0.8, cards: 4, lean: 0.9 }].map((o, i) => plantGeometry('fern', { ...o, seed: 11 + i })),
+      [{ w: 1.3, h: 0.95, cards: 5, lean: 0.35 }, { w: 1.0, h: 0.65, cards: 6, out: 0.45 }].map((o, i) => plantGeometry('grass', { ...o, seed: 21 + i })),
+      [{ w: 1.7, h: 1.5, cards: 6, lean: 0.35, out: 0.35 }, { w: 1.4, h: 1.05, cards: 7, lean: 0.4, out: 0.55 }].map((o, i) => plantGeometry('bush', { ...o, seed: 31 + i })),
+      [{ w: 1.3, h: 1.5, cards: 7, lean: 0.4, out: 0.3 }, { w: 1.1, h: 1.0, cards: 7, lean: 0.6, out: 0.4 }].map((o, i) => plantGeometry('bamboo', { ...o, seed: 41 + i })),
+    ].map((list) => list.map(keep));
     const hide = quality === 'low' ? 100 : quality === 'high' ? 170 : 140;
     bake(mat, by('undergrowth').map((it) => ({
-      geometry: geos[it.variant], m: mat4(it, 1, it.variant === 3 ? 0.8 + rnd() * 0.4 : 1), color: tint(0.7, 1.15, 1.02, 1, 0.9),
+      geometry: geos[it.variant][rnd() < 0.5 ? 0 : 1], m: mat4(it, 1, 0.8 + rnd() * 0.4), color: tint(0.7, 1.15, 1.02, 1, 0.9),
     })), hide, 2);
   }
 
@@ -427,19 +336,11 @@ export function createRoadside(scene, track, terrain, quality, mood = {}) {
     }
   }
 
-  // ---- near tree row: cedar, broadleaf, broadleaf leaning over the road. Instanced, with a far LOD.
+  // ---- trees: the near row (local -z of a tree looks at the road) and the forest behind it
   {
-    const parts = {};
-    for (const [v, conifer] of [[0, true], [1, false], [2, false]]) {
-      const key = conifer ? 'c' : 'b';
-      parts[key] ??= { near: keep(treeParts(conifer)), far: keep(treeParts(conifer, true)), mat: keep(leafMaterial(keep(leafTexture(conifer)))) };
-      const P = parts[key];
-      const items = by('treeNear', v).map((it) => ({
-        m: mat4(it, 0.9 + rnd() * 0.2, conifer ? 1.05 + rnd() * 0.25 : 1, 0.9 + rnd() * 0.2, v === 2 ? -0.16 - rnd() * 0.12 : (rnd() - 0.5) * 0.06),
-        color: tint(0.6, 0.95, 1.05, 1, 0.88),
-      }));
-      if (items.length) sets.push(scatter(group, [{ geometry: P.near, far: P.far, farAt: 28, material: P.mat, order: 2 }], items, { cast: false, receive: false, cell: 200, hideAt: Math.min(far, 380) }));
-    }
+    const trees = plantTrees(track, by('treeNear'), quality, terrain.heightAt, taken);
+    const at = { low: [20, 65, 150], medium: [32, 90, 210], high: [40, 120, 280] }[quality];
+    sets.push(createTreeField(group, trees, { at: [...at, 850].map((d) => Math.min(d, far)), cast: quality !== 'low' && (mood.sunIntensity ?? 0) > 1.5 }));
   }
 
   scene.add(group);

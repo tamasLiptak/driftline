@@ -181,36 +181,6 @@ function drawConcrete(size) {
   return canvas;
 }
 
-/** Weathered rock: layered bands, cracks and moss in the seams. */
-export function rockTexture(size = 256) {
-  return finish(new THREE.CanvasTexture(source(`rock:${size}`, () => drawRock(size))), true);
-}
-
-function drawRock(size) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = x / size, v = y / size;
-      const n = fbm2(u * 6, v * 6, 5, 6, 131);
-      const band = fbm2(u * 2, v * 14, 3, 2, 17);
-      const crack = Math.abs(noise2(u * 10 + band * 3, v * 10, 10, 5) - 0.5);
-      let c = 92 + (n - 0.5) * 90 + (band - 0.5) * 40;
-      if (crack < 0.035) c *= 0.45;
-      const moss = clamp01((fbm2(u * 4, v * 4, 3, 4, 71) - 0.58) * 5);
-      const i = (y * size + x) * 4;
-      img.data[i] = c * (1 - moss * 0.45);
-      img.data[i + 1] = c * (0.97 - moss * 0.1);
-      img.data[i + 2] = c * (0.9 - moss * 0.5);
-      img.data[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  return canvas;
-}
-
 /** Half size in pixels of the bark patch at the texture origin. */
 export const BARK = 14;
 

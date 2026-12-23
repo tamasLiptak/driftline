@@ -123,3 +123,12 @@ test('sceneryQuality', () => {
   assert.equal(sceneryQuality('pass', 'medium'), 'medium');
   assert.equal(sceneryQuality('pass', 'high'), 'high');
 });
+
+test('plants grow on top of the rock faces, not inside them', () => {
+  const near = [];
+  for (const it of plan.filter((i) => i.kind === 'undergrowth')) {
+    track.wallsNear(it.x, it.z, 2.2, near);
+    assert.ok(!near.some((w) => w.rock && Math.abs(((w.x2 - w.x1) * (it.z - w.z1) - (w.z2 - w.z1) * (it.x - w.x1)) / Math.hypot(w.x2 - w.x1, w.z2 - w.z1)) < 1.5
+      && ((it.x - w.x1) * (w.x2 - w.x1) + (it.z - w.z1) * (w.z2 - w.z1)) > 0 && ((it.x - w.x2) * (w.x1 - w.x2) + (it.z - w.z2) * (w.z1 - w.z2)) > 0), `plant in the rock at ${it.dist}`);
+  }
+});

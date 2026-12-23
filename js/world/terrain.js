@@ -3,10 +3,11 @@ import * as THREE from 'three';
 import { strip, worldUv, isPaved } from './road.js';
 import { fbm2, smooth, clamp01 } from './noise.js';
 import { matteMaterial } from './matte.js';
+import { passGroundMaterial, coverAt } from './ground.js';
 
 const MAX_VERTS = 110000;
 
-/** Ground material. aGround = (gravel, bare asphalt, forest, rock). */
+/** Ground material of a circuit (a pass has its own, ground.js). aGround = (gravel, bare asphalt, forest, steep). */
 function groundMaterial(tex) {
   return matteMaterial({ map: tex.grass }, (s) => {
     s.uniforms.uGravel = { value: tex.gravel };
@@ -42,9 +43,6 @@ function groundMaterial(tex) {
         float crown = texture2D(uNoise, w * 0.028).g * 0.55 + nC.a * 0.45;
         vec3 forest = mix(vec3(0.018, 0.030, 0.012), vec3(0.095, 0.115, 0.042), smoothstep(0.25, 0.8, crown));
         ground = mix(ground, forest, smoothstep(0.35, 0.65, vGround.z + (nB.b - 0.5) * 0.5));
-        // Steep cuts on a mountain: bare rock with dark seams.
-        vec3 rock = vec3(0.30, 0.285, 0.26) * (0.55 + 0.6 * nC.r + 0.35 * nB.g) * (0.75 + 0.25 * smoothstep(0.3, 0.6, texture2D(uNoise, w * vec2(0.9, 0.12)).b));
-        ground = mix(ground, rock, smoothstep(0.35, 0.65, vGround.w + (nB.r - 0.5) * 0.4));
         ground = mix(vec3(dot(ground, vec3(0.3, 0.6, 0.1))), ground, 0.74) * 1.12;
         diffuseColor.rgb *= ground;`);
   }, 'ground');
@@ -52,7 +50,17 @@ function groundMaterial(tex) {
 
 /** Build terrain; also returns the material and attribute filler shared with the road shoulders. */
 export function createTerrain(scene, track, tex) {
-  const material = groundMaterial(tex);
+  const pass = track.def?.kind === 'pass';
+  const material = pass ? passGroundMaterial(tex) : groundMaterial(tex);
+  /** What lies on the ground, for the material of a pass. */
+  const cover = (g) => {
+    if (!pass) return;
+    const q = g.attributes.position, a = new Float32Array(q.count * 4), c = [0, 0, 0, 0];
+    for (let i = 0; i < q.count; i++) a.set(coverAt(track, q.getX(i), q.getZ(i), c), i * 4);
+    g.setAttribute('aCover', new THREE.BufferAttribute(a, 4));
+  };
+  /** 0..1: too steep for grass (n = ground normal). */
+  const steepness = (n) => clamp01((0.86 - n.y) / 0.12);
   const group = new THREE.Group();
   const trash = [material];
   const b = track.bounds;
@@ -98,11 +106,12 @@ export function createTerrain(scene, track, tex) {
   for (let i = 0; i < p.count; i++) {
     track.normalAt(p.getX(i), p.getZ(i), o);
     nrm[i * 3] = o.x; nrm[i * 3 + 1] = o.y; nrm[i * 3 + 2] = o.z;
-    if (track.tilt && ground[i * 4 + 1] === 0) ground[i * 4 + 3] = clamp01((0.86 - o.y) / 0.12);
+    if (track.tilt && ground[i * 4 + 1] === 0) ground[i * 4 + 3] = steepness(o);
   }
   full.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   full.setAttribute('aGround', new THREE.BufferAttribute(ground, 4));
   worldUv(full, 0.25);
+  cover(full);
   trash.push(full);
   // Tiles share the vertex buffers and only split the index, so culling costs no memory.
   const TILE = 48;
@@ -121,7 +130,7 @@ export function createTerrain(scene, track, tex) {
         }
       }
       const g = new THREE.BufferGeometry();
-      for (const name of ['position', 'normal', 'uv', 'aGround']) g.setAttribute(name, full.attributes[name]);
+      for (const name in full.attributes) g.setAttribute(name, full.attributes[name]);
       g.setIndex(new THREE.BufferAttribute(idx, 1));
       const c = new THREE.Vector3(b.minX + (j0 + j1) / 2 * sx, (lo + hi) / 2, b.minZ + (i0 + i1) / 2 * sz);
       g.boundingSphere = new THREE.Sphere(c, Math.hypot((j1 - j0) * sx, (i1 - i0) * sz, hi - lo) / 2 + 2);
@@ -177,17 +186,23 @@ export function createTerrain(scene, track, tex) {
   hills.computeVertexNormals();
   hills.setAttribute('aGround', new THREE.BufferAttribute(forest, 4));
   worldUv(hills, 0.25);
+  cover(hills);
   trash.push(hills);
   group.add(new THREE.Mesh(hills, material));
   scene.add(group);
 
   return {
     material,
-    /** Fill the aGround attribute of a shoulder mesh from the track surface. */
+    /** Fill the ground attributes of a shoulder mesh from the track surface. */
     fillAttr(g) {
-      const q = g.attributes.position, a = new Float32Array(q.count * 4);
-      for (let i = 0; i < q.count; i++) if (track.surfaceAt(q.getX(i), q.getZ(i)) === 'gravel') a[i * 4] = 1;
+      const q = g.attributes.position, a = new Float32Array(q.count * 4), n = { x: 0, y: 1, z: 0 };
+      for (let i = 0; i < q.count; i++) {
+        const x = q.getX(i), z = q.getZ(i);
+        if (track.surfaceAt(x, z) === 'gravel') a[i * 4] = 1;
+        if (pass) { track.normalAt(x, z, n); a[i * 4 + 3] = steepness(n); }
+      }
       g.setAttribute('aGround', new THREE.BufferAttribute(a, 4));
+      cover(g);
     },
     /** Ground height anywhere, also on the hills outside the bounds. */
     heightAt(x, z) {

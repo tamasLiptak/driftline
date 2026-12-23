@@ -468,7 +468,7 @@ planRoadside(track, quality, heightAt) -> Array<{ kind, x, y, z, yaw, scale, var
   // kind: 'rock' | 'retaining' | 'gutter' | 'undergrowth' | 'delineator' | 'chevron' | 'warning' | 'kmpost' | 'pole' | 'treeNear'
 SOLID_KINDS   // Set of kinds that look like hard obstacles: always behind the wall line
 createRoadside(scene, track, terrain, quality, mood) -> { items, update(focus), dispose() }   // js/world/roadside.js
-createVista(scene, track, terrain, quality, mood) -> { update(focus), dispose() }  // js/world/vista.js: ridgelines, valley mist, village and house lights
+createVista(scene, track, terrain, quality, mood) -> { update(dt, focus), dispose() }  // js/world/vista.js: ridgelines, valley mist, village and house lights
 bakeCells(parent, material, pieces, { cell, hideAt, order })  // js/world/instances.js: static pieces merged per cell
 ```
 
@@ -780,3 +780,35 @@ the choice is saved and used by the next run there. Rain and storm wet the road 
 main.js: `conditionsOf(trackId)` is the room's conditions inside a room, else the saved ones. loadTrack sets the cached track's road,
 builds the world, rain, storm and the wet post pass from the same conditions, so the look and the physics never disagree. Records,
 ghosts and zone grades are kept per road. The title background keeps the last world's conditions. Mid-run changes are not offered.
+
+## Kurogane Pass look (2026-12-23)
+
+Additions for the pass. Where they differ from the sections above, these win. Circuits look as before.
+
+```js
+// js/world/photos.js: CC0 photo textures in textures/ (webp, made by dev/textures.html, listed in textures/CREDITS.md).
+//   loadPhotos() once at start; photo(key, { normal, standIn }) -> Texture that starts as the drawn stand-in and swaps its image when
+//   the file is there (a missing file keeps the stand-in); photosReady(maxMs) resolves then or after maxMs. PHOTOS = the keys,
+//   FOLIAGE and foliageCell(name) = cells of the leaf atlas. Shared by all worlds: never dispose a photo() texture.
+// js/world/passSections.js (pure): SECTIONS cedar|blossom|bamboo|cherry|village along the road, sectionMix(dist) -> { id: weight } (sum 1),
+//   pickSpecies(dist, r), VIEWS + inView(dist, side, pad): stretches without trees on the valley side.
+// js/world/trees.js: SPECIES, SHAPES, growTree(species, shape, 'near'|'mid'|'far'|'dot') -> cached BufferGeometry (never dispose), limits in
+//   TRIANGLES; aTree = sway, shade, leaf. Local -z looks to the road; nothing hangs lower than 5.35 m there.
+// js/world/foliage.js: wind, setWind(0..1), stepWind(dt), foliageMaterial({ bark, wood, leaf, through }).
+// js/world/treeField.js: createTreeField(parent, trees, { at: [near, mid, far, dot] m, cast }): one level of detail per tree.
+// js/world/forest.js: planForest(track, quality, heightAt, taken), dressTree(species, rnd, overhang), plantTrees(track, near, quality, heightAt,
+//   taken): near row and forest ready to draw, nothing lower than 4.5 m over the asphalt.
+// js/world/ground.js: coverAt(track, x, z) -> [litter, petals, bamboo litter, damp] 0..1 (zeros on circuits), stored per vertex as aCover
+//   on the ground of a pass; ground, rock and wall materials; ribbon, chains, along for strips beside the road.
+// js/world/places.js: planPlaces(track, heightAt) (pure), footprint(item) -> circles [{ x, z, r }], CLEAR_HEIGHT 5.5 over the road;
+//   createPlaces(scene, track, terrain, quality, mood) -> { taken(x, z), plan, waterTime, update(dt, focus), dispose }.
+//   Build it before the roadside: trees, rocks and bushes keep clear of taken(). Models in placeModels.js, water in water.js.
+// js/world/roadsidePlan.js: planRoadside(track, quality, heightAt, taken); js/world/roadside.js: createRoadside(..., mood, taken).
+// js/world/vista.js: createVista(...) -> { houses, update(dt, focus), dispose }: ridges fixed in the world 2 to 10 km away, a mist sea that
+//   stays at least 36 m below the car, farmhouses and valley lights at dusk and night.
+// js/world/life.js: lifeFor({ time, weather }) -> { birds, fireflies } (pure), createLife(scene, track, quality, conditions) -> { update(dt, focus),
+//   dispose }: flocks and a kite by day, fireflies on dry nights.
+// js/fx/leaves.js: createLeaves(scene, { tier, track, groundAt }) -> { update(dt, camera, car, others|null, look), reset, dispose, state };
+//   LEAF_COUNTS, LEAF_KINDS. Create it after the world (it reads scene.userData.tone). Cars faster than 30 km/h lift the leaves.
+// js/world/scenery.js: trees on circuits only.
+```
