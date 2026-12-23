@@ -1,4 +1,4 @@
-// Post effects: the pure parts of js/fx/post.js (tier pass lists, speed blur) and the colour
+// Post effects: the pure parts of js/fx/post.js (tier pass lists, nitro distortion) and the colour
 // grade of every mood. Node has no import map, so 'three' and 'three/addons/' are pointed at the
 // vendored files here. Importing post.js must not need WebGL.
 import { test } from 'node:test';
@@ -15,42 +15,22 @@ registerHooks({
 });
 
 const {
-  GRAPHICS, passesFor, speedBlurAmount, createPost, capBloomInput, BLOOM_MAX, ssrOn,
+  GRAPHICS, passesFor, createPost, capBloomInput, BLOOM_MAX, ssrOn,
   distortUv, distortionAmount, LOW_DISTORTION,
 } = await import('../js/fx/post.js');
 const { UnrealBloomPass } = await import('../vendor/addons/postprocessing/UnrealBloomPass.js');
 const { MOODS } = await import('../js/world/moods.js');
 
-test('graphics tiers are low, medium, high', () => {
-  assert.deepEqual(GRAPHICS, ['low', 'medium', 'high']);
+test('graphics tiers are low, medium, high, ultra', () => {
+  assert.deepEqual(GRAPHICS, ['low', 'medium', 'high', 'ultra']);
   assert.equal(typeof createPost, 'function');
 });
 
 test('passesFor lists the passes of each tier in order', () => {
   assert.deepEqual(passesFor('low'), ['render', 'grade', 'output']);
-  assert.deepEqual(passesFor('medium'), ['render', 'bloom', 'grade', 'blur', 'output']);
-  assert.deepEqual(passesFor('high'), ['render', 'gtao', 'ssr', 'bloom', 'grade', 'blur', 'output']);
-});
-
-test('speedBlurAmount: none when slow, grows with speed and boost, small in the cockpit', () => {
-  assert.equal(speedBlurAmount(0, 0, false), 0);
-  assert.equal(speedBlurAmount(0.4, 0, false), 0);
-  assert.equal(speedBlurAmount(0.55, 0, false), 0);
-  assert.ok(speedBlurAmount(1, 0, false) > speedBlurAmount(0.8, 0, false));
-  assert.ok(speedBlurAmount(0.8, 0, false) > 0);
-  assert.ok(speedBlurAmount(0.8, 1, false) > speedBlurAmount(0.8, 0, false));
-  assert.ok(speedBlurAmount(1, 1, true) <= 0.25 * speedBlurAmount(1, 1, false) + 1e-9);
-  assert.ok(speedBlurAmount(1, 1, true) > 0);
-  // Boost adds at most 0.35.
-  assert.ok(speedBlurAmount(0.3, 1, false) <= 0.35 + 1e-9);
-  for (const s of [-1, 0, 0.2, 0.55, 0.7, 0.9, 1, 1.5, 3, NaN]) {
-    for (const b of [-1, 0, 0.5, 1, 2, NaN]) {
-      for (const c of [false, true]) {
-        const v = speedBlurAmount(s, b, c);
-        assert.ok(Number.isFinite(v) && v >= 0 && v <= 1, `speedBlurAmount(${s}, ${b}, ${c}) = ${v}`);
-      }
-    }
-  }
+  assert.deepEqual(passesFor('medium'), ['render', 'smoke', 'bloom', 'lens', 'grade', 'blur', 'output']);
+  assert.deepEqual(passesFor('high'), ['render', 'gtao', 'ssr', 'air', 'smoke', 'bloom', 'lens', 'grade', 'blur', 'output']);
+  assert.deepEqual(passesFor('ultra'), passesFor('high'));
 });
 
 test('every mood has a finite colour grade', () => {
@@ -71,7 +51,7 @@ test('every mood has a finite colour grade', () => {
 });
 
 test('an unknown tier falls back to medium, the default', () => {
-  assert.deepEqual(passesFor('ultra'), passesFor('medium'));
+  assert.deepEqual(passesFor('epic'), passesFor('medium'));
 });
 
 test('bloom input is capped so a point highlight on clear coat cannot bloom into a blob', () => {
@@ -143,7 +123,7 @@ test('post: nitro amount reaches the shader only on blur-capable tiers, scaled b
 });
 
 test('post: screen-space reflections only on high, and only on a wet road', () => {
-  assert.deepEqual(passesFor('high'), ['render', 'gtao', 'ssr', 'bloom', 'grade', 'blur', 'output']);
+  assert.deepEqual(passesFor('high'), ['render', 'gtao', 'ssr', 'air', 'smoke', 'bloom', 'lens', 'grade', 'blur', 'output']);
   assert.ok(!passesFor('medium').includes('ssr'));
   assert.ok(!passesFor('low').includes('ssr'));
   assert.equal(ssrOn('high', true), true);

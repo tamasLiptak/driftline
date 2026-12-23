@@ -4,7 +4,7 @@
 // Used to tune GRADE_LIMITS in js/game/zones.js: the drifting autopilot should get mostly A, a grip
 // driver mostly "–" or C.
 import { CAR_IDS } from '../js/car/build.js';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { DT, createCar, stepCars } from '../js/physics/car.js';
 import { buildSpec } from '../js/physics/specs.js';
@@ -50,7 +50,7 @@ function race(track, { carId, mode, drift: drifting }) {
 }
 
 const total = {};
-for (const def of TRACK_DEFS) {
+for (const def of ALL_TRACKS) {
   if (onlyTrack && def.id !== onlyTrack) continue;
   const track = buildTrack(def);
   // A circuit gets 2 laps: enough passes per zone, half the time of 3.

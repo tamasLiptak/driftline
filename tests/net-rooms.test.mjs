@@ -5,6 +5,7 @@ import { createRooms } from '../server/rooms.mjs';
 import { MAX_PLAYERS, MAX_MSGS_PER_SEC, isCode } from '../js/net/protocol.js';
 import { FRAME_SIZE } from '../js/physics/frame.js';
 import { defaultBuild } from '../js/car/build.js';
+import { ARCHIVED_TRACKS } from '../js/track/trackDefs.js';
 
 const J = JSON.stringify;
 const look = defaultBuild('kaido86');
@@ -22,7 +23,7 @@ function setup() {
     c.take = () => c.inbox.splice(0);
     return c;
   };
-  const create = (name = 'Host', track = 'redline-circuit', extra = {}) => {
+  const create = (name = 'Host', track = 'kurogane-pass', extra = {}) => {
     const c = client();
     c.send({ t: 'create', name, car: 'kaido86', look, track, ...extra });
     return c;
@@ -54,7 +55,7 @@ test('codes are unique even when random repeats', () => {
   const codes = [];
   for (let i = 0; i < 2; i++) {
     let w;
-    rooms.connect((t) => { w = JSON.parse(t); }).receive(J({ t: 'create', name: 'A', car: 'kaido86', look, track: 'redline-circuit' }));
+    rooms.connect((t) => { w = JSON.parse(t); }).receive(J({ t: 'create', name: 'A', car: 'kaido86', look, track: 'kurogane-pass' }));
     codes.push(w.code);
   }
   assert.notEqual(codes[0], codes[1]);
@@ -84,12 +85,18 @@ test('join errors: no-room, full, bad-name, bad-message', () => {
   assert.deepEqual(join(code, '   ').last(), { t: 'error', code: 'bad-name' });
   assert.deepEqual(join(code, 'x'.repeat(17)).last(), { t: 'error', code: 'bad-name' });
   const c = client();
-  c.send({ t: 'create', name: 'Ok', car: 'tank', look, track: 'redline-circuit' });
+  c.send({ t: 'create', name: 'Ok', car: 'tank', look, track: 'kurogane-pass' });
   assert.deepEqual(c.last(), { t: 'error', code: 'bad-message' });
   // a failed join can be retried on the same connection
   const r = join('ZZZZZ', 'Retry');
-  r.send({ t: 'create', name: 'Retry', car: 'kaido86', look, track: 'redline-circuit' });
+  r.send({ t: 'create', name: 'Retry', car: 'kaido86', look, track: 'kurogane-pass' });
   assert.equal(r.last().t, 'welcome');
+});
+
+test('create on an archived track gets the bad-message error and makes no room', () => {
+  const { rooms, create } = setup();
+  for (const { id } of ARCHIVED_TRACKS) assert.deepEqual(create('Old', id).last(), { t: 'error', code: 'bad-message' });
+  assert.equal(rooms.stats().rooms, 0);
 });
 
 test('state: relayed only to others, with id and server ts, score kept for welcome', () => {
@@ -175,7 +182,7 @@ test('second create or join in a room is refused', () => {
   const { rooms, create, join } = setup();
   const a = create();
   const code = a.last().code;
-  a.send({ t: 'create', name: 'Again', car: 'kaido86', look, track: 'redline-circuit' });
+  a.send({ t: 'create', name: 'Again', car: 'kaido86', look, track: 'kurogane-pass' });
   assert.deepEqual(a.last(), { t: 'error', code: 'bad-message' });
   const other = create('Other');
   a.send({ t: 'join', code: other.inbox[0].code, name: 'Hop', car: 'kaido86', look });
@@ -222,7 +229,7 @@ test('invalid and oversized messages are ignored inside a room', () => {
 test('a throwing send does not break the room', () => {
   const rooms = createRooms();
   const host = rooms.connect(() => { throw new Error('socket gone'); });
-  host.receive(J({ t: 'create', name: 'A', car: 'kaido86', look, track: 'redline-circuit' }));
+  host.receive(J({ t: 'create', name: 'A', car: 'kaido86', look, track: 'kurogane-pass' }));
   assert.equal(rooms.stats().rooms, 1);
   const code = rooms.stats().codes[0];
   let w;
@@ -232,7 +239,7 @@ test('a throwing send does not break the room', () => {
 
 test('a room keeps the time and weather it was created with and welcomes joiners with them', () => {
   const { create, join } = setup();
-  const a = create('Kai', 'redline-circuit', { time: 'night', weather: 'rain' });
+  const a = create('Kai', 'kurogane-pass', { time: 'night', weather: 'rain' });
   const w = a.last();
   assert.equal(w.time, 'night');
   assert.equal(w.weather, 'rain');

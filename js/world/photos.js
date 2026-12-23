@@ -13,6 +13,12 @@ export const PHOTOS = {
   litter: { url: 'litter.webp', size: [3, 3] },
   grass: { url: 'grass.webp', size: [2, 2] },
   roof: { url: 'roof.webp', normal: 'roof-n.webp', size: [1.5, 1.5] },
+  asphalt: { url: 'asphalt.webp', normal: 'asphalt-n.webp', size: [4, 4] },        // normal: x, y and roughness in blue
+  asphaltOld: { url: 'asphalt-old.webp', normal: 'asphalt-old-n.webp', size: [3, 3] },
+  concrete: { url: 'concrete.webp', normal: 'concrete-n.webp', size: [3, 3] },
+  concreteRough: { url: 'concrete-r.webp', size: [3, 3], data: true },
+  plaster: { url: 'plaster.webp', normal: 'plaster-n.webp', size: [2, 2] },
+  shutter: { url: 'shutter.webp', normal: 'shutter-n.webp', size: [2, 2] },
   foliage: { url: 'foliage.webp', atlas: true },
   foliageAlpha: { url: 'foliage-a.webp', atlas: true, data: true },
 };
@@ -105,6 +111,8 @@ export function flatStandIn(css) {
     return c;
   };
 }
+/** Stand-in of the packed asphalt normal map: flat, rough. */
+export const flatPacked = flatStandIn('#8080e6');
 /** Stand-in of a normal map: flat. */
 export const flatNormal = flatStandIn('#8080ff');
 

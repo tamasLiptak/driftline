@@ -13,12 +13,37 @@ import { createRoadside } from './roadside.js';
 import { createVista } from './vista.js';
 import { createPlaces } from './places.js';
 import { createLife } from './life.js';
-import { sceneryQuality } from './quality.js';
+import { sceneryQuality, tierSettings } from './quality.js';
+import { bakeSunShadow } from './sunShadow.js';
+import { loadPhotos } from './photos.js';
 import { conditionsMood } from './moods.js';
 import { cleanConditions, moodOfTime } from './conditions.js';
 import { skyLight, skyRadiance } from './matte.js';
 import { setWind, stepWind } from './foliage.js';
 import { asphaltTextures, grassTexture, gravelTexture, noiseTexture } from './textures.js';
+
+/** Sun (or moon) weaker than this throws no shadow worth drawing: rain, storm. */
+const FAINT = 0.12;
+
+/**
+ * Draw the sun shadow of the whole world (sunShadow.js). The leaves are cut out by a photo: when it arrives after the
+ * world was built (only at the very start of the page), the shadow is drawn once more.
+ */
+function stillShadow(scene, track, terrain, mood, size, roots, trees) {
+  const renderer = scene.userData.renderer;
+  if (!renderer || mood.sunIntensity < FAINT) return null;
+  const b = track.bounds, bounds = { ...b, minY: Infinity, maxY: -Infinity }, STEPS = 24;
+  for (let i = 0; i <= STEPS; i++) for (let j = 0; j <= STEPS; j++) {
+    const y = terrain.heightAt(b.minX + (b.maxX - b.minX) * i / STEPS, b.minZ + (b.maxZ - b.minZ) * j / STEPS);
+    bounds.minY = Math.min(bounds.minY, y - 8); bounds.maxY = Math.max(bounds.maxY, y + 26); // trees stand on it
+  }
+  const cut = trees?.meshes[0]?.material.alphaMap;
+  const bake = () => bakeSunShadow(renderer, roots, { bounds, sunDir: mood.sunDir, size, trees: trees?.casters(), soft: size > 1024 });
+  let gone = false;
+  const o = { baked: bake(), dispose() { gone = true; o.baked.dispose(); } }, version = cut?.version;
+  if (cut) loadPhotos().then(() => { if (!gone && cut.version !== version) o.baked = bake(); });
+  return o;
+}
 
 /**
  * Build the world. Set `scene.userData.renderer` first so reflections can be generated.
@@ -31,7 +56,7 @@ import { asphaltTextures, grassTexture, gravelTexture, noiseTexture } from './te
  */
 export function createWorld(scene, track, { quality: tier = 'medium', time, weather } = {}) {
   // The tier only changes the density of a pass; circuits keep their scenery on every tier.
-  const pass = track.def?.kind === 'pass';
+  const pass = track.def?.kind === 'pass', stood = new Set(scene.children);
   const quality = sceneryQuality(pass ? 'pass' : 'circuit', tier);
   const conditions = cleanConditions({ time, weather }, { mood: track.mood ?? track.def?.mood });
   const moodName = moodOfTime(conditions.time);
@@ -57,8 +82,12 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
   const places = pass ? createPlaces(scene, track, terrain, quality, mood) : null;
   const roadside = pass ? createRoadside(scene, track, terrain, quality, mood, places.taken) : null;
   const vista = pass ? createVista(scene, track, terrain, quality, mood) : null;
+  const still = scene.children.filter((o) => !stood.has(o)); // the world so far; what comes after it moves
   const life = pass ? createLife(scene, track, quality, conditions) : null;
   for (const p of [places, roadside, vista, life]) if (p) parts.push(p);
+  sky.setShadowReach(roadside ? roadside.trees.shadowReach : Infinity);
+  const shade = stillShadow(scene, track, terrain, mood, tierSettings(quality).farShadow, still, roadside?.trees);
+  if (shade) parts.push(shade);
   return {
     /** True at dusk, at night and in heavy rain: cars drive with their headlights on. */
     headlights: mood.headlights,
@@ -69,10 +98,16 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
     conditions,
     /** Lightning flash of the sky (storm). */
     flash: (power) => sky.flash(power),
+    /** How bright the flash is now, 0..1.5. */
+    get flashLevel() { return sky.flashLevel; },
+    /** Lamps that are lit, for the light in the air (js/fx/air.js): { x, y, z, street?, power? }. */
+    lamps: [...(scenery.lampHeads ?? []).map(({ x, y, z }) => ({ x, y, z, street: true })), ...(places?.lamps ?? [])],
     /** Light streaks on a wet road, or null when dry: update(camera, lamps, wet). */
     streaks,
     /** Real street lamp lights (for their streaks). */
     streetLights: scenery.streetLights ?? [],
+    /** The still sun shadow (sunShadow.js: texture, matrix), or null when the sun does not come through. */
+    get sunShadow() { return shade?.baked ?? null; },
     /** Move sky, shadows and lamp lights along. Safe with dt = 0. */
     update(dt, focus) { stepWind(dt); sky.update(dt, focus); walls.update(focus); scenery.update(focus); places?.update(dt, focus); roadside?.update(focus); vista?.update(dt, focus); life?.update(dt, focus); },
     dispose() {

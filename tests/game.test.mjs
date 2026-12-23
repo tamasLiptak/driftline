@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDrift } from '../js/game/drift.js';
 import { createRace } from '../js/game/race.js';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 
 const DT = 1 / 120;
@@ -331,7 +331,7 @@ test('reset in mid-drift leaves nothing behind', () => {
 
 // ---------------------------------------------------------------- race
 
-const track = buildTrack(TRACK_DEFS.find((d) => d.id === 'proving-ground'));
+const track = buildTrack(ALL_TRACKS.find((d) => d.id === 'proving-ground'));
 const L = track.length;
 const CP = track.checkpoints;
 
@@ -575,7 +575,7 @@ test('finish fires once and restart clears it', () => {
   assert.equal(race.bestLap, null);
 });
 
-const pass = buildTrack(TRACK_DEFS.find((d) => d.id === 'kurogane-pass'));
+const pass = buildTrack(ALL_TRACKS.find((d) => d.id === 'kurogane-pass'));
 const S = pass.startDist, PL = pass.length, PCP = pass.checkpoints;
 
 test('pass: clock starts at startDist, finish at the end, missed checkpoint blocks it', () => {

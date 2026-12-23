@@ -327,7 +327,7 @@ const WET = {
     for (const [a, b] of [[[-half, z1], [half, z1]], [[half, z1], [half, -z1]], [[half, -z1], [-half, -z1]], [[-half, -z1], [-half, z1]]]) k.bar('plaster', [a[0], 0.06, a[1]], [b[0], 0.06, b[1]], 0.5, 0.26, new THREE.Color(0.1, 0.13, 0.045));
     wet.sheets.grid(1, 1, (u, v) => { const x = (u - 0.5) * 2 * (half - bund), z = (v - 0.5) * 2 * (z1 - bund); return { ...at(k, x, 0.1, z), s: x, t: z + 20, white: 0, speed: 0 }; }, false);
     // Rows of young rice: one card per clump, each turned a little out of the row.
-    const gap = quality === 'low' ? 0.8 : quality === 'high' ? 0.4 : 0.5, green = [new THREE.Color(1.25, 1.4, 0.6), new THREE.Color(1.1, 1.3, 0.5), new THREE.Color(1.4, 1.5, 0.75)];
+    const gap = quality === 'low' ? 0.8 : (quality === 'high' || quality === 'ultra') ? 0.4 : 0.5, green = [new THREE.Color(1.25, 1.4, 0.6), new THREE.Color(1.1, 1.3, 0.5), new THREE.Color(1.4, 1.5, 0.75)];
     for (let z = -z1 + 0.6; z < z1 - 0.4; z += 0.5) for (let x = -half + 0.6; x < half - 0.4; x += gap) k.plant('grass', x, 0.04, z + (k.rnd() - 0.5) * 0.12, 0.62, 0.42 + k.rnd() * 0.14, green[Math.floor(k.rnd() * 3)], 1, (k.rnd() - 0.5) * 1.5);
     for (let i = 0; i < half * 2; i++) k.plant('grass', -half + i + k.rnd(), 0.05, z1 + (k.rnd() - 0.5) * 0.2, 0.7, 0.45, green[1], 2);
   },
@@ -401,7 +401,7 @@ export function createPlaces(scene, track, terrain, quality, mood = {}) {
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push(it);
   }
-  const shown = [];
+  const shown = [], lamps = [];
   for (const [name, items] of groups) {
     const k = new model.Kit(heightAt, 77 + name.length * 13 + Math.round(items[0].dist)), wet = { sheets: new WaterSheets(), spray: [] }, group = new THREE.Group();
     group.name = name;
@@ -418,6 +418,7 @@ export function createPlaces(scene, track, terrain, quality, mood = {}) {
     add(wet.sheets.geometry(), water.water, 3);
     if (wet.spray.length) add(sprayGeometry(wet.spray, quality === 'low' ? 14 : 34, k.rnd), water.spray, 5);
     if (lit) add(poolGeometry(k.lamps, heightAt), pool, 4);
+    if (lit) for (const { x, y, z, power } of k.lamps) lamps.push({ x, y, z, power });
     k.dispose();
     root.add(group);
     const box = new THREE.Box3().setFromObject(group), c = box.getCenter(new THREE.Vector3()), r = Math.hypot(box.max.x - box.min.x, box.max.z - box.min.z) / 2;
@@ -426,6 +427,8 @@ export function createPlaces(scene, track, terrain, quality, mood = {}) {
   scene.add(root);
   return {
     plan,
+    /** Lit lanterns and door lamps, world space (js/fx/air.js). */
+    lamps,
     taken: keepFree(track, plan),
     /** Clock of the moving water, s. */
     get waterTime() { return water.time.value; },

@@ -1,5 +1,5 @@
-// DRIFTLINE post effects: scene -> ambient occlusion -> bloom -> colour grade + vignette -> speed blur
-// and nitro distortion (one pass) -> tone mapping. One instance draws every track and the showroom;
+// DRIFTLINE post effects: scene -> contact shadows -> wet mirror -> smoke -> bloom -> glare of the sun -> colour grade + vignette ->
+// motion blur and nitro distortion (one pass) -> tone mapping. One instance draws every track and the showroom;
 // the graphics tier only switches passes on and off, it never builds or compiles anything after the
 // first frame.
 //
@@ -19,16 +19,21 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CopyShader } from 'three/addons/shaders/CopyShader.js';
 import { SsrPass } from './ssr.js';
+import { AirPass } from './air.js';
+import { SmokePass } from './smokePass.js';
+import { MotionBlurPass } from './motionBlur.js';
+import { LensPass } from './lens.js';
+import { TIERS, tierOf, tierSettings } from '../world/quality.js';
 
 /** Graphics tiers, lowest first. */
-export const GRAPHICS = ['low', 'medium', 'high'];
+export const GRAPHICS = TIERS;
 
 const PASSES = {
   low: ['render', 'grade', 'output'],
-  medium: ['render', 'bloom', 'grade', 'blur', 'output'],
-  high: ['render', 'gtao', 'ssr', 'bloom', 'grade', 'blur', 'output'],
+  medium: ['render', 'smoke', 'bloom', 'lens', 'grade', 'blur', 'output'],
+  high: ['render', 'gtao', 'ssr', 'air', 'smoke', 'bloom', 'lens', 'grade', 'blur', 'output'],
+  ultra: ['render', 'gtao', 'ssr', 'air', 'smoke', 'bloom', 'lens', 'grade', 'blur', 'output'],
 };
-const tierOf = (t) => (GRAPHICS.includes(t) ? t : 'medium'); // the default tier (save.js DEFAULT_GRAPHICS)
 
 /**
  * Largest luminance that enters bloom. A lamp's point highlight on clear coat reaches about 500 in one
@@ -58,32 +63,12 @@ export const passesFor = (tier) => [...PASSES[tierOf(tier)]];
 export const ssrOn = (tier, wet) => !!wet && PASSES[tierOf(tier)].includes('ssr');
 
 const clamp01 = (v) => (v > 1 ? 1 : v > 0 ? v : 0); // NaN -> 0
-const BLUR_FROM = 0.55;      // speed01 where the speed blur starts
-const BLUR_SPEED = 0.65;     // share of the full blur that speed alone reaches
-const BLUR_BOOST = 0.35;     // boost adds up to this
-const BLUR_COCKPIT = 0.25;   // the cockpit has its own frame; only a hint there
-
-/**
- * Strength of the radial speed blur, 0..1. Nothing below 55 % of top speed; grows to its maximum at
- * top speed; boost adds up to 0.35 (it also fades in above 55 %); the cockpit gets a quarter.
- * @param {number} speed01 speed / top speed
- * @param {number} boost 0..1
- * @param {boolean} cockpit
- * @returns {number}
- */
-export function speedBlurAmount(speed01, boost, cockpit) {
-  const t = clamp01((speed01 - BLUR_FROM) / (1 - BLUR_FROM));
-  if (t <= 0) return 0;
-  const eased = t * t * (3 - 2 * t);
-  const amount = clamp01(BLUR_SPEED * eased + BLUR_BOOST * clamp01(boost) * clamp01(t / 0.25));
-  return cockpit ? amount * BLUR_COCKPIT : amount;
-}
 
 // --- nitro distortion -----------------------------------------------------------------------------
 // The picture "sucks forward": edges are magnified outward. Sampling moves toward the centre by
 // DISTORT_MAX * amount * r², r = distance from the centre with the corner at 1. The centre stays still,
 // every sample stays inside the frame (the factor is in [1 - DISTORT_MAX, 1]), and with DISTORT_MAX
-// below 1/3 the mapping never folds over. It lives in the speed blur shader: no extra pass on Medium/High.
+// below 1/3 the mapping never folds over. It lives in the motion blur shader (js/fx/motionBlur.js): no extra pass on Medium and up.
 const DISTORT_MAX = 0.2;     // share of the corner radius pulled in at amount 1 (the ignition kick)
 const FRINGE = 0.12;         // red and blue use the warp ±12 %, at the edges only
 const DISTORT_COCKPIT = 0.25;
@@ -129,13 +114,10 @@ export function distortionAmount(nitro, cockpit, tier = 'medium') {
 
 // --- tuning ---------------------------------------------------------------------------------------
 const SAMPLES = 4;          // MSAA of the scene target
-const AO_SCALE = 0.5;       // GTAO and its denoise run at this fraction of the screen
 const AO = { radius: 0.9, distanceExponent: 1.6, thickness: 1.2, distanceFallOff: 1, scale: 1, samples: 16 };
 const AO_DENOISE = { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 };
 const AO_INTENSITY = 0.75;
 const AO_FAR = 70;          // m; beyond this GTAO skips the pixel (too small to see, foliage only adds speckle)
-const BLUR_TAPS = 12;
-const BLUR_REACH = 0.05;    // uv shift toward the centre at full blur, per unit distance
 
 /** Neutral grade, used until setGrade is called. */
 const NEUTRAL = Object.freeze({
@@ -175,54 +157,6 @@ const GradeShader = {
       vec2 p = (vUv - 0.5) * vec2(aspect, 1.0) / length(vec2(aspect, 1.0)) * 2.0;
       c *= 1.0 - vignette * smoothstep(0.4, 1.1, length(p));
       gl_FragColor = vec4(c, texel.a);
-    }`,
-};
-
-const SpeedBlurShader = {
-  name: 'DriftlineSpeedBlur',
-  defines: { TAPS: BLUR_TAPS },
-  uniforms: {
-    tDiffuse: { value: null },
-    amount: { value: 0 },
-    distort: { value: 0 },   // DISTORT_MAX * distortionAmount
-    center: { value: new THREE.Vector2(0.5, 0.5) },
-    aspect: { value: 16 / 9 },
-  },
-  vertexShader: CopyShader.vertexShader,
-  fragmentShader: /* glsl */`
-    uniform sampler2D tDiffuse;
-    uniform float amount, distort, aspect;
-    uniform vec2 center;
-    varying vec2 vUv;
-    void main() {
-      vec2 d = vUv - center;
-      // Nitro pull (distortUv in JS): sample toward the centre, more with the radius, corner r2 = 1.
-      vec2 da = d * vec2(aspect, 1.0);
-      float r2 = min(1.0, dot(da, da) / (0.25 * aspect * aspect + 0.25));
-      float warp = distort * r2;
-      vec2 uv = center + d * (1.0 - warp);
-      vec3 c;
-      if (amount > 0.002) {
-        // Sharp in the middle where the road is, streaks toward the edges.
-        float mask = smoothstep(0.22, 0.85, length(da) / aspect * 1.6);
-        vec2 stepUv = d * (${BLUR_REACH.toFixed(4)} * amount * mask / float(TAPS));
-        // Interleaved gradient noise shifts the taps per pixel: no visible copies, only fine grain.
-        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-        vec3 sum = vec3(0.0);
-        for (int i = 0; i < TAPS; i++) sum += texture2D(tDiffuse, uv - stepUv * (float(i) + jitter)).rgb;
-        c = sum / float(TAPS);
-      } else {
-        c = texture2D(tDiffuse, uv).rgb;
-      }
-      if (distort > 0.0) {
-        vec3 base = amount > 0.002 ? texture2D(tDiffuse, uv).rgb : c;
-        // Chromatic fringe at the edges: red pulled in further, blue less; the blurred picture keeps it.
-        float f = ${FRINGE.toFixed(3)} * warp * smoothstep(0.25, 1.0, r2);
-        c.r += texture2D(tDiffuse, center + d * (1.0 - warp - f)).r - base.r;
-        c.b += texture2D(tDiffuse, center + d * (1.0 - warp + f)).b - base.b;
-        c = max(c, vec3(0.0));
-      }
-      gl_FragColor = vec4(c, 1.0);
     }`,
 };
 
@@ -345,10 +279,21 @@ class SceneAOPass extends GTAOPass {
     this.pdMaterial.defines.DEPTH_VALUE_SOURCE = 1; // the denoise names its depth switch differently
     this.blendIntensity = AO_INTENSITY;
     this.input = { texture: source.target.texture };
+    this.share = 0.5; // GTAO and its denoise run at this share of the screen size
+    this.full = [1, 1];
+  }
+
+  /** Change the share (tierSettings ao); resizes the targets, compiles nothing. */
+  setShare(share) {
+    if (!share || share === this.share) return;
+    this.share = share;
+    this.setSize(...this.full);
   }
 
   setSize(w, h) {
-    const aw = Math.max(1, Math.round(w * AO_SCALE)), ah = Math.max(1, Math.round(h * AO_SCALE));
+    const share = this.share ?? 0.5; // the base constructor calls this before the fields are set
+    this.full = [w, h];
+    const aw = Math.max(1, Math.round(w * share)), ah = Math.max(1, Math.round(h * share));
     this.packTarget?.setSize(aw, ah);
     super.setSize(aw, ah);
   }
@@ -395,11 +340,11 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
   const gtao = new SceneAOPass(scenePass, fullFloat);
   const bloom = capBloomInput(new UnrealBloomPass(new THREE.Vector2(256, 256), NEUTRAL.bloom.strength, NEUTRAL.bloom.radius, NEUTRAL.bloom.threshold));
   const grade = new ShaderPass(GradeShader);
-  const blur = new ShaderPass(SpeedBlurShader);
+  const blur = new MotionBlurPass(scenePass), lens = new LensPass(scenePass);
   const output = new OutputPass();
-  const ssr = new SsrPass(scenePass);
-  for (const p of [scenePass, gtao, ssr, bloom, grade, blur, output]) composer.addPass(p);
-  const byName = { render: scenePass, gtao, ssr, bloom, grade, blur, output };
+  const ssr = new SsrPass(scenePass), air = new AirPass(scenePass), smoke = new SmokePass(scenePass);
+  for (const p of [scenePass, gtao, ssr, air, smoke, bloom, lens, grade, blur, output]) composer.addPass(p);
+  const byName = { render: scenePass, gtao, ssr, air, smoke, bloom, lens, grade, blur, output };
   let wet = false;          // setWet: the road is wet, reflections are worth their cost
   // Small copy of the last frame in linear light: rain drops on the car's glass show it upside down.
   const view = new THREE.WebGLRenderTarget(VIEW_W, VIEW_H, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -409,16 +354,20 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
   const viewQuad = new FullScreenQuad(viewMaterial);
 
   let current = tierOf(tier);
-  let blurAllowed = true;
+  let shown = null;            // scene of the last picture: another one is a cut
   let applied = null;          // grade whose values are in the uniforms
   let chosen = NEUTRAL;        // grade from setGrade
   let warmed = false;
 
   function applyTier() {
-    const on = new Set(PASSES[current]);
+    const on = new Set(PASSES[current]), set = tierSettings(current);
+    gtao.setShare(set.ao);
+    if (set.ssrSteps) ssr.steps = set.ssrSteps;
     for (const [name, pass] of Object.entries(byName)) pass.enabled = on.has(name);
     ssr.enabled = ssrOn(current, wet);
-    blurAllowed = on.has('blur');
+    blur.taps = set.blurTaps;
+    air.configure(set.air);
+    smoke.setScale(set.smoke?.scale);
     // Without GTAO the scene pass copies its picture into the chain itself.
     scenePass.needsSwap = !gtao.enabled;
   }
@@ -444,7 +393,6 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
   function setAspect() {
     const aspect = size.x / Math.max(1, size.y);
     grade.uniforms.aspect.value = aspect;
-    blur.uniforms.aspect.value = aspect;
   }
 
   function copyView() {
@@ -465,6 +413,12 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
       current = tierOf(t);
       applyTier();
     },
+
+    /** The sun of the world on show for the glare in the lens: direction (unit) and light of its disc (Mood.sky.disc). */
+    setSun(dir, disc) { lens.setSun(dir, disc); },
+
+    /** The world on show for the light in the air: { look, sunShadow, lamps } (js/fx/air.js setWorld). */
+    setAir(world) { air.setWorld(world); },
 
     /** The road is wet (world look's wet > 0): turns screen-space reflections on where the tier has them. */
     setWet(on) { wet = !!on; applyTier(); },
@@ -492,28 +446,41 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
 
     /**
      * Draw a frame. scene and camera may change from call to call (race, attract, showroom).
-     * opts.grade overrides the grade for this frame (the showroom has its own). opts.glass keeps a small copy
-     * of this frame in `view` for the rain drops of the next one.
+     * dt: s since the last picture, 0 = frozen; movers: cars that move by themselves (js/fx/motionBlur.js frame), the own one
+     * first; motion false: no motion blur (Settings). opts.grade overrides the grade for this frame (the showroom has its own).
+     * opts.glass keeps a small copy of this frame in `view` for the rain drops of the next one.
      */
-    render(scene, camera, { speed01 = 0, boost = 0, cockpit = false, grade: frameGrade = null, nitro = 0, glass = false } = {}) {
+    render(scene, camera, { dt = 0, movers = [], boost = 0, cockpit = false, grade: frameGrade = null, nitro = 0, motion = true, glass = false, lights } = {}) {
       scenePass.scene = scene;
       scenePass.camera = camera;
       applyGrade(frameGrade ?? chosen);
-      // The blur pass draws the speed blur (blur tiers only) and the nitro distortion (any speed).
-      const amount = blurAllowed ? speedBlurAmount(speed01, boost, cockpit) : 0;
+      if (scene !== shown) { blur.fresh = true; shown = scene; }
+      // The blur pass draws the motion blur and the nitro distortion.
+      const moving = blur.frame(camera, motion ? dt : 0, movers, boost);
       const warp = distortionAmount(nitro, cockpit, current);
-      blur.uniforms.amount.value = amount;
-      blur.uniforms.distort.value = warp > 0.002 ? DISTORT_MAX * warp : 0;
-      const blurOn = amount > 0.002 || warp > 0.002;
+      blur.setWarp(warp > 0.002 ? DISTORT_MAX * warp : 0, FRINGE);
+      const blurOn = moving || warp > 0.002;
       blur.enabled = blurOn;
+      // The smoke is drawn with the scene or in its pass; without a puff the pass costs nothing.
+      smoke.enabled = smoke.take(scene, PASSES[current].includes('smoke'));
+      // A scene with its own grade (the garage) has no sun.
+      lens.enabled = !frameGrade && PASSES[current].includes('lens') && lens.frame(camera, dt, cockpit);
+      // Light in the air: the garage has none.
+      air.enabled = !frameGrade && PASSES[current].includes('air') && air.frame(camera, lights);
       if (!warmed) {
-        // First frame: every pass once, so a later tier switch or speed blur does not compile mid-race.
+        // First frame: every pass once, so a later tier switch or motion blur does not compile mid-race.
         warmed = true;
+        const glare = lens.enabled, puffs = smoke.enabled, airOn = air.enabled;
+        smoke.take(scene, true);
         for (const pass of Object.values(byName)) pass.enabled = true;
         scenePass.needsSwap = false;
-        composer.render(0);
+        smoke.warm(scene, () => blur.warm(() => composer.render(0)));
         applyTier();
         blur.enabled = blurOn;
+        lens.enabled = glare;
+        air.enabled = airOn;
+        smoke.enabled = puffs;
+        smoke.take(scene, PASSES[current].includes('smoke'));
         copyView();
       }
       composer.render(0);

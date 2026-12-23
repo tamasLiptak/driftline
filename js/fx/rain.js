@@ -5,9 +5,9 @@
 import * as THREE from 'three';
 
 /** Streaks per graphics tier, at full strength. */
-export const RAIN_COUNTS = Object.freeze({ low: 4000, medium: 9000, high: 14000 });
+export const RAIN_COUNTS = Object.freeze({ low: 4000, medium: 9000, high: 14000, ultra: 18000 });
 /** Splashes per graphics tier, at full strength. */
-const SPLASH_COUNTS = Object.freeze({ low: 300, medium: 800, high: 1300 });
+const SPLASH_COUNTS = Object.freeze({ low: 300, medium: 800, high: 1300, ultra: 1700 });
 /** Fall speed (m/s; a little above nature, a screen shows less of it), wind at full strength (m/s), shutter (s). */
 const FALL = 21, WIND = 8, SHUTTER = 0.019;
 /** Splash life (s) and reach ahead of the camera (m). */

@@ -13,7 +13,7 @@ export const SOLID_KINDS = new Set(['rock', 'retaining', 'delineator', 'chevron'
 /** Variants per kind. Rocks and near trees pick their shape while they are built. */
 export const VARIANTS = { rock: 4, retaining: 3, gutter: 1, undergrowth: 4, delineator: 2, chevron: 1, warning: 4, kmpost: 4, pole: 2, treeNear: 3 };
 
-const DENSITY = { low: 0.45, medium: 1, high: 1.4 };
+const DENSITY = { low: 0.45, medium: 1, high: 1.4, ultra: 1.6 };
 const HAIRPIN_R = 30;        // corners tighter than this get chevrons
 const WARN_R = 45;           // corners tighter than this get a warning sign
 const GANTRY = 14;           // keep clear around the start and finish gantries, m along the road

@@ -1,7 +1,7 @@
 // Drift zones: finding them on every track, judging passes, grades, results.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { GRADES, GRADE_LIMITS, NO_GRADE, trackZones, createZoneJudge, gradeOf, zonePar } from '../js/game/zones.js';
 import { DT, createCar, stepCars } from '../js/physics/car.js';
@@ -10,7 +10,7 @@ import { createDrift } from '../js/game/drift.js';
 import { createRace } from '../js/game/race.js';
 import { createAutopilot } from '../js/game/autopilot.js';
 
-const tracks = TRACK_DEFS.map((def) => buildTrack(def));
+const tracks = ALL_TRACKS.map((def) => buildTrack(def));
 
 test('GRADES best to worst', () => {
   assert.deepEqual(GRADES, ['S', 'A', 'B', 'C']);

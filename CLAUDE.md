@@ -45,5 +45,9 @@ Load it before touching `js/car/*` for looks. It needs reference pictures in `de
   (Claude preview config "driftline" in the parent folder's `.claude/launch.json`).
 - Browser debugging goes through `window.DRIFTLINE` (`start`, `hold`, `await autopilot()`, `sim`,
   `camera`, `info`). See `README.md`.
-- Performance budget: median and p95 at most 7 ms per frame at 1920x1080 on an RTX 4060.
+- Performance budget at 1920x1080 on an RTX 4060: Low and Medium median and p95 at most 7 ms per frame, High median at most 9 ms,
+  Ultra median at most 12 ms. Every effect takes its numbers per tier from `js/world/quality.js`.
+- The game has one track, Kurogane Pass. Redline Circuit and Proving Ground are archived (`ARCHIVED_TRACKS` in
+  `js/track/trackDefs.js`): not loaded, not deleted. Tests and dev pages use `ALL_TRACKS`.
+- The light is settled (sun shadow, headlights, air, tone curve ACES, moods in `js/world/moods.js`). Car work adapts to it.
 - Every push to `main` updates GitHub Pages: https://tamasliptak.github.io/driftline/

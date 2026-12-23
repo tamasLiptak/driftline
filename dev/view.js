@@ -135,8 +135,8 @@ scene.userData.renderer = renderer;
 let track;
 if (query.get('track') === 'fake') track = fakeTrack();
 else {
-  const [{ buildTrack }, { TRACK_DEFS }] = await Promise.all([import('../js/track/buildTrack.js'), import('../js/track/trackDefs.js')]);
-  track = buildTrack(TRACK_DEFS.find((d) => d.id === (query.get('track') ?? 'proving-ground')) ?? TRACK_DEFS[0]);
+  const [{ buildTrack }, { ALL_TRACKS }] = await Promise.all([import('../js/track/buildTrack.js'), import('../js/track/trackDefs.js')]);
+  track = buildTrack(ALL_TRACKS.find((d) => d.id === (query.get('track') ?? 'proving-ground')) ?? ALL_TRACKS[0]);
 }
 if (query.get('mood')) track.mood = query.get('mood');
 const t0 = performance.now();

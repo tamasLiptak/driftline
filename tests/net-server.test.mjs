@@ -74,7 +74,7 @@ test('GET /net/info lists LAN URLs with the real port', async () => {
 
 test('two clients: create, join, state relay, ping, leave', async () => {
   const a = await connect();
-  a.send({ t: 'create', name: 'Kai', car: 'kaido86', look, track: 'redline-circuit' });
+  a.send({ t: 'create', name: 'Kai', car: 'kaido86', look, track: 'kurogane-pass' });
   const wa = await a.next();
   assert.equal(wa.t, 'welcome');
 

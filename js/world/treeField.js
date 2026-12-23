@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { SPECIES, SHAPES, DETAILS, growTree } from './trees.js';
 import { foliageMaterial } from './foliage.js';
+import { castPart } from './sunShadow.js';
 
 const KEEP = 5; // m a tree stays in its detail beyond the limit, so nothing flickers at the border
 const MOVE = 3; // m the focus moves before the trees are sorted again
@@ -31,9 +32,10 @@ const LOOK = {
  * @param {THREE.Object3D} parent
  * @param {{ species: string, shape: number, x: number, y: number, z: number, yaw: number, scale: number, tall?: number,
  *   tone?: [number, number, number] }[]} trees
- * @param {{ at: number[], cast?: boolean }} o at: outer limit in m of near, mid, far and dot
+ * @param {{ at: number[], cast?: boolean, beam?: boolean }} o at: outer limit in m of near, mid, far and dot;
+ *   cast: near trees throw a shadow in the sun; beam: near and mid ones do in the headlights
  */
-export function createTreeField(parent, trees, { at, cast = false }) {
+export function createTreeField(parent, trees, { at, cast = false, beam = false }) {
   const n = trees.length, group = new THREE.Group();
   group.name = 'trees';
   const x = new Float32Array(n), z = new Float32Array(n), detail = new Int8Array(n).fill(-1), shapeOf = new Uint8Array(n);
@@ -57,11 +59,7 @@ export function createTreeField(parent, trees, { at, cast = false }) {
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(o.count * 3), 3);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;
-      mesh.castShadow = cast && k === 0;
-      if (mesh.castShadow) {
-        mesh.onBeforeShadow = (r, o3, cam, shadowCam, geometry) => geometry.setDrawRange(0, geometry.userData.shadowCount);
-        mesh.onAfterShadow = (r, o3, cam, shadowCam, geometry) => geometry.setDrawRange(0, Infinity);
-      }
+      if ((cast && k === 0) || (beam && k < 2)) castPart(mesh, { sun: cast && k === 0, count: mesh.geometry.userData.shadowCount });
       mesh.renderOrder = k; // near ones first: they hide the rest
       mesh.count = 0; mesh.visible = false;
       group.add(mesh); meshes.push(mesh);
@@ -74,6 +72,17 @@ export function createTreeField(parent, trees, { at, cast = false }) {
   return {
     count: n,
     meshes,
+    /** m around the focus within which trees throw a shadow into the moving map (0: none do). */
+    shadowReach: cast ? at[0] : 0,
+    /** Every tree at once in a coarse detail, for a drawing that does not follow the car (sunShadow.js). The caller disposes the meshes. */
+    casters(name = 'mid') {
+      const out = [], next = shapes.map((o) => (o.count ? new THREE.InstancedMesh(growTree(o.species, o.shape, name).geometry, materials.get(o.species), o.count) : null));
+
+      const used = new Uint32Array(shapes.length);
+      for (let i = 0; i < n; i++) fill(next[shapeOf[i]].instanceMatrix, matrices, 16, i, used[shapeOf[i]]++);
+      for (const mesh of next) if (mesh) out.push(mesh);
+      return out;
+    },
     update(focus) {
       const mx = focus.x - lastX, mz = focus.z - lastZ;
       if (mx * mx + mz * mz < MOVE * MOVE) return;

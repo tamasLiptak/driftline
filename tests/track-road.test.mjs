@@ -2,7 +2,7 @@
 // surface names knows the two new ones.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { SURFACES } from '../js/physics/specs.js';
 import { isPaved } from '../js/world/road.js';
@@ -10,7 +10,7 @@ import { packFrame, applyFrame, FRAME_SIZE } from '../js/physics/frame.js';
 import { createCar } from '../js/physics/state.js';
 import { CAR_SPECS } from '../js/physics/specs.js';
 
-const tracks = new Map(TRACK_DEFS.map((d) => [d.id, buildTrack(d)]));
+const tracks = new Map(ALL_TRACKS.map((d) => [d.id, buildTrack(d)]));
 
 /** Samples across and along the road and its verges. */
 function samples(t) {
@@ -26,7 +26,7 @@ function samples(t) {
 }
 
 test('track road: a dry road answers exactly as a fresh build, also after a wet run', () => {
-  for (const def of TRACK_DEFS) {
+  for (const def of ALL_TRACKS) {
     const t = tracks.get(def.id), fresh = buildTrack(def), pts = samples(t);
     const before = pts.map(([x, z]) => fresh.surfaceAt(x, z));
     assert.equal(t.road, 'dry');
@@ -38,7 +38,7 @@ test('track road: a dry road answers exactly as a fresh build, also after a wet 
 });
 
 test('track road: damp and wet road, the wet bend stays wet, curbs get wet', () => {
-  for (const def of TRACK_DEFS) {
+  for (const def of ALL_TRACKS) {
     const t = tracks.get(def.id);
     const i = t.points.findIndex((p) => p.surface === 'asphalt' && !p.curbLeft);
     const p = t.points[i];
@@ -65,7 +65,7 @@ test('track road: damp and wet road, the wet bend stays wet, curbs get wet', () 
 });
 
 test('track road: puddles are fixed, on the road, apart, away from start, finish and pad', () => {
-  for (const def of TRACK_DEFS) {
+  for (const def of ALL_TRACKS) {
     const t = tracks.get(def.id), again = buildTrack(def);
     assert.deepEqual(again.puddles, t.puddles, def.id);
     assert.ok(t.puddles.length >= 4 && t.puddles.length <= 8, `${def.id}: ${t.puddles.length}`);

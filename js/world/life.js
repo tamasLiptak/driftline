@@ -7,7 +7,7 @@ import { matteMaterial } from './matte.js';
 import { SECTIONS } from './passSections.js';
 
 const DRY = { clear: 1, cloudy: 0.8 };
-const TIER = { low: 0.5, medium: 1, high: 1.4 };
+const TIER = { low: 0.5, medium: 1, high: 1.4, ultra: 1.6 };
 const FLOCK = [7, 14];          // birds in one flock
 const CLEAR = 24;               // m above the highest ground a flock can reach: over the trees, and over every road
 const LOST = 330;               // m from the car: a flock left behind joins again further along the road

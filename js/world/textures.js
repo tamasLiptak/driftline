@@ -1,6 +1,7 @@
-// Procedural ground textures, all drawn in code.
+// Ground textures: the asphalt photos, and the ones drawn in code.
 import * as THREE from 'three';
 import { fbm2, noise2, seeded, clamp01 } from './noise.js';
+import { photo, flatNormal, flatPacked } from './photos.js';
 
 function finish(tex, srgb, aniso = 4) {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
@@ -23,57 +24,36 @@ function source(key, draw) {
   return s;
 }
 
-/** Tangent-space normal map pixels (RGBA) from a tiling height field. */
-function normalsFrom(height, size, strength) {
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const l = height[y * size + ((x + size - 1) % size)], r = height[y * size + ((x + 1) % size)];
-      const d = height[((y + size - 1) % size) * size + x], u = height[((y + 1) % size) * size + x];
-      const nx = (l - r) * strength, ny = (d - u) * strength;
-      const k = 1 / Math.hypot(nx, ny, 1), i = (y * size + x) * 4;
-      data[i] = (nx * k * 0.5 + 0.5) * 255;
-      data[i + 1] = (ny * k * 0.5 + 0.5) * 255;
-      data[i + 2] = (k * 0.5 + 0.5) * 255;
-      data[i + 3] = 255;
-    }
-  }
-  return data;
-}
-
-/** Asphalt: colour with stones and fine cracks, plus a matching normal map. */
-export function asphaltTextures(size = 512) {
-  const { canvas, normals } = source(`asphalt:${size}`, () => drawAsphalt(size));
-  return {
-    map: finish(new THREE.CanvasTexture(canvas), true, 6),
-    normalMap: finish(new THREE.DataTexture(normals, size, size), false, 2),
+/**
+ * Asphalt photos, shared by the page: the worn road (its normal map holds the roughness in blue) and the cracked old
+ * one. Seen at a flat angle nearly everywhere, so the colours are filtered finer than the other photos.
+ */
+export function asphaltTextures() {
+  const tex = {
+    map: photo('asphalt', { standIn: () => drawAsphalt(256, 132) }),
+    normalMap: photo('asphalt', { normal: true, standIn: flatPacked }),
+    old: photo('asphaltOld', { standIn: () => drawAsphalt(256, 92) }),
+    oldNormal: photo('asphaltOld', { normal: true, standIn: flatNormal }),
   };
+  tex.map.anisotropy = tex.old.anisotropy = 8;
+  return tex;
 }
 
-function drawAsphalt(size) {
+/** Stand-in: grey `tone` 0..255 with stones. */
+function drawAsphalt(size, tone) {
   const rnd = seeded(11);
-  const height = new Float32Array(size * size);
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d');
   const img = ctx.createImageData(size, size);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = x / size, v = y / size, i = y * size + x;
-      const stones = noise2(u * 128, v * 128, 128, 3);
-      const fine = rnd();
-      const broad = fbm2(u * 6, v * 6, 4, 6, 9);
-      height[i] = stones * 0.7 + fine * 0.3;
-      const light = stones > 0.74 ? (stones - 0.74) * 130 : 0;
-      const c = 72 + (stones - 0.5) * 20 + (fine - 0.5) * 18 + (broad - 0.5) * 14 + light * 0.6;
-      img.data[i * 4] = c + 1.5;
-      img.data[i * 4 + 1] = c;
-      img.data[i * 4 + 2] = c - 0.5;
-      img.data[i * 4 + 3] = 255;
+  for (let y = 0, i = 0; y < size; y++) {
+    for (let x = 0; x < size; x++, i += 4) {
+      const c = tone + (noise2(x / 2, y / 2, size / 2, 3) - 0.5) * 34 + (rnd() - 0.5) * 30;
+      img.data[i] = c + 2; img.data[i + 1] = c; img.data[i + 2] = c - 3; img.data[i + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
-  return { canvas, normals: normalsFrom(height, size, 1.3) };
+  return canvas;
 }
 
 /** Soft tiling RGBA noise: four independent fbm fields. */

@@ -1,12 +1,12 @@
 // Roadside plan of the pass (pure JS) and the scenery quality per track kind.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { planRoadside, SOLID_KINDS, VARIANTS } from '../js/world/roadsidePlan.js';
 import { sceneryQuality } from '../js/world/quality.js';
 
-const track = buildTrack(TRACK_DEFS.find((d) => d.id === 'kurogane-pass'));
+const track = buildTrack(ALL_TRACKS.find((d) => d.id === 'kurogane-pass'));
 const plan = planRoadside(track, 'medium');
 const KINDS = ['rock', 'retaining', 'gutter', 'undergrowth', 'delineator', 'chevron', 'warning', 'kmpost', 'pole', 'treeNear'];
 
@@ -111,7 +111,7 @@ test('low is lighter', () => {
 });
 
 test('a circuit gets the same answer every time and no pass dressing is required there', () => {
-  const circuit = buildTrack(TRACK_DEFS.find((d) => d.id === 'proving-ground'));
+  const circuit = buildTrack(ALL_TRACKS.find((d) => d.id === 'proving-ground'));
   assert.deepEqual(planRoadside(circuit, 'medium'), planRoadside(circuit, 'medium'));
 });
 
@@ -122,6 +122,7 @@ test('sceneryQuality', () => {
   assert.equal(sceneryQuality('pass', 'low'), 'low');
   assert.equal(sceneryQuality('pass', 'medium'), 'medium');
   assert.equal(sceneryQuality('pass', 'high'), 'high');
+  assert.equal(sceneryQuality('pass', 'ultra'), 'ultra');
 });
 
 test('plants grow on top of the rock faces, not inside them', () => {

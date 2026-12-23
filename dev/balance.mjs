@@ -3,7 +3,7 @@
 // Circuits: the best last lap of 3 (Proving Ground) or of 2 laps; the pass: the run time.
 // Builds are garage parts (js/car/build.js). The rule holds within each build and road state: drift+boost < grip - 0.5 s.
 // Road: the weather's road state (js/world/conditions.js); wet runs with the track's puddles.
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { CAR_IDS } from '../js/car/build.js';
 import { bestLap } from '../tests/helpers/lapDriver.mjs';
@@ -26,7 +26,7 @@ for (const name of buildNames) if (!BUILDS[name]) throw new Error(`unknown build
 
 const grid = (angles, laterals, brakings = [6, 9]) => angles.flatMap((angle) => laterals.flatMap((lateral) => brakings.map((braking) => ({ angle, lateral, braking }))));
 const summary = [];
-for (const def of TRACK_DEFS) {
+for (const def of ALL_TRACKS) {
   if (onlyTrack && def.id !== onlyTrack) continue;
   const track = buildTrack(def);
   const laps = def.id === 'proving-ground' ? 3 : track.closed ? 2 : 1;

@@ -7,6 +7,7 @@ import {
 } from '../js/net/protocol.js';
 import { FRAME_SIZE } from '../js/physics/frame.js';
 import { defaultBuild } from '../js/car/build.js';
+import { ARCHIVED_TRACKS } from '../js/track/trackDefs.js';
 
 const J = JSON.stringify;
 const frame = () => { const f = new Array(FRAME_SIZE).fill(0); f[6] = 1; f[11] = 3000; f[28] = 2; f[29] = 8; return f; };
@@ -20,7 +21,7 @@ test('constants', () => {
   assert.equal(STATE_HZ, 20);
   assert.equal(MAX_MESSAGE_BYTES, 2048);
   assert.equal(MAX_MSGS_PER_SEC, 60);
-  assert.ok(TRACK_IDS.includes('redline-circuit'));
+  assert.deepEqual(TRACK_IDS, ['kurogane-pass'], 'only tracks in the game, no archived ones');
 });
 
 test('codes: unambiguous alphabet, right length, makeCode with custom random', () => {
@@ -96,8 +97,8 @@ test('cleanFrame: length, finite, bounds, rounding', () => {
 });
 
 test('parseClient: valid messages of every type, unknown fields dropped', () => {
-  assert.deepEqual(parseClient(J({ t: 'create', name: ' Kai ', car: 'kaido86', look, track: 'redline-circuit', x: 1 })),
-    { t: 'create', name: 'Kai', car: 'kaido86', look, track: 'redline-circuit', time: 'afternoon', weather: 'clear' });
+  assert.deepEqual(parseClient(J({ t: 'create', name: ' Kai ', car: 'kaido86', look, track: 'kurogane-pass', x: 1 })),
+    { t: 'create', name: 'Kai', car: 'kaido86', look, track: 'kurogane-pass', time: 'dusk', weather: 'clear' });
   assert.deepEqual(parseClient(J({ t: 'join', code: 'abcde', name: 'Bo', car: 'kaido86', look })),
     { t: 'join', code: 'ABCDE', name: 'Bo', car: 'kaido86', look });
   const s = parseClient(J({ t: 'state', f: frame(), d: 1, s: 1234.56789, extra: [1] }));
@@ -117,11 +118,11 @@ test('parseClient: rejects malformed, wrong types, unknown types, oversized', ()
   const bad = [
     '', 'nope', '[]', 'null', '42', J({}), J({ t: 5 }), J({ t: 'hello' }), J({ t: 'toString' }), J({ t: '__proto__' }),
     J({ t: 'welcome', id: 1 }), // server-only type
-    J({ t: 'create', name: '', car: 'kaido86', look, track: 'redline-circuit' }),
-    J({ t: 'create', name: 'Kai', car: 'tank', look, track: 'redline-circuit' }),
-    J({ t: 'create', name: 'Kai', car: 'kaido86', look: 'red', track: 'redline-circuit' }),
+    J({ t: 'create', name: '', car: 'kaido86', look, track: 'kurogane-pass' }),
+    J({ t: 'create', name: 'Kai', car: 'tank', look, track: 'kurogane-pass' }),
+    J({ t: 'create', name: 'Kai', car: 'kaido86', look: 'red', track: 'kurogane-pass' }),
     J({ t: 'create', name: 'Kai', car: 'kaido86', look, track: 'moon' }),
-    J({ t: 'create', name: 'Kai', car: 'kaido86', track: 'redline-circuit' }),
+    J({ t: 'create', name: 'Kai', car: 'kaido86', track: 'kurogane-pass' }),
     J({ t: 'join', code: 'ABC', name: 'Kai', car: 'kaido86', look }),
     J({ t: 'join', code: 12345, name: 'Kai', car: 'kaido86', look }),
     J({ t: 'state', f: frame(), d: 2, s: 0 }),
@@ -186,6 +187,14 @@ test('parseServer: rejects malformed and wrong types', () => {
   for (const text of bad) assert.equal(parseServer(text), null, text.slice(0, 80));
 });
 
+test('a room on an archived track: create is refused, a welcome is ignored', () => {
+  const p = { id: 1, name: 'Kai', car: 'kaido86', look, score: 0 };
+  for (const { id } of ARCHIVED_TRACKS) {
+    assert.equal(parseClient(J({ t: 'create', name: 'Kai', car: 'kaido86', look, track: id })), null, id);
+    assert.equal(parseServer(J({ t: 'welcome', id: 1, code: 'ABCDE', track: id, host: 1, players: [p] })), null, id);
+  }
+});
+
 test('create and welcome carry time and weather, cleaned against the track', () => {
   const look = defaultBuild('kaido86');
   const base = { t: 'create', name: 'Kai', car: 'kaido86', look, track: 'kurogane-pass' };
@@ -193,7 +202,7 @@ test('create and welcome carry time and weather, cleaned against the track', () 
   assert.deepEqual(parseClient(JSON.stringify({ ...base, time: 'midnight', weather: 7 })), { ...base, time: 'dusk', weather: 'clear' }, 'bad fields fall back to the track look, clear');
   assert.deepEqual(parseClient(JSON.stringify(base)), { ...base, time: 'dusk', weather: 'clear' }, 'an old page sends neither');
   const p = { id: 1, name: 'Kai', car: 'kaido86', look, score: 0 };
-  const w = { t: 'welcome', id: 1, code: 'ABCDE', track: 'proving-ground', host: 1, players: [p] };
-  assert.deepEqual(parseServer(JSON.stringify(w)), { ...w, time: 'noon', weather: 'clear' }, 'an old server sends neither');
+  const w = { t: 'welcome', id: 1, code: 'ABCDE', track: 'kurogane-pass', host: 1, players: [p] };
+  assert.deepEqual(parseServer(JSON.stringify(w)), { ...w, time: 'dusk', weather: 'clear' }, 'an old server sends neither');
   assert.equal(parseServer(JSON.stringify({ ...w, weather: 'storm' })).weather, 'storm');
 });

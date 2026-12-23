@@ -4,7 +4,7 @@
 // &zones=1 paints the drift zone gates (js/world/zoneMarks.js) from
 // the start, TRACKDEV.zones() paints them later (program check).
 import * as THREE from 'three';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { createWorld } from '../js/world/world.js';
 import { DT, CAR_SPECS, createCar, resetCar, stepCars } from '../js/physics/car.js';
@@ -16,7 +16,7 @@ import { createChaseCamera } from '../js/fx/camera.js';
 import { createZoneMarks } from '../js/world/zoneMarks.js';
 
 const query = new URLSearchParams(location.search);
-const def = TRACK_DEFS.find((d) => d.id === query.get('track')) ?? TRACK_DEFS[0];
+const def = ALL_TRACKS.find((d) => d.id === query.get('track')) ?? ALL_TRACKS[0];
 const carId = CAR_SPECS[query.get('car')] ? query.get('car') : 'kaido86';
 const COLORS = { kaido86: '#e8e4da', brawlerV8: '#c2181b', raijinGt: '#0f1f57' };
 
@@ -96,7 +96,7 @@ function tick(dt) {
 }
 
 const bar = document.getElementById('bar');
-for (const d of TRACK_DEFS) {
+for (const d of ALL_TRACKS) {
   const a = document.createElement('a');
   a.href = `?track=${d.id}&car=${carId}`;
   a.textContent = d.name;
@@ -215,7 +215,7 @@ window.TRACKDEV = {
    * then back. Returns memory, program count and build time per switch.
    */
   async leak(n = 10, otherId = 'redline-circuit') {
-    const other = buildTrack(TRACK_DEFS.find((d) => d.id === otherId));
+    const other = buildTrack(ALL_TRACKS.find((d) => d.id === otherId));
     const q = query.get('quality') ?? 'medium', rows = [];
     const mem = () => ({ geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, prog: renderer.info.programs.length, kids: scene.children.length });
     for (let i = 0; i < 2 * n; i++) {

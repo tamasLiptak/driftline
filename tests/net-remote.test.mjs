@@ -28,6 +28,7 @@ globalThis.document ??= { createElement: element };
 
 const THREE = await import('three');
 const { createRemoteCars, tagPlacement, tagScale, TAG_MAX_DISTANCE, TAG_MIN_SCALE, TAG_NEAR } = await import('../js/net/remote.js');
+const { mirrorsSurroundings } = await import('../js/car/carCube.js');
 const { packFrame, FRAME_SIZE } = await import('../js/physics/frame.js');
 const { createCar } = await import('../js/physics/state.js');
 const { CAR_SPECS } = await import('../js/physics/specs.js');
@@ -70,7 +71,7 @@ function fakeNet(car, offsets) {
 const lightsIn = (scene) => { let n = 0; scene.traverse((o) => { if (o.isLight) n++; }); return n; };
 const meshesOf = (root) => { const out = []; root.traverse((o) => o.isMesh && out.push(o)); return out; };
 
-test('remote cars: shared model per look, no lights, no shadow casters, rebuilt on a look change, freed on leave', () => {
+test('remote cars: shared model per look, no lights, rebuilt on a look change, freed on leave', () => {
   const scene = new THREE.Scene();
   const overlay = { clientWidth: 1280, clientHeight: 720, ...element() };
   const remote = createRemoteCars(scene, overlay);
@@ -86,7 +87,13 @@ test('remote cars: shared model per look, no lights, no shadow casters, rebuilt 
   assert.equal(overlay.children.length, 2, 'a tag per remote player');
   assert.equal(lightsIn(scene), 0);
   const a = remote.cars.get(2), b = remote.cars.get(3);
-  for (const m of meshesOf(a.group)) assert.equal(m.castShadow, false);
+  for (const m of meshesOf(a.group)) if (mirrorsSurroundings(m.material)) assert.ok(m.material.customProgramCacheKey().endsWith('|surroundings'), 'same programs as the own car: nothing compiles when a player joins');
+  for (const m of meshesOf(a.group)) assert.equal(m.castShadow, m.material === a.tpl.model.paint, 'the body shell alone throws a shadow');
+  const lens = a.tpl.model.head, day = lens.emissiveIntensity;
+  remote.setHeadlights(true);
+  assert.ok(lens.emissiveIntensity > day * 2, 'the head lamps of the others glow at night');
+  remote.setHeadlights(false);
+  assert.equal(lens.emissiveIntensity, day);
   const matsA = new Set(meshesOf(a.group).map((m) => m.material)), matsB = new Set(meshesOf(b.group).map((m) => m.material));
   const own = [...matsA].filter((m) => !matsB.has(m));
   assert.deepEqual(own, [a.tail], 'only the tail lamp material is per car');

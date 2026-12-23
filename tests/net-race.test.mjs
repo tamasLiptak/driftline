@@ -7,7 +7,7 @@ import { FRAME_SIZE } from '../js/physics/frame.js';
 import { defaultBuild } from '../js/car/build.js';
 import { DT, createCar, stepCars } from '../js/physics/car.js';
 import { buildSpec } from '../js/physics/specs.js';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { createRace } from '../js/game/race.js';
 import { createDrift } from '../js/game/drift.js';
@@ -32,7 +32,7 @@ function room(n, driving = n) {
     c.send = (m) => c.handle.receive(J(m));
     c.drive = (p = 0) => c.send({ t: 'state', f: frame(), d: 0, s: 0, p });
     c.all = (type) => c.inbox.filter((m) => m.t === type);
-    c.send({ t: code ? 'join' : 'create', code, name, car: 'kaido86', look, track: 'redline-circuit' });
+    c.send({ t: code ? 'join' : 'create', code, name, car: 'kaido86', look, track: 'kurogane-pass' });
     const w = c.inbox.at(-1);
     c.id = w.id; c.code = w.code;
     return c;
@@ -139,7 +139,7 @@ test('messages: broken race messages are dropped', () => {
     { t: 'over', results: [{ id: 1, name: 'A', time: -4, score: 0 }] }]) assert.equal(parseServer(J(m)), null, J(m));
 });
 
-for (const def of TRACK_DEFS) {
+for (const def of ALL_TRACKS) {
   const track = buildTrack(def);
   test(`${def.id}: a full grid stands on the road, apart, facing forward`, () => {
     for (let n = 1; n <= MAX_PLAYERS; n++) {
@@ -189,7 +189,7 @@ for (const def of TRACK_DEFS) {
 }
 
 test('respawn: the grid spot before the first checkpoint', () => {
-  const track = buildTrack(TRACK_DEFS[0]), race = createRace(track), spot = gridSpot(track, 3, 4);
+  const track = buildTrack(ALL_TRACKS.find((d) => d.kind === 'circuit')), race = createRace(track), spot = gridSpot(track, 3, 4);
   assert.deepEqual(race.respawn(spot), spot);
   assert.deepEqual(race.respawn(), track.spawn);
 });

@@ -9,6 +9,8 @@ import * as trackModule from './track/buildTrack.js'; // namespace import: track
 import { createDrift } from './game/drift.js';
 import { createRace } from './game/race.js';
 import { createCarView, LAMPS } from './car/carView.js';
+import { lampColor } from './car/beam.js';
+import { createCarCube, applySurroundings } from './car/carCube.js';
 import { wetMarks } from './world/road.js';
 import { buildSpec } from './physics/specs.js';
 import { audioParts, cleanBuild, recordClass } from './car/build.js';
@@ -16,8 +18,9 @@ import { createBackfire } from './car/backfire.js';
 import { createNitro } from './fx/nitro.js';
 import { createWorld } from './world/world.js';
 import { loadPhotos, photosReady } from './world/photos.js';
-import { sceneryQuality } from './world/quality.js';
+import { sceneryQuality, tierSettings } from './world/quality.js';
 import { createPost, GRAPHICS } from './fx/post.js';
+import { carBox, carMatrix, nearestFirst } from './fx/motionBlur.js';
 import { createChaseCamera, FOV_MIN, FOV_MAX } from './fx/camera.js';
 import { createFx } from './fx/fx.js';
 import { createInput } from './input.js';
@@ -95,6 +98,7 @@ const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1500);
 scene.userData.renderer = renderer;
 const save = createSave();
 const saved = save.get();
+let motionBlurOn = saved.motionBlur !== false; // read every frame
 /** Post effects for every track and the showroom. Without them (no WebGL2 float targets) the scene draws directly. */
 let post = null;
 try { post = createPost(renderer, { tier: saved.graphics }); } catch (e) { console.error('post effects off', e); }
@@ -130,6 +134,8 @@ let zones = [], zoneJudge = null, zoneMarks = null;
 let worldTier = null; // graphics tier the current world was built with
 /** Weather effects of the current world: falling rain (null when dry and clear) and storm lightning. */
 let rain = null, storm = null, leaves = null;
+/** What the player's car mirrors (js/car/carCube.js), or null on a tier without it. */
+let surroundings = null;
 const rainTint = new THREE.Color(), WHITE = new THREE.Color('#ffffff');
 /** Lamps whose streaks show on a wet road this frame (world.streaks): a fixed pool, refilled each frame. */
 const spotPool = Array.from({ length: 64 }, () => ({ x: 0, y: 0, z: 0, h: 0, r: 0, g: 0, b: 0, power: 0, fx: 0, fz: 0 }));
@@ -142,12 +148,14 @@ function addSpot(x, z, h, r, g, b, power, fx = 0, fz = 0) {
 }
 /** Head lamps (when on) and tail lamps of a car state; tails glow brighter under braking. */
 function carSpots(car, carId, headOn, brake) {
+  const c = lampOf[carId] ?? lampOf.kaido86;
   const [lx, ly, lz] = LAMPS[carId] ?? LAMPS.kaido86, f = car.forward, l = car.left, p = car.pos;
   for (let s = 1; s >= -1; s -= 2) {
-    if (headOn) addSpot(p.x + f.x * lz + l.x * lx * s, p.z + f.z * lz + l.z * lx * s, ly, 1, 0.93, 0.8, 1.1, f.x, f.z);
+    if (headOn) addSpot(p.x + f.x * lz + l.x * lx * s, p.z + f.z * lz + l.z * lx * s, ly, c.r, c.g, c.b, 1.1, f.x, f.z);
     addSpot(p.x - f.x * lz * 0.97 + l.x * lx * s, p.z - f.z * lz * 0.97 + l.z * lx * s, ly, 1, 0.07, 0.04, 0.1 + 0.6 * brake, -f.x, -f.z);
   }
 }
+const lampOf = Object.fromEntries(Object.keys(LAMPS).map((id) => [id, lampColor(id)]));
 /** Fill the streak lamps: the shown car, the other players' cars and the lit street lamps. */
 function wetSpots(car, filming) {
   spots.length = 0;
@@ -156,6 +164,14 @@ function wetSpots(car, filming) {
   if (online.remotes && !filming) for (const rec of online.remotes.cars.values()) if (rec.car && rec.shown) carSpots(rec.car, rec.carId, headOn, rec.brake ?? 0);
   for (const light of world.streetLights) if (light.intensity > 0) addSpot(light.position.x, light.position.z, light.position.y - track.heightAt(light.position.x, light.position.z), 1, 0.76, 0.48, light.intensity / 55);
   return spots;
+}
+/** Lamps that light the smoke (js/fx/fx.js smokeLamps), reused every frame. */
+const smokeLights = { headlights: false, lampOf: LAMPS, beam: null, streetLights: [] };
+function lightSmoke() {
+  smokeLights.headlights = !!world.headlights;
+  smokeLights.beam = game.view.beam ?? null;
+  smokeLights.streetLights = world.streetLights;
+  return smokeLights;
 }
 /** Paused, held and loading show a still frame: it is drawn once, then only again when this is set. */
 let redraw = true;
@@ -204,10 +220,14 @@ function loadTrack(id, force = false) {
   leaves?.dispose();
   leaves = def.kind === 'pass' ? createLeaves(scene, { tier: worldTier, track, groundAt: track.heightAt }) : null;
   post?.setWet(look.wet > 0);
+  surroundings?.dispose();
+  surroundings = createCarCube(renderer, tierSettings(worldTier).carCube);
   weatherSound();
   if (look.lightning) storm = createStorm({ onFlash: (p) => world?.flash(p), onThunder: (p, delay) => audio.thunder?.(p, delay) });
   shareShadowDepth(scene);
   post?.setGrade(world.look.grade);
+  post?.setSun(world.look.sunDir, world.look.sky.disc);
+  post?.setAir(world);
   audio.setEnvironment(SOUND_ENVIRONMENT[def.id] ?? 'open');
   race = createRace(track);
   zones = trackZones(track);
@@ -241,6 +261,7 @@ function driveBackground(options) {
 function applyHeadlights() {
   const on = !!world?.headlights;
   if (typeof game.view?.setHeadlights === 'function') game.view.setHeadlights(on);
+  game.view?.setBeamShadow(on ? tierSettings(worldTier).beamShadow : 0); // set before the warm-up: it changes the shaders
 }
 
 const game = {
@@ -281,6 +302,7 @@ function useView(carId) {
   if (v) v.setLook(buildOf(carId), specOf(carId));
   else {
     v = createCarView(scene, specOf(carId), { build: buildOf(carId) });
+    applySurroundings(v.group); // before anything of the car compiles
     v.setOnWipe((sweep) => audio.wipe(sweep));
     shareShadowDepth(v.group);
     views.set(carId, v);
@@ -315,6 +337,7 @@ function setupCar(config) {
   }
   inputs[0].manual = !!game.config.manual;
   applyHeadlights();
+  online.remotes?.setHeadlights(!!world.headlights);
   drift.reset();
   race.reset();
   zoneJudge?.reset();
@@ -549,6 +572,7 @@ function enterSession() {
   ghost.view?.setVisible(false);
   online.tandem = createTandem(track);
   online.remotes ??= createRemoteCars(scene, tagLayer);
+  online.remotes.setHeadlights(!!world.headlights);
   online.remotes.sync(net.players, net.id);
   hud.setSession?.(true);
   hud.setRoom?.({ code: net.code, players: net.players.size, max: MAX_PLAYERS });
@@ -976,6 +1000,8 @@ const menu = createMenu(ui, {
       applyHudScale();
     },
     onGraphics(tier) { setGraphics(tier); },
+    motionBlur: () => save.get().motionBlur !== false,
+    onMotionBlur(on) { save.set({ motionBlur: !!on }); motionBlurOn = !!on; redraw = true; },
   },
   online: onlineHooks,
   async onStart(config) {
@@ -1334,12 +1360,31 @@ function frame(now) {
   workMs += (performance.now() - t0 - workMs) * 0.05;
 }
 
+/** Cars that move by themselves, for the motion blur: the shown one first, then the others of the room, nearest first. Reused every frame. */
+const movers = [], moverOf = new Map();
+function addMover(c) {
+  let m = moverOf.get(c);
+  if (!m || m.spec !== c.spec) moverOf.set(c, m = { key: c, spec: c.spec, matrix: new THREE.Matrix4(), ...carBox(c.spec) });
+  carMatrix(m.matrix, c);
+  movers.push(m);
+}
+function carMovers(car, others) {
+  movers.length = 0;
+  addMover(car);
+  if (others) for (const b of others) if (b.car && b.shown) addMover(b.car);
+  nearestFirst(movers);
+  if (moverOf.size > 24) for (const c of moverOf.keys()) if (!movers.some((m) => m.key === c)) moverOf.delete(c);
+  return movers;
+}
+
+/** Lights seen in the air (js/fx/air.js frame), reused every frame. */
+const airLights = { beam: null, spotLight: null, flash: 0 };
 /** Draw the current state. dt = 0 freezes all animation. */
 function present(dt) {
   const car = shownCar();
   const filming = game.state === 'attract' || game.state === 'result' || game.state === 'showroom';
   game.view.update(car, dt);
-  if (dt > 0) fx.update(car, dt, camera, online.active && !filming ? bodies.list : null);
+  if (dt > 0) fx.update(car, dt, camera, online.active && !filming ? bodies.list : null, lightSmoke());
   if (filming) attract.update(car, dt);
   else if (dt > 0) chase.update(car, dt, track);
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
@@ -1355,12 +1400,17 @@ function present(dt) {
   if (rain) game.view.setDropTint(rainTint);
   game.view.setGlassScene(glass ? post?.view ?? null : null);
   world.streaks?.update(camera, wetSpots(car, filming), world.look.wet);
+  surroundings?.update(scene, car.pos, dt);
   wetMarks.value = post?.ssr ? 1 : 0;
   if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode });
   if (post) {
+    airLights.beam = game.view.beam; airLights.spotLight = game.view.spotLight; airLights.flash = world.flashLevel;
     post.render(scene, camera, {
-      speed01: car.speed / topSpeed(car.spec),
+      dt,
+      lights: airLights,
+      movers: carMovers(car, online.active && !filming ? bodies.list : null),
       boost: car.boosting ?? 0,
+      motion: motionBlurOn,
       nitro: filming ? 0 : game.nitro ?? 0, // the title and result backgrounds stay calm
       cockpit: inside,
       glass,
@@ -1394,24 +1444,13 @@ async function warmUp(wait = true) {
     try {
       if (lightCount(scene) !== lights) continue; // would build programs for a light count the race never has
       const cockpit = warm === 'cockpit';
-      if (post) post.render(scene, camera, { speed01: 1, boost: 1, nitro: 1, cockpit });
+      if (post) post.render(scene, camera, { nitro: 1, cockpit });
       else renderer.render(scene, camera);
     } finally { undo(); }
   }
   view.setView(mode);
+  surroundings?.fill(scene, cars[0].pos); // now that the shadow map is there
   redraw = true;
-}
-
-/** Top speed in the top gear at the redline, m/s: the speed blur's 100 %. */
-const topSpeeds = new Map();
-function topSpeed(spec) {
-  let v = topSpeeds.get(spec);
-  if (!v) {
-    const top = spec.gears?.at(-1) ?? 1, final = spec.finalDrive ?? 4;
-    v = spec.redline * Math.PI / 30 / (top * final) * (spec.wheelRadius ?? 0.3) || 60;
-    topSpeeds.set(spec, v);
-  }
-  return v;
 }
 
 // The autopilot drives the title background once its module is there (it may not exist yet).
@@ -1473,7 +1512,7 @@ window.DRIFTLINE = {
       // A fixed input object shifts once, on the first step; a function decides per step.
       game.shift = typeof controls === 'function' || k === 0 ? c.shift || 0 : 0;
       step({ throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: false, shift: 0, ...c });
-      if (k % 2 === 1) { game.view.update(cars[0], 2 * DT); fx.update(cars[0], 2 * DT, camera); chase.update(cars[0], 2 * DT, track); }
+      if (k % 2 === 1) { game.view.update(cars[0], 2 * DT); fx.update(cars[0], 2 * DT, camera, null, lightSmoke()); chase.update(cars[0], 2 * DT, track); }
     }
     game.acc = 0;
     poseBeforeStep();

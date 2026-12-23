@@ -31,9 +31,10 @@ const GEARBOXES = [
   ['manual', 'Manual', 'You shift with E and Q, or RB and LB.'],
 ];
 const GRAPHICS = [
-  ['low', 'Low', 'Colour grade only. Lightest on the graphics card; less roadside detail on the pass.'],
-  ['medium', 'Medium', 'Adds bloom on lights and sky and a speed blur at the screen edges.'],
-  ['high', 'High', 'Adds soft contact shadows (ambient occlusion) and the densest roadside on the pass.'],
+  ['low', 'Low', 'Lightest on the graphics card. Plain picture, less roadside detail.'],
+  ['medium', 'Medium', 'Adds glowing lights, soft smoke, motion blur and surroundings in the paint.'],
+  ['high', 'High', 'Adds light in the air, headlight shadows, contact shadows and mirrors on wet roads.'],
+  ['ultra', 'Ultra', 'Finest light, reflections and forest. For strong graphics cards.'],
 ];
 const ROAD_NAMES = { dry: 'Dry', damp: 'Damp', wet: 'Wet' };
 
@@ -663,6 +664,10 @@ export function createMenu(root, o) {
     () => (view.ghost?.() === false ? 'off' : 'on'), (v) => view.onGhost?.(v === 'on'));
   const ghostSetting = h('div.setting.setting-ghost', { hidden: !view.onGhost },
     h('div.setting-head', null, h('span.setting-label', null, 'Ghost')), ghostToggle.el);
+  const blurToggle = segmented('Motion blur', [['on', 'On', 'Fast movement blurs, your car stays sharp. Needs Medium or higher.'], ['off', 'Off', 'Every frame stays sharp.']],
+    () => (view.motionBlur?.() === false ? 'off' : 'on'), (v) => view.onMotionBlur?.(v === 'on'));
+  const blurSetting = h('div.setting.setting-blur', { hidden: !view.onMotionBlur },
+    h('div.setting-head', null, h('span.setting-label', null, 'Motion blur')), blurToggle.el);
   const graphicsToggle = segmented('Graphics', GRAPHICS, () => view.graphics?.() ?? 'medium', (v) => view.onGraphics?.(v));
   const volumeSetting = h('div.setting.setting-volume', { hidden: !view.onVolume },
     h('div.setting-head', null, h('span.setting-label', null, 'Volume'), volumeValue),
@@ -678,7 +683,8 @@ export function createMenu(root, o) {
       h('div.setting.setting-graphics', null,
         h('div.setting-head', null, h('span.setting-label', null, 'Graphics')),
         graphicsToggle.el,
-        h('p.setting-note', null, 'Effects change at once. Roadside detail on the pass changes at the next start.')),
+        h('p.setting-note', null, 'Effects change at once. Shadows, reflections and roadside detail change at the next start.')),
+      blurSetting,
       volumeSetting,
       ghostSetting,
       mapSize.el,
@@ -939,7 +945,7 @@ export function createMenu(root, o) {
     },
     settings: {
       el: settingsEl,
-      rows: () => [[fovInput], graphicsToggle.buttons, [volumeInput], ...(view.onGhost ? [ghostToggle.buttons] : []), [mapSize.input], [gaugeSize.input]],
+      rows: () => [[fovInput], graphicsToggle.buttons, ...(view.onMotionBlur ? [blurToggle.buttons] : []), [volumeInput], ...(view.onGhost ? [ghostToggle.buttons] : []), [mapSize.input], [gaugeSize.input]],
       first: () => fovInput,
       enter: () => {
         fovInput.value = fovNow(); fovValue.textContent = `${fovInput.value}°`; fillRange(fovInput);
@@ -947,6 +953,7 @@ export function createMenu(root, o) {
         mapSize.refresh(); gaugeSize.refresh();
         graphicsToggle.refresh();
         ghostToggle.refresh();
+        blurToggle.refresh();
       },
     },
     controls: { el: controlsEl, rows: () => [[backButton]], first: () => backButton },

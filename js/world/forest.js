@@ -4,7 +4,7 @@ import { seeded, noise2 } from './noise.js';
 import { pickSpecies, sectionMix, inView } from './passSections.js';
 import { SHAPES, growTree } from './trees.js';
 
-const COUNT = { low: 2400, medium: 5200, high: 7600 };
+const COUNT = { low: 2400, medium: 5200, high: 7600, ultra: 9400 };
 /** Chance that a spot is used, by section. */
 const DENSE = { cedar: 1, blossom: 0.7, bamboo: 1, cherry: 0.6, village: 0.22 };
 /** Leaf tone per species: [brightness from, to, red against green]. */

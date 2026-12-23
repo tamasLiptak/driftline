@@ -11,11 +11,11 @@ const dir = new URL('../textures/', import.meta.url);
 const files = Object.values(PHOTOS).flatMap((p) => [p.url, p.normal]).filter(Boolean);
 const standIn = () => ({ width: 2, height: 2, drawn: true });
 
-test('photo files: all there, credited, nothing unused, 6 MB at most', () => {
+test('photo files: all there, credited, nothing unused, 5 MB at most', () => {
   const credits = readFileSync(new URL('CREDITS.md', dir), 'utf8');
   let bytes = 0;
   for (const f of files) { bytes += statSync(new URL(f, dir)).size; assert.ok(credits.includes(`\`${f}\``), `${f} in CREDITS.md`); }
-  assert.ok(bytes <= 6 * 1024 * 1024, `${bytes} bytes`);
+  assert.ok(bytes <= 5 * 1024 * 1024, `${bytes} bytes`);
   assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith('.webp')).sort(), [...files].sort());
 });
 

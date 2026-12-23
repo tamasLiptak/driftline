@@ -12,6 +12,7 @@ import { foliageCell } from './photos.js';
 import { foliageMaterial } from './foliage.js';
 import { plantTrees } from './forest.js';
 import { createTreeField } from './treeField.js';
+import { tierSettings } from './quality.js';
 import { planRoadside } from './roadsidePlan.js';
 
 
@@ -243,7 +244,7 @@ export function createRoadside(scene, track, terrain, quality, mood = {}, taken 
       [{ w: 1.7, h: 1.5, cards: 6, lean: 0.35, out: 0.35 }, { w: 1.4, h: 1.05, cards: 7, lean: 0.4, out: 0.55 }].map((o, i) => plantGeometry('bush', { ...o, seed: 31 + i })),
       [{ w: 1.3, h: 1.5, cards: 7, lean: 0.4, out: 0.3 }, { w: 1.1, h: 1.0, cards: 7, lean: 0.6, out: 0.4 }].map((o, i) => plantGeometry('bamboo', { ...o, seed: 41 + i })),
     ].map((list) => list.map(keep));
-    const hide = quality === 'low' ? 100 : quality === 'high' ? 170 : 140;
+    const hide = quality === 'low' ? 100 : quality === 'ultra' ? 200 : quality === 'high' ? 170 : 140;
     bake(mat, by('undergrowth').map((it) => ({
       geometry: geos[it.variant][rnd() < 0.5 ? 0 : 1], m: mat4(it, 1, 0.8 + rnd() * 0.4), color: tint(0.7, 1.15, 1.02, 1, 0.9),
     })), hide, 2);
@@ -337,15 +338,19 @@ export function createRoadside(scene, track, terrain, quality, mood = {}, taken 
   }
 
   // ---- trees: the near row (local -z of a tree looks at the road) and the forest behind it
+  let field;
   {
     const trees = plantTrees(track, by('treeNear'), quality, terrain.heightAt, taken);
-    const at = { low: [20, 65, 150], medium: [32, 90, 210], high: [40, 120, 280] }[quality];
-    sets.push(createTreeField(group, trees, { at: [...at, 850].map((d) => Math.min(d, far)), cast: quality !== 'low' && (mood.sunIntensity ?? 0) > 1.5 }));
+    const at = { low: [20, 65, 150], medium: [32, 90, 210], high: [40, 120, 280], ultra: [55, 160, 380] }[quality];
+    sets.push(field = createTreeField(group, trees, { at: [...at, 850].map((d) => Math.min(d, far)), cast: quality !== 'low' && (mood.sunIntensity ?? 0) >= 1.5,
+      beam: !!mood.headlights && tierSettings(quality).beamShadow > 0 }));
   }
 
   scene.add(group);
   return {
     items: plan.length,
+    /** The drawn trees (treeField.js). */
+    trees: field,
     update(focus) { for (const x of sets) x.update(focus); },
     dispose() {
       scene.remove(group);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { TRACK_DEFS, ARCHIVED_TRACKS, ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack, trackOutline } from '../js/track/buildTrack.js';
 
 /** Spec table (design 2026-12-15, section 6). `widthAll` bounds every sample, `width` the straights. */
@@ -11,8 +11,10 @@ const TABLE = {
 };
 
 test('track order and ids', () => {
-  assert.deepEqual(TRACK_DEFS.map((d) => d.id), ['redline-circuit', 'kurogane-pass', 'proving-ground']);
-  for (const d of TRACK_DEFS) {
+  assert.deepEqual(TRACK_DEFS.map((d) => d.id), ['kurogane-pass'], 'the tracks in the game');
+  assert.deepEqual(ARCHIVED_TRACKS.map((d) => d.id), ['redline-circuit', 'proving-ground']);
+  assert.deepEqual(ALL_TRACKS, [...TRACK_DEFS, ...ARCHIVED_TRACKS]);
+  for (const d of ALL_TRACKS) {
     assert.equal(d.name, TABLE[d.id].name);
     assert.ok(typeof d.blurb === 'string' && d.blurb.length > 10 && d.blurb.length < 90, `blurb of ${d.id}`);
   }
@@ -43,7 +45,7 @@ function rayToWall(walls, x, z, dx, dz) {
 const offset = (p, lat) => ({ x: p.x + p.nx * lat, z: p.z + p.nz * lat });
 const inRect = (r, q) => !!r && q.x >= r.minX && q.x <= r.maxX && q.z >= r.minZ && q.z <= r.maxZ;
 
-for (const def of TRACK_DEFS) {
+for (const def of ALL_TRACKS) {
   const id = def.id;
   const spec = TABLE[id];
   const track = buildTrack(def);

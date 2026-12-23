@@ -23,6 +23,7 @@ export const ZONE_MAX = 40;
 export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 export const GRADES = Object.freeze(['S', 'A', 'B', 'C']);
 export const ERROR_CODES = Object.freeze(['full', 'no-room', 'bad-name', 'bad-message']);
+/** Tracks a room can be on: the ones in the game. A message that names an archived one is not valid. */
 export const TRACK_IDS = Object.freeze(TRACK_DEFS.map((d) => d.id));
 
 /** ms from the host's start to GO: the grid, then 3, 2, 1. */

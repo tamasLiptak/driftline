@@ -101,11 +101,13 @@ let surface = 'asphalt';
 // Fake menu data: the loop of the fake track and a wiggly open road for a pass.
 const outline = track.points.filter((_, i) => i % 16 === 0).map((p) => [p.x, p.z]);
 const passLine = Array.from({ length: 96 }, (_, i) => [i * 30 + 120 * Math.sin(i / 6), 400 * Math.sin(i / 11) + 90 * Math.cos(i / 3)]);
-const TRACKS = [
+const ALL = [
   { id: 'redline-circuit', name: 'Redline Circuit', kind: 'circuit', laps: 3, mood: 'afternoon', blurb: 'Fast circuit with wide learner corners and gravel traps.', lengthKm: 2.2, outline },
   { id: 'kurogane-pass', name: 'Kurogane Pass', kind: 'pass', laps: 1, mood: 'dusk', blurb: 'Downhill mountain road with tight hairpins.', lengthKm: 3.0, outline: passLine },
   { id: 'proving-ground', name: 'Proving Ground', kind: 'circuit', laps: 3, mood: 'day', blurb: 'Open test track with a wet bend and a practice pad.', lengthKm: 1.6, outline },
 ];
+// The game offers the pass only; ?tracks=all shows the archived circuits too, to check the cards of several tracks.
+const TRACKS = query.get('tracks') === 'all' ? ALL : ALL.filter((t) => t.id === 'kurogane-pass');
 let fov = 90;
 
 // Mock garage: builds live in memory only, stats are rough stand-ins for buildSpec().
@@ -172,7 +174,7 @@ const online = {
     if (code === 'FULLX') throw new Error('Room is full');
     if (code === 'ZZZZZ') throw new Error('No room with this code');
     inRoom = true;
-    return { code, trackId: 'redline-circuit' };
+    return { code, trackId: 'kurogane-pass' };
   },
   drive: () => { console.info('online.drive'); startSession(); begin(null); },
   active: () => inRoom,
@@ -225,7 +227,7 @@ const panel = createMenu(ui, {
 /** Toy longitudinal model, only so that the instruments and the engine move. */
 function drive(dt) {
   const c = input.read(dt, car.speed);
-  if (c.pause) { live = false; audio.suspend(); panel.showPause({ trackName: 'Proving Ground', mode: options.mode, carName: car.spec.name }); return; }
+  if (c.pause) { live = false; audio.suspend(); panel.showPause({ trackName: 'Kurogane Pass', mode: options.mode, carName: car.spec.name }); return; }
   const firing = c.boost && drift.boost > 0;
   const power = c.throttle * (9 - car.speed * 0.13) * (firing ? 1.4 : 1);
   car.speed = Math.max(0, car.speed + (power - c.brake * 11 - 0.4) * dt);
@@ -332,10 +334,10 @@ bench.append(
 const MENU_SCENES = ['menu', 'tracks', 'cars', 'garage', 'settings', 'controls', 'online', 'paused', 'result', 'loading'];
 if (sceneName === 'menu') panel.showTitle();
 else if (sceneName === 'loading') panel.loading('Building track'); // full-screen note, menu closed
-else if (sceneName === 'paused') panel.showPause({ trackName: 'Proving Ground', mode: 'arcade', carName: 'Kaido 86' });
+else if (sceneName === 'paused') panel.showPause({ trackName: 'Kurogane Pass', mode: 'arcade', carName: 'Kaido 86' });
 else if (sceneName === 'result') {
-  panel.showResult({ trackId: 'redline-circuit', trackName: 'Redline Circuit', mode: 'arcade', carId: 'kaido86', carName: 'Kaido 86',
-    total: 215.38, bestLap: 70.78, laps: 3, newRecord: query.get('record') !== 'old', recordClass: 'Tuned',
+  panel.showResult({ trackId: TRACKS[0].id, trackName: TRACKS[0].name, mode: 'arcade', carId: 'kaido86', carName: 'Kaido 86',
+    total: 215.38, bestLap: 70.78, laps: TRACKS[0].laps, newRecord: query.get('record') !== 'old', recordClass: 'Tuned',
     record: query.get('record') === 'old' ? { time: 212.04, carId: 'brawlerV8' } : null,
     ...(withZones ? {
       zoneGrade: 'A',

@@ -1,9 +1,9 @@
 // Developer tool: layout numbers for every track. Usage: node dev/track.stats.mjs [id]
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 
 const only = process.argv[2];
-for (const def of TRACK_DEFS) {
+for (const def of ALL_TRACKS) {
   if (only && def.id !== only) continue;
   const t0 = performance.now();
   const t = buildTrack(def);

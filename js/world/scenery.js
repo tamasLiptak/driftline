@@ -179,7 +179,7 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
 
   // ---- trees (circuits; a pass plants its own forest, forest.js)
   const leafy = [], conifers = [];
-  const want = pass ? 0 : quality === 'low' ? 260 : quality === 'high' ? 1100 : 750;
+  const want = pass ? 0 : quality === 'low' ? 260 : (quality === 'high' || quality === 'ultra') ? 1100 : 750;
   const spanX = b.maxX - b.minX + 260, spanZ = b.maxZ - b.minZ + 260;
   for (let tries = 0; tries < want * 14 && leafy.length + conifers.length < want; tries++) {
     const x = b.minX - 130 + rnd() * spanX, z = b.minZ - 130 + rnd() * spanZ;
@@ -409,6 +409,8 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
   scene.add(group);
   return {
     lamps: lamps.length,
+    /** Places of all street lamps of a pass that are lit. */
+    lampHeads: mood.lamps ? lamps.map((l) => l.head) : [],
     /** The real street lamp lights (pass at dusk and night), moved to the lamps nearest the car. */
     streetLights,
     update(focus) { for (const x of sets) x.update(focus); for (const u of updaters) u(focus); },

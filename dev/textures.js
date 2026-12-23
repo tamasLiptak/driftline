@@ -4,7 +4,7 @@
 import { seeded } from '../js/world/noise.js';
 
 const FROM = './photos/reference/textures/', C = 512, TAU = Math.PI * 2;
-/** file: [original, colour size [w, h], normal size] */
+/** file: [original, colour size [w, h], normal size, roughness: 'pack' (into the blue of the normal map) or its size] */
 const SURFACES = {
   'cedar-bark': ['japanese_cedar_bark', [512, 1024], [512, 1024]],
   bark: ['japanese_zelkova_bark', [512, 512], [512, 512]],
@@ -14,11 +14,24 @@ const SURFACES = {
   litter: ['forest_leaves_02', [1024, 1024], null],
   grass: ['forrest_ground_01', [1024, 1024], null],
   roof: ['grey_roof_tiles_02', [512, 512], [512, 512]],
+  asphalt: ['asphalt_04', [1024, 1024], [1024, 1024], 'pack'],
+  'asphalt-old': ['asphalt_02', [1024, 1024], [512, 512]],
+  concrete: ['concrete_floor_worn_001', [1024, 1024], [512, 512], [512, 512]],
+  plaster: ['painted_plaster_wall', [1024, 1024], [512, 512]],
+  shutter: ['painted_metal_shutter', [512, 512], [512, 512]],
 };
 
 const image = async (name) => { const i = new Image(); i.src = FROM + name; await i.decode(); return i; };
 const canvas = (w, h = w) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; };
 const shrink = (img, [w, h]) => { const [c, g] = canvas(w, h); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, w, h); return c; };
+
+/** Normal map with the roughness in its blue channel (a shader gets z back from x and y). */
+function pack(normal, rough) {
+  const g = normal.getContext('2d'), n = g.getImageData(0, 0, normal.width, normal.height), r = rough.getContext('2d').getImageData(0, 0, normal.width, normal.height).data;
+  for (let i = 0; i < r.length; i += 4) n.data[i + 2] = r[i];
+  g.putImageData(n, 0, 0);
+  return normal;
+}
 
 /** Cut single leaves out of a leaf photo: boxes [x, y, w, h] in the 1024 px original, stem at the bottom. */
 async function cutLeaves(id, boxes) {
@@ -203,9 +216,14 @@ window.TEXTURES = {
   /** Every shipped file as a WebP data URL. */
   async bake() {
     const out = {};
-    for (const [file, [id, size, normal]] of Object.entries(SURFACES)) {
+    for (const [file, [id, size, normal, rough]] of Object.entries(SURFACES)) {
       out[`${file}.webp`] = shrink(await image(`${id}_Diffuse.jpg`), size).toDataURL('image/webp', 0.8);
-      if (normal) out[`${file}-n.webp`] = shrink(await image(`${id}_nor_gl.jpg`), normal).toDataURL('image/webp', 0.86);
+      if (normal) {
+        const n = shrink(await image(`${id}_nor_gl.jpg`), normal);
+        if (rough === 'pack') pack(n, shrink(await image(`${id}_Rough.jpg`), normal));
+        out[`${file}-n.webp`] = n.toDataURL('image/webp', 0.86);
+      }
+      if (Array.isArray(rough)) out[`${file}-r.webp`] = shrink(await image(`${id}_Rough.jpg`), rough).toDataURL('image/webp', 0.8);
     }
     const [colour, cover] = await foliage();
     out['foliage.webp'] = colour.toDataURL('image/webp', 0.84);

@@ -36,7 +36,9 @@ Never edit a file you do not own. Put requests in your report.
 ## Track: `js/track/buildTrack.js`, `js/track/trackDefs.js`
 
 ```js
-export const TRACK_DEFS: TrackDef[];              // phase 1: one entry, id 'proving-ground'
+export const TRACK_DEFS: TrackDef[];              // the tracks of the game: Kurogane Pass
+export const ARCHIVED_TRACKS: TrackDef[];         // Redline Circuit, Proving Ground: kept and tested, never loaded by the game
+export const ALL_TRACKS: TrackDef[];              // both lists, for tests and dev pages
 export function buildTrack(def: TrackDef): Track; // deterministic
 
 /** Track */
@@ -173,7 +175,7 @@ export function createChaseCamera(camera): {
   update(car, dt, track), snap(car, track), cycle(): string, mode: 'chase'|'drift'|'far'|'hood'|'cockpit',
   cycleFov(): number, fov: 80..120 /* horizontal degrees */, eye: {x,y,z}, shake(amount 0..1) };
 export function createFx(scene): {
-  update(car, dt, camera, others?), sparks(pos, nx, nz, impact), clear(), dispose() };  // smoke, spray, skid marks, flames, all read from CarState
+  update(car, dt, camera, others?, lights?), sparks(pos, nx, nz, impact), clear(), dispose() };  // smoke, spray, skid marks, flames, all read from CarState
 ```
 
 ## Input: `js/input.js`
@@ -339,7 +341,9 @@ createWorld(scene, track, { quality })   // reads track.mood and track.def.id fo
 world.headlights: boolean                // true at dusk
 
 /** Car view: js/car/carView.js, new */
-view.setHeadlights(on: boolean): void    // two spot lights plus glowing lenses
+view.setHeadlights(on: boolean): void    // one spot light with a low beam picture plus glowing lenses
+view.setBeamShadow(px: number): void     // shadow map of the headlights, 0 = none; only while a world loads
+view.beam: { position, direction, right: Vector3, color: Color, power: number }    // world space, power 0 when off
 view.update(car, dt)                     // unchanged; hands now follow js/car/steeringHands.js
 
 /** Steering hands: js/car/steeringHands.js (pure, no three.js) */
@@ -383,19 +387,20 @@ three.js addons come from `three@0.170.0` `examples/jsm/`, copied unchanged into
 `"three/addons/": "./vendor/addons/"`. Importing `post.js` touches no WebGL (Node tests import it).
 
 ```js
-export const GRAPHICS = ['low', 'medium', 'high'];
+export const GRAPHICS = ['low', 'medium', 'high', 'ultra'];   // = TIERS of js/world/quality.js
 export function passesFor(tier): string[];
 // low    ['render', 'grade', 'output']
-// medium ['render', 'bloom', 'grade', 'blur', 'output']
-// high   ['render', 'gtao', 'bloom', 'grade', 'blur', 'output']
-export function speedBlurAmount(speed01, boost, cockpit): number;  // 0..1; 0 below speed01 0.55,
-// max at 1; boost adds up to +0.35; cockpit x 0.25
+// medium ['render', 'smoke', 'bloom', 'lens', 'grade', 'blur', 'output']
+// high, ultra ['render', 'gtao', 'ssr', 'air', 'smoke', 'bloom', 'lens', 'grade', 'blur', 'output']
 export function createPost(renderer, { tier = 'high' } = {}): {
   tier,                                   // current tier
   setTier(t),                             // at once; passes only switch enabled, nothing compiles
   setGrade(grade),                        // Mood.grade
+  setSun(dir, disc),                      // where the sun stands and how bright its disc is, for the glare (lens.js)
   setSize(w, h, pixelRatio),              // CSS size + renderer pixel ratio; call on every resize
-  render(scene, camera, { speed01 = 0, boost = 0, cockpit = false, grade?, nitro = 0 } = {}),
+  render(scene, camera, { dt, movers, boost = 0, cockpit = false, grade?, nitro = 0, motion = true, glass } = {}),
+                                          // dt 0 = a still picture without motion blur; movers = [{ key, matrix, center, half }], own car first;
+                                          // motion false = the player switched motion blur off
                                           // nitro 0..1 (enveloped): pincushion edge stretch + chromatic fringe inside the
                                           // blur pass, at any speed; cockpit x 0.25; none on Low (LOW_DISTORTION = false)
                                           // scene/camera may change every call; grade overrides for this frame
@@ -410,7 +415,7 @@ Pipeline: the scene renders linear into its own 4x MSAA half-float target with a
 (the canvas has no MSAA, `antialias: false`). GTAO (high) reads that depth at half resolution
 (normals rebuilt from depth once into a float G-buffer, nothing beyond 70 m), so it needs no
 second scene render and respects alpha test, clipping and the cockpit cut-away. Then
-UnrealBloomPass, grade + vignette, radial speed blur, OutputPass (ACES from
+UnrealBloomPass, grade + vignette, motion blur with the nitro pull, OutputPass (ACES from
 `renderer.toneMapping`, sRGB). All passes are created once; the first frame draws every pass once
 so a tier switch never compiles mid-race. Materials with `toneMapped: false` now get ACES too.
 
@@ -424,7 +429,7 @@ Mood.grade = { exposure, contrast, saturation, lift: [r, g, b], gain: [r, g, b],
 ### Save: `js/save.js`
 
 ```js
-export const SAVE_GRAPHICS = ['low', 'medium', 'high'];
+export const SAVE_GRAPHICS = TIERS;              // low, medium, high, ultra
 export const DEFAULT_GRAPHICS = 'medium';        // High (GTAO) is over the 7 ms budget on the pass
 export const TRACK_LAYOUTS = { 'kurogane-pass': 2 }; // missing track = layout 1
 save.get().graphics                              // one of SAVE_GRAPHICS
@@ -435,12 +440,13 @@ save.get().graphics                              // one of SAVE_GRAPHICS
 ### Menu: `js/ui/menu.js`
 
 `view` gains `graphics(): tier` and `onGraphics(tier)`. Settings shows a "Graphics" row
-Low / Medium / High (left/right on keyboard and pad, like the other toggles).
+Low / Medium / High / Ultra (left/right on keyboard and pad, like the other toggles). `motionBlur()` and `onMotionBlur(on)` do the same for the
+Motion blur switch (`save.get().motionBlur`, default true).
 
 ### Main and showroom
 
 - `main.js` draws race, pause and title background through `post.render(scene, camera,
-  { speed01: speed / top speed in top gear at the redline, boost: car.boosting, cockpit })`,
+  { dt, movers, boost: car.boosting, nitro, cockpit, motion, glass })`,
   calls `post.setGrade(moodOf(world.mood).grade)` after each track load and `post.setSize` on every
   resize, including the automatic resolution scaler.
 - Pause, hold and loading draw nothing new: the last frame stays (redrawn once after a resize, a pause
@@ -455,7 +461,7 @@ Low / Medium / High (left/right on keyboard and pad, like the other toggles).
   at once and the scenery at the next start (only when `sceneryQuality(kind, tier)` differs; circuits
   stay 'medium'), using `sceneryQuality` from `js/world/quality.js`.
 - `createShowroom(renderer, specs, { colors, post })` draws through the same post with its own scene,
-  camera and studio grade.
+  camera and grade, in the workshop hall of `js/menu/hall.js`.
 - Debug: `DRIFTLINE.info().graphics` = `{ tier, saved, passes, world }`, `DRIFTLINE.graphics(tier)`,
   `DRIFTLINE.post`, `DRIFTLINE.renderCamera`; `info().calls/triangles` are the scene pass alone,
   `info().programs` the program count.
@@ -811,4 +817,38 @@ Additions for the pass. Where they differ from the sections above, these win. Ci
 // js/fx/leaves.js: createLeaves(scene, { tier, track, groundAt }) -> { update(dt, camera, car, others|null, look), reset, dispose, state };
 //   LEAF_COUNTS, LEAF_KINDS. Create it after the world (it reads scene.userData.tone). Cars faster than 30 km/h lift the leaves.
 // js/world/scenery.js: trees on circuits only.
+```
+
+## Graphics look (2026-12-23)
+
+Spec `docs/superpowers/specs/2026-12-23-graphics-look-design.md`. Where it differs from the sections above, this wins.
+
+```js
+// js/world/quality.js: TIERS low|medium|high|ultra, tierOf(tier), tierSettings(tier) (frozen): shadow { size, range }, farShadow, beamShadow (px),
+//   carCube, air, smoke, blurTaps, lens, ao, ssrSteps. Every effect takes its numbers from here; null or 0 = the tier does without it.
+// js/world/sunShadow.js: the sun shadow of the whole pass, baked once per world into one map; the moving map near the car lies on top.
+//   sunShadowUniforms + SUN_SHADOW_GLSL (float sunShadowAt(vec3 worldPos), 1 = lit), bakeSunShadow, attachSunShadow (passed to attachHaze as
+//   `live`), castPart(mesh, { sun, beam, count }): which moving maps a mesh throws a shadow in (beam: shadow cameras with userData.beam, js/car/beam.js). world.sunShadow is null with a weak sun.
+//   sunShadow.js and js/car/beam.js patch three's light chunk and throw if a three.js update changes it.
+// js/car/beam.js: lampColor(carId) (linear, luminance 1), beamPattern(h, v), beamTexture(), createBeam(carId), BEAM (brightness and reach).
+// js/car/carCube.js: createCarCube(renderer, tierSettings(tier).carCube) -> { update(scene, pos, dt), fill(scene, pos), texture, dispose }|null;
+//   applySurroundings(group, { still? }) before the first compile of a car; still = other players' cars: same programs, still sky.
+//   Not for showroom cars: the hall patches the same shader chunk.
+// js/world/textures.js: asphaltTextures() -> { map, normalMap, old, oldNormal }, shared photos (roughness in the blue of the normal map).
+// js/fx/skidmarks.js: createSkidmarks(scene, wheels) -> mark(..., ink, kind, maxGap), lift(wheel); KIND rubber|soil|water, kindOf(surface),
+//   inkOf(surface, slip, load, speed). Marks fade after 75 s; on a wet road the tires leave a water trail of 5 s.
+// js/fx/smoke.js: one pool for smoke, dust and spray; setLamps([{ x, y, z, r, g, b, power, range, dx?, dy?, dz?, cone? }]), at most 6.
+//   scene.userData.smoke is its mesh. js/fx/smokePass.js SmokePass draws it from Medium up at a share of the screen size, softened against the
+//   scene depth; on Low the mesh stays in the scene.
+// js/fx/motionBlur.js: MotionBlurPass: blur from the depth and the last camera; movers = [{ key, matrix, center, half }] are boxes that move by
+//   themselves (carBox(spec), carMatrix(out, car)), own car first, then nearestFirst(movers); the first MOVERS count. A cut of the camera skips one picture.
+// js/fx/lens.js: LensPass: glare and ghosts of the sun disc, hidden by what stands in front of it (scene depth); off when a frame has its own grade.
+// js/fx/air.js: AirPass: light in the air on High and Ultra: sun shafts through sunShadowAt, the own headlight beam with its shadow map, glow
+//   around the nearest lit lamps, lightning. configure(tierSettings(tier).air|null), setWorld(world) reads look, sunShadow, lamps; frame(camera,
+//   { beam, spotLight, flash }) -> false when nothing shines. Mood.air = density in 1/m. post.setAir(world); post.render(..., { lights }).
+//   world.lamps = [{ x, y, z, street?, power? }] (lit ones only), world.flashLevel 0..1.5, view.spotLight = the light of the headlights.
+// js/menu/hall.js: createHall(renderer) -> { step() (once per frame; draw only after it returned true), group, environment, lamps, turn(yaw), place(slot, footprint|null), mirror(scene, camera, { scale,
+//   taps }), reflectIn(root), warm(scene), dispose }; hallPlan() (pure): what stands where. Its light is baked when the garage first opens.
+// js/net/remote.js: remotes.setHeadlights(on): glow of the head lamps. Their body shell throws a shadow in the own headlights.
+// js/menu/attract.js: on a road narrower than 13 m the title camera stays between the rails.
 ```

@@ -14,4 +14,9 @@ code. Each file has a drawn stand-in that is used if it fails to load.
 | `litter.webp` | [Forest Leaves 02](https://polyhaven.com/a/forest_leaves_02), Poly Haven | Rob Tuytel | 1K JPG |
 | `grass.webp` | [Forrest Ground 01](https://polyhaven.com/a/forrest_ground_01), Poly Haven | Rob Tuytel | 1K JPG |
 | `roof.webp`, `roof-n.webp` | [Grey Roof Tiles 02](https://polyhaven.com/a/grey_roof_tiles_02), Poly Haven | Rob Tuytel | 1K JPG to 512 px |
+| `asphalt.webp`, `asphalt-n.webp` | [Asphalt 04](https://polyhaven.com/a/asphalt_04), Poly Haven | Jenelle van Heerden, Sergej Majboroda | 1K JPG, roughness packed into the blue of the normal map |
+| `asphalt-old.webp`, `asphalt-old-n.webp` | [Asphalt 02](https://polyhaven.com/a/asphalt_02), Poly Haven | Rob Tuytel | 1K JPG, normal map to 512 px |
+| `concrete.webp`, `concrete-n.webp`, `concrete-r.webp` | [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001), Poly Haven | Dimitrios Savva, Rico Cilliers | 1K JPG, normal map and roughness to 512 px |
+| `plaster.webp`, `plaster-n.webp` | [Painted Plaster Wall](https://polyhaven.com/a/painted_plaster_wall), Poly Haven | Amal Kumar | 1K JPG, normal map to 512 px |
+| `shutter.webp`, `shutter-n.webp` | [Painted Metal Shutter](https://polyhaven.com/a/painted_metal_shutter), Poly Haven | Dario Barresi, Rico Cilliers, Charlotte Baglioni | 1K JPG to 512 px |
 | `foliage.webp`, `foliage-a.webp` | leaves from [LeafSet009](https://ambientcg.com/view?id=LeafSet009), blades from [Foliage001](https://ambientcg.com/view?id=Foliage001), ambientCG | Lennart Demes (ambientCG) | single leaves cut out and hung on drawn twigs; maple, cedar, cherry blossom and fern are drawn in code |

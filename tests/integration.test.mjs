@@ -1,12 +1,12 @@
 // Physics, track and game rules together: the autopilot drives every track.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { bestLap, driveLaps } from './helpers/lapDriver.mjs';
 import { STYLES } from './helpers/styles.mjs';
 
-const tracks = Object.fromEntries(TRACK_DEFS.map((d) => [d.id, buildTrack(d)]));
+const tracks = Object.fromEntries(ALL_TRACKS.map((d) => [d.id, buildTrack(d)]));
 
 test('driveLaps on Proving Ground gives the same lap times as before the refactor', () => {
   // Recorded with the phase-1 lap driver (dev/balance.mjs, 2026-12-15) before the autopilot existed.
@@ -23,7 +23,7 @@ test('driveLaps on Proving Ground gives the same lap times as before the refacto
   }
 });
 
-for (const def of TRACK_DEFS) {
+for (const def of ALL_TRACKS) {
   const track = tracks[def.id];
   const style = STYLES[def.id];
   // The pass is one run; on a circuit the second lap is the flying one.

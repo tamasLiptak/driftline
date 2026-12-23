@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSave, DEFAULT_GRAPHICS, TRACK_LAYOUTS } from '../js/save.js';
 import { CAR_IDS, defaultBuild } from '../js/car/build.js';
+import { TRACK_DEFS, ARCHIVED_TRACKS } from '../js/track/trackDefs.js';
 
-const DEFAULTS = { trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true, nick: '' };
+const DEFAULTS = { trackId: 'kurogane-pass', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, nick: '' };
 
 /** Minimal stand-in for localStorage. */
 function fakeStorage(entries = {}) {
@@ -92,9 +93,56 @@ test('unknown track or car ids fall back to the defaults', () => {
   assert.equal(save.get().trackId, 'kurogane-pass');
   assert.equal(save.get().carId, 'brawlerV8');
   assert.equal(save.get().fov, 90);
-  for (const id of ['redline-circuit', 'kurogane-pass', 'proving-ground']) {
+  for (const { id } of TRACK_DEFS) {
     save.set({ trackId: id });
     assert.equal(save.get().trackId, id);
+  }
+  for (const { id } of ARCHIVED_TRACKS) {
+    save.set({ trackId: id });
+    assert.equal(save.get().trackId, 'kurogane-pass', `${id} is archived`);
+  }
+});
+
+test('a stored setup on an archived track loads as Kurogane Pass, everything else stays', () => {
+  for (const { id } of ARCHIVED_TRACKS) {
+    const setup = { ...DEFAULTS, carId: 'raijinGt', mode: 'sim', manual: true, camera: 'hood', fov: 100, graphics: 'high', volume: 0.3, hudMap: 1.2, ghost: false, motionBlur: false, nick: 'Kai' };
+    const save = createSave(fakeStorage({ 'driftline.save': JSON.stringify({ ...setup, trackId: id }) }));
+    assert.deepEqual(save.get(), { ...setup, trackId: 'kurogane-pass' }, id);
+  }
+});
+
+test('records, zone grades, ghosts and conditions of archived tracks survive a load and a save unchanged', () => {
+  for (const { id } of ARCHIVED_TRACKS) {
+    const kept = {
+      best: {
+        [`${id}|arcade|stock`]: { time: 81.5, carId: 'kaido86', layout: 1 },
+        [`${id}|sim|tuned|wet`]: { time: 92.25, carId: 'brawlerV8', layout: 1 },
+      },
+      zones: { [`${id}|arcade|stock|damp`]: { layout: 1, grades: { [`${id}:4`]: 'S', [`${id}:0`]: 'B' } } },
+      conditions: { [id]: { time: 'night', weather: 'storm' } },
+    };
+    const ghosts = { [`driftline.ghost.${id}|arcade|stock`]: 'DRY', [`driftline.ghost.${id}|sim|tuned|wet`]: 'WET' };
+    const storage = fakeStorage({ 'driftline.save': JSON.stringify({ trackId: id, ...kept }), ...ghosts });
+    // Two rounds: what the first save wrote is read and written again, with play on the pass in between.
+    for (const fov of [95, 105]) {
+      const save = createSave(storage);
+      save.set({ fov });
+      save.record('kurogane-pass', 'arcade', 300 - fov, 'kaido86');
+      save.setZoneBest('kurogane-pass', 'arcade', 'stock', 'kurogane-pass:3', 'A');
+      save.setConditions('kurogane-pass', { time: 'noon', weather: 'rain' });
+      save.setGhost('kurogane-pass', 'arcade', 'stock', 'PASS');
+      const stored = JSON.parse(storage.data.get('driftline.save'));
+      for (const part of ['best', 'zones', 'conditions']) {
+        const own = Object.fromEntries(Object.entries(stored[part]).filter(([key]) => key.startsWith(id)));
+        assert.deepEqual(own, kept[part], `${id} ${part}`);
+      }
+      for (const [key, text] of Object.entries(ghosts)) assert.equal(storage.data.get(key), text, key);
+    }
+    const save = createSave(storage);
+    assert.deepEqual(save.best(id, 'sim', 'tuned', 'wet'), { time: 92.25, carId: 'brawlerV8' });
+    assert.deepEqual(save.zoneBest(id, 'arcade', 'stock', 'damp'), { [`${id}:4`]: 'S', [`${id}:0`]: 'B' });
+    assert.equal(save.ghost(id, 'sim', 'tuned', 'wet'), 'WET');
+    assert.deepEqual(save.conditions(id), { time: 'night', weather: 'storm' });
   }
 });
 
@@ -113,21 +161,21 @@ test('blocked site data: reading localStorage itself throws, the save still work
   }
 });
 
-test('graphics defaults to DEFAULT_GRAPHICS and only accepts low, medium, high', () => {
+test('graphics defaults to DEFAULT_GRAPHICS and only accepts the four tiers', () => {
   assert.ok(['low', 'medium', 'high'].includes(DEFAULT_GRAPHICS));
   const storage = fakeStorage();
   const save = createSave(storage);
   assert.equal(save.get().graphics, DEFAULT_GRAPHICS);
-  for (const tier of ['low', 'medium', 'high']) {
+  for (const tier of ['low', 'medium', 'high', 'ultra']) {
     save.set({ graphics: tier });
     assert.equal(save.get().graphics, tier);
     assert.equal(createSave(storage).get().graphics, tier);
   }
-  save.set({ graphics: 'ultra' });
-  assert.equal(save.get().graphics, 'high');
+  save.set({ graphics: 'epic' });
+  assert.equal(save.get().graphics, 'ultra');
   save.set({ graphics: 2 });
-  assert.equal(save.get().graphics, 'high');
-  assert.equal(createSave(fakeStorage({ 'driftline.save': '{"graphics":"ultra"}' })).get().graphics, DEFAULT_GRAPHICS);
+  assert.equal(save.get().graphics, 'ultra');
+  assert.equal(createSave(fakeStorage({ 'driftline.save': '{"graphics":"epic"}' })).get().graphics, DEFAULT_GRAPHICS);
 });
 
 test('a pass best time from the old layout is dropped, other tracks keep theirs', () => {

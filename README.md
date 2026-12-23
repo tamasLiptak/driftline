@@ -4,7 +4,7 @@ A 3D drift racing game for the browser. Race the clock: clean drifts charge a bo
 hit loses what the current drift has earned. All shapes are generated in code and there is no
 build step. The only asset files are CC0 photo textures in `textures/`, recorded sounds in `audio/` and the UI fonts in `fonts/`.
 
-**Status:** phase 3. Three cars (a lowered street-drift Kaido 86, a pro-drift widebody Brawler V8 and a boxy straight-six coupe, the Raijin GT), three tracks, a cockpit view with hand-over-hand steering, and a full
+**Status:** phase 3. Three cars (a lowered street-drift Kaido 86, a pro-drift widebody Brawler V8 and a boxy straight-six coupe, the Raijin GT), one long mountain pass (two older circuits are archived), a cockpit view with hand-over-hand steering, and a full
 menu: title screen, track choice, car turntable, garage, pause and result. In the garage (G or pad Y on the car
 screen) each car gets its own saved build: 13 paints, livery on/off, five wheel designs in three finishes,
 body parts (wing, front lip or splitter, bonnet, exhaust; three per car, look only) and light
@@ -28,21 +28,24 @@ ends when all are in, 60 seconds after the winner, or with End race. Then free d
 **Online (internet):** open the GitHub Pages version, Online → Create room, and send the link to friends anywhere. The rooms run
 on Cloudflare (`cloudflare/worker.mjs`, `wrangler.jsonc`); every push to `main` deploys them too and closes the open rooms. The
 address is `ROOM_SERVER` in `js/net/server.js`.
-Post effects (bloom, colour grade, speed blur, GTAO on High) on every track; Settings has a Graphics
-tier Low / Medium / High (default Medium, which keeps every track under 7 ms per frame on an RTX 4060).
+**Graphics:** Settings has a Graphics tier Low / Medium / High / Ultra (default Medium) and Motion blur on/off. Medium and up: motion blur of the
+world and the wheels, sun glare, dense lit tire smoke, the surroundings mirrored in the paint. High adds contact shadows, real reflections on wet
+roads, light in the air (sun shafts, headlight beams, lamp glow) and moving shadows in the headlights; Ultra adds more of everything for strong cards.
+One baked sun shadow covers the whole mountain on every tier.
 
 ## Tracks
 
 | Track | Kind | Length | Mood |
 |---|---|---|---|
-| Redline Circuit | circuit, 3 laps | 2.1 km | sunny afternoon |
 | Kurogane Pass | narrow mountain pass, one downhill run, 8 hairpins; cedar, blossom, bamboo, cherry and village sections, shrine, waterfall, tea house | 4.9 km | dusk, headlights on |
-| Proving Ground | circuit, 3 laps, with a practice pad | 1.6 km | day |
+
+Two circuits, Redline Circuit and Proving Ground, are archived: `ARCHIVED_TRACKS` in `js/track/trackDefs.js`. The game does not load them; the
+tests and the `dev/` pages still do. Move one back into `TRACK_DEFS` to bring it back.
 
 The Mood column is each track's default. On the track screen, Time (morning, noon, afternoon, dusk, night) and
 Weather (clear, cloudy, drizzle, heavy rain, storm) can be picked per track and are saved. Drizzle makes the road
 damp (and can bring a rainbow by day), heavy rain and storm make it wet with puddles: less grip, so records and ghosts are kept per road state.
-Storms bring lightning and thunder. On High, wet roads get real reflections; Medium and Low fake the shine.
+Storms bring lightning and thunder. On High and Ultra, wet roads get real reflections; Medium and Low fake the shine.
 An online room uses the time and weather its creator picked.
 
 ## Run
@@ -98,7 +101,7 @@ DRIFTLINE.info();
 DRIFTLINE.parts({ turbo: true, intake: 'cold-air' }); // hear the engine parts without changing the build
 DRIFTLINE.build('kaido86', { turbo: true, tires: 'drift' }); // change a garage build (saved)
 DRIFTLINE.ghost();                             // loaded ghost, whether it is drawn, next split
-DRIFTLINE.start({ trackId: 'redline-circuit', time: 'night', weather: 'storm' }); // saved for that track
+DRIFTLINE.start({ trackId: 'kurogane-pass', time: 'night', weather: 'storm' }); // saved for that track
 DRIFTLINE.weather();                           // time, weather, road state, rain on, puddle count
 ```
 

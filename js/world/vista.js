@@ -28,7 +28,7 @@ const RIDGES = [
   { dist: 2800, high: 700, deep: 1050, spur: 370, open: 0.55, cols: 900, rows: 13 },
   { dist: 1850, high: 400, deep: 600, spur: 240, open: 0.6, cols: 900, rows: 12 },
 ];
-const RIDGES_OF = { low: [0, 2, 4], medium: [0, 1, 2, 3, 4], high: [0, 1, 2, 3, 4] };
+const RIDGES_OF = { low: [0, 2, 4], medium: [0, 1, 2, 3, 4], high: [0, 1, 2, 3, 4], ultra: [0, 1, 2, 3, 4] };
 
 /** How clear the air is for the far view: 1 on any clear day or night, 0 where the fog closes in (heavy rain, storm). */
 const clearness = (mood) => smooth(400, 600, mood.fog?.far ?? 1000);
@@ -436,7 +436,7 @@ export function createVista(scene, track, terrain, quality, mood = {}) {
 
   // ---- lights of more hamlets farther out, glowing through the mist
   if (mood.headlights && clear > 0.02) {
-    const pos = [], col = [], n = quality === 'low' ? 70 : quality === 'high' ? 240 : 160;
+    const pos = [], col = [], n = quality === 'low' ? 70 : (quality === 'high' || quality === 'ultra') ? 240 : 160;
     let hx = 0, hz = 0;
     for (let i = 0; i < n; i++) {
       if (i % 9 === 0) { const d = 260 + rnd() * 850, a = open + (rnd() - 0.5) * 1.9; hx = last.x + Math.cos(a) * d; hz = last.z + Math.sin(a) * d; }

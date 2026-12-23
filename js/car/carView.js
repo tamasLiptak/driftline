@@ -7,15 +7,17 @@ import { createGlassDrops } from './glassDrops.js';
 import { stanceOf } from './stance.js';
 import { createFlames } from './flames.js';
 import { PAINTS, cleanBuild } from './build.js';
+import { createBeam, lampColor } from './beam.js';
+import { castPart } from '../world/sunShadow.js';
 
 const DEFAULT_COLOR = { kaido86: '#e8e4da', brawlerV8: '#c2181b', raijinGt: '#0f1f57' };
 const LEAN_MAX = 0.02;                       // rad of extra body lean on top of the simulated one
 const TUCK = 0.012;                          // m a compressed tire may rise into its arch before the body rides up
-// Headlamps in body space (x of the right-hand lamp is mirrored), and their light: candela, range, cone.
 /** Head lamp centre per car in model space: [x (each side), height, z forward]. Tail lamps sit mirrored at the back. */
 export const LAMPS = { kaido86: [0.6, 0.62, 1.98], brawlerV8: [0.66, 0.64, 2.25], raijinGt: [0.66, 0.655, 2.11] };
-const BEAM = { intensity: 260, distance: 90, angle: 0.42, penumbra: 0.55, decay: 1.6 };
-const LENS_OFF = 0.55, LENS_ON = 3.2;
+/** m the light stands behind the lamp centres, so a wall at the bumper is still in front of it. The own car throws no shadow in it. */
+const BEAM_BACK = 0.6;
+export const LENS_OFF = 0.55, LENS_ON = 3.2;
 /** m of extra body drop with coilovers (build.suspension === 'coilover'), on top of the stance drop. */
 export const COILOVER_DROP = 0.015;
 
@@ -98,18 +100,15 @@ export function createCarView(scene, spec, { build, color } = {}) {
   // Exhaust flames, embers and their glow light (js/car/flames.js): the light exists from now on.
   const exhaust = createFlames(model.tips, model.group, { light: true });
 
-  // Headlights: always in the scene so switching them never changes the shaders; off = intensity 0.
-  const [lx, ly, lz] = LAMPS[model.id] ?? LAMPS.kaido86;
-  const lamps = [1, -1].map((s) => {
-    const l = new THREE.SpotLight('#fff0d8', 0, BEAM.distance, BEAM.angle, BEAM.penumbra, BEAM.decay);
-    l.castShadow = false;
-    l.position.set(lx * s, ly, lz);
-    l.target.position.set(lx * s * 0.4, 0, lz + 22);
-    model.group.add(l, l.target);
-    return l;
-  });
+  // Headlights: one light for both lamps (js/car/beam.js), always in the scene so switching never changes the shaders.
+  const [, ly, lz] = LAMPS[model.id] ?? LAMPS.kaido86, lamps = createBeam(model.id);
+  lamps.light.position.set(0, ly, lz - BEAM_BACK);
+  model.group.add(lamps.light);
+  model.head.emissive.copy(lampColor(model.id));
+  const beam = { position: new THREE.Vector3(), direction: new THREE.Vector3(0, 0, 1), right: new THREE.Vector3(-1, 0, 0), color: lampColor(model.id), power: 0 };
   let lightsOn = false;
 
+  group.traverse((o) => { if (o.isMesh && o.castShadow) castPart(o, { beam: false }); });
   scene.add(group);
 
   const inv = new THREE.Quaternion(), v = new THREE.Vector3(), leanInv = new THREE.Matrix4();
@@ -186,6 +185,12 @@ export function createCarView(scene, spec, { build, color } = {}) {
       brake += (on - brake) * (dt > 0 ? 1 - Math.exp(-28 * dt) : 1);
       model.tail.emissiveIntensity = 0.3 + 3.2 * brake;
       model.reverse.emissiveIntensity = reversing ? 1.6 : 0;
+
+      lamps.light.updateWorldMatrix(true, false);
+      const m = lamps.light.matrixWorld;
+      beam.position.setFromMatrixPosition(m);
+      beam.direction.setFromMatrixColumn(m, 2).normalize();
+      beam.right.setFromMatrixColumn(m, 0).normalize().negate(); // +x is the left side of a car
     },
 
     setVisible(on) { group.visible = on; },
@@ -238,14 +243,27 @@ export function createCarView(scene, spec, { build, color } = {}) {
     /** Flames, embers and their light (debugging). */
     flames: exhaust,
 
-    /** Low beams: two spot lights and glowing lenses. */
+    /** Low beams: the light and the glowing lenses. */
     setHeadlights(on) {
       lightsOn = !!on;
-      for (const l of lamps) l.intensity = lightsOn ? BEAM.intensity : 0;
+      lamps.setOn(lightsOn);
+      beam.power = lightsOn ? 1 : 0;
       model.head.emissiveIntensity = lightsOn ? LENS_ON : LENS_OFF;
     },
 
     get headlights() { return lightsOn; },
+
+    /** Shadows in the headlights: px of the map, 0 = none (tierSettings().beamShadow). Only while a world loads: it changes the shaders. */
+    setBeamShadow(px) { lamps.setShadow(px); },
+
+    /** The light of the headlights itself (its shadow map: js/fx/air.js). */
+    spotLight: lamps.light,
+
+    /**
+     * Where the headlights are and how they shine this frame, in world space (light in the air, smoke):
+     * { position, direction, right: Vector3, color: Color of luminance 1, power: 0 when off }. Kept up to date by update().
+     */
+    beam,
 
     /** Steering wheel, hands and gauges (read-only use, e.g. debugging). */
     cockpit,
@@ -277,6 +295,7 @@ export function createCarView(scene, spec, { build, color } = {}) {
       wheelSet.dispose();
       blob.geometry.dispose(); blob.material.dispose(); blobTex.dispose();
       exhaust.dispose();
+      lamps.dispose();
     },
   };
 }

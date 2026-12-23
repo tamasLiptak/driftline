@@ -61,12 +61,13 @@ const UP = { x: 0, y: 1, z: 0 }, NONE = { r: 0, g: 0, b: 0 };
  * Give a scene haze: its values are set while this scene renders and neutral otherwise.
  * @param {THREE.Scene} scene
  * @param {{sunDir: {x,y,z}, glow: {r,g,b}, mist: number, mistHeight: number}} look
+ * @param {{enter(): void, leave(): void}} [live] called with it, before and after the scene renders (js/world/sunShadow.js)
  * @returns {{setBase(y: number): void, dispose(): void}} setBase: ground height the mist lies on
  */
-export function attachHaze(scene, look) {
+export function attachHaze(scene, look, live) {
   let base = 0;
-  const before = () => set(look.sunDir, look.glow, look.mist, base, look.mistHeight);
-  const after = () => set(UP, NONE, 0, 0, 5);
+  const before = () => { set(look.sunDir, look.glow, look.mist, base, look.mistHeight); live?.enter(); };
+  const after = () => { set(UP, NONE, 0, 0, 5); live?.leave(); };
   scene.onBeforeRender = before;
   scene.onAfterRender = after;
   return {

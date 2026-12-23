@@ -3,15 +3,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import './helpers/three.mjs';
 // The drawn stand-ins of the photos need a canvas; nothing here looks at their pixels.
-globalThis.document ??= { createElement: () => ({ getContext: () => ({ fillRect() {} }) }) };
+globalThis.document ??= { createElement: () => ({ getContext: () => ({ fillRect() {}, putImageData() {}, createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) }) }) };
 const THREE = await import('three');
-const { TRACK_DEFS } = await import('../js/track/trackDefs.js');
+const { ALL_TRACKS } = await import('../js/track/trackDefs.js');
 const { buildTrack } = await import('../js/track/buildTrack.js');
 const { planRoadside } = await import('../js/world/roadsidePlan.js');
 const { createTerrain } = await import('../js/world/terrain.js');
+const { createRoad } = await import('../js/world/road.js');
+const { asphaltTextures } = await import('../js/world/textures.js');
 const { coverAt, rockShape, ROCK_SHAPES, chains, along, ribbon } = await import('../js/world/ground.js');
 
-const byId = (id) => buildTrack(TRACK_DEFS.find((d) => d.id === id));
+const byId = (id) => buildTrack(ALL_TRACKS.find((d) => d.id === id));
 const pass = byId('kurogane-pass');
 const beside = (d, l) => { const p = pass.pointAt(d); return coverAt(pass, p.x + p.nx * l, p.z + p.nz * l); };
 
@@ -30,7 +32,7 @@ test('coverAt: always 0..1, the same every time, 0 on circuits', () => {
       assert.deepEqual(beside(d, l), c);
     }
   }
-  for (const { id } of TRACK_DEFS.filter((t) => t.kind !== 'pass')) {
+  for (const { id } of ALL_TRACKS.filter((t) => t.kind !== 'pass')) {
     const t = byId(id);
     for (let d = 0; d < t.length; d += 50) { const p = t.pointAt(d); assert.deepEqual(coverAt(t, p.x + p.nx * 8, p.z + p.nz * 8), [0, 0, 0, 0]); }
   }
@@ -46,6 +48,24 @@ test('every ground mesh of a pass has aGround and aCover', () => {
   assert.ok(list.length > 5);
   for (const g of list) for (const a of ['aGround', 'aCover']) assert.ok(g.attributes[a]?.itemSize === 4 && g.attributes[a].count === g.attributes.position.count, a);
   terrain.dispose();
+});
+
+test('asphalt: every shader edit finds its place, 5 pictures of its own, the mirror mark stays', () => {
+  const scene = new THREE.Scene(), road = createRoad(scene, pass, { asphalt: asphaltTextures(), noise: new THREE.Texture() }, new THREE.MeshBasicMaterial(), () => {});
+  const materials = new Set();
+  scene.traverse((o) => { if (o.geometry?.attributes.aRoad) materials.add(o.material); });
+  assert.ok(materials.size >= 1);
+  for (const m of materials) {
+    const plain = THREE.ShaderLib.standard, s = { uniforms: {}, vertexShader: plain.vertexShader, fragmentShader: plain.fragmentShader };
+    m.onBeforeCompile(s);
+    for (const own of ['vRoad = aRoad', 'uniform sampler2D', 'float grain', 'roughnessFactor = mix(rough', 'iblIrradiance += uSkyLight', 'normal + (viewMatrix', 'gl_FragColor.a = 1.0 +']) {
+      assert.ok((s.vertexShader + s.fragmentShader).includes(own), own);
+    }
+    assert.equal(Object.values(s.uniforms).filter((u) => u.value?.isTexture).length, 5);
+    assert.ok(!m.map && !m.normalMap, 'three.js reads none by itself');
+    for (const name of Object.keys(s.uniforms)) assert.ok(new RegExp(`\\b${name}\\b`).test(s.fragmentShader), `${name} is used`);
+  }
+  road.dispose();
 });
 
 test('rocks: at least 6 different closed shapes, 500 triangles at most', () => {

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { zoneRuns } from '../js/ui/minimap.js';
 import { gradeTone, zoneBand } from '../js/ui/hud.js';
@@ -16,7 +16,7 @@ registerHooks({
 });
 const { zoneMarkArrays } = await import('../js/world/zoneMarks.js');
 
-const tracks = Object.fromEntries(['redline-circuit', 'kurogane-pass'].map((id) => [id, buildTrack(TRACK_DEFS.find((d) => d.id === id))]));
+const tracks = Object.fromEntries(['redline-circuit', 'kurogane-pass'].map((id) => [id, buildTrack(ALL_TRACKS.find((d) => d.id === id))]));
 
 /** Stand-in zones on the tightest corners, like dev/view.js. */
 function zonesOf(track) {

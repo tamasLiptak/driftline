@@ -83,3 +83,76 @@ test('an opening that reaches into the shoulder is refused with a clear message'
   const d = { ...DESIGNS.raijinGt, cuts: [{ rear: true, c: [0.6, 0.9], r: 0.08 }] };
   assert.throws(() => new Body(d).skin(), /reaches into the shoulder/);
 });
+
+// ---- the light of the headlamps (js/car/beam.js)
+const THREE = await import('three');
+const { lampColor, beamPattern, beamTexture, createBeam, BEAM } = await import('../js/car/beam.js');
+const { castPart } = await import('../js/world/sunShadow.js'); // both patch the same shader chunk
+
+test('lamp colour per car: warm halogen, neutral, clear white, all equally bright; an unknown car gets a lamp too', () => {
+  const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, warm = (c) => c.r / c.b;
+  const [kaido, brawler, raijin] = ['kaido86', 'brawlerV8', 'raijinGt'].map(lampColor);
+  assert.ok(warm(kaido) > warm(brawler) && warm(brawler) > warm(raijin) && warm(raijin) >= 1);
+  for (const c of [kaido, brawler, raijin, lampColor('nothing')]) assert.ok(Math.abs(lum(c) - 1) < 1e-6);
+});
+
+test('low beam: brightest just below the horizon, a clear edge above it that rises to the outside, a dim foreground', () => {
+  const top = (h) => { let v = 6; while (v > -6 && beamPattern(h, v) < 0.12) v -= 0.05; return v; };
+  assert.ok(beamPattern(4, -1.5) > 0.6 && beamPattern(-4, -1.5) > 0.6, 'two hot spots');
+  assert.ok(beamPattern(4, 1.5) < 0.1 * beamPattern(4, -1.5), 'dark above the edge');
+  assert.ok(top(12) > top(0) + 1, `edge rises to the outside: ${top(0)} to ${top(12)}`);
+  assert.ok(beamPattern(4, -12) < 0.3 * beamPattern(4, -1.5), 'foreground dimmer');
+  assert.ok(beamPattern(35, -4) > 0.005 && beamPattern(0, 10) > 0.005, 'weak light to the sides and above');
+  for (let h = -60; h <= 60; h += 3) for (let v = -40; v <= 40; v += 2) { const b = beamPattern(h, v); assert.ok(b >= 0 && b <= 1, `${h} ${v}: ${b}`); }
+});
+
+test('the beam picture is black along its rim, so the light has no hard end', () => {
+  const { data, width: w, height: h } = beamTexture().image;
+  for (let i = 0; i < w; i++) assert.ok(data[i * 4] === 0 && data[((h - 1) * w + i) * 4] === 0);
+  for (let j = 0; j < h; j++) assert.ok(data[j * w * 4] === 0 && data[(j * w + w - 1) * 4] === 0);
+  assert.equal(beamTexture(), beamTexture());
+});
+
+test('one spot light: its frame covers the picture, the shadow map only works while the lamps are on', () => {
+  const b = createBeam('raijinGt'), l = b.light;
+  assert.ok(l.isSpotLight && l.map && l.intensity === 0 && !l.castShadow);
+  b.setOn(true);
+  assert.ok(l.intensity > 0 && !l.castShadow);
+  b.setShadow(1024);
+  assert.ok(l.castShadow && l.shadow.mapSize.x === 1024 && l.shadow.autoUpdate);
+  l.updateMatrixWorld(); l.target.updateMatrixWorld();
+  l.shadow.updateMatrices(l);
+  assert.equal(l.shadow.camera.far, BEAM.reach);
+  const p = new THREE.Vector3(Math.tan(BEAM.wide * Math.PI / 180) * 10, 0, 10).applyMatrix4(l.shadow.matrix);
+  assert.ok(Math.min(p.x, 1 - p.x) >= -1e-3 && Math.min(p.x, 1 - p.x) < 0.01, `picture edge at ${p.x}`);
+  b.setOn(false);
+  assert.ok(l.castShadow && !l.shadow.autoUpdate && l.intensity === 0);
+  b.setShadow(0);
+  assert.ok(!l.castShadow);
+  b.dispose();
+});
+
+test('a wall right in front of the lamps stays below glare: the light stops growing close to the lamp', () => {
+  const E = (d) => BEAM.candela / (d * d + BEAM.near * BEAM.near);
+  assert.ok(E(0.3) < 1.1 * E(2), 'no blow-up closer than 2 m');
+  assert.ok(0.3 / Math.PI * E(0.3) < 3, `light from a grey wall at 0.3 m: ${0.3 / Math.PI * E(0.3)}`);
+  assert.match(THREE.ShaderChunk.lights_fragment_begin, /beamWay \/ \( beamWay \+/);
+  assert.match(THREE.ShaderChunk.lights_fragment_begin, /directSpecular = beamGlint \+/, 'the mirror image on a wet road is limited');
+});
+
+test('which moving shadow a mesh is drawn into: headlights only, all but headlights, both', () => {
+  const g = new THREE.BoxGeometry(), beam = createBeam('raijinGt').light.shadow.camera, sun = new THREE.OrthographicCamera();
+  const lamp = new THREE.SpotLight().shadow.camera; // any other spot light, like the key light of the garage
+  assert.ok(beam.isPerspectiveCamera && lamp.isPerspectiveCamera, 'the kind of camera does not tell them apart');
+  const drawn = (o, cam) => {
+    const m = castPart(new THREE.Mesh(g), o);
+    m.onBeforeShadow(null, m, null, cam, g);
+    const n = g.drawRange.count;
+    m.onAfterShadow(null, m, null, cam, g);
+    assert.equal(g.drawRange.count, Infinity, 'whole again after the shadow');
+    return n;
+  };
+  assert.deepEqual([beam, sun, lamp].map((c) => drawn({ sun: false }, c)), [Infinity, 0, 0], 'other cars and trees in the headlights');
+  assert.deepEqual([beam, sun, lamp].map((c) => drawn({ beam: false }, c)), [0, Infinity, Infinity], 'the own car: no shadow in its own headlights');
+  assert.deepEqual([beam, sun, lamp].map((c) => drawn({ count: 12 }, c)), [12, 12, 12]);
+});

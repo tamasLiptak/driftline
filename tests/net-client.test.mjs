@@ -8,7 +8,7 @@ import {
 import { STATE_HZ } from '../js/net/protocol.js';
 import { FRAME_SIZE } from '../js/physics/frame.js';
 import { defaultBuild } from '../js/car/build.js';
-import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { TRACK_DEFS, ARCHIVED_TRACKS } from '../js/track/trackDefs.js';
 
 const TRACK = TRACK_DEFS[0].id;
 const LOOK = defaultBuild('kaido86');
@@ -345,6 +345,32 @@ test('create and join give up after REQUEST_TIMEOUT and close the socket', async
   await c3;
   assert.equal([...r3.timeouts.values()].some((t) => t.ms === REQUEST_TIMEOUT), false);
   assert.equal(r3.net.connected, true);
+});
+
+test('a room on an archived track (old server) is never entered: the join ends with closed', async () => {
+  for (const { id: track } of ARCHIVED_TRACKS) {
+    const { net, fire } = rig();
+    const seen = [];
+    for (const type of ['welcome', 'joined', 'grid', 'result', 'over', 'zone', 'car']) net.on(type, () => seen.push(type));
+    const joined = net.join({ code: 'ABCDE', name: 'Me', car: 'kaido86', look: LOOK });
+    const ws = FakeWS.last;
+    ws.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ws.recv({ ...welcome(1, [player(2)]), track });
+    // The server took the player in, so it sends the room's messages too.
+    ws.recv({ t: 'joined', player: player(3) });
+    ws.recv({ t: 'state', id: 2, f: frame(1), d: 0, s: 0, p: 0, ts: 1000 });
+    ws.recv({ t: 'grid', go: 5000, slots: [1, 2] });
+    ws.recv({ t: 'result', id: 2, time: 60, score: 5 });
+    ws.recv({ t: 'over', results: [] });
+    ws.recv({ t: 'zone', id: 2, zone: 'Hairpin', grade: 'A', points: 5 });
+    assert.deepEqual(seen, []);
+    assert.equal(net.id, null);
+    assert.equal(net.track, null);
+    fire(REQUEST_TIMEOUT);
+    await assert.rejects(joined, (e) => e.code === 'closed');
+    assert.equal(ws.closed, true);
+  }
 });
 
 test('a remote car with no snapshot for more than DRIFT_STALE ms is not drifting', async () => {

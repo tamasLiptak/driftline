@@ -17,7 +17,10 @@ import { PAINTS, cleanBuild } from '../car/build.js';
 import { CAR_SPECS, buildSpec } from '../physics/specs.js';
 import { createCar } from '../physics/state.js';
 import { FRAME_SIZE, applyFrame } from '../physics/frame.js';
-import { COILOVER_DROP } from '../car/carView.js';
+import { COILOVER_DROP, LENS_OFF, LENS_ON } from '../car/carView.js';
+import { lampColor } from '../car/beam.js';
+import { applySurroundings } from '../car/carCube.js';
+import { castPart } from '../world/sunShadow.js';
 
 /** m above the ground at which the name tag hangs. */
 export const TAG_HEIGHT = 1.6;
@@ -106,11 +109,15 @@ export function createRemoteCars(scene, overlay) {
     observer.observe(overlay);
   } else if (overlay && typeof window !== 'undefined') window.addEventListener('resize', onResize);
 
+  let lens = LENS_OFF; // glow of the head lamps, for all cars
+
   function acquire(carId, b) {
     const key = lookKey(carId, b);
     let t = templates.get(key);
     if (!t) {
       const model = buildModel(CAR_SPECS[carId], PAINTS[b.paint].hex, b.livery, b);
+      model.head.emissive.copy(lampColor(model.id));
+      model.head.emissiveIntensity = lens;
       model.group.remove(model.inner); // the cockpit lining is for the player's own seat only
       t = { key, model, wheelSet: createWheels(model.design, model.id, b), refs: 0 };
       templates.set(key, t);
@@ -153,6 +160,7 @@ export function createRemoteCars(scene, overlay) {
     body.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = false;
+      if (o.material === model.paint) castPart(o, { sun: false }); // in the own headlights; the blob does it in the sun
       if (o.material === model.tail) o.material = tail ??= model.tail.clone();
     });
     // Level of detail by camera distance (visibility only: nothing compiles).
@@ -195,6 +203,7 @@ export function createRemoteCars(scene, overlay) {
     blob.position.set(0, -rest + 0.02, back);
     blob.renderOrder = 4;
     group.add(blob);
+    applySurroundings(group, { still: true }); // the programs of the own car: nothing compiles when a player joins
     group.visible = false;
     scene.add(group);
     Object.assign(rec, {
@@ -367,6 +376,12 @@ export function createRemoteCars(scene, overlay) {
   }
 
   return {
+    /** Glow of the head lamps, on at dusk and night. No light source. */
+    setHeadlights(on) {
+      lens = on ? LENS_ON : LENS_OFF;
+      for (const t of templates.values()) t.model.head.emissiveIntensity = lens;
+    },
+
     /**
      * Match the cars to the room's players: a car for every player but `selfId`, rebuilt when its car or look
      * changes (by object identity of `look`, then by content), removed when the player is gone.

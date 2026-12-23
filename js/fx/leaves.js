@@ -9,7 +9,7 @@ import { sectionMix } from '../world/passSections.js';
 import { seeded, noise2, smooth } from '../world/noise.js';
 
 /** Leaves per graphics tier, where they are densest. */
-export const LEAF_COUNTS = Object.freeze({ low: 400, medium: 1150, high: 1900 });
+export const LEAF_COUNTS = Object.freeze({ low: 400, medium: 1150, high: 1900, ultra: 2600 });
 /** Meaning of state.kind. */
 export const LEAF_KINDS = Object.freeze(['petal', 'green', 'maple', 'bamboo', 'dry']);
 

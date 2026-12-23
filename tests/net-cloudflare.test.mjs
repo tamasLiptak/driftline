@@ -110,8 +110,8 @@ test('worker: two players through the real client: create, join, state, zone, le
 test('worker: separate rooms do not hear each other', async (t) => {
   const { client } = setup(t);
   const a = client(null), b = client(null);
-  const wa = await a.create({ name: 'A', car: 'kaido86', look, track: 'redline-circuit' });
-  const wb = await b.create({ name: 'B', car: 'kaido86', look, track: 'redline-circuit' });
+  const wa = await a.create({ name: 'A', car: 'kaido86', look, track: 'kurogane-pass' });
+  const wb = await b.create({ name: 'B', car: 'kaido86', look, track: 'kurogane-pass' });
   assert.notEqual(wa.code, wb.code);
   assert.equal(a.players.size, 1);
   assert.equal(b.players.size, 1);
@@ -133,7 +133,7 @@ test('worker: refuses wrong paths, plain requests, foreign origins, bad codes an
 
 test('worker: a taken code is not handed out twice, and a room has a socket cap', async (t) => {
   const { env, open, client } = setup(t);
-  const w = await client(null).create({ name: 'Kai', car: 'kaido86', look, track: 'redline-circuit' });
+  const w = await client(null).create({ name: 'Kai', car: 'kaido86', look, track: 'kurogane-pass' });
   const room = env.ROOMS.get(w.code);
   assert.equal((await room.fetch(new Request(`https://rooms.test/net?room=${w.code}&create=1`))).status, 409);
   let ok = room.sockets.size;
@@ -143,7 +143,7 @@ test('worker: a taken code is not handed out twice, and a room has a socket cap'
 
 test('worker: ninth player is told the room is full', async (t) => {
   const { client } = setup(t);
-  const w = await client(null).create({ name: 'P1', car: 'kaido86', look, track: 'redline-circuit' });
+  const w = await client(null).create({ name: 'P1', car: 'kaido86', look, track: 'kurogane-pass' });
   for (let i = 2; i <= MAX_PLAYERS; i++) await client(w.code).join({ code: w.code, name: `P${i}`, car: 'kaido86', look });
   await assert.rejects(client(w.code).join({ code: w.code, name: 'P9', car: 'kaido86', look }), (e) => e.code === 'full');
 });

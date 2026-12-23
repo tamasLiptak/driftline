@@ -1,7 +1,9 @@
 // Sky dome, sun, sky light, fog and the environment map for reflections.
 import * as THREE from 'three';
 import { moodOf } from './moods.js';
+import { tierSettings } from './quality.js';
 import { attachHaze, HAZE_GLSL, hazeUniforms } from './haze.js';
+import { attachSunShadow } from './sunShadow.js';
 
 /** Lightning: how fast a flash fades (1/s), and how much it lifts the sky light at full power. */
 const FLASH_FADE = 1 / 0.15, FLASH_FILL = 7;
@@ -163,11 +165,11 @@ export function createSky(scene, quality, noise, look = 'day') {
 
   const fog = new THREE.Fog(mood.fog.color, mood.fog.near, mood.fog.far);
   scene.fog = fog;
-  const haze = attachHaze(scene, { sunDir: SUN_DIR, glow: mood.haze.glow, mist: mood.haze.mist, mistHeight: mood.haze.height });
+  const { size, range } = tierSettings(quality).shadow;
+  const shade = attachSunShadow({ sunDir: SUN_DIR, range });
+  const haze = attachHaze(scene, { sunDir: SUN_DIR, glow: mood.haze.glow, mist: mood.haze.mist, mistHeight: mood.haze.height }, shade);
 
   const sun = new THREE.DirectionalLight(mood.sunColor, mood.sunIntensity);
-  const size = quality === 'low' ? 1024 : quality === 'high' ? 4096 : 2048;
-  const range = quality === 'high' ? 46 : 34;
   sun.castShadow = true;
   sun.shadow.mapSize.set(size, size);
   const cam = sun.shadow.camera;
@@ -213,6 +215,8 @@ export function createSky(scene, quality, noise, look = 'day') {
   let flash = 0;
   return {
     sunDir: SUN_DIR,
+    /** m around the car within which every caster is in the moving shadow map; beyond, the still one counts. */
+    setShadowReach(m) { shade.setReach(m); },
     /** Lightning: the sky and the sky light flash up, then fade over about 0.15 s. No light is added. */
     flash(power = 1) { flash = Math.max(flash, Math.min(1.5, power)); },
     get flashLevel() { return flash; },
@@ -224,6 +228,7 @@ export function createSky(scene, quality, noise, look = 'day') {
       dome.position.set(focus.x, focus.y * 0.2, focus.z);
       f.set(focus.x, focus.y, focus.z);
       haze.setBase(focus.y);
+      shade.setFocus(focus);
       const r = f.dot(right), u = f.dot(upv);
       f.addScaledVector(right, Math.round(r / texel) * texel - r);
       f.addScaledVector(upv, Math.round(u / texel) * texel - u);
@@ -241,6 +246,7 @@ export function createSky(scene, quality, noise, look = 'day') {
       if (env && scene.environment === env.texture) scene.environment = null;
       env?.dispose();
       haze.dispose();
+      shade.dispose();
       if (scene.fog === fog) scene.fog = null;
       delete scene.userData.tone;
     },

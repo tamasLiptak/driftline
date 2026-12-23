@@ -12,7 +12,7 @@ registerHooks({
 });
 const THREE = await import('three');
 const { buildTrack } = await import('../js/track/buildTrack.js');
-const { TRACK_DEFS } = await import('../js/track/trackDefs.js');
+const { ALL_TRACKS } = await import('../js/track/trackDefs.js');
 const { createPuddles } = await import('../js/world/puddles.js');
 const { createStreaks, STREAK_MAX } = await import('../js/world/streaks.js');
 const { roadWet } = await import('../js/world/road.js');
@@ -24,7 +24,7 @@ test('wet: the road starts dry; the shared wetness uniform is 0', () => {
 });
 
 test('wet: puddle patches sit on the track puddles, one draw call, no light', () => {
-  const track = buildTrack(TRACK_DEFS.find((d) => d.id === 'proving-ground'));
+  const track = buildTrack(ALL_TRACKS.find((d) => d.id === 'proving-ground'));
   track.setRoad('wet', true);
   const scene = new THREE.Scene();
   const p = createPuddles(scene, track);

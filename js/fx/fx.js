@@ -1,8 +1,8 @@
 // All driving effects that read the CarState: tire smoke, spray, dust, skid marks, sparks.
 // Other cars of an online room smoke into the same pool; skid marks are for the own car only.
 // Exhaust flames sit on the car model (js/car/carView.js), because only it knows the pipe positions.
-import { createSmoke, SMOKE, SPRAY, DUST } from './smoke.js';
-import { createSkidmarks } from './skidmarks.js';
+import { createSmoke, SMOKE, SPRAY, DUST, MAX_LAMPS } from './smoke.js';
+import { createSkidmarks, inkOf, kindOf } from './skidmarks.js';
 import { createSparks } from './sparks.js';
 import { clamp01, smooth, seeded, noise2 } from '../world/noise.js';
 
@@ -10,7 +10,82 @@ const G = 9.81;
 /** m from the camera: other cars smoke fully up to OTHERS_NEAR and not at all from OTHERS_FAR on. */
 const OTHERS_NEAR = 35, OTHERS_FAR = 110;
 /** Puffs of another car against the own one: fewer, a little bigger. */
-const OTHERS_RATE = 0.6, OTHERS_SIZE = 1.2;
+const OTHERS_RATE = 0.6, OTHERS_SIZE = 1.15;
+/** Lamps in the smoke: both head lamps of a car as one beam (candela, half angle, m), the tail lamps, m to a lamp that still counts. */
+const HEAD = { power: 110, cone: 0.42, range: 60, r: 1, g: 0.93, b: 0.8 }, TAIL = { power: 0.45, brake: 8, range: 7, r: 1, g: 0.06, b: 0.03 };
+const STREET = { r: 1, g: 0.76, b: 0.48, range: 34 }, LAMP_NEAR = 70;
+
+/**
+ * The lamps that light the smoke: head and tail lamps of the own car, head lamps of the two nearest others, then the
+ * nearest lit street lamps, at most MAX_LAMPS. Fills and returns `out`, whose objects are reused from frame to frame;
+ * power 0: not in use.
+ * @param {object[]} out
+ * @param {object} car CarState
+ * @param {object[] | null} others { car, carId } each
+ * @param {{ headlights: boolean, lampOf: Record<string, number[]>, beam?: object, streetLights?: object[] }} lights
+ *   lampOf: head lamp centre per car [x, height, z] (js/car/carView.js LAMPS); beam: the own beam { position, direction, color, power }
+ */
+export function smokeLamps(out, car, others, { headlights, lampOf, beam = null, streetLights = [] }) {
+  let n = 0;
+  const next = (x, y, z, { r, g, b, range }, power) => {
+    const l = out[n] ??= {};
+    l.x = x; l.y = y; l.z = z; l.r = r; l.g = g; l.b = b; l.power = power; l.range = range;
+    l.dx = l.dy = l.dz = l.cone = 0;
+    n++;
+    return l;
+  };
+  const ends = (c, id, front) => {
+    const [, ly, lz] = lampOf[id] ?? lampOf.kaido86, p = c.pos, f = c.forward, h = ly - (c.spec.restHeight ?? 0.5), k = front ? lz : -lz * 0.97;
+    return next(p.x + f.x * k + c.up.x * h, p.y + f.y * k + c.up.y * h, p.z + f.z * k + c.up.z * h, front ? HEAD : TAIL, 0);
+  };
+  const shine = (c, id) => {
+    const l = ends(c, id, true);
+    l.power = HEAD.power; l.cone = HEAD.cone;
+    l.dx = c.forward.x; l.dy = c.forward.y; l.dz = c.forward.z;
+    return l;
+  };
+  if (headlights) {
+    const l = shine(car, car.spec.id);
+    if (beam?.power > 0) {
+      const { position: at, direction: d, color } = beam;
+      l.x = at.x; l.y = at.y; l.z = at.z; l.dx = d.x; l.dy = d.y; l.dz = d.z; l.r = color.r; l.g = color.g; l.b = color.b;
+    }
+  }
+  const brake = clamp01(car.brake ?? 0);
+  if (headlights || brake > 0) ends(car, car.spec.id, false).power = (headlights ? TAIL.power : 0) + TAIL.brake * brake;
+  if (headlights && others) {
+    let first = null;
+    for (let k = 0; k < 2; k++) {
+      let best = null, least = LAMP_NEAR;
+      for (const o of others) {
+        const d = o === first || !o.car ? Infinity : Math.hypot(o.car.pos.x - car.pos.x, o.car.pos.z - car.pos.z);
+        if (d < least) { least = d; best = o; }
+      }
+      if (!best) break;
+      shine(best.car, best.carId);
+      first = best;
+    }
+  }
+  const from = n;
+  for (const s of streetLights) {
+    const p = s.position, d = Math.hypot(p.x - car.pos.x, p.z - car.pos.z);
+    if (!(s.intensity > 0) || d > LAMP_NEAR) continue;
+    // Keep the nearest ones: a full list gives up its farthest street lamp.
+    let at = n;
+    if (n >= MAX_LAMPS) {
+      at = -1;
+      let most = d;
+      for (let i = from; i < n; i++) { const far = Math.hypot(out[i].x - car.pos.x, out[i].z - car.pos.z); if (far > most) { most = far; at = i; } }
+      if (at < 0) continue;
+    }
+    const keep = n;
+    n = at;
+    next(p.x, p.y, p.z, STREET, s.intensity);
+    n = Math.max(keep, n);
+  }
+  for (; n < out.length; n++) out[n].power = 0;
+  return out;
+}
 
 /**
  * Effects for the own car, and smoke for others. Create the world first, so smoke picks up its light.
@@ -25,6 +100,7 @@ export function createFx(scene) {
   const others = new Map();
   let updates = 0;
   let vx = 0, vz = 0, groundY = -Infinity, time = 0;
+  const lamps = [];
 
   /** Emit `n` puffs spread evenly between the last and the current wheel position. */
   function puffs(type, n, w, car, wheel, size, alpha, r, g, b, kick, lift) {
@@ -33,11 +109,11 @@ export function createFx(scene) {
     for (let k = 0; k < n; k++) {
       const t = (k + rnd()) / n;
       const x = w.x + (wheel.pos.x - w.x) * t, z = w.z + (wheel.pos.z - w.z) * t, y = w.y + (wheel.pos.y - w.y) * t - wheel.r;
-      const a = rnd() * 6.283, s = 0.3 + rnd() * 0.9, back = kick * (0.5 + rnd()), shade = 0.84 + 0.16 * rnd();
+      const a = rnd() * 6.283, s = 0.3 + rnd() * 0.9, back = kick * (0.5 + rnd()), shade = type === SMOKE ? 0.94 + 0.06 * rnd() : 0.84 + 0.16 * rnd();
       // The tire throws smoke off its trailing side; the rest is carried a little by the car.
       smoke.emit(type, x - f.x * 0.12, y + 0.12 + rnd() * 0.12, z - f.z * 0.12,
         car.vel.x * drag - f.x * back + Math.cos(a) * s, (0.35 + rnd() * 0.9) * lift, car.vel.z * drag - f.z * back + Math.sin(a) * s,
-        size * (0.75 + 0.5 * rnd()), alpha, r * shade, g * shade, b * shade, floor);
+        size * (0.75 + 0.5 * rnd()), alpha * (0.6 + 0.7 * rnd()), r * shade, g * shade, b * shade, floor);
     }
   }
 
@@ -64,6 +140,8 @@ export function createFx(scene) {
       w.spin = c.spin;
       if (own && i === 0) groundY = c.pos.y - c.r;
 
+      // Uneven output makes the trail billow instead of forming a smooth wall: quick puffs on slow swells.
+      const gust = noise2(time * 5.5, i * 9.1, 0, 3), swell = noise2(time * 1.7, i * 4.3, 0, 8);
       let rate = 0, type = SMOKE, size = 1, alpha = 0, r = 1, g = 1, b = 1, kick = 0;
       // Rubber needs a moment to heat up and smokes on briefly, so smoke swells instead of switching.
       const want = onTar && load > 0 ? slip * Math.min(1.15, 0.35 + 0.65 * load) * smooth(1.2, 7, speed) : 0;
@@ -72,17 +150,17 @@ export function createFx(scene) {
         if (onTar) {
           const h = w.heat;
           // At walking pace the puffs pile up in one place, so far fewer are needed for the same density.
-          rate = h > 0.03 ? 235 * Math.pow(h, 1.1) * (0.13 + 0.87 * smooth(2, 13, car.speed)) : 0;
-          size = 0.72 + 0.5 * h;
-          alpha = 0.14 + 0.46 * h;
-          r = 0.97; g = 0.97; b = 0.985;
+          rate = h > 0.03 ? 125 * Math.pow(h, 1.1) * (0.4 + 0.6 * smooth(2, 13, car.speed)) : 0;
+          size = 0.7 + 0.4 * h;
+          alpha = (0.18 + 0.64 * h) * (0.55 + 0.7 * swell);
+          r = 0.98; g = 0.98; b = 0.99;
           kick = c.locked ? 0 : 1.6 * h;
         } else if (wet) {
           type = SPRAY;
           const roll = smooth(4, 24, car.speed);
           rate = 150 * roll + 130 * slip * smooth(1, 8, speed);
           size = 0.9 + 0.8 * roll;
-          alpha = 0.16 + 0.16 * roll + 0.12 * slip;
+          alpha = 0.08 + 0.08 * roll + 0.09 * slip;
           r = 0.80; g = 0.86; b = 0.92;
           kick = 1.5 + 2.5 * slip;
         } else {
@@ -90,30 +168,23 @@ export function createFx(scene) {
           const stone = c.surface === 'gravel', roll = smooth(2, 18, car.speed);
           rate = (stone ? 105 : 46) * Math.max(roll * 0.75, slip * smooth(0.6, 5, speed));
           size = 0.8 + 0.45 * roll;
-          alpha = stone ? 0.42 : 0.24;
-          if (stone) { r = 0.92; g = 0.81; b = 0.65; } else { r = 0.56; g = 0.50; b = 0.35; }
+          alpha = stone ? 0.32 : 0.2;
+          if (stone) { r = 0.92; g = 0.77; b = 0.57; } else { r = 0.56; g = 0.50; b = 0.35; }
           kick = 1 + 3 * slip;
         }
       }
-      // Uneven output makes the trail billow instead of forming a smooth wall.
       if (!own) size *= OTHERS_SIZE;
-      const gust = noise2(time * 5.5, i * 9.1, 0, 3);
-      w.debt = Math.min(24, w.debt + rate * (0.45 + 1.1 * gust) * room * dt);
+      w.debt = Math.min(24, w.debt + rate * (0.4 + 0.9 * gust + 0.4 * swell) * room * dt);
       const n = w.debt | 0;
       if (n > 0) { w.debt -= n; puffs(type, n, w, car, c, size, alpha, r, g, b, kick, 0.5 + 1.5 * gust); }
 
       if (!own) { w.x = c.pos.x; w.y = c.pos.y; w.z = c.pos.z; continue; }
-      // Skid marks: rubber on tar, ruts on soft ground, nothing on water.
-      let ink = 0;
-      if (load > 0 && car.speed > 0.8) {
-        if (onTar) ink = smooth(0.16, 0.75, c.slip) * Math.min(1, 0.35 + 0.6 * load) * 0.78;
-        else if (!wet) ink = 0.35 + 0.3 * slip;
-      }
-      // A tire sliding sideways draws a wider band than a rolling one.
+      // Tire marks. A tire sliding sideways draws a wider band than a rolling one.
       const a = car.yaw - c.steer;
       const side = Math.min(1, Math.abs(vx * Math.cos(a) - vz * Math.sin(a)) / flat);
-      skid.mark(i, c.pos.x - car.up.x * c.r, c.pos.y - car.up.y * c.r, c.pos.z - car.up.z * c.r,
-        car.up.x, car.up.y, car.up.z, 0.2 + 0.09 * side, ink, onTar ? 0 : 1, gap);
+      if (!c.grounded) skid.lift(i);
+      else skid.mark(i, c.pos.x - car.up.x * c.r, c.pos.y - car.up.y * c.r, c.pos.z - car.up.z * c.r,
+        car.up.x, car.up.y, car.up.z, 0.2 + 0.09 * side, inkOf(c.surface, c.slip, load, car.speed), kindOf(c.surface), gap);
       w.x = c.pos.x; w.y = c.pos.y; w.z = c.pos.z;
     }
   }
@@ -121,9 +192,10 @@ export function createFx(scene) {
   return {
     /**
      * Read the car and advance every effect. `camera` is used for depth sorting.
-     * @param {object[]} [list] other cars (online room): { car } each
+     * @param {object[]} [list] other cars (online room): { car, carId } each
+     * @param {object} [lights] lamps of the picture, see smokeLamps; without it no lamp lights the smoke
      */
-    update(car, dt, camera, list = null) {
+    update(car, dt, camera, list = null, lights = null) {
       if (!(dt > 0)) return;
       time += dt;
       vx = car.vel.x; vz = car.vel.z;
@@ -141,7 +213,8 @@ export function createFx(scene) {
         }
         for (const [o, t] of others) if (t.seen !== updates) others.delete(o); // gone or far: starts fresh
       }
-      smoke.update(dt, camera, car.pos);
+      if (lights) smoke.setLamps(smokeLamps(lamps, car, list, lights));
+      smoke.update(dt, camera, car.pos, car.vel);
       skid.update(dt);
       sparks.update(dt);
     },

@@ -7,8 +7,8 @@ import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { CopyShader } from 'three/addons/shaders/CopyShader.js';
 
-/** March steps, refine steps after a hit, first step (m) and its growth per step. */
-export const SSR_STEPS = 28, SSR_REFINE = 4;
+/** Most march steps (a tier may use fewer: SsrPass.steps), refine steps after a hit, first step (m) and its growth per step. */
+export const SSR_STEPS = 44, SSR_REFINE = 4;
 const FIRST = 0.35, GROW = 1.16;
 
 const FRAG = /* glsl */`
@@ -17,6 +17,7 @@ const FRAG = /* glsl */`
   uniform mat4 uProj, uProjInv, uCamWorld, uView;
   uniform vec3 uUp;
   uniform float uTime, uRipple;
+  uniform int uSteps;
   varying vec2 vUv;
   vec3 viewAt(vec2 uv, float d) { vec4 p = uProjInv * vec4(vec3(uv, d) * 2.0 - 1.0, 1.0); return p.xyz / p.w; }
   vec2 toUv(vec3 q) { vec4 c = uProj * vec4(q, 1.0); return c.xy / c.w * 0.5 + 0.5; }
@@ -38,6 +39,7 @@ const FRAG = /* glsl */`
     vec2 hitUv = vec2(0.0);
     float found = 0.0, travelled = 0.0;
     for (int i = 0; i < ${SSR_STEPS}; i++) {
+      if (i >= uSteps) break;
       vec3 prev = Q;
       Q += R * stepLen;
       travelled += stepLen;
@@ -55,7 +57,7 @@ const FRAG = /* glsl */`
           if (viewAt(mu, texture2D(tDepth, mu).x).z - m.z > 0.0) b = m; else a = m;
         }
         hitUv = toUv(b);
-        found = 1.0 - float(i) / float(${SSR_STEPS});
+        found = 1.0 - float(i) / float(uSteps);
         break;
       }
     }
@@ -82,7 +84,7 @@ export class SsrPass extends Pass {
       uniforms: {
         tColor: { value: null }, tScene: { value: null }, tDepth: { value: null },
         uProj: { value: new THREE.Matrix4() }, uProjInv: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uView: { value: new THREE.Matrix4() },
-        uUp: { value: new THREE.Vector3() }, uTime: { value: 0 }, uRipple: { value: 0.006 },
+        uUp: { value: new THREE.Vector3() }, uTime: { value: 0 }, uRipple: { value: 0.006 }, uSteps: { value: 28 },
       },
       vertexShader: CopyShader.vertexShader, fragmentShader: FRAG,
       blending: THREE.NoBlending, depthTest: false, depthWrite: false,
@@ -90,6 +92,9 @@ export class SsrPass extends Pass {
     this.quad = new FullScreenQuad(this.material);
     this.time = 0;
   }
+
+  /** March steps per ray, up to SSR_STEPS. More steps are also finer ones. */
+  set steps(n) { this.material.uniforms.uSteps.value = n; }
 
   render(renderer, writeBuffer, readBuffer, deltaTime) {
     const cam = this.source.camera, u = this.material.uniforms;

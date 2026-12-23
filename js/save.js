@@ -6,19 +6,22 @@
 import { CAR_IDS, cleanBuild } from './car/build.js';
 import { GRADES } from './game/zones.js';
 import { ROADS, cleanConditions } from './world/conditions.js';
-import { TRACK_DEFS } from './track/trackDefs.js';
+import { TIERS } from './world/quality.js';
+import { TRACK_DEFS, ALL_TRACKS } from './track/trackDefs.js';
 
 const KEY = 'driftline.save';
 const OLD_VIEW_KEY = 'driftline.view'; // phase 1: { mode: camera, fov }
 
-/** Ids the save accepts. A track that is not built yet is still a valid choice to remember. */
-export const SAVE_TRACKS = ['redline-circuit', 'kurogane-pass', 'proving-ground'];
+/** Tracks a setup may name: the ones in the game. An archived one falls back to the default. */
+export const SAVE_TRACKS = TRACK_DEFS.map((d) => d.id);
+/** Tracks whose zone grades and conditions are kept, archived ones too, so nothing is lost when one comes back. */
+const KEPT_TRACKS = ALL_TRACKS.map((d) => d.id);
 export const SAVE_CARS = CAR_IDS;
 const MODES = ['arcade', 'sim'];
 const CAMERAS = ['chase', 'drift', 'far', 'hood', 'cockpit'];
 const FOV_MIN = 80, FOV_MAX = 120;
-/** Graphics tiers, as in js/fx/post.js GRAPHICS (kept here too: the save is pure JS, without three.js). */
-export const SAVE_GRAPHICS = ['low', 'medium', 'high'];
+/** Graphics tiers a save accepts. */
+export const SAVE_GRAPHICS = TIERS;
 /** Tier on a fresh save. */
 export const DEFAULT_GRAPHICS = 'medium'; // High (GTAO) goes over the 7 ms budget on the pass, measured 2026-12-16
 /**
@@ -30,7 +33,7 @@ const layoutOf = (trackId) => TRACK_LAYOUTS[trackId] ?? 1;
 /** Record classes (js/car/build.js recordClass): a tuned time never replaces a stock one. */
 export const RECORD_CLASSES = Object.freeze(['stock', 'tuned']);
 
-const DEFAULTS = Object.freeze({ trackId: 'redline-circuit', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true, nick: '' });
+const DEFAULTS = Object.freeze({ trackId: TRACK_DEFS[0].id, carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, nick: '' });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
@@ -52,6 +55,7 @@ const VALID = {
   hudMap: (v) => hudScale(v),
   hudGauge: (v) => hudScale(v),
   ghost: (v) => typeof v === 'boolean',
+  motionBlur: (v) => typeof v === 'boolean',
   // Online nickname (js/net/protocol.js cleans it before sending); '' = none chosen yet.
   nick: (v) => typeof v === 'string' && v.length <= 16 && !/[\u0000-\u001f\u007f]/.test(v),
 };
@@ -67,7 +71,7 @@ function merge(into, patch) {
 
 /** Dry keeps the key from before road states, so old records and ghosts stay the dry ones. */
 const keyOf = (trackId, mode, cls, road = 'dry') => `${trackId}|${mode}|${cls}${road === 'dry' ? '' : `|${road}`}`;
-const trackDef = (id) => TRACK_DEFS.find((d) => d.id === id);
+const trackDef = (id) => ALL_TRACKS.find((d) => d.id === id);
 /** Each ghost (js/game/ghost.js encodeGhost text) has its own key, apart from the main save. */
 const GHOST_KEY = 'driftline.ghost.';
 
@@ -94,7 +98,7 @@ function cleanBest(raw) {
 
 /** Zone ids are `${trackId}:${corner index}` (js/game/zones.js trackZones). */
 const isZoneId = (trackId, id) => typeof id === 'string' && id.startsWith(`${trackId}:`) && /^\d{1,3}$/.test(id.slice(trackId.length + 1));
-const zoneKeyValid = (trackId, mode, cls) => SAVE_TRACKS.includes(trackId) && MODES.includes(mode) && RECORD_CLASSES.includes(cls);
+const zoneKeyValid = (trackId, mode, cls) => KEPT_TRACKS.includes(trackId) && MODES.includes(mode) && RECORD_CLASSES.includes(cls);
 
 /**
  * Best zone grades per `track|mode|cls`: { layout, grades: { zoneId: grade } }. Only known tracks, modes,
@@ -118,7 +122,7 @@ function cleanZones(raw) {
 function cleanAllConditions(raw) {
   const out = {};
   if (!isObject(raw)) return out;
-  for (const id of SAVE_TRACKS) if (id in raw) out[id] = cleanConditions(raw[id], trackDef(id));
+  for (const id of KEPT_TRACKS) if (id in raw) out[id] = cleanConditions(raw[id], trackDef(id));
   return out;
 }
 
@@ -264,7 +268,7 @@ export function createSave(storage = defaultStorage()) {
 
     /** Keep the time and weather of a known track, repaired field by field. */
     setConditions(trackId, c) {
-      if (!SAVE_TRACKS.includes(trackId)) return;
+      if (!KEPT_TRACKS.includes(trackId)) return;
       conditions[trackId] = cleanConditions(c, trackDef(trackId));
       write();
     },

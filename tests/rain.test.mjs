@@ -21,8 +21,8 @@ function seeded(a) {
 }
 
 test('rain: one draw call, a fixed pool per tier, intensity sets the drawn count', () => {
-  assert.deepEqual(RAIN_COUNTS, { low: 4000, medium: 9000, high: 14000 });
-  for (const tier of ['low', 'medium', 'high']) {
+  assert.deepEqual(RAIN_COUNTS, { low: 4000, medium: 9000, high: 14000, ultra: 18000 });
+  for (const tier of ['low', 'medium', 'high', 'ultra']) {
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
     const rain = createRain(scene, { tier });
     assert.equal(scene.children.length, 1);

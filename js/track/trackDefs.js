@@ -127,36 +127,48 @@ const KUROGANE = {
   padHeight: 12,
 };
 
-/** @type {TrackDef[]} */
+/** Open test track by day: a wet bend and a flat practice pad beside the main straight. */
+const PROVING = {
+  id: 'proving-ground',
+  name: 'Proving Ground',
+  kind: 'circuit',
+  laps: 3,
+  mood: 'day',
+  blurb: 'Open test track with a wet bend and a practice pad.',
+  width: 13,
+  start: { x: 70, z: 0 },
+  checkpoints: 10,
+  corners: [
+    // One long left-hand sweeper, uphill, built from two arcs that touch.
+    { name: 'Sweeper', x: 461, z: 0, r: 72, w: 15, y: [0, 3] },
+    { name: 'Sweeper exit', x: 461, z: -130.3, r: 72, w: 15, y: [3, 5.5] },
+    // S-bend: right, short straight, left.
+    { name: 'Esses right', x: 270.5, z: -170.8, r: 45, w: 14, y: [8, 10] },
+    { name: 'Esses left', x: 270.5, z: -288.2, r: 46, w: 14, y: [11.3, 12.5] },
+    // Straight descent into the hairpin.
+    { name: 'Hairpin', x: -105.7, z: -288.2, r: 20, w: 15, y: 0, lead: 22 },
+    { name: 'Wet bend', x: 152.4, z: -167.9, r: 36, w: 15, y: 1.5, wet: true },
+    // Two linked lefts back onto the main straight.
+    { name: 'Link', x: -51.9, z: -120.7, r: 60, w: 14, y: 1 },
+    { name: 'Last corner', x: -45.6, z: 0, r: 48, w: 14, y: 0 },
+  ],
+  pad: { minX: 95, maxX: 200, minZ: 24, maxZ: 114 },
+  entrance: { minX: 120, maxX: 165, minZ: 5, maxZ: 24 },
+  padHeight: 0,
+};
+
+// Tracks in the game. The archived ones are kept with their tests and records, but neither loaded nor offered.
+// To bring one back, move its line from ARCHIVED_TRACKS to TRACK_DEFS.
+/** @type {TrackDef[]} The first one is the default. */
 export const TRACK_DEFS = [
-  REDLINE,
   KUROGANE,
-  {
-    id: 'proving-ground',
-    name: 'Proving Ground',
-    kind: 'circuit',
-    laps: 3,
-    mood: 'day',
-    blurb: 'Open test track with a wet bend and a practice pad.',
-    width: 13,
-    start: { x: 70, z: 0 },
-    checkpoints: 10,
-    corners: [
-      // One long left-hand sweeper, uphill, built from two arcs that touch.
-      { name: 'Sweeper', x: 461, z: 0, r: 72, w: 15, y: [0, 3] },
-      { name: 'Sweeper exit', x: 461, z: -130.3, r: 72, w: 15, y: [3, 5.5] },
-      // S-bend: right, short straight, left.
-      { name: 'Esses right', x: 270.5, z: -170.8, r: 45, w: 14, y: [8, 10] },
-      { name: 'Esses left', x: 270.5, z: -288.2, r: 46, w: 14, y: [11.3, 12.5] },
-      // Straight descent into the hairpin.
-      { name: 'Hairpin', x: -105.7, z: -288.2, r: 20, w: 15, y: 0, lead: 22 },
-      { name: 'Wet bend', x: 152.4, z: -167.9, r: 36, w: 15, y: 1.5, wet: true },
-      // Two linked lefts back onto the main straight.
-      { name: 'Link', x: -51.9, z: -120.7, r: 60, w: 14, y: 1 },
-      { name: 'Last corner', x: -45.6, z: 0, r: 48, w: 14, y: 0 },
-    ],
-    pad: { minX: 95, maxX: 200, minZ: 24, maxZ: 114 },
-    entrance: { minX: 120, maxX: 165, minZ: 5, maxZ: 24 },
-    padHeight: 0,
-  },
 ];
+
+/** @type {TrackDef[]} */
+export const ARCHIVED_TRACKS = [
+  REDLINE,
+  PROVING,
+];
+
+/** @type {TrackDef[]} For tests and dev tools, and for what a save keeps. */
+export const ALL_TRACKS = [...TRACK_DEFS, ...ARCHIVED_TRACKS];
