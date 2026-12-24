@@ -8,19 +8,20 @@ const HELD_KEYS = {
   KeyA: 'left', ArrowLeft: 'left',
   KeyD: 'right', ArrowRight: 'right',
   Space: 'handbrake',
-  ShiftLeft: 'boost', ShiftRight: 'boost', KeyF: 'boost'
+  ShiftLeft: 'boost', ShiftRight: 'boost', KeyF: 'boost',
+  KeyC: 'lookBack'
 };
 const EDGE_KEYS = {
-  KeyE: 'shiftUp', KeyQ: 'shiftDown', KeyC: 'camera', KeyV: 'fov', Backspace: 'reset',
+  KeyE: 'shiftUp', KeyQ: 'shiftDown', KeyV: 'camera', Backspace: 'reset',
   KeyT: 'restart', Escape: ['pause', 'back'], KeyP: 'pause'
 };
 const PREVENT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace']);
 const FORM_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
 
 // Standard gamepad mapping.
-const PAD = { handbrake: 0, boost: 2, brake: 6, throttle: 7 };
+const PAD = { handbrake: 0, boost: 2, brake: 6, throttle: 7, lookBack: 11 };
 // B is "reset car" while driving and "back" in menus; whoever reads the input picks one.
-const PAD_EDGES = { 5: 'shiftUp', 4: 'shiftDown', 12: 'camera', 13: 'fov', 1: ['reset', 'back'], 3: 'restart', 9: 'pause' };
+const PAD_EDGES = { 5: 'shiftUp', 4: 'shiftDown', 12: 'camera', 1: ['reset', 'back'], 3: 'restart', 9: 'pause' };
 /** Add one edge name or a list of them. */
 const addEdges = (edges, names) => { for (const n of [].concat(names)) edges.add(n); };
 const STICK_DEADZONE = 0.12;
@@ -35,7 +36,15 @@ const COUNTER_FAST = 0.15;
 const RETURN_TIME = 0.15;
 const FULL_EFFECT_SPEED = 45; // m/s
 
+// Looking around: mouse movement adds up, the right stick points. Without input the view swings back.
+const LOOK_PIXELS = 450;   // mouse way from the middle to the limit at lookSpeed 1
+const LOOK_HOLD = 0.6;     // s the view stays after the last mouse movement
+const LOOK_FOLLOW = 10;    // 1/s, how fast the view follows the stick at lookSpeed 1
+const LOOK_RETURN = 4;     // 1/s, reached softly over LOOK_SOFT seconds
+const LOOK_SOFT = 0.4;
+
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const clamp1 = (v) => Math.min(1, Math.max(-1, v));
 const finite = (v) => (Number.isFinite(v) ? v : 0);
 const isFormControl = (el) => !!el && (FORM_TAGS.has(el.tagName) || el.isContentEditable === true);
 
@@ -68,6 +77,9 @@ export function createInput(target = window) {
   let countering = false; // moving from one side to the other without a stop in the center
   let activePad = -1;
   let device = 'keyboard';
+  let lookX = 0, lookY = 0; // -1..1, + = right and up
+  let lookIdle = 0;         // s since the last mouse movement
+  let lookSpeed = 1;        // player setting
 
   function release() {
     held.clear();
@@ -75,6 +87,7 @@ export function createInput(target = window) {
     padStates.clear(); // buttons held right now will not count as fresh presses
     steer = 0;
     countering = false;
+    lookX = lookY = lookIdle = 0;
   }
 
   // Windows drops one keyup when both Shift keys were down.
@@ -108,10 +121,32 @@ export function createInput(target = window) {
     dropStaleShift(e);
   }
 
-  const listeners = { keydown: onKeyDown, keyup: onKeyUp, blur: release, visibilitychange: release };
+  function onMouseMove(e) {
+    const dx = finite(e.movementX), dy = finite(e.movementY);
+    if (dx === 0 && dy === 0) return;
+    lookX = clamp1(lookX + dx * lookSpeed / LOOK_PIXELS);
+    lookY = clamp1(lookY - dy * lookSpeed / LOOK_PIXELS);
+    lookIdle = 0;
+  }
+
+  function updateLook(dt, stickX, stickY) {
+    if (stickX !== 0 || stickY !== 0) {
+      const k = 1 - Math.exp(-LOOK_FOLLOW * lookSpeed * dt);
+      lookX += (stickX - lookX) * k;
+      lookY += (stickY - lookY) * k;
+      lookIdle = LOOK_HOLD; // let go: back at once, a held stick already holds the view
+      return;
+    }
+    lookIdle += dt;
+    const back = Math.exp(-LOOK_RETURN * clamp01((lookIdle - LOOK_HOLD) / LOOK_SOFT) * dt);
+    lookX = Math.abs(lookX) < 1e-3 ? 0 : lookX * back;
+    lookY = Math.abs(lookY) < 1e-3 ? 0 : lookY * back;
+  }
+
+  const listeners = { keydown: onKeyDown, keyup: onKeyUp, mousemove: onMouseMove, blur: release, visibilitychange: release };
   for (const [type, fn] of Object.entries(listeners)) target.addEventListener(type, fn);
 
-  // Read six times per frame: Set.forEach with one fixed callback makes no iterator garbage.
+  // Read a few times per frame: Set.forEach with one fixed callback makes no iterator garbage.
   let probe = '', probeHit = false;
   const probeCode = (code) => { if (HELD_KEYS[code] === probe) probeHit = true; };
   function isHeld(action) {
@@ -153,11 +188,13 @@ export function createInput(target = window) {
       if (!pad || !pad.connected) continue;
       seen.add(pad.index);
       const pressed = Array.from(pad.buttons, (_, i) => buttonValue(pad, i) > 0.5);
-      const analog = [stickCurve(pad.axes[0]), triggerValue(pad, PAD.brake), triggerValue(pad, PAD.throttle)];
+      const analog = [stickCurve(pad.axes[0]), triggerValue(pad, PAD.brake), triggerValue(pad, PAD.throttle),
+        // Other mappings may have a trigger here that rests at -1.
+        pad.mapping === 'standard' ? stickCurve(pad.axes[2]) : 0, pad.mapping === 'standard' ? -stickCurve(pad.axes[3]) : 0];
       const prev = padStates.get(pad.index);
       if (!prev) {
         // First sight: a button that is already down is not a press.
-        padStates.set(pad.index, { pressed, analog: [0, 0, 0] });
+        padStates.set(pad.index, { pressed, analog: [0, 0, 0, 0, 0] });
       } else {
         let used = false;
         for (let i = 0; i < pressed.length; i++) {
@@ -199,9 +236,13 @@ export function createInput(target = window) {
         steer,
         handbrake: isHeld('handbrake') ? 1 : 0,
         boost: isHeld('boost'),
-        shift: 0, camera: false, fov: false, reset: false, restart: false, pause: false, back: false
+        lookX: 0, lookY: 0, lookBack: isHeld('lookBack'),
+        shift: 0, camera: false, reset: false, restart: false, pause: false, back: false
       };
       const current = pollPads();
+      updateLook(Math.max(0, finite(dt)), current ? current.analog[3] : 0, current ? current.analog[4] : 0);
+      out.lookX = lookX;
+      out.lookY = lookY;
       if (current) {
         const [padSteer, padBrake, padThrottle] = current.analog;
         out.throttle = Math.max(out.throttle, padThrottle);
@@ -209,10 +250,10 @@ export function createInput(target = window) {
         if (Math.abs(padSteer) > Math.abs(out.steer)) out.steer = padSteer;
         if (buttonValue(current.pad, PAD.handbrake) > 0.5) out.handbrake = 1;
         if (buttonValue(current.pad, PAD.boost) > 0.5) out.boost = true;
+        if (buttonValue(current.pad, PAD.lookBack) > 0.5) out.lookBack = true;
       }
       out.shift = (edges.has('shiftUp') ? 1 : 0) - (edges.has('shiftDown') ? 1 : 0);
       out.camera = edges.has('camera');
-      out.fov = edges.has('fov');
       out.reset = edges.has('reset');
       out.restart = edges.has('restart');
       out.pause = edges.has('pause');
@@ -222,6 +263,9 @@ export function createInput(target = window) {
     },
     /** 'keyboard' or 'gamepad', whichever was used last. */
     get device() { return device; },
+    /** Sensitivity of looking around, 1 = normal (Settings): mouse way and how fast the view follows the stick. */
+    get lookSpeed() { return lookSpeed; },
+    set lookSpeed(v) { if (Number.isFinite(v) && v > 0) lookSpeed = v; },
     /** Let go of everything, e.g. when a menu opens or closes. */
     release,
     /** Remove all listeners. */

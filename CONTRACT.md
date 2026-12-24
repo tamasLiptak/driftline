@@ -200,7 +200,8 @@ export function createWorld(scene, track, opts?: { quality?: 'low'|'medium'|'hig
   update(dt, focus: {x,y,z}), dispose() };                       // lights, sky, fog, road, walls, scenery; shadows follow focus
 export function createChaseCamera(camera): {
   update(car, dt, track), snap(car, track), cycle(): string, mode: 'chase'|'drift'|'far'|'hood'|'cockpit',
-  cycleFov(): number, fov: 80..120 /* horizontal degrees */, eye: {x,y,z}, shake(amount 0..1) };
+  fov: 80..120 /* horizontal degrees */, eye: {x,y,z}, shake(amount 0..1),
+  look(x, y, back = false) /* the player looks around, -1..1, + = right and up; every view but 'hood'; back: straight back at once, every view; with track.wallsNear the outside camera stays in front of rock faces */ };
 export function createFx(scene): {
   update(car, dt, camera, others?, lights?), sparks(pos, nx, nz, impact), clear(), dispose() };  // smoke, spray, skid marks, flames, all read from CarState
 ```
@@ -211,7 +212,10 @@ export function createFx(scene): {
 export function createInput(target = window): {
   read(dt, speed /* m/s */): {
     throttle, brake, steer, handbrake, boost: boolean, shift: -1|0|1,   // held values, steer smoothed
-    camera, fov, reset, restart, pause, back },                               // edges, true for exactly one read
+    lookX, lookY,                                                       // looking around, -1..1, + = right and up; swings back by itself
+    lookBack: boolean,                                                  // held
+    camera, reset, restart, pause, back },                               // edges, true for exactly one read
+  lookSpeed: number /* sensitivity of looking around, 1 = normal */,
   device: 'keyboard'|'gamepad', release() /* drop all held input */, dispose() };
 ```
 
@@ -223,7 +227,9 @@ export function createInput(target = window): {
 | Handbrake | Space | A |
 | Boost | Shift / F | X |
 | Shift up / down | E / Q | RB / LB |
-| Camera | C | D-pad up |
+| Camera | V | D-pad up |
+| Look around | move the mouse | right stick |
+| Look back (hold) | C | press the right stick |
 | Reset | Backspace | B |
 | Restart | T | Y |
 | Pause | Esc / P | Start |
@@ -449,7 +455,7 @@ export function createMenu(root, {
 
 /** Save: js/save.js */
 export function createSave(storage = globalThis.localStorage): {
-  get(): { trackId, carId, mode, manual, camera, fov },
+  get(): { trackId, carId, mode, manual, camera, fov, lookSpeed },
   set(patch): void,
   best(trackId, mode): { time, carId }|null,
   record(trackId, mode, time, carId): boolean   // true = new best, stored
@@ -696,6 +702,7 @@ showroom.focus(part)   // 'overview' | 'paint' | 'wheel' | 'suspension' | 'engin
                        // well (low shelf, as in the Kaido), slam: depth of the panel behind the nose under the skin, m
                        // the camera eases there in 0.6 s (cut with reduced motion); 'overview' spins again
 showroom.focused       // the current part
+view.lookSpeed() -> 0.2..3, view.onLookSpeed(v)   // Settings "Look around sensitivity", 20-300 % in 10 % steps; save.get().lookSpeed, default 1
 save.get().volume      // 0..1, default 0.8; main.js applies it with audio.setVolume
 save.get().hudMap, .hudGauge  // 0.8..1.5, default 1; main.js sets the CSS variables --hud-map / --hud-gauge on <html>
 ```

@@ -133,7 +133,7 @@ for (const type of ['blur', 'visibilitychange']) {
 }
 
 test('edge keys fire exactly once, key repeat does not fire them again', () => {
-  const keys = { KeyC: 'camera', KeyV: 'fov', Backspace: 'reset', KeyT: 'restart', Escape: 'pause', KeyP: 'pause' };
+  const keys = { KeyV: 'camera', Backspace: 'reset', KeyT: 'restart', Escape: 'pause', KeyP: 'pause' };
   for (const [code, name] of Object.entries(keys)) {
     const t = fakeTarget();
     const input = createInput(t);
@@ -224,7 +224,7 @@ test('gamepad: triggers, deadzone, response curve and buttons', () => {
   const r = input.read(DT, 20);
   assert.ok(r.throttle > 0.5 && r.throttle < 0.7 && r.brake > 0.2 && r.brake < 0.4);
   assert.deepEqual([r.handbrake, r.boost], [1, true]);
-  for (const [i, name, want] of [[5, 'shift', 1], [4, 'shift', -1], [12, 'camera', true], [13, 'fov', true], [1, 'reset', true], [3, 'restart', true], [9, 'pause', true]]) {
+  for (const [i, name, want] of [[5, 'shift', 1], [4, 'shift', -1], [12, 'camera', true], [1, 'reset', true], [3, 'restart', true], [9, 'pause', true]]) {
     press(pad, i);
     assert.equal(input.read(DT, 20)[name], want, name);
     assert.ok(!input.read(DT, 20)[name], `${name} only once`);
@@ -297,4 +297,80 @@ test('back is an edge on Escape and on pad button 1', () => {
     assert.equal(input.read(DT, 0).back, false, code);
     t.up(code);
   }
+});
+
+/** Read for `seconds`; returns the last result. */
+const wait = (input, seconds) => { let r; for (let t = 0; t < seconds; t += DT) r = input.read(DT, 20); return r; };
+
+test('mouse movement looks around, holds for a moment and swings back softly without touching the driving', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  t.emit('mousemove', { movementX: 200, movementY: -100 });
+  const r = input.read(DT, 20);
+  assert.ok(r.lookX > 0.3 && r.lookY > 0.1, `right and up: ${r.lookX}, ${r.lookY}`);
+  assert.deepEqual([r.steer, r.throttle, r.brake, input.device], [0, 0, 0, 'keyboard']);
+  assert.equal(wait(input, 0.4).lookX, r.lookX, 'held for a moment');
+  let last = r.lookX, step = 0;
+  for (let k = 0; k < 180; k++) { const x = input.read(DT, 20).lookX; assert.ok(x <= last && x >= 0, 'no overshoot'); step = Math.max(step, last - x); last = x; }
+  assert.equal(last, 0);
+  assert.ok(step < 0.03, `no jump on the way back: ${step}`);
+  t.emit('mousemove', { movementX: -9999, movementY: 9999 });
+  const far = input.read(DT, 20);
+  assert.deepEqual([far.lookX, far.lookY], [-1, -1], 'limited');
+  input.release();
+  assert.deepEqual([input.read(DT, 20).lookX, input.read(DT, 20).lookY], [0, 0], 'a menu drops it');
+});
+
+test('the right stick looks around while it is held, on standard pads only', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  const pad = fakePad();
+  t.pads.push(pad);
+  input.read(DT, 20);
+  pad.axes[2] = 1; pad.axes[3] = -1;
+  assert.ok(input.read(DT, 20).lookX < 0.3, 'eases in');
+  const r = wait(input, 2);
+  assert.ok(r.lookX > 0.95 && r.lookY > 0.95, `right and up: ${r.lookX}, ${r.lookY}`);
+  assert.deepEqual([r.steer, r.throttle, r.brake], [0, 0, 0]);
+  pad.axes[2] = pad.axes[3] = 0.05;
+  assert.ok(input.read(DT, 20).lookX > 0.85, 'swings back softly');
+  assert.equal(wait(input, 3).lookX, 0);
+
+  const other = fakeTarget(), odd = createInput(other);
+  other.pads.push(fakePad({ mapping: '', axes: [0, 0, -1, -1] }));
+  assert.equal(wait(odd, 1).lookX, 0, 'a trigger resting on axis 2 does not turn the view');
+});
+
+test('C and the pressed right stick look back while held; the camera changes with V only', () => {
+  const t = fakeTarget();
+  const input = createInput(t);
+  const pad = fakePad();
+  t.pads.push(pad);
+  assert.equal(input.read(DT, 20).lookBack, false);
+  t.down('KeyC');
+  for (let k = 0; k < 3; k++) { const r = input.read(DT, 20); assert.deepEqual([r.lookBack, r.camera, r.throttle, r.steer], [true, false, 0, 0]); }
+  t.up('KeyC');
+  assert.equal(input.read(DT, 20).lookBack, false);
+  press(pad, 11);
+  assert.equal(input.read(DT, 20).lookBack, true);
+  press(pad, 11, 0);
+  assert.equal(input.read(DT, 20).lookBack, false);
+  t.down('KeyC');
+  input.release();
+  assert.equal(input.read(DT, 20).lookBack, false, 'a menu drops it');
+});
+
+test('the sensitivity scales the mouse and the stick, bad values are ignored', () => {
+  const turn = (speed, move) => {
+    const t = fakeTarget(), input = createInput(t), pad = fakePad();
+    if (speed !== undefined) input.lookSpeed = speed;
+    t.pads.push(pad);
+    input.read(DT, 20);
+    move(t, pad);
+    return input.read(DT, 20).lookX;
+  };
+  const mouse = (t) => t.emit('mousemove', { movementX: 50, movementY: 0 }), stick = (t, pad) => { pad.axes[2] = 1; };
+  assert.ok(Math.abs(turn(2, mouse) - 2 * turn(1, mouse)) < 1e-9);
+  assert.ok(turn(3, stick) > 1.5 * turn(1, stick) && turn(0.2, stick) < 0.5 * turn(1, stick));
+  for (const bad of [NaN, 0, -1, 'fast', undefined]) assert.equal(turn(bad, mouse), turn(1, mouse));
 });

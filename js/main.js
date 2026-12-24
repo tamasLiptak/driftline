@@ -111,6 +111,7 @@ chase.mode = saved.camera;
 chase.fov = saved.fov;
 const fx = createFx(scene);
 const input = createInput(window);
+input.lookSpeed = saved.lookSpeed;
 const audio = createAudio();
 audio.setVolume(save.get().volume);
 /** Map and gauge size from the save, as CSS variables the HUD reads (css/hud.css). */
@@ -1004,6 +1005,9 @@ const menu = createMenu(ui, {
       save.set({ fov: chase.fov });
       if (game.state === 'paused') { chase.snap(shownCar(), track); redraw = true; }
     },
+    /** Sensitivity of looking around, 0.2..3, saved. */
+    lookSpeed: () => save.get().lookSpeed,
+    onLookSpeed(v) { save.set({ lookSpeed: v }); input.lookSpeed = save.get().lookSpeed; },
     graphics: () => post?.tier ?? save.get().graphics,
     /** Ghost of the best run on or off, saved. Off hides it at once; on brings it back at the next start. */
     ghost: () => save.get().ghost !== false,
@@ -1342,18 +1346,15 @@ function frame(now) {
     adaptResolution(raw);
     gpuHint.frame(raw);
     const controls = input.read(dt, cars[0].speed);
+    chase.look(controls.lookX, controls.lookY, controls.lookBack);
     if (controls.shift) game.shift = controls.shift;
     if (controls.pause) pause();
     if (controls.restart) restart();
     else if (controls.reset) respawn();
     if (controls.camera) {
       showView(chase.cycle());
-      hud.notice(VIEW_NAMES[chase.mode] ?? chase.mode, 'C or D-pad up: next camera');
+      hud.notice(VIEW_NAMES[chase.mode] ?? chase.mode, 'V or D-pad up: next camera');
       save.set({ camera: chase.mode });
-    }
-    if (controls.fov) {
-      hud.notice(`Field of view ${chase.cycleFov()}°`, 'V or D-pad down, or in Settings');
-      save.set({ fov: chase.fov });
     }
     if (game.state === 'run') {
       game.acc += dt;

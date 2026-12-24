@@ -33,7 +33,7 @@ const layoutOf = (trackId) => TRACK_LAYOUTS[trackId] ?? 1;
 /** Record classes (js/car/build.js recordClass): a tuned time never replaces a stock one. */
 export const RECORD_CLASSES = Object.freeze(['stock', 'tuned']);
 
-const DEFAULTS = Object.freeze({ trackId: TRACK_DEFS[0].id, carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, gpuHint: true, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, nick: '' });
+const DEFAULTS = Object.freeze({ trackId: TRACK_DEFS[0].id, carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, gpuHint: true, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, nick: '' });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
@@ -41,6 +41,8 @@ const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
 /** Per field: is this value acceptable? */
 /** Size of the HUD map and gauge, 0.8..1.5 (Settings). */
 export const HUD_SCALE = Object.freeze({ min: 0.8, max: 1.5 });
+/** Sensitivity of looking around, 1 = normal (Settings). */
+export const LOOK_SPEED = Object.freeze({ min: 0.2, max: 3 });
 const hudScale = (v) => typeof v === 'number' && Number.isFinite(v) && v >= HUD_SCALE.min && v <= HUD_SCALE.max;
 
 const VALID = {
@@ -50,6 +52,7 @@ const VALID = {
   manual: (v) => typeof v === 'boolean',
   camera: (v) => CAMERAS.includes(v),
   fov: (v) => typeof v === 'number' && Number.isFinite(v) && v >= FOV_MIN && v <= FOV_MAX,
+  lookSpeed: (v) => typeof v === 'number' && Number.isFinite(v) && v >= LOOK_SPEED.min && v <= LOOK_SPEED.max,
   graphics: (v) => SAVE_GRAPHICS.includes(v),
   volume: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
   hudMap: (v) => hudScale(v),
@@ -65,7 +68,7 @@ const VALID = {
 function merge(into, patch) {
   if (!isObject(patch)) return into;
   for (const key of Object.keys(VALID)) {
-    if (key in patch && VALID[key](patch[key])) into[key] = key === 'fov' ? Math.round(patch[key]) : key === 'volume' || key === 'hudMap' || key === 'hudGauge' ? Math.round(patch[key] * 100) / 100 : patch[key];
+    if (key in patch && VALID[key](patch[key])) into[key] = key === 'fov' ? Math.round(patch[key]) : key === 'volume' || key === 'lookSpeed' || key === 'hudMap' || key === 'hudGauge' ? Math.round(patch[key] * 100) / 100 : patch[key];
   }
   return into;
 }

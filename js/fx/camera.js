@@ -14,7 +14,7 @@ const VIEW = {
   cockpit: { dist: 5.2, height: 1.75, aim: 0, ahead: 0, fov: 0, nose: 0, lead: 0, gain: 6, boostGain: 6 },
 };
 /** Player setting: horizontal field of view in degrees. */
-export const FOV_MIN = 80, FOV_MAX = 120, FOV_DEFAULT = 90, FOV_STEP = 10;
+export const FOV_MIN = 80, FOV_MAX = 120, FOV_DEFAULT = 90;
 const DEG = Math.PI / 180;
 /** Vertical fov (what three.js wants) that gives `h` degrees across a screen of this aspect. */
 const vertical = (h, aspect) => Math.min(110, 2 * Math.atan(Math.tan(Math.min(h, 160) * DEG / 2) / (aspect || 16 / 9)) / DEG);
@@ -22,6 +22,15 @@ const MAX_LEAD = 0.4;          // rad, how far the drift camera looks into a cur
 const HEAD_TURN = 0.75;        // share of the drift angle the driver's head turns toward the travel direction
 const DEFAULT_EYE = { x: 0.34, y: 0.62, z: -0.3 };
 const CLEARANCE = 0.75;        // minimum height above the ground
+// Looking around at full input. Outside the camera circles the car, in the cockpit the head turns; HEAD_MAX limits the
+// head with its turn into a drift. Up and down: metres the outside camera and its aim move, or rad of the head.
+const ORBIT = 2.4, ORBIT_LIFT = 1;
+const HEAD_LOOK = 1.5, HEAD_MAX = 1.7, HEAD_PITCH = 0.3;
+// Looking back from the seat: the driver leans to the middle of the car and sees past the seat through the rear window.
+const LEAN_UP = 0.03, LEAN_AHEAD = 0.05;
+const HOOD_BACK = 0.3;         // looking back from the bonnet view: over the boot, share of the length behind the middle
+// A rock face between the car and the circling camera: it comes closer than the rock by ROCK_GAP and rises for it.
+const ROCK_GAP = 0.6, ROCK_RISE = 0.55, ROCK_END = 3; // ROCK_END: m before its end where the rock starts to count
 
 const wrap = (a) => { a %= Math.PI * 2; return a > Math.PI ? a - Math.PI * 2 : a < -Math.PI ? a + Math.PI * 2 : a; };
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -31,8 +40,8 @@ const groundOf = (car) => car.pos.y - (car.spec.restHeight ?? 0.5);
 
 /**
  * @param {THREE.PerspectiveCamera} camera
- * @returns {{update: Function, snap: Function, cycle: () => string, cycleFov: () => number,
- *   shake: (amount: number) => void, mode: string, fov: number, eye: {x, y, z}}}
+ * @returns {{update: Function, snap: Function, cycle: () => string,
+ *   look: (x: number, y: number, back?: boolean) => void, shake: (amount: number) => void, mode: string, fov: number, eye: {x, y, z}}}
  */
 export function createChaseCamera(camera) {
   let mode = 'chase';
@@ -43,6 +52,10 @@ export function createChaseCamera(camera) {
   let lastX = 0, lastZ = 0, ready = false;
   let setting = FOV_DEFAULT, eye = DEFAULT_EYE;
   let lastTravel = 0, travelRate = 0, headYaw = 0;
+  let lookX = 0, lookY = 0;        // the player looks around, -1..1, + = right and up
+  let back = false;                // looking straight back, a cut there and a cut home
+  let pull = 0;                    // m the camera is closer because of a rock face
+  const nearWalls = [];
 
   /** Direction the camera should look in, from travel and nose. */
   function wantedYaw(car) {
@@ -60,40 +73,61 @@ export function createChaseCamera(camera) {
 
   function placeHood(car, track) {
     const s = car.spec, f = car.forward, u = car.up, l = car.left;
-    const up = (s.height ?? 1.3) * 0.88 - (s.restHeight ?? 0.5), fwd = (s.length ?? 4.4) * 0.17;
+    const up = (s.height ?? 1.3) * 0.88 - (s.restHeight ?? 0.5), fwd = (s.length ?? 4.4) * (back ? -HOOD_BACK : 0.17);
     const px = car.pos.x + u.x * up + f.x * fwd, pz = car.pos.z + u.z * up + f.z * fwd;
     const py = Math.max(car.pos.y + u.y * up + f.y * fwd, track.heightAt(px, pz) + 0.3);
     // Keep a quarter of the world's up, so body roll is felt but does not tilt the horizon fully.
     camera.up.set(u.x * 0.75, 0.25 + u.y * 0.75, u.z * 0.75).normalize();
     camera.position.set(px, py, pz);
     // Look slightly into the direction of travel, so the exit of a drift stays visible. + = left.
-    const off = car.speed > 4 && car.forwardSpeed > 0 ? clamp(wrap(Math.atan2(car.vel.x, car.vel.z) - car.yaw), -0.6, 0.6) : 0;
-    const look = off * 0.35 * ramp(4, 12, car.speed), c = Math.cos(look) * 10, n = Math.sin(look) * 10;
+    const off = !back && car.speed > 4 && car.forwardSpeed > 0 ? clamp(wrap(Math.atan2(car.vel.x, car.vel.z) - car.yaw), -0.6, 0.6) : 0;
+    const look = off * 0.35 * ramp(4, 12, car.speed), c = back ? -10 : Math.cos(look) * 10, n = Math.sin(look) * 10;
     camera.lookAt(px + f.x * c + l.x * n - u.x * 0.8, py + f.y * c + l.y * n - u.y * 0.8, pz + f.z * c + l.z * n - u.z * 0.8);
   }
 
   /** Driver's eye, fixed to the car; the head turns toward the direction of travel. */
   function placeCockpit(car, track) {
     const f = car.forward, u = car.up, l = car.left;
-    const px = car.pos.x + l.x * eye.x + u.x * eye.y + f.x * eye.z;
-    const pz = car.pos.z + l.z * eye.x + u.z * eye.y + f.z * eye.z;
-    const py = Math.max(car.pos.y + l.y * eye.x + u.y * eye.y + f.y * eye.z, track.heightAt(px, pz) + 0.3);
+    const ex = back ? 0 : eye.x, ey = back ? eye.y + LEAN_UP : eye.y, ez = back ? eye.z + LEAN_AHEAD : eye.z;
+    const px = car.pos.x + l.x * ex + u.x * ey + f.x * ez;
+    const pz = car.pos.z + l.z * ex + u.z * ey + f.z * ez;
+    const py = Math.max(car.pos.y + l.y * ex + u.y * ey + f.y * ez, track.heightAt(px, pz) + 0.3);
     camera.up.set(u.x * 0.85, 0.15 + u.y * 0.85, u.z * 0.85).normalize();
     camera.position.set(px, py, pz);
-    const c = Math.cos(headYaw) * 10, n = Math.sin(headYaw) * 10;
-    camera.lookAt(px + f.x * c + l.x * n - u.x * 0.55, py + f.y * c + l.y * n - u.y * 0.55, pz + f.z * c + l.z * n - u.z * 0.55);
+    if (back) { camera.lookAt(px - f.x * 10, py - f.y * 10, pz - f.z * 10); return; }
+    const turn = clamp(headYaw - lookX * HEAD_LOOK, -HEAD_MAX, HEAD_MAX), c = Math.cos(turn) * 10, n = Math.sin(turn) * 10;
+    const rise = Math.tan(lookY * HEAD_PITCH) * 10 - 0.55;
+    camera.lookAt(px + f.x * c + l.x * n + u.x * rise, py + f.y * c + l.y * n + u.y * rise, pz + f.z * c + l.z * n + u.z * rise);
   }
 
-  function place(car, track) {
+  /** Distance from the car to the camera that stays in front of the rock; (sx, cz) is the viewing direction. */
+  function freeDistance(car, track, sx, cz) {
+    let free = dist;
+    if ((lookX === 0 && !back) || !track.wallsNear) return free;
+    for (const w of track.wallsNear(car.pos.x, car.pos.z, dist + ROCK_END, nearWalls)) {
+      if (!w.rock) continue;
+      const ex = w.x2 - w.x1, ez = w.z2 - w.z1, ax = w.x1 - car.pos.x, az = w.z1 - car.pos.z, det = cz * ex - sx * ez;
+      if (Math.abs(det) < 1e-6) continue;
+      const t = (ax * ez - az * ex) / det, u = (az * sx - ax * cz) / det;
+      const past = Math.max(0, -u, u - 1) * Math.hypot(ex, ez) / ROCK_END;
+      if (t > 0 && past < 1 && t - ROCK_GAP < dist) free = Math.min(free, t - ROCK_GAP + (dist - t + ROCK_GAP) * past);
+    }
+    return Math.max(0.5, free);
+  }
+
+  function place(car, track, dt = 0) {
     if (mode === 'hood') { placeHood(car, track); return; }
     if (mode === 'cockpit') { placeCockpit(car, track); return; }
-    const v = VIEW[mode], sx = Math.sin(yaw), cz = Math.cos(yaw);
-    const x = car.pos.x - sx * dist, z = car.pos.z - cz * dist;
+    const around = back ? Math.PI : lookX * ORBIT, slope = climb * Math.cos(around); // seen from the side the road does not climb
+    const v = VIEW[mode], sx = Math.sin(yaw - around), cz = Math.cos(yaw - around);
+    const tight = dist - freeDistance(car, track, sx, cz);
+    pull = Math.max(pull + (tight - pull) * ease(tight > pull ? 14 : 3, dt), tight - ROCK_GAP * 0.8); // soft, but never inside the rock
+    const d = dist - pull, x = car.pos.x - sx * d, z = car.pos.z - cz * d;
     const floor = Math.max(track.heightAt(x, z), track.heightAt(x + sx * 0.8, z + cz * 0.8)) + CLEARANCE;
-    const y = Math.max(focusY - climb * dist * 0.8 + height, floor);
+    const y = Math.max(focusY - slope * d * 0.8 + height - lookY * ORBIT_LIFT + pull * ROCK_RISE, floor);
     camera.up.set(0, 1, 0);
     camera.position.set(x, y, z);
-    camera.lookAt(car.pos.x + sx * v.ahead, focusY + v.aim + climb * v.ahead, car.pos.z + cz * v.ahead);
+    camera.lookAt(car.pos.x + sx * v.ahead, focusY + v.aim + slope * v.ahead + lookY * ORBIT_LIFT, car.pos.z + cz * v.ahead);
   }
 
   const wave = (f, p) => Math.sin(clock * f + p) * 0.6 + Math.sin(clock * f * 1.71 + p * 2.3) * 0.4;
@@ -128,15 +162,19 @@ export function createChaseCamera(camera) {
     get fov() { return setting; },
     set fov(deg) { setting = Number.isFinite(deg) ? clamp(Math.round(deg), FOV_MIN, FOV_MAX) : FOV_DEFAULT; },
 
-    /** Next step of the setting: 80, 90 … 120, then back to 80. Returns the new setting. */
-    cycleFov() {
-      setting = setting >= FOV_MAX ? FOV_MIN : Math.min(FOV_MAX, (Math.floor(setting / FOV_STEP) + 1) * FOV_STEP);
-      return setting;
-    },
-
     /** Driver's eye in car space (+x left, +y up, +z forward), for the cockpit view. */
     get eye() { return eye; },
     set eye(e) { eye = e && Number.isFinite(e.x) && Number.isFinite(e.y) && Number.isFinite(e.z) ? e : DEFAULT_EYE; },
+
+    /**
+     * Look around, -1..1 each: x + = right, y + = up. Already smoothed by the input; not on the bonnet.
+     * behind: straight back at once, in every view.
+     */
+    look(x, y, behind = false) {
+      lookX = clamp(x || 0, -1, 1); lookY = behind ? 0 : clamp(y || 0, -1, 1);
+      if (behind !== back) pull = 0;
+      back = behind;
+    },
 
     /** Add an impact, 0..1. */
     shake(amount) { trauma = Math.min(1, trauma + Math.max(0, amount || 0) * 0.9); },
@@ -146,7 +184,7 @@ export function createChaseCamera(camera) {
       const v = VIEW[mode];
       reverse = 0;
       yaw = wrap(wantedYaw(car));
-      yawRate = climb = trauma = boost = travelRate = headYaw = 0;
+      yawRate = climb = trauma = boost = travelRate = headYaw = pull = 0;
       lastTravel = Math.atan2(car.vel.x, car.vel.z);
       dist = v.dist; height = v.height; fov = setting + v.fov;
       focusY = groundOf(car);
@@ -201,7 +239,7 @@ export function createChaseCamera(camera) {
       climb += (slope - climb) * ease(2.6, dt);
       fov += (setting + v.fov + v.gain * fast + v.boostGain * boost - fov) * ease(3.5, dt);
 
-      place(car, track);
+      place(car, track, dt);
       shakeView(dt);
       applyFov();
     },

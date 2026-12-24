@@ -56,8 +56,9 @@ const CONTROLS = [
   ['Handbrake', ['Space'], 'A'],
   ['Boost', ['Shift', 'F'], 'X'],
   ['Shift up, down', ['E', 'Q'], 'RB, LB'],
-  ['Camera', ['C'], 'D-pad up'],
-  ['Field of view', ['V'], 'D-pad down'],
+  ['Camera', ['V'], 'D-pad up'],
+  ['Look around', ['Mouse'], 'Right stick'],
+  ['Look back (hold)', ['C'], 'Right stick press'],
   ['Reset car', ['Backspace'], 'B'],
   ['Restart', ['T'], 'Y'],
   ['Pause', ['Esc', 'P'], 'Start'],
@@ -191,6 +192,7 @@ function outlineSvg(track) {
  *   set(trackId, c) } for the Time and Weather rows of the tracks screen, onCar(carId) while the car or garage screen
  *   shows a car, onSound(name) for menu clicks, garage = { get(carId), set(carId, build, changed),
  *   stats(carId, build), recordClass(build), focus?(part) } for the garage screen (no garage without it),
+ *   view.lookSpeed() -> 0.2..3 and view.onLookSpeed(v) for the Look around sensitivity row (hidden without onLookSpeed);
  *   view.volume() -> 0..1 and view.onVolume(v) for the Volume row (hidden without onVolume);
  *   view.ghost() -> boolean and view.onGhost(on) for the Ghost toggle (hidden without onGhost);
  *   view.hud() -> { map, gauge } (0.8..1.5) and view.onHud({ map?, gauge? }) for the HUD size rows (hidden without onHud);
@@ -651,6 +653,23 @@ export function createMenu(root, o) {
     view.onVolume?.(Number(volumeInput.value) / 100);
   }
   volumeInput._lr = (dir) => { const was = volumeInput.value; volumeInput.stepUp(dir); if (volumeInput.value !== was) changeVolume(); };
+  // Sensitivity of looking around, 20..300 % in steps of 10 (view.lookSpeed() / view.onLookSpeed(v)); hidden without onLookSpeed.
+  const lookNow = () => Math.round(Math.min(3, Math.max(0.2, Number(view.lookSpeed?.() ?? 1))) * 10) * 10;
+  const lookValue = h('output.volume-value', null, `${lookNow()} %`);
+  const lookInput = h('input.range.look-range', {
+    type: 'range', min: 20, max: 300, step: 10, value: lookNow(),
+    'aria-label': 'Look around sensitivity in percent', on: { input: () => changeLook() },
+  });
+  function changeLook() {
+    lookValue.textContent = `${lookInput.value} %`;
+    fillRange(lookInput);
+    view.onLookSpeed?.(Number(lookInput.value) / 100);
+  }
+  lookInput._lr = (dir) => { const was = lookInput.value; lookInput.stepUp(dir); if (lookInput.value !== was) changeLook(); };
+  const lookSetting = h('div.setting.setting-look', { hidden: !view.onLookSpeed },
+    h('div.setting-head', null, h('span.setting-label', null, 'Look around sensitivity'), lookValue),
+    lookInput,
+    h('p.setting-note', null, 'How fast the view follows the mouse and the right stick.'));
   // HUD map and gauge size, 80..150 % in steps of 5, applied at once through view.onHud({ map | gauge }).
   const hudNow = (key) => Math.round(Math.min(1.5, Math.max(0.8, Number(view.hud?.()?.[key] ?? 1))) * 20) * 5;
   function hudSlider(key, label) {
@@ -693,7 +712,8 @@ export function createMenu(root, o) {
       h('div.setting', null,
         h('div.setting-head', null, h('span.setting-label', null, 'Field of view'), fovValue),
         fovInput,
-        h('p.setting-note', null, 'Horizontal degrees, for every camera. Wide values show more of the cockpit. V or D-pad down changes it while driving.')),
+        h('p.setting-note', null, 'Horizontal degrees, for every camera. Wide values show more of the cockpit.')),
+      lookSetting,
       h('div.setting.setting-graphics', null,
         h('div.setting-head', null, h('span.setting-label', null, 'Graphics')),
         graphicsToggle.el,
@@ -960,10 +980,11 @@ export function createMenu(root, o) {
     },
     settings: {
       el: settingsEl,
-      rows: () => [[fovInput], graphicsToggle.buttons, ...(view.onMotionBlur ? [blurToggle.buttons] : []), [volumeInput], ...(view.onGhost ? [ghostToggle.buttons] : []), [mapSize.input], [gaugeSize.input]],
+      rows: () => [[fovInput], ...(view.onLookSpeed ? [[lookInput]] : []), graphicsToggle.buttons, ...(view.onMotionBlur ? [blurToggle.buttons] : []), [volumeInput], ...(view.onGhost ? [ghostToggle.buttons] : []), [mapSize.input], [gaugeSize.input]],
       first: () => fovInput,
       enter: () => {
         fovInput.value = fovNow(); fovValue.textContent = `${fovInput.value}°`; fillRange(fovInput);
+        lookInput.value = lookNow(); lookValue.textContent = `${lookInput.value} %`; fillRange(lookInput);
         volumeInput.value = volumeNow(); volumeValue.textContent = `${volumeInput.value} %`; fillRange(volumeInput);
         mapSize.refresh(); gaugeSize.refresh();
         graphicsToggle.refresh();

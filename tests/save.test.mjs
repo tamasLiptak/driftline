@@ -5,7 +5,7 @@ import { createSave, DEFAULT_GRAPHICS, TRACK_LAYOUTS } from '../js/save.js';
 import { CAR_IDS, defaultBuild } from '../js/car/build.js';
 import { TRACK_DEFS, ARCHIVED_TRACKS } from '../js/track/trackDefs.js';
 
-const DEFAULTS = { trackId: 'kurogane-pass', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, gpuHint: true, nick: '' };
+const DEFAULTS = { trackId: 'kurogane-pass', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, gpuHint: true, nick: '' };
 
 /** Minimal stand-in for localStorage. */
 function fakeStorage(entries = {}) {
@@ -538,4 +538,11 @@ test('save: time and weather per track, repaired, defaults from the track', () =
   const again = createSave(storage);
   assert.deepEqual(again.conditions('redline-circuit'), { time: 'night', weather: 'storm' });
   assert.equal(JSON.parse(storage.data.get('driftline.save')).conditions.nope, undefined);
+});
+
+test('save: look around sensitivity 0.2..3, default 1, invalid values ignored', () => {
+  const storage = fakeStorage(), s = createSave(storage);
+  s.set({ lookSpeed: 1.704 });
+  for (const lookSpeed of [0, 3.1, NaN, '2', null]) s.set({ lookSpeed });
+  assert.equal(createSave(storage).get().lookSpeed, 1.7);
 });

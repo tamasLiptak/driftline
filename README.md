@@ -68,8 +68,9 @@ Open http://localhost:5174. No `npm install` needed, Three.js is included in `ve
 | Handbrake | Space | A |
 | Boost | Shift / F | X |
 | Shift up / down (manual) | E / Q | RB / LB |
-| Camera (chase, drift, far, bonnet, cockpit) | C | D-pad up |
-| Field of view, 80 to 120° (also a slider in Settings) | V | D-pad down |
+| Camera (chase, drift, far, bonnet, cockpit) | V | D-pad up |
+| Look around (every camera but bonnet), swings back by itself | move the mouse | right stick |
+| Look back (hold) | C | press the right stick |
 | Reset to last checkpoint | Backspace | B |
 | Restart | T | Y |
 | Pause | Esc / P | Start |

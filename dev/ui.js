@@ -136,7 +136,7 @@ const garage = {
   focus: (part) => { focusLog.push(part); console.info('garage.focus', part); },
 };
 const focusLog = [];
-let volume = 0.8, graphics = 'medium';
+let volume = 0.8, lookSpeed = 1, graphics = 'medium';
 const hudSize = { map: 1, gauge: 1 };
 const begin = (config) => {
   console.info('onStart', JSON.stringify(config));
@@ -210,6 +210,7 @@ const panel = createMenu(ui, {
   view: {
     min: 80, max: 120, fov: () => fov, onFov: (deg) => { fov = deg; },
     graphics: () => graphics, onGraphics: (t) => { graphics = t; console.info('onGraphics', t); },
+    lookSpeed: () => lookSpeed, onLookSpeed: (v) => { lookSpeed = v; console.info('onLookSpeed', v); },
     volume: () => volume,
     onVolume: (v) => { volume = v; audio.unlock(); audio.setVolume(v); console.info('onVolume', v); },
     hud: () => ({ ...hudSize }),
