@@ -98,6 +98,14 @@ test('smoke: car and road ahead stay at least as clear in a long drift as with t
   }
 });
 
+test('smoke: in the rain car and road stay in sight in a fast drift, and a damp road smokes less than a dry one', () => {
+  const wet = longDrift(createFx, 60, 24, 'wet');
+  assert.ok(wet.body > 0.8, `car ${wet.body}`);
+  assert.ok(wet.road > 0.98, `road ahead ${wet.road}`);
+  const dry = longDrift(createFx, 9, 9), damp = longDrift(createFx, 9, 9, 'damp');
+  assert.ok(damp.most < 0.8 * dry.most && damp.body > dry.body, `${damp.most} puffs against ${dry.most}`);
+});
+
 test('smoke: a puff right before the car keeps next to nothing, one behind it everything', () => {
   assert.ok(coverOf(SMOKE, 2, 5.5, 0, 3) <= 0.05 + 1e-9);
   assert.ok(coverOf(SPRAY, 2, 5.5, 0, 2) <= 0.8 + 1e-9);

@@ -11,6 +11,8 @@ const G = 9.81;
 const OTHERS_NEAR = 35, OTHERS_FAR = 110;
 /** Puffs of another car against the own one: fewer, a little bigger. */
 const OTHERS_RATE = 0.6, OTHERS_SIZE = 1.15;
+/** Tire smoke on a damp road against a dry one: water cools the rubber, so fewer and thinner puffs. */
+const DAMP_RATE = 0.6, DAMP_ALPHA = 0.45;
 /** Lamps in the smoke: both head lamps of a car as one beam (candela, half angle, m), the tail lamps, m to a lamp that still counts. */
 const HEAD = { power: 110, cone: 0.42, range: 60, r: 1, g: 0.93, b: 0.8 }, TAIL = { power: 0.45, brake: 8, range: 7, r: 1, g: 0.06, b: 0.03 };
 const STREET = { r: 1, g: 0.76, b: 0.48, range: 34 }, LAMP_NEAR = 70;
@@ -153,14 +155,15 @@ export function createFx(scene) {
           rate = h > 0.03 ? 125 * Math.pow(h, 1.1) * (0.4 + 0.6 * smooth(2, 13, car.speed)) : 0;
           size = 0.7 + 0.4 * h;
           alpha = (0.18 + 0.64 * h) * (0.55 + 0.7 * swell);
+          if (c.surface === 'damp') { rate *= DAMP_RATE; alpha *= DAMP_ALPHA; }
           r = 0.98; g = 0.98; b = 0.99;
           kick = c.locked ? 0 : 1.6 * h;
         } else if (wet) {
           type = SPRAY;
           const roll = smooth(4, 24, car.speed);
-          rate = 150 * roll + 130 * slip * smooth(1, 8, speed);
+          rate = 150 * roll + 80 * slip * smooth(1, 8, speed);
           size = 0.9 + 0.8 * roll;
-          alpha = 0.08 + 0.08 * roll + 0.09 * slip;
+          alpha = 0.05 + 0.05 * roll + 0.03 * slip;
           r = 0.80; g = 0.86; b = 0.92;
           kick = 1.5 + 2.5 * slip;
         } else {

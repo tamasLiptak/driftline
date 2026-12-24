@@ -15,7 +15,7 @@ export const MAX_LAMPS = 6;
 const BUCKETS = 1024;       // depth buckets for the back-to-front order
 const SORT_RANGE = 140;     // m; everything farther shares the last bucket
 /** Share of the opacity kept right in front of the car: thick smoke, thin spray, dust. */
-const COVER = [0.05, 0.6, 0.4];
+const COVER = [0.05, 0.35, 0.4];
 /** Share kept over the road ahead of the car, and how far (m) that lane reaches. */
 const LANE = [0.4, 1, 0.8], LANE_LENGTH = 42;
 /** Depth in m at which a puff in front of the lens is fully visible. */
