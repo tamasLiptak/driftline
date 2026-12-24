@@ -9,14 +9,13 @@
 // Needs the dev server (npm start, or URL=http://host:port) and Chrome (or CHROME=<path>). No packages.
 // Writes <car>_<mood>_<view>.jpg, the sheets <car>_<mood>_whole.jpg and _close.jpg, and with --before
 // <car>_<mood>_whole_vs_<before>.jpg and _close_vs_<before>.jpg.
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BODY_SLOTS, CAR_IDS, PAINTS } from '../js/car/build.js';
 import { DESIGNS } from '../js/car/designs.js';
 import { TIMES, WEATHERS } from '../js/world/conditions.js';
+import { openChrome } from './chrome.mjs';
 
 const W = 1280, H = 720, MOODS = ['day', 'dusk'];
 const SHEETS = { whole: ['front', 'side', 'rear'], close: ['face', 'tail', 'flank'] };
@@ -69,7 +68,7 @@ async function main() {
   if (!await fetch(`${url}/dev/view.html`).then((r) => r.ok, () => false)) throw new Error(`no dev server at ${url}: run npm start`);
   mkdirSync(out, { recursive: true });
 
-  const page = await openChrome();
+  const page = await openChrome(W, H);
   try {
     for (const [mood, query, lamps] of moods) {
       await page.open(`${url}/dev/view.html?track=proving-ground${query}${args.includes('--driver') ? '&driver=1' : ''}&car=${cars[0]}`);
@@ -101,69 +100,6 @@ async function main() {
     console.log(`pictures in ${out}`);
     if (page.errors.length) { console.error(`page errors:\n${[...new Set(page.errors)].join('\n')}`); process.exitCode = 1; }
   } finally { await page.close(); }
-}
-
-/** Headless Chrome over its debugging port. */
-async function openChrome() {
-  const exe = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => p && existsSync(p));
-  if (!exe) throw new Error('Chrome not found: set CHROME=<path>');
-  const profile = mkdtempSync(join(tmpdir(), 'driftline-photos-'));
-  const chrome = spawn(exe, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--enable-gpu', '--ignore-gpu-blocklist',
-    ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  const gone = new Promise((r) => chrome.once('exit', r));
-  const port = await new Promise((res, rej) => {
-    let text = '';
-    chrome.stderr.on('data', (d) => { text += d; const m = text.match(/DevTools listening on ws:\/\/[^:]+:(\d+)/); if (m) res(m[1]); });
-    chrome.once('exit', () => rej(new Error('Chrome ended early')));
-  });
-  const tab = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page');
-  const ws = new WebSocket(tab.webSocketDebuggerUrl), waiting = new Map(), errors = [];
-  await new Promise((r) => ws.addEventListener('open', r));
-  let id = 0, loaded = null;
-  ws.addEventListener('message', ({ data }) => {
-    const m = JSON.parse(data);
-    if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); if (m.error) w.rej(new Error(m.error.message)); else w.res(m.result); }
-    if (m.method === 'Page.loadEventFired') loaded?.();
-    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
-    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
-  });
-  const send = (method, params = {}) => new Promise((res, rej) => { waiting.set(++id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
-  const run = async (body) => {
-    const r = await send('Runtime.evaluate', { expression: `(async () => { ${body} })()`, awaitPromise: true, returnByValue: true });
-    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
-    return r.result.value;
-  };
-  const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-  const shot = async () => Buffer.from((await send('Page.captureScreenshot', { format: 'jpeg', quality: 92 })).data, 'base64');
-  await send('Runtime.enable'); await send('Page.enable'); await size(W, H);
-  return {
-    errors, run, shot,
-    async open(to) { await size(W, H); const done = new Promise((r) => { loaded = r; }); await send('Page.navigate', { url: to }); await done; },
-    async until(test) {
-      for (let k = 0; k < 600; k++) { if (await run(`return ${test}`)) return; await new Promise((r) => setTimeout(r, 100)); }
-      throw new Error(`page not ready: ${test}\n${errors.join('\n')}`);
-    },
-    /** Rows of [caption, base64 jpeg or null] as one picture. */
-    async sheet(rows) {
-      const w = 800, h = 450;
-      await size(rows[0].length * w, rows.length * h);
-      await run(`document.body.style.cssText = 'margin:0;background:#222;font:600 20px sans-serif;color:#fff'; document.body.innerHTML = ${JSON.stringify(rows.map((row) => `<div style="display:flex">${row.map(([caption, p]) =>
-        `<div style="position:relative;width:${w}px;height:${h}px">${p ? `<img width=${w} height=${h} src="data:image/jpeg;base64,${p}">` : ''}<span style="position:absolute;left:10px;top:8px;background:#000a;padding:2px 8px">${caption}</span></div>`).join('')}</div>`).join(''))};
-        await Promise.all([...document.images].map((i) => i.decode()));`);
-      return shot();
-    },
-    /** Share of pixels that differ visibly between two pictures, in percent. */
-    changed: (a, b) => run(`const px = async (s) => { const i = new Image(); i.src = 'data:image/jpeg;base64,' + s; await i.decode(); const c = new OffscreenCanvas(${W}, ${H}), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(i, 0, 0); return g.getImageData(0, 0, ${W}, ${H}).data; };
-      const [p, q] = await Promise.all([px('${a}'), px('${b}')]); let n = 0; for (let i = 0; i < p.length; i += 4) if (Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) + Math.abs(p[i + 2] - q[i + 2]) > 30) n++; return (n / (p.length / 4) * 100).toFixed(2);`),
-    async close() {
-      await send('Browser.close').catch(() => {});
-      ws.close();
-      await Promise.race([gone, new Promise((r) => setTimeout(r, 3000))]);
-      chrome.kill();
-      try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* the system clears its temp folder */ }
-    },
-  };
 }
 
 main().catch((e) => { console.error(e.message); process.exit(1); });

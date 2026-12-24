@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "node server/index.cjs 5174",
-    "test": "node --test \"tests/*.test.mjs\""
+    "test": "node --test \"tests/*.test.mjs\"",
+    "check": "node dev/check.mjs",
+    "play": "node dev/play.mjs"
   }
 }

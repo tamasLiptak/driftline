@@ -89,8 +89,8 @@ Open http://localhost:5174. No `npm install` needed, Three.js is included in `ve
 | `js/main.js` | Wires everything together |
 | `CONTRACT.md` | Interfaces between the modules |
 | `docs/superpowers/` | Design and plans |
-| `tests/` | `npm test` |
-| `dev/` | Preview pages (`view.html` car and cockpit, `track.html?track=<id>` tracks, `ui.html` menus); `node dev/balance.mjs` compares grip laps with drift laps on every track; `node dev/photos.mjs [car] [--label=after --before=now]` takes the same six pictures of a car by day and at dusk and compares two rounds (needs the dev server and Chrome) |
+| `tests/` | `npm test`, or `npm run check` for failures and a count only (`npm run check -- cabin look`: matching files) |
+| `dev/` | Preview pages (`view.html` car and cockpit, `track.html?track=<id>` tracks, `ui.html` menus); `node dev/balance.mjs` compares grip laps with drift laps on every track; `node dev/photos.mjs [car] [--label=after --before=now]` takes the same six pictures of a car by day and at dusk and compares two rounds; `npm run play` starts every car on every graphics tier and reports errors and empty pictures (both need the dev server and Chrome) |
 
 ## Debugging
 

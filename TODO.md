@@ -2,6 +2,17 @@
 
 Ideas for later.
 
+## Open questions to the user
+
+Not answered yet (asked 2026-12-24). Ask again when the user has played; remove each one once it is answered.
+
+1. Online: does the friend's car change visibly at about 50 m or 160 m?
+2. Online, very close: are there holes or cracks in the friend's car?
+3. Cockpit, full left and full right: does anything still stick in the dash (Brawler first), and does the short dip of
+   the glove bother the user (Kaido, Raijin)?
+
+## Ideas and small points
+
 - Kurogane Pass: sounds for the waterfall, the creek and the birds (recordings need the user's yes to download).
 - Photo mode: pause, free camera, background blur, save the picture (user, 2026-12-23: later).
 - Cars: better sound design (engine, exhaust, intake, turbo, tires) for every car (user, 2026-12-23).
@@ -9,8 +20,7 @@ Ideas for later.
   lines, long bonnet, carbon splitter, skirts and mirrors, black multi-spoke wheels (user, 2026-12-23). The reference picture
   is kept locally in `dev/photos/reference/next-coupe/` (ignored by git). Own name, own badge and own grille shape.
 - Small open points of the car work (2026-12-24), none of them stops the game:
-  - Last look at the other players' cars on the graphics card: holes or jumps at 50 m and 160 m, frame time with 7 others.
-  - Garage: leave the parts page, change the car or start a race while the engine is still being made ready (tested in Node only, not in the game).
+  - Seven players joining at the same moment: one hitch of 0.16 to 0.26 s (dev/soak-room.mjs).
   - Kaido and Raijin: when the hands change their grip, a glove dips about 25 mm into the dash for a moment.
   - Raijin: a strip of body colour shows between the dash and the foot of the windscreen, seen from outside.
   - Kaido: black plastic parts do not get dirty, a faint dashed line on the crest of the duck tail.
