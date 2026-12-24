@@ -74,15 +74,27 @@ function drawPaint(g, body, id, color, livery) {
       // Two-tone: everything below the waist line is black, the bumpers keep a stripe in body colour at their top edge.
       g.fillStyle = black;
       g.fillRect(0, py(0.556), ATLAS.w, ATLAS.split - py(0.556));
+      const to = side(d.axle + 0.25), from = side(-d.axle - 0.25), shelf = 0.549;
       g.fillStyle = color;
-      g.fillRect(0, py(0.5), side(d.axle + arch), py(0.483) - py(0.5));
-      g.fillRect(side(-d.axle - arch), py(0.517), ATLAS.w, py(0.5) - py(0.517));
+      g.fillRect(0, py(shelf), to, py(0.5) - py(shelf));
+      g.fillRect(from, py(shelf), ATLAS.w, py(0.5) - py(shelf));
+      // Dark joint over the shelf of both bumpers.
+      g.fillStyle = black;
+      g.fillRect(0, py(0.566), to, py(shelf) - py(0.566)); g.fillRect(from, py(0.566), ATLAS.w, py(shelf) - py(0.566));
+      poly([[px(L - 0.99), py(0.56)], [px(L - 0.95), py(0.603)], [ATLAS.w, py(0.603)], [ATLAS.w, py(0.56)]], black); // under the tail lamps
+      // Under the wipers, along the foot of the screen.
+      const foot = Array.from({ length: 15 }, (_, k) => k / 14 * 0.58);
+      poly([...foot.map((x) => [tx(cowlEdge(d, x) - 0.015), ty(x)]), ...foot.reverse().map((x) => [tx(cowlEdge(d, x) - 0.15), ty(x)])], black);
       // Pinstripe above the waist line.
       if (layer.pinstripe) {
         g.fillStyle = '#b3261e';
         g.fillRect(side(d.axle - arch - 0.07), py(0.586), side(-d.axle + arch + 0.07) - side(d.axle - arch - 0.07), 5);
       }
-      bake(0.67);
+      bake(null, 0.5);
+      // Below the fold of the belt line and along the split.
+      const fold = Array.from({ length: 81 }, (_, k) => { const s = L * k / 80; return [px(s), py(body.shoulder(s) - 0.004)]; });
+      soft(g, (c) => trace(c, fold), 22, 0.1);
+      soft(g, (c) => { c.moveTo(0, py(0.556)); c.lineTo(ATLAS.w, py(0.556)); }, 16, 0.14);
       // Stickers (invented names), each on its own backing so they read on any paint colour.
       if (layer.stickers) {
       let [x, y, w, h] = ATLAS_DECALS.banner;
@@ -201,16 +213,26 @@ function cowlEdge(d, x) {
  */
 const GAPS = {
   /** Doors, bumpers, bonnet, hatch and fuel flap. */
-  kaido86({ end, f, d, arch }) {
+  kaido86({ end, f, d, arch, body }) {
+    // The bonnet ends just behind the edge over the lamps and runs close beside the fold of the wings.
+    const v = new THREE.Vector3(), edge = (s, dz, dx) => { body.round(s, Math.PI / 2, v); return [v.z - dz, Math.max(0, v.x - dx)]; };
+    const nose = Array.from({ length: 9 }, (_, k) => edge(k * 0.072, 0.014, 0)), wing = [1.72, 1.55, 1.35, 1.1, 0.9].map((z) => edge(body.outline.sAtZ(z), 0, 0.05));
+    // Where the gaps of the flank come over the fold: the line on top goes on from there.
+    const over = (s) => { const [z, x] = edge(s, 0, 0); return [[z, x + 0.03], [z, x - 0.03]]; };
     return [
-      { on: 'flank', pts: [f(0.6, 0.93), f(0.67, 0.8), f(0.7, 0.66), f(0.69, 0.42), f(0.655, 0.272),
-        f(-0.4, 0.272), f(-0.52, 0.4), f(-0.545, 0.64), f(-0.52, 0.94)], r: 0.09 },
-      { on: 'flank', pts: [[0, 0.508], f(d.axle + arch, 0.508)] },
-      { on: 'flank', pts: [[0.99, 0.545], [0.99, 0.71], [0.96, 0.73]], r: 0.02 },
-      { on: 'flank', pts: [[end, 0.54], f(-d.axle - arch, 0.54)] },
-      { on: 'flank', pts: [[end - 0.97, 0.92], [end - 0.97, 0.77], [end - 0.95, 0.757], [end, 0.757]], r: 0.02 },
-      { on: 'flank', pts: [f(-1.3, 0.735), f(-1.3, 0.83), f(-1.42, 0.83), f(-1.42, 0.735)], r: 0.02, closed: true },
-      { on: 'top', bonnet: true, pts: [[1.915, 0], [1.905, 0.5], [1.84, 0.665], [0.87, 0.725], [0.76, 0.71], [0.66, 0.655]], r: 0.06 },
+      { on: 'flank', pts: [f(0.692, 0.9), f(0.692, 0.76), f(0.6965, 0.66), f(0.6965, 0.54), f(0.685, 0.36), f(0.655, 0.272),
+        f(-0.47, 0.272), f(-0.53, 0.36), f(-0.5375, 0.54), f(-0.5375, 0.9)], r: 0.05 },
+      { on: 'top', pts: [...over(f(0.692, 0)[0]), [0.66, 0.705]], r: 0.05 },
+      { on: 'top', pts: [...over(f(-0.5375, 0)[0]), [-0.5375, 0.7]] },
+      // Bumpers: the joint over the shelf and two grooves.
+      ...[0.5535, 0.499, 0.355].map((y) => ({ on: 'flank', pts: [[0, y], f(d.axle + 0.25, y)] })),
+      ...[0.5535, 0.499, 0.355].map((y) => ({ on: 'flank', pts: [[end, y], f(-d.axle - 0.25, y)] })),
+      { on: 'flank', pts: [[end - 0.99, 0.5535], [end - 0.947, 0.606]] }, // end of the dark strip under the tail lamps
+      // Hatch: over the lamps, up beside them and on to the corner of the glass.
+      { on: 'flank', pts: [[end, 0.7615], [end - 0.95, 0.7615], [end - 0.95, 0.9]], r: 0.014 },
+      { on: 'top', pts: [...over(end - 0.95), [-1.67, 0.722]], r: 0.025 },
+      { on: 'flank', pts: [f(-1.475, 0.665), f(-1.475, 0.775), f(-1.605, 0.775), f(-1.605, 0.665)], r: 0.012, closed: true },
+      { on: 'top', bonnet: true, pts: [...nose, edge(0.765, 0.022, 0.05), ...wing, [0.77, 0.71], [0.66, 0.655]], r: 0.03 },
     ];
   },
   /** Long doors, bolt-on fenders, bumpers, bonnet and boot lid. */

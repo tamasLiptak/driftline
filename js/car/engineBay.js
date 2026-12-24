@@ -8,13 +8,16 @@ import { gapField, gapLines } from './paint.js';
 import { createCarPaint } from './carPaint.js';
 import { PAINTS, cleanBuild } from './build.js';
 import { Mold, at, bent, bolts, createBayMaterial, rounded } from './engines/parts.js';
+import { kaido } from './engines/kaido.js';
 import { raijin } from './engines/raijin.js';
 
 /**
- * Engines by car id. An engine: { accent: colour of its silicone hoses, build(mold, frame, { turbo, intake }) }; `frame` is
- * what bayFrame() returns. A car without one keeps its bonnet shut.
+ * Engines by car id. An engine: { accent: colour of its silicone hoses, build(mold, frame, { turbo, intake }), wideCore?, slam? };
+ * `frame` is what bayFrame() returns. wideCore: true takes out the sides of the car's dark core as well, which stand outside the
+ * well and would show above a low shelf, and closes the wheel house behind them. slam: how far the panel behind the nose lies under
+ * the skin, m. A car without an engine keeps its bonnet shut.
  */
-export const ENGINES = { raijinGt: raijin };
+export const ENGINES = { raijinGt: raijin, kaido86: kaido };
 
 export const OPEN_ANGLE = 58 * Math.PI / 180;
 export const OPEN_TIME = 0.9, CLOSE_TIME = 0.6; // s
@@ -44,8 +47,9 @@ export function cowlEdge(d, x) {
  * The bay of a car, all in body space.
  * loop: outline of the lid as [x, z], full round from the middle of the nose over the left side; sd(x, z): metres inside it
  * (negative outside); side(z), nose(x): the line at that place; top(x, z): height of the skin; roof(x, z): highest a part
- * may reach; fire: z of the firewall; front: z of the radiator's front; inner: half width of the well between the wheel
- * houses; pan: height of its floor; shelf(z): height of the inner wing; tower: top of the left strut tower; pivot: axis of the hinges.
+ * may reach; fire: z of the firewall, wall(x, y): with its bulge under the windscreen; front: z of the radiator's front; inner: half width
+ * of the well between the wheel houses; pan: height of its floor; shelf(z): height of the inner wing; tower: top of the left strut
+ * tower; pivot: axis of the hinges.
  */
 export function bayFrame(body, id) {
   const d = body.d, line = gapLines(body, id).find((g) => g.bonnet)?.pts;
@@ -60,6 +64,9 @@ export function bayFrame(body, id) {
   }
   const [cx, cz] = half[half.length - 1];
   for (let k = 1; k <= 18; k++) { const x = cx * (1 - k / 18); half.push([x, cowlEdge(d, x) + 0.002]); }
+  // Steps under 10 mm in the bends of the line are merged: everything along the loop pays for each point.
+  const step = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  for (let k = 1; k < half.length - 1;) if (step(half[k - 1], half[k]) < 0.01 && step(half[k], half[k + 1]) < 0.01) half.splice(k, 1); else k++;
   // No long steps: whatever is built along the loop has to follow the crown of the skin.
   for (let k = half.length - 1; k > 0; k--) {
     const a = half[k - 1], b = half[k], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.085);
@@ -94,9 +101,10 @@ export function bayFrame(body, id) {
     const r = d.arch + 0.024, dz = z - d.axle, hump = d.wheelY + Math.sqrt(Math.max(0, r * r - dz * dz)), low = d.wheelY + 0.15, k = Math.max(0, 0.05 - Math.abs(hump - low)) / 0.05;
     return Math.max(hump, low) + k * k * 0.0125;
   };
+  const wall = (x, y) => { const z0 = cowlEdge(d, x) + 0.043, z1 = Math.max(z0, fire); return z1 + (fire - z1) * Math.min(1, Math.max(0, (top(x, z0) - 0.064 - y) / 0.076)); };
   const tz = d.axle - 0.06, tx = inner + 0.035;
   return {
-    body, d, id, loop, half, sd, side, nose, top, fire, front, inner, pan, shelf, corner: [cx, cz],
+    body, d, id, loop, half, sd, side, nose, top, fire, wall, front, inner, pan, shelf, corner: [cx, cz],
     roof: (x, z) => top(x, z) - 0.036, tower: [tx, top(tx, tz) - 0.062, tz],
     pivot: [0, top(cx, cz) - 0.014, cz - 0.035],
   };
@@ -114,8 +122,8 @@ function loopRings(F, rows) {
 
 // --- The shell of the bay ---------------------------------------------------------------------------------------------------
 
-/** Gutter with its rubber seal, inner wings with strut towers, firewall, front frame, floor. */
-function bayShell(m, F) {
+/** Gutter with its rubber seal, inner wings with strut towers, firewall, front frame, floor. wideCore, slam: see ENGINES. */
+function bayShell(m, F, { wideCore = false, slam: sunk = 0.05 }) {
   const { side, top, fire, front, inner, pan, shelf } = F;
   m.use('body');
   m.skin(loopRings(F, [[0, 0], [0.0008, -0.002], [0.002, -0.005], [0.003, -0.02], [0.006, -0.027], [0.012, -0.029], [0.032, -0.03], [0.038, -0.032], [0.042, -0.04], [0.043, -0.055]]));
@@ -135,10 +143,20 @@ function bayShell(m, F) {
     // Two pressed beads and the seam with its spot welds.
     for (const y of [0.06, 0.12]) m.skin([-1, -0.5, 0, 0.5, 1].map((k) => Array.from({ length: 13 }, (_, j) => { const z = fire + 0.14 + j * 0.05, e = Math.sin(Math.PI * j / 12) ** 0.4; return [inner - 0.0002 - 0.005 * e * Math.cos(k * 1.57), shelf(F.d.axle) - 0.05 - y + k * 0.012, z]; })), { closed: false });
   });
+  // In place of the core: what one sees of the well from outside, over the wheel.
+  if (wideCore) m.both(() => {
+    const low = [], high = [];
+    for (let i = 0; i <= Z; i++) { const z = from + (to - from) * i / Z; low.push([inner + CORE, pan, z]); high.push([inner + CORE, Math.min(shelf(z), top(side(z) - 0.0425, z) - 0.1) - 0.014, z]); }
+    m.use('shade').skin([low, high], { closed: false, turn: true });
+  });
   // Strut tower: a turned dome that grows out of the shelf, bearing and nuts on top.
   const [tx, ty, tz] = F.tower;
+  // With a wide core taken out it ends in the shelf and goes on below only where it stands in the well: the rest would show over the wheel.
+  const foot = Math.min(shelf(tz - 0.12), shelf(tz + 0.12)) - 0.03 - ty, girth = (h) => 0.1 + 0.018 * Math.min(1, (-0.055 - h) / 0.245), turn = Math.acos((inner - tx) / 0.112);
   m.both(() => m.in(at(tx, ty, tz), () => {
-    m.use('body').lathe([[0.118, -0.3], [0.112, -0.16], [0.1, -0.055], [0.094, -0.022], [0.086, -0.006], [0.074, 0], [0.036, 0], [0.034, -0.004]], 34);
+    m.use('body');
+    if (wideCore) m.skin([pan - ty, -0.3, -0.16, foot].map((h) => Array.from({ length: 17 }, (_, k) => { const a = turn + 2 * (Math.PI - turn) * k / 16; return [Math.cos(a) * girth(h), h, -Math.sin(a) * girth(h)]; })), { closed: false });
+    m.lathe([...(wideCore ? [[girth(foot), foot]] : [[0.118, -0.3], [0.112, -0.16]]), [0.1, -0.055], [0.094, -0.022], [0.086, -0.006], [0.074, 0], [0.036, 0], [0.034, -0.004]], 34);
     m.use('rubber').lathe([[0.034, -0.004], [0.026, 0.003], [0.018, 0.004]], 22);
     m.use('steel').lathe([[0.018, 0.001], [0.018, 0.008], [0.009, 0.009], [0.009, 0.02], [0, 0.02]], 16);
     for (let k = 0; k < 14; k++) { const a = k / 14 * 6.283; m.use('body').in(at(Math.cos(a) * 0.0885, -0.0115, Math.sin(a) * 0.0885), () => m.lathe([[0.003, 0], [0.002, 0.0012], [0, 0.0014]], 6)); }
@@ -155,13 +173,13 @@ function bayShell(m, F) {
   // Front frame: a panel behind the nose, bent down in front of the radiator; behind it the closed front.
   const reach = side(front) - 0.035, slam = [[], [], [], [], [], []];
   for (let i = 0; i <= X; i++) {
-    const x = reach * (1 - 2 * i / X), z0 = Math.max(F.nose(x) - 0.042, front + 0.02), y0 = top(x, z0) - 0.05, y1 = top(x, front) - 0.05;
+    const x = reach * (1 - 2 * i / X), z0 = Math.max(F.nose(x) - 0.042, front + 0.02), y0 = top(x, z0) - sunk, y1 = top(x, front) - sunk;
     [[y0, z0], [y0 - 0.001, z0 - 0.006], [y1, front + 0.008], [y1 - 0.002, front + 0.003], [y1 - 0.008, front], [y1 - 0.034, front]].forEach(([y, z], k) => slam[k].push([x, y, z]));
   }
   m.skin(slam, { closed: false, turn: true });
   const yf = top(0, front) - 0.07, V = [[-reach, pan], [reach, pan], [reach, yf], [-reach, yf]].map(([x, y]) => m.use('blackSteel').vert(x, y, front + 0.004, 0, 0, -1));
   m.quad(V[0], V[3], V[2], V[1]);
-  const y = (x, z) => top(x, z) - 0.05;
+  const y = (x, z) => top(x, z) - sunk;
   bolts(m, [-0.52, -0.36, 0.36, 0.52].map((x) => [x, y(x, front + 0.03), front + 0.03]), [0, 1, 0.12], 0.007);
   // Catch in the middle, rubber stops at the corners.
   m.in(at(0, y(0, front + 0.05) + 0.001, front + 0.05), () => {
@@ -247,6 +265,9 @@ function* skyLight(F, molds) {
   }
 }
 
+/** Sides of the dark core of the car (js/car/model.js underbody()) outside the well, m. */
+const CORE = 0.025;
+
 // --- The lid ---------------------------------------------------------------------------------------------------------------
 
 /** Meshes of the car's outside: everything hung directly on the body, but not the clear covers. */
@@ -256,7 +277,7 @@ const outside = (model) => model.group.children.filter((o) => o.isMesh && o.geom
  * Take the lid out of the car's own meshes: the skin inside the line, cut exactly along it, and whatever lies on it (vents,
  * scoop, washer jets). @returns { cut: [{ mesh, geometry, triangles: [place in the index, a, b, c, ...] }], parts: [{ mesh, geometry }] }
  */
-function* takeLid(model, F) {
+function* takeLid(model, F, wideCore) {
   const cut = [], parts = [], back = F.corner[1] - 0.01, nose = F.nose(0) + 0.01, wide = F.d.halfWidth, floor = F.pan + 0.005;
   for (const mesh of outside(model)) {
     const g = mesh.geometry, P = g.attributes.position.array, Nn = g.attributes.normal.array, U = g.attributes.uv.array, I = g.index.array, skin = mesh.material === model.paint;
@@ -291,7 +312,8 @@ function* takeLid(model, F) {
         continue;
       }
       // The dark core that closes the car from below stands where the engine goes.
-      if (Math.min(...xs) < F.inner && Math.max(...xs) > -F.inner && Math.max(...ys) > floor && yLo < F.top(x, z) - 0.02 && hi > F.fire + 0.004 && lo < F.front - 0.004) out.push(t, a, b, c);
+      const side = wideCore && mesh.name === 'underbody' && Math.max(...xs) - Math.min(...xs) < 1e-4; // upright and lengthwise: a side of the core
+      if ((side || Math.min(...xs) < F.inner && Math.max(...xs) > -F.inner) && Math.max(...ys) > floor && yLo < F.top(x, z) - 0.02 && hi > F.fire + 0.004 && lo < F.front - 0.004) out.push(t, a, b, c);
     }
     if (out.length) cut.push({ mesh, geometry: g, triangles: out });
     if (idx.length) {
@@ -426,7 +448,7 @@ export function createEngineBay(model, spec, build) {
     }
   }
   function* liftLid() {
-    const taken = yield* takeLid(model, F);
+    const taken = yield* takeLid(model, F, engine.wideCore);
     for (const m of over.splice(0)) { m.removeFromParent(); m.geometry.dispose(); }
     cut = taken.cut;
     for (const { mesh, geometry } of taken.parts) {
@@ -453,7 +475,7 @@ export function createEngineBay(model, spec, build) {
     paintLook();
     yield;
     shellMold = new Mold(16384);
-    bayShell(shellMold, F);
+    bayShell(shellMold, F, engine);
     yield;
     yield* fillBay();
     const inside = new Mold(8192);

@@ -196,12 +196,12 @@ test('the fists lie around the rim', () => {
 });
 
 test('making the driver of a new kind of car is quick', async () => {
-  // Work of the processor, not the clock: other test files run at the same time. It is counted in steps of up to 16 ms, so many builds
-  // are measured in one go; a fresh copy of the module has made nothing yet, pictures included.
+  // Work of the processor in the best of eight rounds, because other test files run at the same time. It is counted in steps of up to
+  // 16 ms, so a round makes every car. A fresh copy of the module has made nothing yet, pictures included.
   const work = () => { const { user, system } = (process.threadCpuUsage ?? process.cpuUsage).call(process); return (user + system) / 1000; };
-  const fresh = await Promise.all(Array.from({ length: 5 }, (_, k) => import(`../js/car/driverShape.js?copy=${k}`))), t = work();
-  for (const { createDriverMesh: make } of fresh) for (const id of CARS) make(id, models[id].seat, { wheel: true });
-  const each = (work() - t) / (fresh.length * CARS.length);
+  const fresh = await Promise.all(Array.from({ length: 8 }, (_, k) => import(`../js/car/driverShape.js?copy=${k}`)));
+  const each = Math.min(...fresh.map(({ createDriverMesh: make }) => { const t = work(); for (const id of CARS) make(id, models[id].seat, { wheel: true }); return (work() - t) / CARS.length; }));
+  console.log(`driver: ${each.toFixed(1)} ms each`);
   assert.ok(each < 40, `${each.toFixed(1)} ms each`);
 });
 

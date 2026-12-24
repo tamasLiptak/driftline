@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { roundBox } from './shell.js';
 import { proSweep } from './solids.js';
-import { doorSkin, footWalls, gearBoot, nitroButtons, ownParts, pedals, smooth, speaker, vent, withStick } from './cockpitParts.js';
+import { doorSkin, footWalls, gearBoot, nitroButtons, ownParts, pedals, screenShroud, smooth, speaker, vent, withStick } from './cockpitParts.js';
 
 const ORANGE = '#ff8a2a';
 
@@ -62,10 +62,9 @@ export function muscleCabin({ B, seat, gauge, faceH, wide, uv, seam, surface, gl
   const { own, picture } = ownParts();
 
   // --- dash: a thick padded roll with a seam, a recessed band, the lower half leaning away ---
-  B.dash.add(uv(surface(56, 14, (u, v, o) => {
-    const x = (u * 2 - 1) * (wide + 0.005);
-    o.set(x, T - 0.016 + 0.016 * Math.sin(Math.PI * Math.min(1, v * 1.1)) - 0.02 * v * v, R + 0.02 + (glassZ(Math.abs(x)) - R - 0.02) * v);
-  }, (n) => n.y > 0)));
+  const top = (x, v) => [T - 0.016 + 0.016 * Math.sin(Math.PI * Math.min(1, v * 1.1)) - 0.02 * v * v, R + 0.02 + (glassZ(Math.abs(x)) - R - 0.02) * v];
+  B.dash.add(uv(surface(56, 14, (u, v, o) => { const x = (u * 2 - 1) * (wide + 0.005); o.set(x, ...top(x, v)); }, (n) => n.y > 0)));
+  screenShroud(B, seat, (x) => top(x, 0.76), wide + 0.005); // from where the painted skin rises over the dash
   const face = [[0.02, 0], [0.004, -0.002], [-0.01, -0.01], [-0.018, -0.024], [-0.016, -0.042], [-0.002, -0.054], [0.008, -0.062], [0.01, -0.1], [0.008, -0.138], [-0.006, -0.146], [-0.012, -0.158], [-0.006, -0.18], [0.014, -0.222], [0.06, -0.262], [0.14, -0.28]];
   const behind = (x, dy) => (Math.abs(x - seat.wheel.x) < 0.16 && dy > -0.14 ? 0.05 : -1); // room for the instruments
   B.dash.add(uv(surface(80, 56, (u, v, o) => {

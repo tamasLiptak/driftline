@@ -194,7 +194,7 @@ test('carbon parts: their own mesh only when chosen, same meshes and materials, 
     assert.ok(m.carbon.geometry.attributes.position.count > wing, `${id}: the front too`);
     assert.deepEqual(mats(), m0);
     assert.equal(m.setParts({ ...defaultBuild(id), carbonBonnet: true }), true);
-    assert.equal(m.carbon.visible, false, 'the bonnet is part of the skin');
+    assert.equal(m.carbon.visible, id === 'brawlerV8', 'the bonnet is part of the skin, but the lip of a scoop is not');
     assert.equal(shaderOf(m.paint).uniforms.uBonnet.value.y, 1);
     m.setParts(defaultBuild(id));
     assert.equal(shaderOf(m.paint).uniforms.uBonnet.value.y, 0);

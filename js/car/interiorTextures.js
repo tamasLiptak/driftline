@@ -77,6 +77,16 @@ function weave(cell) {
   return c;
 }
 
+/** Woven check of the eighties, 64 threads wide and high: light and dark bands that cross, a thin red line in the dark ones. */
+function check() {
+  const N = 128, thread = (k) => (k < 30 ? [0.55, 0.57, 0.59] : k > 45 && k < 49 ? [0.6, 0.13, 0.1] : [0.13, 0.135, 0.15]);
+  return drawn(N, N, true, (x, y) => {
+    const a = x >> 1, b = y >> 1, over = ((a + b) & 3) < 2, side = over ? x & 1 : y & 1, wire = thread(over ? a : b);
+    const shade = (side ? 0.86 : 1.06) * (0.94 + 0.12 * (((a * 7 + b * 13) % 5) / 4)); // every thread is round
+    return [...wire.map((v) => v * shade), 1];
+  });
+}
+
 /** 2x2 twill carbon: tows that alternate direction, each with a soft sheen across it. */
 function carbon() {
   const [c, g] = canvas();
@@ -137,7 +147,7 @@ const photoPair = (key, b, standIn) => ({
   pictures: () => once(key, () => [photo(key, { standIn }), photo(key, { normal: true, standIn: flatStandIn(`#8080${b.toString(16)}`) })]),
   size: PHOTOS[key].size, mean: MEAN, packMean: b / 255,
 });
-const leatherPhoto = photoPair('leather', 157, () => grain(7, 5200, 206, 26));
+const clothPhoto = photoPair('cloth', 142, () => weave(4)), leatherPhoto = photoPair('leather', 157, () => grain(7, 5200, 206, 26));
 
 /**
  * Kinds of surface: pictures, metres per repeat (`size`; none = the uv of the geometry count) and the numbers of
@@ -146,7 +156,8 @@ const leatherPhoto = photoPair('leather', 157, () => grain(7, 5200, 206, 26));
 const SURFACES = {
   leather: { ...leatherPhoto, relief: 1, rough: 0.56, grain: 0.9, edge: 0.3 },
   suede: { ...photoPair('suede', 181, () => grain(23, 5200, 206, 30)), relief: 0.9, rough: 0.95, grain: 0.3, edge: 2.2 },
-  cloth: { ...photoPair('cloth', 142, () => weave(4)), size: [0.11, 0.11], relief: 0.6, rough: 0.92, grain: 0.3, edge: 1.1 },
+  cloth: { ...clothPhoto, size: [0.11, 0.11], relief: 0.6, rough: 0.92, grain: 0.3, edge: 1.1 },
+  check: { ...clothPhoto, pictures: () => [once('check', check), clothPhoto.pictures()[1]], size: [0.06, 0.06], mean: 1, relief: 0.45, rough: 0.92, grain: 0.3, edge: 0.8 },
   carpet: { ...photoPair('carpet', 207, () => weave(8)), relief: 1.3, rough: 1, edge: 1.2 },
   plastic: { ...leatherPhoto, size: [0.11, 0.11], relief: 0.7, rough: 0.64, grain: 0.6 },
   gloss: { ...leatherPhoto, size: [0.07, 0.07], relief: 0.5, rough: 0.34, grain: 0.4 },

@@ -178,8 +178,10 @@ export function createNitro(): { update(firing, held, bar, dt): { amount 0..1, m
 // the paint map: red = mm to the nearest gap (128 = on it, 127 steps = GAP_RANGE), green = inside the bonnet, blue = the distance
 // without a sign. One per car id, shared by all its models: nobody disposes it.
 // js/car/cockpitGt.js, cockpitRetro.js, cockpitMuscle.js: the cabins of the Raijin, the Kaido and the Brawler, chosen by
-// STYLE[id].cabin ('gt' | 'retro' | 'muscle') in cockpit.js; shared parts in cockpitParts.js, seats in seats.js (LOOKS).
-// gtCabin(), retroCabin() and muscleCabin() return { group, update(car), geos, mats, textures };
+// STYLE[id].cabin ('gt' | 'retro' | 'muscle') in cockpit.js; shared parts in cockpitParts.js, seats (LOOKS) and
+// the roll cage of the Kaido (rollCage) in seats.js.
+// screenShroud(B, seat, end, half) in cockpitParts.js: dark cover from the dash to the foot of the windscreen, so no body colour shows there.
+// gtCabin(), retroCabin() and muscleCabin() return { group, update(car, dt), geos, mats, textures };
 // the owner disposes the last three. Remote cars get the seats, a driver with a steering wheel and
 // the lining of the body for door cards, but no dash; their skin is open under the glass, as the player's.
 // js/car/stance.js: pure data. The view lowers the body by drop, pushes each wheel out by spacer and tilts it by
@@ -613,9 +615,13 @@ model.setParts(build) -> boolean                // rebuilds the geometry of ever
 //   archLip: { width, turn, lift? }               the edge of a wheel opening, turned inward
 //   cabin.openings { screen, rear, side }, cabin.post, cabin.ditch   windows cut into one closed shell: buildGlasshouse(body, cabin)
 //                                                 (js/car/glasshouse.js), same result as buildCabin plus height
-// Outside parts of a car: BUILD[id] in js/car/model.js, the Raijin's in js/car/bodyRaijin.js, shared builders in js/car/bodyParts.js.
+// Outside parts of a car: BUILD[id] in js/car/model.js, one file per car (js/car/bodyKaido.js, bodyBrawler.js, bodyRaijin.js), shared
+// builders in js/car/bodyParts.js. Every normal must have a length: Bucket.add() and the cockpit repair others with mendNormals()
+// (js/car/shell.js), because one NaN pixel on screen used to turn the whole picture black through the bloom.
 // The glass of the door mirrors is a mesh named mirrorGlass, uv 0..1 per glass, upright.
 // What lies in the bonnet besides paint (louvre wells, washer jets) is a mesh named bonnetParts; empty and hidden on cars without it.
+// Front wipers go into the bucket `wipers`: they are the end of the trim mesh, and model.showWipers(false) leaves them out by its
+// draw range. carView.update does so in the cockpit while it rains, when js/car/glassDrops.js draws its own sweeping ones.
 // carView.setLook also swaps body parts and moves the flames (flames.setTips); ghostView.setLook swaps them too.
 createShowroom(renderer, specs, { colors?, post })
 showroom.show(carId, dir = 1, build?), showroom.setLook(build)
@@ -678,6 +684,8 @@ createMenu(root, { ...,
 showroom.focus(part)   // 'overview' | 'paint' | 'wheel' | 'suspension' | 'engine' | 'bonnet' | 'rear' | 'front' | 'exhaust': the table stops and turns,
                        // 'engine' opens the bonnet on the engine (js/car/engineBay.js, engines in js/car/engines/<car>.js); any other part or car and
                        // pause() shuts and frees it. A car without an engine file keeps its bonnet shut.
+                       // ENGINES[id] = { build, accent, wideCore?, slam? }: wideCore also takes out the sides of the dark core beside the
+                       // well (low shelf, as in the Kaido), slam: depth of the panel behind the nose under the skin, m
                        // the camera eases there in 0.6 s (cut with reduced motion); 'overview' spins again
 showroom.focused       // the current part
 save.get().volume      // 0..1, default 0.8; main.js applies it with audio.setVolume

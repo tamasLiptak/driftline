@@ -196,7 +196,7 @@ export function cowl(k, depth = 0.1) {
   for (const [p, q] of [[0.06, 0.3], [0.34, 0.56]]) for (const v of [0.45, 0.62, 0.79]) out.dark.add(sheet(p, q, v, v + 0.07, 0.0045), true);
 }
 
-/** Bonnet scoop, open to the front: a hump in body colour over a dark duct with a mesh and a bar in the middle. */
+/** Bonnet scoop, open to the front: a hump in body colour (or carbon, with the bonnet) over a dark duct with a mesh and a bar in the middle. */
 export function scoop(k, { half, z0, z1, h }) {
   const { body, out } = k, ease = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
   const rise = (x, z) => h * (1 - ease(half * 0.7, half, Math.abs(x))) * ease(z1, z0 - 0.2, z), top = (x, z) => body.topAt(x, z) + 0.0015 + rise(x, z);
@@ -208,7 +208,7 @@ export function scoop(k, { half, z0, z1, h }) {
   out.paint.add(hump);
   // Rolled lip, then the roof of the duct and its end.
   const wide = half * 0.96, skin = (x) => Math.min(0.011, rise(x, from(x)) * 0.4);
-  out.paint.add(plainUv(proGrid(48, 5, (u, v) => { const x = half * (2 * u - 1), a = v * Math.PI / 2, t = skin(x); return [x, top(x, from(x)) - t * (1 - Math.cos(a)), from(x) + t * 0.6 * Math.sin(a * 2), 0, Math.cos(a), Math.sin(a) + 0.1]; }), body));
+  (k.parts.carbonBonnet ? out.carbon : out.paint).add(plainUv(proGrid(48, 5, (u, v) => { const x = half * (2 * u - 1), a = v * Math.PI / 2, t = skin(x); return [x, top(x, from(x)) - t * (1 - Math.cos(a)), from(x) + t * 0.6 * Math.sin(a * 2), 0, Math.cos(a), Math.sin(a) + 0.1]; }), body));
   out.dark.add(proGrid(40, 2, (u, v) => { const x = wide * (2 * u - 1); return [x, top(x, from(x)) - skin(x) - 0.001, from(x) - 0.12 * v, 0, -1, 0]; }));
   const mesh = proGrid(40, 4, (u, v) => { const x = wide * (2 * u - 1), z = from(x) - 0.05, lo = body.topAt(x, z), hi = top(x, from(x)) - skin(x); return [x, lo + (hi - lo) * v, z, 0, 0, 1]; }), q = mesh.attributes.uv;
   k.art('grille');
@@ -227,13 +227,31 @@ export function fuelCap(k, z, y, r = 0.058) {
   for (let i = 0; i < 8; i++) { const a = (i + 0.5) / 8 * Math.PI * 2; out.trim.add(put(new THREE.CylinderGeometry(0.0032, 0.0032, 0.003, 10).translate(Math.cos(a) * r * 0.91, 0.0155, Math.sin(a) * r * 0.91))); }
 }
 
-/** Wiper lying on the hatch glass. */
-export function hatchWiper(k) {
-  const { cabin, out } = k, at = (i, t, off) => { const c = cabin.columns, p = cabin.point(c + i, t, new THREE.Vector3()), a = cabin.point(c + i + 1, t, new THREE.Vector3()).sub(cabin.point(c + i - 1, t, new THREE.Vector3())), b = cabin.point(c + i, t + 0.01, new THREE.Vector3()).sub(cabin.point(c + i, t - 0.01, new THREE.Vector3())), n = a.cross(b).normalize(); if (n.y < 0) n.negate(); return p.addScaledVector(n, off); };
-  const line = (pts, r) => out.trim.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, r, 6));
-  line([at(0, 0.03, 0.012), at(4, 0.16, 0.016), at(12, 0.3, 0.012)], 0.0055);
-  line([at(-22, 0.2, 0.007), at(6, 0.28, 0.008), at(38, 0.4, 0.007)], 0.005);
-  out.trim.add(new THREE.SphereGeometry(0.016, 14, 8).translate(...at(0, 0.03, 0.006).toArray()));
+/** Point of the glasshouse at column i and height t, `off` metres above it. */
+export function onGlass(cabin, i, t, off) {
+  const p = cabin.point(i, t, new THREE.Vector3()), a = cabin.point(i + 1, t, new THREE.Vector3()).sub(cabin.point(i - 1, t, new THREE.Vector3())), n = cabin.point(i, t + 0.01, new THREE.Vector3()).sub(cabin.point(i, t - 0.01, new THREE.Vector3())).cross(a).normalize();
+  return p.addScaledVector(n.y < 0 ? n.negate() : n, off);
+}
+
+/**
+ * Wipers at rest on a screen, each { root, from, to, t0, t1, foot, rear }: the arm comes out of the spindle at column `root` and height
+ * `foot` and holds the blade, which lies with its rubber on the glass from column `from` at height t0 to `to` at t1.
+ * Those of the windscreen go into the bucket `wipers`, the ones marked `rear` stay with the trim.
+ */
+export function screenWipers(k, list) {
+  const { cabin, out } = k;
+  /** Bar between two places [column, height, off], `w` high along the glass, `h` thick, thinner by `slim` at its ends. */
+  const bar = (p, q, w, h, slim, n = 12, arc = 0) => proSweep(n, 4, (i, j) => {
+    const u = i / (n - 1), s = 1 - slim * Math.abs(2 * u - 1) ** 3, l = (e) => p[e] + (q[e] - p[e]) * u, up = j === 0 || j === 3 ? -1 : 1;
+    return onGlass(cabin, l(0), l(1) + up * w * s, l(2) + arc * 4 * u * (1 - u) + (j < 2 ? 0 : h * s)).toArray();
+  });
+  for (const { root, from, to, t0, t1, foot = 0.015, rear = false } of list) {
+    const mid = (from + to) / 2, tm = (t0 + t1) / 2, d = (from - to) * 0.15, bucket = rear ? out.trim : out.wipers;
+    bucket.add(bar([from, t0, -0.001], [to, t1, -0.001], 0.006, 0.0085, 0.3, 24));
+    bucket.add(bar([from - d, t0 + (t1 - t0) * 0.12, 0.0065], [to + d, t1 - (t1 - t0) * 0.12, 0.0065], 0.0095, 0.006, 0.6, 16));
+    bucket.add(bar([root, foot, 0.02], [mid, tm, 0.013], 0.011, 0.007, 0.35, 12, 0.006));
+    bucket.add(new THREE.CylinderGeometry(0.013, 0.016, 0.024, 16).translate(...onGlass(cabin, root, foot, 0.02).toArray()));
+  }
 }
 
 /**

@@ -3,7 +3,7 @@
 // space (y = 0 ground, z = 0 midway between the axles, +x left, +z forward). The wheel is always drawn, so it also
 // turns when seen through the glass; arms and gauges only from the seat.
 import * as THREE from 'three';
-import { roundBox } from './shell.js';
+import { mendNormals, roundBox } from './shell.js';
 import { createMirrorGlass, fitGlass, mirrorCrop } from './mirrors.js';
 import { proSweep } from './solids.js';
 import { BRAKE_LEN, brakeGrip, brakePivot, createControls, leanStick, stickAt, TILT } from './controls.js';
@@ -28,7 +28,7 @@ const RIM_DEEP = 0.0105;     // m, the dials lie this far behind their rings
  * and `glow`, the light of its dials at night.
  */
 const STYLE = {
-  kaido86: { accent: '#b3261e', thread: '#8d9096', dash: '#24262a', panel: '#33373e', cloth: '#59636f', suede: '#2b2d31', carpet: '#2a2c30', spoke: '#4a4e54', rim: 'leather', glow: '#ff9a4a', cabin: 'retro' },
+  kaido86: { accent: '#b3261e', thread: '#85888e', dash: '#25272b', panel: '#50545b', cloth: '#6a7078', suede: '#3b3d42', carpet: '#33353a', spoke: '#a4a8ad', rim: 'leather', glow: '#ff9a4a', cabin: 'retro' },
   brawlerV8: { accent: '#d06a1c', thread: '#e2701c', dash: '#1d1e21', panel: '#26272b', cloth: '#303238', suede: '#25262a', carpet: '#222327', spoke: '#a3a8ae', rim: 'leather', glow: '#ff8a3a', cabin: 'muscle' },
   raijinGt: { accent: '#2a5db4', thread: '#3a68ae', dash: '#2c2f35', panel: '#292b30', cloth: '#3a3f49', suede: '#43464e', carpet: '#2c3038', spoke: '#858c96', rim: 'suede', glow: '#86b4ff', cabin: 'gt' },
 };
@@ -103,7 +103,7 @@ export function createCockpit(seat, spec) {
   brake.position.copy(brakePivot(seat));
   brake.rotation.x = controls.brake;
   const lever = new Parts(), grip = new Parts();
-  brakeLever(lever, grip);
+  brakeLever(lever, grip, style.cabin === 'retro');
   brake.add(new THREE.Mesh(keep(lever.build()), surface('metal', { color: '#6d7278', shade })), new THREE.Mesh(keep(grip.build()), surface(style.rim, { color: '#1d1e22', shade, per: 1, tile: [0.4, 0.35] })));
   group.add(brake);
 
@@ -135,7 +135,7 @@ export function createCockpit(seat, spec) {
       brake.updateMatrix();
       driver.update(hands, motion, controls.turn, dt);
       dial.update(car);
-      trim.own.update(car);
+      trim.own.update(car, dt);
     },
 
     /** The car was put somewhere else (start, restart, respawn): with the next update the driver sits there as at the start of a run. */
@@ -342,14 +342,15 @@ function bandTexture() {
   return bandSource;
 }
 
-/** Handbrake lever, foot in the origin, along +y: slim shaft, shaped grip with a seam's ridge, metal collar and button. */
-function brakeLever(lever, grip) {
+/** Handbrake lever, foot in the origin, along +y: slim shaft, shaped grip with a seam's ridge or with ribs around it (`ribs`), metal collar and button. */
+function brakeLever(lever, grip, ribs = false) {
   const turned = (pts, n) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), n);
   lever.add(new THREE.CylinderGeometry(0.0085, 0.011, BRAKE_LEN - 0.07, 16).translate(0, (BRAKE_LEN - 0.07) / 2, 0));
   lever.add(new THREE.CylinderGeometry(0.02, 0.02, 0.026, 20).rotateZ(Math.PI / 2));
   lever.add(turned([[0.0085, -0.092], [0.0165, -0.09], [0.0168, -0.083], [0.0155, -0.081]], 28).translate(0, BRAKE_LEN, 0));
   lever.add(turned([[0.0145, 0.016], [0.0158, 0.017], [0.0158, 0.022], [0.0135, 0.0255], [0.0075, 0.026], [0.0072, 0.034], [0.0055, 0.0355], [0.0001, 0.036]], 28).translate(0, BRAKE_LEN, 0));
-  grip.add(turned([[0.0145, -0.083], [0.0165, -0.078], [0.0178, -0.06], [0.0166, -0.045], [0.0176, -0.028], [0.0165, -0.012], [0.0172, 0.004], [0.016, 0.014], [0.0148, 0.017]], 28).translate(0, BRAKE_LEN, 0));
+  const rubber = Array.from({ length: 12 }, (_, k) => [[0.0159, 0], [0.0173, 0.0012], [0.0174, 0.0042], [0.016, 0.0056]].map(([r, y]) => [r, y - 0.077 + k * 0.0074])).flat();
+  grip.add(turned(ribs ? [[0.0145, -0.083], [0.0168, -0.0815], [0.0168, -0.0785], ...rubber, [0.0166, 0.0135], [0.0148, 0.017]] : [[0.0145, -0.083], [0.0165, -0.078], [0.0178, -0.06], [0.0166, -0.045], [0.0176, -0.028], [0.0165, -0.012], [0.0172, 0.004], [0.016, 0.014], [0.0148, 0.017]], 28).translate(0, BRAKE_LEN, 0));
 }
 
 /**
@@ -382,10 +383,9 @@ function buildCabinTrim(seat, style, light, { openings, gauge, mount, layout, su
   const own = CABINS[style.cabin][0]({ B, seat, gauge, faceW: FACE_W, faceH, wide, uv, seam, surface, glassZ, pivot: brakePivot(seat) });
 
   // Rings of the dials: a bright edge toward the driver and a dark wall that runs down to the face.
-  const ring = style.cabin === 'retro' ? B.dark : B.metal;
   for (const d of layout) {
     const r = d.r / GAUGE_W * FACE_W, put = (g) => g.rotateX(-Math.PI / 2).translate((0.5 - d.x / GAUGE_W) * FACE_W, (0.5 - d.y / GAUGE_H) * faceH, 0).applyMatrix4(gauge.matrix), turned = (pts) => new THREE.LatheGeometry(pts.map(([a, h]) => new THREE.Vector2(r + a, h)), 56);
-    ring.add(put(turned([[0.0058, 0], [0.0062, RIM_DEEP - 0.002], [0.0046, RIM_DEEP + 0.001], [0.002, RIM_DEEP + 0.0012], [0.0006, RIM_DEEP - 0.0004]])));
+    B.metal.add(put(turned([[0.0058, 0], [0.0062, RIM_DEEP - 0.002], [0.0046, RIM_DEEP + 0.001], [0.002, RIM_DEEP + 0.0012], [0.0006, RIM_DEEP - 0.0004]])));
     B.dark.add(put(turned([[0.0006, RIM_DEEP - 0.0004], [-0.0012, 0.0004]])));
   }
   // Steering column: the boss of the wheel and a shroud that runs into the dash.
@@ -403,7 +403,7 @@ function buildCabinTrim(seat, style, light, { openings, gauge, mount, layout, su
     const a = j / 40 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), n = 1 / (Math.abs(c) ** 5 + Math.abs(s) ** 5) ** 0.2;
     return [c * n * (0.108 - k) * (1 + 0.05 * s * n), s * n * (0.0275 - k) - 0.004 * (c * n) ** 2, dz];
   };
-  const shell = [lens(0.0035, -0.0075), lens(0.0008, -0.0092), lens(0, -0.007), lens(0.0002, 0.001), lens(0.006, 0.011), lens(0.013, 0.0165), lens(0.022, 0.018)];
+  const shell = [lens(0.0035, -0.0093), lens(0.0008, -0.0092), lens(0, -0.007), lens(0.0002, 0.001), lens(0.006, 0.011), lens(0.013, 0.0165), lens(0.022, 0.018)];
   B.panel.add(uv(proSweep(shell.length, 40, (i, j) => shell[i](j)).applyMatrix4(face)));
   const glass = new THREE.ShapeGeometry(new THREE.Shape(Array.from({ length: 40 }, (_, j) => { const [x, y] = lens(0.003, 0)(j); return new THREE.Vector2(x, y); })), 1);
   glass.rotateY(Math.PI).translate(0, 0, -0.0094);
@@ -510,7 +510,7 @@ function buildCabinTrim(seat, style, light, { openings, gauge, mount, layout, su
 /** Collects finished geometries for one material and joins them in one step: a cabin is made of a thousand small parts. */
 class Parts {
   constructor() { this.list = []; this.size = 0; }
-  add(g) { this.list.push(g); this.size += g.attributes.position.count; return this; }
+  add(g) { mendNormals(g.attributes.position.array, g.attributes.normal.array, g.index?.array); this.list.push(g); this.size += g.attributes.position.count; return this; }
   build() {
     const count = this.list.reduce((k, g) => k + (g.index ?? g.attributes.position).count, 0);
     const P = new Float32Array(this.size * 3), N = new Float32Array(this.size * 3), T = new Float32Array(this.size * 2), I = new Uint32Array(count);

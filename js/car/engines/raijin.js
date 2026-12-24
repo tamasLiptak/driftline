@@ -2,8 +2,8 @@
 // cam wheels, six runners to a plenum on the right, the exhaust on the left: headers under a heat shield, or a turbo with its
 // pipes. Laid out from the bay (frame of js/car/engineBay.js), so it moves with the shape of the car.
 import {
-  add, airBox, along, at, battery, belt, bent, bolt, bolts, booster, bottle, braided, cap, clamp, coneFilter, coupler, fuseBox, heatTint, hose, line, loom,
-  mix, pad, plug, pulley, radiator, rounded, screw, strutBrace, sub, unit,
+  add, airBox, airPipe, along, at, battery, belt, bent, blowOff, bolt, bolts, booster, bottle, braided, cap, coneFilter, fuseBox, heatTint, hose,
+  line, loom, mix, pad, plug, pulley, radiator, rounded, screw, shieldWall, snail, strutBrace, sub,
 } from './parts.js';
 import * as THREE from 'three';
 
@@ -131,17 +131,6 @@ function headers(m) {
   line(m, [[0.335, -0.11, 0.2], [0.36, -0.1, 0.18], [0.36, -0.12, 0.08], [0.3, -0.06, -0.02]], 0.0032, 'rubber', 12);
 }
 
-/** Snail around the z axis at c: the channel grows for one turn and leaves downwards on the outside. @returns end of the channel */
-function snail(m, c, surface, { r0, r1, ring, out, tint }) {
-  const n = 30, way = [], size = [];
-  for (let i = 0; i <= n; i++) { const t = i / n, a = Math.PI * (1.86 * (1 - t)), q = ring + (r0 + (r1 - r0) * t) * 0.55; way.push([c[0] + Math.cos(a) * q, c[1] + Math.sin(a) * q, c[2]]); size.push(r0 + (r1 - r0) * t); }
-  const last = way[n], end = [last[0], last[1] - out, last[2]];
-  for (const k of [0.5, 1]) { way.push(mix(last, end, k)); size.push(r1); }
-  const at01 = (t) => { const x = t * (size.length - 1), i = Math.min(size.length - 2, Math.floor(x)); return size[i] + (size[i + 1] - size[i]) * (x - i); };
-  m.use(surface).tube(way, at01, { radial: 16, side: [0, 0, 1], tint });
-  return end;
-}
-
 /** Turbo with its manifold. @returns { inlet, outlet } in local space: the mouth of the compressor (to the front) and the end of its channel (down) */
 function turbo(m) {
   const x = 0.318, y = -0.03, zt = 0.335, zc = 0.45, hot = (a, b) => (t) => heatTint(a + (b - a) * t);
@@ -177,27 +166,6 @@ function turbo(m) {
   return { inlet: [x, y, zc + 0.062], outlet };
 }
 
-/** Big pipe with a silicone coupler at each end, polished. */
-function airPipe(m, pts, r, bend = 0.085) {
-  const way = bent(pts, bend, 0.13), e = way.length - 1;
-  m.use('polished').tube(way, r, { radial: 24 });
-  coupler(m, add(way[0], unit(sub(way[1], way[0])), 0.014), sub(way[1], way[0]), r, 0.062);
-  coupler(m, add(way[e], unit(sub(way[e - 1], way[e])), 0.014), sub(way[e], way[e - 1]), r, 0.062);
-  return way;
-}
-
-/** Blow-off valve standing on a pipe at p, along dir. */
-function blowOff(m, p, dir) {
-  m.in(along(p, dir), () => {
-    m.use('polished').lathe([[0.016, 0.02], [0.016, 0.05], [0.026, 0.052], [0.027, 0.055], [0.027, 0.062], [0.024, 0.064]], 24);
-    m.use('accent').lathe([[0.024, 0.064], [0.0265, 0.067], [0.0265, 0.09]], 24);
-    m.use('machined').lathe([[0.0265, 0.09], [0.029, 0.091], [0.029, 0.096], [0.025, 0.102], [0.012, 0.104], [0.006, 0.105], [0.006, 0.114], [0, 0.114]], 24);
-    m.use('polished').in(along([0, 0.058, 0.02], [0, 0.25, 1]), () => m.lathe([[0.015, 0], [0.017, 0.022], [0.021, 0.034], [0.019, 0.034], [0.014, 0.02], [0.013, 0.004]], 20));
-    for (let k = 0; k < 6; k++) { const a = k / 6 * 6.283; screw(m, [Math.cos(a) * 0.0235, 0.096, Math.sin(a) * 0.0235], [0, 1, 0], 0.003, 'steel'); }
-  });
-  clamp(m, add(p, unit(dir), 0.052), dir, 0.0275, 2);
-}
-
 export const raijin = {
   accent: '#1450c8',
 
@@ -231,17 +199,9 @@ export const raijin = {
     if (cold) {
       coneFilter(m, add(mouth, [0.034, 0, 0]), [1, 0, 0.06], 0.068, 0.15);
       // Shield against the heat of the engine: two walls, their upper edge under a rubber trim.
-      const wall = (a, b, hole) => {
-        const d = unit([b[0] - a[0], 0, b[1] - a[1]]), l = Math.hypot(b[0] - a[0], b[1] - a[1]), y = tray - 0.01, h = (t) => F.roof(a[0] + d[0] * t, a[1] + d[2] * t) - 0.006 - y;
-        // Plate lying in the wall: local x along it, local -z up.
-        const place = new THREE.Matrix4().set(d[0], -d[2], 0, a[0], 0, 0, -1, y, d[2], d[0], 0, a[1], 0, 0, 0, 1);
-        m.use('machined').in(place, () => m.plate([[0, 0], [l, 0], [l, -h(l)], [l / 2, -h(l / 2)], [0, -h(0)]], 0.003, { b: 0.0008, under: true, holes: hole ? [Array.from({ length: 24 }, (_, j) => { const t = j / 24 * 6.283; return [hole[0] + Math.cos(t) * hole[2], -(hole[1] - y) + Math.sin(t) * hole[2]]; })] : [] }));
-        m.use('rubber').tube([0, 0.5, 1].map((t) => [a[0] + d[0] * l * t, y + h(l * t), a[1] + d[2] * l * t]), 0.0055, { radial: 8, caps: true });
-        for (const t of [0.12, 0.88]) screw(m, [a[0] + d[0] * l * t - d[2] * 0.003, y + 0.03, a[1] + d[2] * l * t + d[0] * 0.003], [-d[2], 0, d[0]], 0.005, 'steel');
-      };
       const xw = F.inner - 0.085, zw = corner - 0.1, xo = F.side(zw) - 0.055;
-      wall([xw, zw], [xw, F.front - 0.012], [mouth[2] - zw, mouth[1], PIPE + 0.012]);
-      wall([xo, zw], [xw, zw]);
+      shieldWall(m, F, [xw, zw], [xw, F.front - 0.012], tray - 0.01, [mouth[2] - zw, mouth[1], PIPE + 0.012]);
+      shieldWall(m, F, [xo, zw], [xw, zw], tray - 0.01);
     } else {
       m.in(at(bx, tray + 0.004, corner), () => airBox(m, 0.165, Math.min(0.255, F.roof(bx, corner + 0.1) - tray - 0.012), 0.19));
       m.use('plastic').in(along(add(mouth, [-0.008, 0, 0]), [1, 0, 0]), () => m.lathe([[PIPE - 0.002, -0.02], [PIPE + 0.0005, -0.02], [PIPE + 0.0005, 0.004], [PIPE + 0.014, 0.008], [PIPE + 0.014, 0.02]], 24));

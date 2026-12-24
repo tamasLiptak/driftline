@@ -228,3 +228,51 @@ export function speaker(B, s, x, y, z, r = 0.068) {
     for (let i = 0; i < n; i++) { const a = (i + (k % 2) / 2) / n * Math.PI * 2; B.black.add(put(new THREE.CircleGeometry(r * 0.05, 6).rotateX(-Math.PI / 2).translate(Math.cos(a) * q, 0.0072 - 0.0046 * (k / 5.5) ** 2, Math.sin(a) * q))); }
   }
 }
+
+/** Share of the way a needle goes in dt seconds if it goes `share` in a frame of 1/60 s. */
+export const ease = (share, dt) => 1 - (1 - share) ** (dt * 60);
+
+/** Push button facing the driver (-z), its front in z = -d: straight sides, a bevel `b` all round and a flat face, all with hard edges. */
+export function keyCap(w, h, d, b = 0.0012) {
+  const ring = (k, z) => [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([x, y]) => [x * (w / 2 - k), y * (h / 2 - k), z]);
+  const [back, edge, face] = [ring(0, 0), ring(0, b - d), ring(b, -d)], P = [], N = [], I = [], n = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3();
+  const quad = (...q) => {
+    n.crossVectors(u.fromArray(q[1]).sub(v.fromArray(q[0])), v.fromArray(q[3]).sub(new THREE.Vector3(...q[0]))).normalize();
+    const o = P.length / 3;
+    for (const p of q) { P.push(...p); N.push(n.x, n.y, n.z); }
+    I.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  };
+  for (const [a, c] of [[back, edge], [edge, face]]) for (let k = 0; k < 4; k++) quad(a[k], c[k], c[(k + 1) % 4], a[(k + 1) % 4]);
+  quad(...[...face].reverse());
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2));
+  g.setIndex(I);
+  return g;
+}
+
+/** Turned part along +y with `ribs` along its side, `deep` m, on the points of the outline [radius, height] whose radius is over `from`. */
+export function ribbed(pts, ribs, deep, from = 0) {
+  const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), ribs * 2), p = g.attributes.position, rows = pts.length;
+  for (let i = 0; i < p.count; i++) if (pts[i % rows][0] > from && Math.floor(i / rows) % 2) { const k = 1 - deep / pts[i % rows][0]; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); }
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * Black shroud from the front end of the dash to the glass, round into the feet of the pillars. Without it the driver looks over the
+ * end of the dash at the painted skin that runs on below the glass.
+ * @param {(x: number) => number[]} end [y, z], where the dash ends at x; half: how far to the side it reaches, m
+ * @param {number} [t] share of the height of the glass where the shroud ends: behind the dark edge of the windscreen
+ */
+export function screenShroud(B, { cabin }, end, half, t = 0.055) {
+  const p = new THREE.Vector3(), n = 60, row = (k) => {
+    const i = cabin.pillarA[1] * (k / n * 2 - 1);
+    cabin.point(i, t, p);
+    const x = p.x * 0.985, [y, z] = end(Math.min(half, Math.abs(x)));
+    return [[Math.sign(x) * Math.min(half, Math.abs(x)), y - 0.004, Math.min(z, p.z) - 0.012], [x, p.y, p.z - 0.008], [x, p.y - 0.05, p.z - 0.004]];
+  };
+  const rows = Array.from({ length: n + 1 }, (_, k) => row(k));
+  B.black.add(loftRings(n + 1, 3, (i, j) => rows[i][j]));
+}

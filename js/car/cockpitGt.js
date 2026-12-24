@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { Bucket, roundBox } from './shell.js';
 import { loftRings, proSweep } from './solids.js';
-import { doorSkin, footWalls, gearBoot, line, nitroButtons, ownParts, pedals, screw, seamLine, smooth, speaker, texture, vent, withStick } from './cockpitParts.js';
+import { doorSkin, ease, footWalls, gearBoot, line, nitroButtons, ownParts, pedals, screw, seamLine, smooth, speaker, texture, vent, withStick } from './cockpitParts.js';
 
 /** Raised keys of the centre stack, [x, y, width, height] in the picture: the picture and the solid parts use the same places. */
 const KEYS = { station: (k) => [112 + k * 48.6, 100, 45, 40], toggle: (k) => [24 + k * 94, 374, 88, 56], air: (k) => [156 + k * 104, 314, 96, 26] };
@@ -92,7 +92,7 @@ function displayPicture() {
  * Adds everything between the windscreen and the front seats.
  * @param {object} o { B, seat, gauge, faceW, faceH, wide, uv, seam, surface, glassZ, pivot }: buckets, measurements
  *   (buildModel), the gauge group, half width of the dash and the helpers of cockpit.js
- * @returns {{ group, update(car), geos, mats, textures, pictures, lamps, stick }} the parts with their own materials,
+ * @returns {{ group, update(car, dt), geos, mats, textures, pictures, lamps, stick }} the parts with their own materials,
  *   lamps [x, y, z, strength] that glow on the parts around them, and of the gear lever its foot, the middle of what the hand
  *   holds (both at rest) and the pose of the hand on it
  */
@@ -322,10 +322,10 @@ export function gtCabin({ B, seat, gauge, faceW, faceH, wide, uv, surface, glass
     ...own,
     stick: { foot: g0, knob: V(g0.x, g0.y + 0.1538, g0.z - 0.0312), pose: 'knob' },
     lamps: [[screen.x, screen.y, screen.z, 0.2], [spot.x, spot.y, spot.z, 0.16]],
-    update(car) {
+    update(car, dt) {
       const rpm = Math.min(1, Math.max(0, car.rpm || 0)), gas = Math.min(1, Math.max(0, car.throttle || 0));
-      boost += (gas * rpm ** 0.7 - boost) * 0.08;
-      oil += (0.42 + 0.3 * gas * rpm - oil) * 0.0006;
+      boost += (gas * rpm ** 0.7 - boost) * ease(0.08, dt);
+      oil += (0.42 + 0.3 * gas * rpm - oil) * ease(0.0006, dt);
       needle.rotation.z = DA + DS * (0.25 * Math.min(1, 0.35 + rpm * 0.65) + 0.62 * boost);
       bars[0].scale.x = oil * BAR_W * px2; bars[1].scale.x = (0.5 + 0.12 * (oil - 0.42)) * BAR_W * px2; bars[2].scale.x = Math.max(1e-4, gas * BAR_W * px2);
     },

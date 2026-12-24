@@ -73,10 +73,10 @@ function wipers(k) {
   });
   for (const [root, from, to, t0, t1] of [[66, 72, 14, 0.105, 0.145], [2, 10, -52, 0.105, 0.14]]) {
     const mid = (from + to) / 2, tm = (t0 + t1) / 2;
-    out.trim.add(bar([from, t0, -0.004], [to, t1, -0.004], 0.006, 0.0105, 0.3, 20));
-    out.trim.add(bar([from - 9, t0 + 0.006, 0.0065], [to + 9, t1 - 0.006, 0.0065], 0.0095, 0.006, 0.6, 16));
-    out.trim.add(bar([root, 0.015, 0.02], [mid, tm, 0.013], 0.011, 0.007, 0.35, 12, 0.006));
-    out.trim.add(new THREE.CylinderGeometry(0.013, 0.016, 0.024, 16).translate(...at(root, 0.015, 0.02).toArray()));
+    out.wipers.add(bar([from, t0, -0.004], [to, t1, -0.004], 0.006, 0.0105, 0.3, 20));
+    out.wipers.add(bar([from - 9, t0 + 0.006, 0.0065], [to + 9, t1 - 0.006, 0.0065], 0.0095, 0.006, 0.6, 16));
+    out.wipers.add(bar([root, 0.015, 0.02], [mid, tm, 0.013], 0.011, 0.007, 0.35, 12, 0.006));
+    out.wipers.add(new THREE.CylinderGeometry(0.013, 0.016, 0.024, 16).translate(...at(root, 0.015, 0.02).toArray()));
   }
 }
 

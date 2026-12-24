@@ -10,34 +10,56 @@ const archLine = (z, y, r) => Array.from({ length: 13 }, (_, k) => { const a = M
 const RAIJIN_FENDER = [[0.18, 0.05], [0.26, 0.02], [0.45, 0.008], [0.62, 0], [0.76, 0], [0.81, 0.006], [0.9, 0.032], [0.98, 0.062]];
 const RAIJIN_DOOR = [[0.18, 0.045], [0.26, 0.026], [0.36, 0.024], [0.5, 0.027], [0.64, 0.017], [0.77, 0.004], [0.82, 0.009], [0.9, 0.032], [0.98, 0.062]];
 
+// Flank of the Kaido: between the wheels, and where the bumpers run round to them (what 'front bumper' and 'rear bumper' add comes on top).
+const KAIDO_UPPER = [[0.6, 0], [0.7, 0.005], [0.8, 0.013], [0.92, 0.024]];
+const KAIDO_DOOR = [[0.18, 0.04], [0.26, 0.022], [0.38, 0.01], [0.5, 0.002], ...KAIDO_UPPER];
+const KAIDO_FRONT = [[0.18, 0.022], [0.22, 0.006], [0.28, -0.002], [0.36, -0.005], [0.48, -0.003], [0.54, 0], ...KAIDO_UPPER];
+const KAIDO_REAR = [[0.18, 0.03], [0.22, 0.01], [0.28, -0.002], [0.36, -0.005], [0.48, -0.003], [0.54, 0], ...KAIDO_UPPER];
+
 export const DESIGNS = {
-  /** Small boxy hatch coupe: flat bonnet, upright glass, black lower body. */
+  /** Small two-door hatch coupe of the eighties: folded steel, a dark row of lamps under a sharp bonnet edge, bumpers of their own. */
   kaido86: {
     size: { length: 4.2, width: 1.66, height: 1.3, wheelbase: 2.4, trackWidth: 1.42, wheelRadius: 0.295 },
-    halfWidth: 0.83, axle: 1.2, wheelY: 0.295, arch: 0.352, sill: 0.19, tireWidth: 0.195,
-    outline: [[0, 2.06], [0.4, 2.05], [0.62, 2.015], [0.745, 1.92], [0.795, 1.72], [0.815, 1.35], [0.828, 0.6], [0.83, -0.2], [0.828, -1.2], [0.812, -1.75], [0.78, -1.97], [0.685, -2.085], [0.42, -2.13], [0, -2.14]],
-    topY: [[-2.14, 0.85], [-1.95, 0.885], [-1.5, 0.9], [-0.5, 0.892], [0.6, 0.885], [0.75, 0.878], [1.4, 0.818], [1.85, 0.765], [2.06, 0.737]],
-    crown: 0.022, shoulder: [0.04, 0.022, 0.028],
-    relief: (x, z) => 0.012 * bump(x, 0.33, 0.39) * bump(Math.abs(z - 1.4), 0.45, 0.62),
-    side: [[0.18, 0.055], [0.26, 0.022], [0.4, 0.006], [0.6, 0], [0.655, 0], [0.685, 0.012], [0.78, 0.02], [0.9, 0.042]],
-    front: [[0.18, 0.11], [0.22, 0.03], [0.27, 0.002], [0.46, 0], [0.49, 0.012], [0.515, 0.06], [0.55, 0.066], [0.69, 0.078], [0.75, 0.095]],
-    rear: [[0.18, 0.13], [0.24, 0.03], [0.3, 0.002], [0.5, 0], [0.53, 0.012], [0.555, 0.05], [0.6, 0.055], [0.8, 0.07], [0.9, 0.09]],
-    flare: [0.02, 0.026], flareWidth: 0.08, fineCorners: true,
+    halfWidth: 0.83, axle: 1.2, wheelY: 0.295, arch: 0.362, sill: 0.19, tireWidth: 0.195,
+    outline: [[0, 2.06], [0.4, 2.05], [0.62, 2.018], [0.745, 1.925], [0.795, 1.74], [0.815, 1.35], [0.828, 0.6], [0.83, -0.2], [0.828, -1.2], [0.814, -1.75], [0.78, -1.98], [0.685, -2.09], [0.42, -2.132], [0, -2.14]],
+    topY: [[-2.14, 0.848], [-1.95, 0.884], [-1.5, 0.9], [-0.5, 0.892], [0.6, 0.885], [0.75, 0.878], [1.2, 0.838], [1.7, 0.788], [2.06, 0.749]],
+    crown: 0.022, shoulder: [0.009, 0.008, 0.012],
+    // Outside the bonnet and the glass the top falls away to the belt line: a hard fold from the front lamp to the tail lamp.
+    relief: (x) => -3.6 * Math.max(0, x - 0.708) ** 2,
+    // Upright flat flank; in front of and behind the wheels the lower half belongs to the bumpers. The change lies under the bolt-on arches.
+    stations: [{ z: -1.68, side: KAIDO_REAR }, { z: -1.44, side: KAIDO_DOOR }, { z: 1.44, side: KAIDO_DOOR }, { z: 1.66, side: KAIDO_FRONT }],
+    // Bumper, its shelf, the row of lamps leaning back, the edge of the bonnet standing over it.
+    front: [[0.18, 0.05], [0.215, 0.012], [0.26, -0.002], [0.33, -0.006], [0.45, -0.006], [0.54, -0.001], [0.553, 0.004], [0.58, 0.016], [0.7, 0.03], [0.715, 0.027], [0.76, 0.03]],
+    // Bumper, shelf, the row of lamps, the panel over it that leans out to an edge.
+    rear: [[0.18, 0.07], [0.22, 0.022], [0.27, 0.002], [0.33, -0.006], [0.45, -0.006], [0.54, -0.001], [0.553, 0.004], [0.575, 0.024], [0.6, 0.032], [0.745, 0.044], [0.77, 0.045], [0.85, 0.074], [0.9, 0.092]],
+    creases: [
+      { name: 'split', on: 'flank', line: [[-1.75, 0.556], [1.7, 0.556]], depth: 0.006, sharp: 0.45, width: [0.12, 0.09], fade: 0.1 },
+      { name: 'front bumper', on: 'flank', line: [[1.42, 0.545], [2.3, 0.545]], depth: 0.018, sharp: 1, width: [0.3, 0.007], fade: 0.03 },
+      { name: 'rear bumper', on: 'flank', line: [[-2.4, 0.545], [-1.42, 0.545]], depth: 0.02, sharp: 1, width: [0.3, 0.007], fade: 0.03 },
+      { name: 'tail edge', on: 'flank', line: [[-2.4, 0.768], [-1.97, 0.768]], depth: 0.016, sharp: 1, width: [0.008, 0.09], fade: 0.08 },
+      { name: 'bonnet', on: 'top', line: [[0.66, 0.5], [2.03, 0.44]], depth: 0.005, sharp: 1, width: [0.3, 0.1], fade: [0.06, 0.2] },
+    ],
+    flare: [0.006, 0.008], flareWidth: 0.07,
     floor: 0.43, consoleH: 0.2,
     cuts: [
       // One row for lamps and grille, one for tail lamps and plate: the parts inside are separate.
-      { name: 'nose', centre: true, round: 0.02, pts: [[0, 0.566], [0.95, 0.566], [0.93, 0.682], [0, 0.692]] },
-      { name: 'slot', centre: true, round: 0.012, pts: [[0, 0.388], [0.4, 0.388], [0.4, 0.43], [0, 0.43]] },
-      { name: 'mouth', centre: true, round: 0.02, pts: [[0, 0.232], [0.66, 0.236], [0.62, 0.326], [0, 0.326]] },
-      { name: 'marker', round: 0.008, pts: [[0.47, 0.386], [0.75, 0.386], [0.75, 0.432], [0.47, 0.432]] },
-      { name: 'band', rear: true, centre: true, round: 0.018, pts: [[0, 0.598], [0.94, 0.598], [0.92, 0.744], [0, 0.744]] },
+      { name: 'nose', centre: true, round: 0.012, pts: [[0, 0.57], [0.955, 0.57], [0.93, 0.688], [0, 0.708]] },
+      { name: 'slot', centre: true, round: 0.01, pts: [[0, 0.392], [0.4, 0.392], [0.4, 0.44], [0, 0.44]] },
+      { name: 'mouth', centre: true, round: 0.016, pts: [[0, 0.242], [0.66, 0.244], [0.63, 0.318], [0, 0.318]] },
+      { name: 'marker', round: 0.008, pts: [[0.46, 0.39], [0.76, 0.39], [0.76, 0.442], [0.46, 0.442]] },
+      { name: 'band', rear: true, centre: true, round: 0.012, pts: [[0, 0.602], [0.945, 0.602], [0.925, 0.744], [0, 0.744]] },
+      { name: 'handle', round: 0.007, pts: [[2.98, 0.735], [3.115, 0.735], [3.115, 0.768], [2.98, 0.768]] },
     ],
     cabin: {
-      base: { front: 0.77, a: [0.7, 0.56], c: [0.705, -1.6], rear: -1.91, bow: 0.02 },
-      top: { front: 0.14, a: [0.535, 0.04], c: [0.52, -0.84], rear: -0.95, bow: 0.02 },
-      round: 0.075, fillet: 0.055, bulge: 0.012,
-      roof: [[-1.0, 1.222], [-0.6, 1.283], [-0.2, 1.298], [0.15, 1.262]], roofCrown: 0.018,
-      cut: { front: 0.915, a: 0.035, b: [0.5, 0.55], bMaterial: 'paint', c: 0.9, rear: 0.1 },
+      base: { front: 0.77, a: [0.705, 0.58], c: [0.71, -1.62], rear: -1.91, bow: 0.012 },
+      top: { front: 0.13, a: [0.54, 0.03], c: [0.525, -0.86], rear: -0.97, bow: 0.01 },
+      round: 0.065, fillet: 0.042, bulge: 0.01,
+      roof: [[-1.02, 1.238], [-0.7, 1.277], [-0.3, 1.299], [0.0, 1.291], [0.15, 1.27]], roofCrown: 0.018,
+      openings: {
+        screen: { gap: 0.03, lo: 0.05, hi: 0.97, round: 0.03 }, rear: { gap: 0.05, lo: 0.06, hi: 0.955, round: 0.045 },
+        side: [[0.45, 0.925, 0.03], [-1.33, 0.932, 0.035], [-1.365, 0.965, 0.03], [-0.79, 1.186, 0.05], [-0.4, 1.222, 0.2], [-0.045, 1.207, 0.035]],
+      },
+      post: { z: [-0.56, -0.52], w: 0.07 }, ditch: 0.47,
     },
   },
 

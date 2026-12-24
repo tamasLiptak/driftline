@@ -26,6 +26,8 @@ const { WHEEL_PRESETS, wheelStyle, rimGeometry, createWheels } = await import('.
 const { paintLayers } = await import('../js/car/paint.js');
 const { createCarView, COILOVER_DROP } = await import('../js/car/carView.js');
 const { DESIGNS } = await import('../js/car/designs.js');
+const { buildModel } = await import('../js/car/model.js');
+const { createCar } = await import('../js/physics/state.js');
 const { CAR_SPECS, buildSpec } = await import('../js/physics/specs.js');
 const { WHEELS, WHEEL_COLORS, defaultBuild } = await import('../js/car/build.js');
 
@@ -127,6 +129,31 @@ test('carView.setLook: no-op twice, keeps material instances, hides stickers, co
     assert.equal(lights(), nLights);
     view.setLook(defaultBuild(id));
     assert.ok(Math.abs(lean.position.y - y0) < 1e-9);
+    view.dispose();
+  }
+});
+
+test('front wipers at rest are left out in the cockpit while the drawn ones sweep in the rain, and there in every other view', () => {
+  for (const id of ['kaido86', 'raijinGt']) {
+    const view = createCarView(new THREE.Scene(), CAR_SPECS[id], { build: defaultBuild(id) }), car = createCar(CAR_SPECS[id], 'arcade', { pos: { x: 0, y: 0, z: 0 }, yaw: 0 });
+    const blade = buildModel(CAR_SPECS[id], '#ffffff').seat.cabin.point(0, 0.105, new THREE.Vector3()), p = new THREE.Vector3();
+    /** Black triangles drawn at a place of the windscreen where only a wiper lies. */
+    const lying = () => {
+      let n = 0;
+      view.group.traverse((o) => {
+        const g = o.geometry;
+        if (!o.isMesh || !o.visible || !g.index || o.material.color?.getHexString() !== '131416') return;
+        for (let i = 0; i < Math.min(g.index.count, g.drawRange.count); i += 3) if (p.fromBufferAttribute(g.attributes.position, g.index.getX(i)).distanceTo(blade) < 0.02) n++;
+      });
+      return n;
+    };
+    const show = (mode, rain) => { view.setView(mode); view.rain = rain; view.update(car, 0.016); return lying(); };
+    const all = show('chase', 0);
+    assert.ok(all > 10, `${id}: ${all} triangles`);
+    for (const [mode, rain, n] of [['cockpit', 0, all], ['cockpit', 0.6, 0], ['chase', 0.6, all], ['hood', 0.6, all], ['cockpit', 1, 0]]) assert.equal(show(mode, rain), n, `${id}: ${mode}, rain ${rain}`);
+    view.setLook({ ...defaultBuild(id), wing: 'race' });
+    assert.equal(show('cockpit', 1), 0, `${id}: with other parts`);
+    assert.equal(show('cockpit', 0), all, `${id}: dry again`);
     view.dispose();
   }
 });

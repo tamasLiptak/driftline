@@ -64,7 +64,6 @@ function openEdges(parts) {
 // ---- nothing changes for a design without the new fields
 // Taken from the game as it was on 2026-12-23. When a car gets its new body, its line here goes; keep at least one old design.
 const PINNED = {
-  kaido86: ['384f7ecc678accded614044cf2c1c32c568a72b9', '8436fb735d84d17e505ee82cb2b87b0ce80e4c33'],
   brawlerV8: ['8f9c24ad9e11e7f60b8427fff94ba45ce218d3a5', '938e2e23dcdf655e7425104d09bbe2c165673825'],
 };
 const isOld = (d) => !d.stations && !d.creases && !d.archLip;

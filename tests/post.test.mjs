@@ -61,6 +61,8 @@ test('bloom input is capped so a point highlight on clear coat cannot bloom into
   assert.ok(hp.fragmentShader.includes('BLOOM_MAX'), 'the cap must be patched into the high-pass shader');
   assert.ok(BLOOM_MAX > 4.5 && BLOOM_MAX < 13, `cap ${BLOOM_MAX}: above lamp heads (about 4), at most the day sun disc (about 12)`);
   assert.equal(hp.defines.BLOOM_MAX, BLOOM_MAX.toFixed(1));
+  const drop = hp.fragmentShader.search(/isnan\( bright \)/), cap = hp.fragmentShader.indexOf('min( 1.0, BLOOM_MAX');
+  assert.ok(drop > 0 && drop < cap, 'one NaN pixel would be blurred over the whole picture: it must be dropped first');
   bloom.dispose();
 });
 

@@ -1,16 +1,16 @@
 // Assembles the body of one car from analytic surfaces, patches and small solid parts.
 import * as THREE from 'three';
-import { Body, Bucket, buildCabin, roundBox } from './shell.js';
+import { Body, Bucket, buildCabin } from './shell.js';
 import { buildGlasshouse } from './glasshouse.js';
 import { DESIGNS } from './designs.js';
-import { gapField, paintTexture, repaintTexture, ART, ATLAS_DECALS } from './paint.js';
+import { gapField, paintTexture, repaintTexture, ART } from './paint.js';
 import { createCarPaint, createCarbon } from './carPaint.js';
-import { cabinSurface, metricUv } from './interiorTextures.js';
+import { cabinSurface } from './interiorTextures.js';
 import { cabinLight } from './cabinMaterial.js';
-import { boxLamp, ribbed, roundLamp } from './lamps.js';
-import { exhaust, doorHandles, decal, banner, proRemap, proSticker, proTopSticker, proBanner, proFender, recess, frame, cowl, scoop, fuelCap, hatchWiper, louvres, doorMirrors, proWing, duckTail, frontLip, splitter, pipes } from './bodyParts.js';
+import { buildBrawler } from './bodyBrawler.js';
+import { buildKaido } from './bodyKaido.js';
 import { buildRaijin } from './bodyRaijin.js';
-import { sportCabin } from './seats.js';
+import { rollCage, sportCabin } from './seats.js';
 import { bodyOf, finishOf } from './build.js';
 
 /** Boxes that close the car from below and behind the wheels. */
@@ -36,15 +36,10 @@ function underbody(b, d) {
  * from, all in body space.
  */
 function interior(out, body, cabin, d, id) {
-  const { cage } = out, belt = body.topAt(0, -0.3), seatZ = d.cabin.top.a[1] - 0.42, head = d.size.height;
+  const belt = body.topAt(0, -0.3), seatZ = d.cabin.top.a[1] - 0.42, head = d.size.height;
   const floor = d.floor ?? d.topY[d.topY.length - 1][1] - 0.12; // top of the dark core under the cabin
   sportCabin(out, body, d, { seatZ, floor, ...CABIN[id].seats });
-  if (id !== 'kaido86') return seatMeasures(cabin, d, belt, seatZ, head, floor);
-  const tube = (pts) => cage.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'catmullrom', 0.15), 24, 0.018, 7), false);
-  const zb = seatZ - 0.22, top = cabin.roofAt(0.4, zb) - 0.07, xt = d.cabin.top.c[0] - 0.06, xb = d.cabin.base.c[0] - 0.1;
-  tube([[xb, belt, zb], [xt, top, zb], [-xt, top, zb], [-xb, belt, zb]]);
-  tube([[xb, belt, zb], [-xt, top, zb]]);
-  for (const s of [1, -1]) tube([[xt * s, top, zb], [xb * 0.92 * s, belt + 0.02, zb - 0.72]]);
+  if (id === 'kaido86') rollCage(out, { cabin, belt, floor, z: seatZ - 0.22, hoop: { y: floor + 0.5, z: seatZ - 0.22 }, tail: seatZ - 0.9 });
   return seatMeasures(cabin, d, belt, seatZ, head, floor);
 }
 
@@ -96,153 +91,16 @@ function seatMeasures(cabin, d, belt, seatZ, head, floor) {
   };
 }
 
-/** Per car: tail lamp glow map, seat cloth, seat accents (belts), cage. */
+/** Per car: tail lamp glow map, kind and colour of the seat cloth, seat accents (belts), cage. */
 const CABIN = {
-  kaido86: { glow: 'kaidoTailGlow', headGlow: 'lampHeadGlow', cloth: '#48505a', accent: '#a8251d', cage: '#a8251d', seats: { look: 'retro', carpet: 'interior', belts: 'harness' } },
+  kaido86: { glow: 'kaidoTailGlow', headGlow: 'lampHeadGlow', fabric: 'check', cloth: '#ffffff', accent: '#a8251d', cage: '#a8251d', seats: { look: 'retro', carpet: 'interior', belts: 'harness' } },
   brawlerV8: { glow: 'brawlerTailGlow', headGlow: 'lampHeadGlow', cloth: '#33353b', accent: '#c9641c', cage: '#3a3e43', seats: { look: 'muscle', carpet: 'interior', belts: 'harness' } },
-  raijinGt: { glow: 'raijinTailGlow', headGlow: 'lampHeadGlow', cloth: '#353c4a', accent: '#2a63bd', cage: '#3a3e43', seats: {} },
+  raijinGt: { glow: 'raijinTailGlow', headGlow: 'lampHeadGlow', fabric: 'suede', cloth: '#353c4a', accent: '#2a63bd', cage: '#3a3e43', seats: {} },
 };
 
 const BUILD = {
-  kaido86(k) {
-    const { body, d, out } = k, L = body.outline.length, cut = (name) => d.cuts.find((c) => c.name === name);
-    const bar = (bucket, s, section) => out[bucket].add(body.sweep(-s, s, section, { div: 0.06 }));
-    // Nose: one dark row with a square lamp, an amber corner and a slatted grille between the lamps.
-    frame(k, cut('nose'), 0.05);
-    const p = k.parts;
-    k.picture('head', 'lampHead');
-    boxLamp(k, [[0.43, 0.577], [0.742, 0.577], [0.736, 0.675], [0.43, 0.68]]);
-    out.trim.add(body.loft({ round: 0.012, pts: [[0.756, 0.577], [0.936, 0.577], [0.918, 0.671], [0.752, 0.675]] }, [[1, -0.04], [1, -0.001]]), true);
-    ribbed(k, 'lampAmber', [[0.758, 0.579], [0.934, 0.579], [0.916, 0.669], [0.754, 0.673]], { off: 0.0005, ribs: 14 });
-    k.patch('grille', 'grille', [[0, 0.57], [0.42, 0.57], [0.42, 0.69], [0, 0.69]], -0.042, { nu: 16, rep: [5, 1.4] });
-    bar('trim', 0.412, [[-0.002, 0.672], [0.002, 0.677], [0.002, 0.686], [-0.03, 0.689], [-0.03, 0.668]]);
-    bar('trim', 0.412, [[-0.002, 0.573], [0.002, 0.576], [0.002, 0.594], [-0.004, 0.599], [-0.03, 0.6], [-0.03, 0.571]]);
-    for (const y of [0.618, 0.636, 0.654]) bar('trim', 0.412, [[-0.01, y - 0.0035], [-0.008, y], [-0.01, y + 0.0035], [-0.032, y + 0.0015], [-0.032, y - 0.0055]]);
-    for (const s of [0.415]) out.trim.add(body.loft({ round: 0.003, pts: [[s - 0.008, 0.572], [s + 0.006, 0.572], [s + 0.006, 0.688], [s - 0.008, 0.688]] }, [[1, -0.045], [1, 0], [0.9, 0.002], [0.02, 0.002]]), true);
-    // Bumper: grooved rubber band, a slot with the marker lamps beside it, a low intake over the lip.
-    const groove = (y) => [[-0.004, y - 0.002], [0.008, y], [0.011, y + 0.004], [0.011, y + 0.01], [0.008, y + 0.014], [-0.004, y + 0.016]];
-    for (const y of [0.442, 0.4615]) out.trim.add(body.sweep(-1.15, 1.15, groove(y), { taper: 0.03 }));
-    recess(k, cut('slot'), 0.05, { floor: 'grille', rep: 13 });
-    recess(k, cut('mouth'), 0.08, { floor: 'grille', rep: 13 });
-    bar('trim', 0.63, [[-0.012, 0.276], [-0.01, 0.282], [-0.012, 0.288], [-0.05, 0.286], [-0.05, 0.278]]);
-    out.trim.add(body.loft(cut('marker'), [[1, 0], [1, -0.012]]), true);
-    ribbed(k, 'lampAmber', [[0.474, 0.39], [0.746, 0.39], [0.746, 0.428], [0.474, 0.428]], { off: -0.001, ribs: 22 });
-    if (p.front === 'splitter') splitter(k.as('carbonFront'), 0.226, 0.8, 0.36);
-    else frontLip(k.as('carbonFront'), p.front === 'deep' ? 'deep' : 'street', 0.226, 1.1);
-    // Flanks: black bolt-on arches that run into the skirts, a rubber strip along the waist.
-    const s0 = body.outline.sAtZ(d.axle - d.arch - 0.02), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.02);
-    for (const z of [d.axle, -d.axle]) proFender(k, z, { section: [[0.002, -0.006], [0.002, 0.014], [0.002, 0.014], [0.007, 0.021], [0.02, 0.0225], [0.046, 0.014], [0.056, 0.006], [0.06, -0.006], [0.06, -0.006]], rivets: 0 });
-    out.trim.add(body.sweep(s0, s1, [[0.028, 0.146], [0.038, 0.158], [0.036, 0.196], [0.026, 0.232], [0.012, 0.25], [-0.004, 0.256], [-0.06, 0.256], [-0.06, 0.146]], { taper: 0.05 }), true);
-    out.trim.add(body.sweep(s0 + 0.04, s1 - 0.04, [[-0.004, 0.546], [0.006, 0.548], [0.0085, 0.556], [0.006, 0.564], [-0.004, 0.566]], { taper: 0.02 }), true);
-    // Tail: wide lamps in a dark band, amber outside, the plate between them.
-    frame(k, cut('band'), 0.03);
-    k.picture('tail', 'kaidoTail');
-    const rear = (c) => ({ rear: true, round: 0.01, pts: c }), lamp = (a, b, y0 = 0.609, y1 = 0.733) => [[a, y0], [b, y0], [b - (b > 0.9 ? 0.016 : 0), y1], [a, y1]];
-    out.trim.add(body.loft(rear(lamp(0.35, 0.93, 0.606, 0.736)), [[1, -0.035], [1, 0], [0.9, -0.004], [0.5, -0.004], [0.02, -0.004]]), true);
-    for (const [bucket, p, q, ribs, rect] of [['tail', 0.356, 0.436, 9, [0.75, 0, 1, 1]], ['reverse', 0.441, 0.508, 9, [0, 0, 1, 1]], ['tail', 0.513, 0.728, 9, [0, 0, 0.75, 1]], ['lampAmber', 0.733, 0.924, 9, [0, 0, 1, 1]]]) ribbed(k, bucket, lamp(p, q), { off: 0.0015, ribs, lying: true, rear: true, amp: 0.0011, rect });
-    k.patch('trim', null, [[0, 0.6], [0.345, 0.6], [0.345, 0.742], [0, 0.742]], -0.026, { rear: true });
-    for (let i = 0; i < 4; i++) out.trim.add(body.sweep(L - 0.34, L + 0.34, [[-0.027, 0.618 + i * 0.032], [-0.021, 0.62 + i * 0.032], [-0.021, 0.63 + i * 0.032], [-0.027, 0.632 + i * 0.032]], { div: 0.08 }));
-    k.plate('86-DRFT', 0.668, -1, 0.33, 0.108, -0.016);
-    out.trim.add(body.sweep(L - 0.33, L + 0.33, [[-0.03, 0.727], [0.002, 0.728], [0.004, 0.742], [-0.03, 0.744]], { div: 0.06 }));
-    for (const y of [0.452, 0.474]) out.trim.add(body.sweep(L - 1.24, L + 1.24, groove(y), { taper: 0.03 }));
-    out.trim.add(body.sweep(L - 0.98, L + 0.98, [[0, 0.262], [0.01, 0.256], [0.014, 0.212], [0.008, 0.19], [-0.08, 0.186], [-0.08, 0.262]], { taper: 0.08 }));
-    // Wing: duck tail along the edge of the hatch, none, or a race wing on the hatch.
-    const wing = k.as('carbonWing');
-    if (p.wing === 'stock') duckTail(wing, 0.735, 0.86);
-    else if (p.wing === 'race') proWing(wing, { span: 1.42, zLE: -1.94, yLE: 1.17, x: 0.34, sticker: false });
-    if (p.bonnet === 'vented') louvres(k, 0.36, 0.52, 1.45, 1.2);
-    else if (p.bonnet === 'scoop') scoop(k, { half: 0.22, z0: 1.5, z1: 1.0, h: 0.05 });
-    doorMirrors(k, 0.885, 0.965, 0.42, { w: 0.175, h: 0.112, square: 0.36, shell: 'trim' });
-    doorHandles(out.dark, out.trim, body, -0.36, 0.752, 0.13);
-    // Stickers: windscreen banner, one on each front wing and rear quarter.
-    banner(out.sticker, k.cabin, 0.8, 0.925, 80, ATLAS_DECALS.banner);
-    decal(out.sticker, body, 1.2, 0.86, 0.685, 0.742, ATLAS_DECALS.wing);
-    decal(out.sticker, body, -0.62, -0.92, 0.69, 0.742, ATLAS_DECALS.quarter);
-    for (const x of [0.28, -0.26]) out.trim.add(roundBox(0.5, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.905, 0.73));
-    cowl(k);
-    hatchWiper(k);
-    if (p.exhaust === 'twin') return pipes(k, [0.48], 0.225, -2.19, 0.046);
-    if (p.exhaust === 'big') return pipes(k, [0.46], 0.235, -2.19, 0.062, false);
-    return [exhaust(out.chrome, out.dark, 0.48, 0.225, -2.19, 0.046)];
-  },
-
-  brawlerV8(k) {
-    const { body, d, out } = k, L = body.outline.length, cut = (name) => d.cuts.find((c) => c.name === name);
-    const bar = (bucket, s, section) => out[bucket].add(body.sweep(-s, s, section, { div: 0.06 }));
-    // Nose: one deep black mouth under the bonnet edge, two round lamps a side, a framed mesh between them.
-    const p = k.parts;
-    frame(k, cut('grille'), 0.085);
-    k.picture('head', 'lampHead');
-    for (const s of [0.6, 0.765]) roundLamp(k, s, 0.624, 0.0585, { set: 0.026 + (s > 0.7 ? 0.004 : 0), projector: s > 0.7 });
-    for (const y of [0.578, 0.6, 0.622, 0.644, 0.666]) out.trim.add(body.sweep(0.47, 0.83, [[-0.062, y - 0.0045], [-0.056, y], [-0.062, y + 0.0045], [-0.084, y + 0.002], [-0.084, y - 0.006]]), true);
-    k.patch('grille', 'grille', [[0, 0.56], [0.475, 0.56], [0.475, 0.69], [0, 0.69]], -0.052, { nu: 18, rep: [6, 1.6] });
-    const hoop = { centre: true, round: 0.03, pts: [[0, 0.566], [0.485, 0.568], [0.475, 0.682], [0, 0.686]] };
-    out.trim.add(body.loft(hoop, [[1, -0.084], [1, -0.026], [0.985, -0.022], [0.962, -0.024], [0.955, -0.05]]), true);
-    out.chrome.add(body.loft(hoop, [[0.985, -0.0215], [0.975, -0.0195], [0.965, -0.0235]]), true);
-    bar('gloss', 0.46, [[-0.034, 0.619], [-0.03, 0.623], [-0.03, 0.63], [-0.034, 0.634], [-0.052, 0.634], [-0.052, 0.619]]);
-    // Bumper in body colour with a black insert, the cooler deep in the chin, a duct for the brakes on each corner.
-    bar('trim', 0.94, [[-0.004, 0.447], [0.006, 0.45], [0.009, 0.457], [0.009, 0.469], [0.006, 0.476], [-0.004, 0.479]]);
-    recess(k, cut('chin'), 0.1, { floor: 'cooler', rep: [1.4, 4.6, 0.25] });
-    bar('gloss', 0.555, [[-0.02, 0.31], [-0.017, 0.316], [-0.02, 0.322], [-0.06, 0.32], [-0.06, 0.312]]);
-    recess(k, cut('duct'), 0.07, { floor: 'grille', rep: 13 });
-    out.trim.add(body.loft({ round: 0.008, pts: [[0.985, 0.448], [1.115, 0.448], [1.115, 0.482], [0.985, 0.482]] }, [[1, -0.004], [1, 0.004], [0.97, 0.005], [0.95, -0.002]]), true);
-    ribbed(k, 'lampAmber', [[0.99, 0.452], [1.11, 0.452], [1.11, 0.478], [0.99, 0.478]], { off: 0.005, ribs: 12 });
-    // Pro-drift kit: flat splitter well out in front on two rods, a stepped lip above it, canards on the corners.
-    const front = k.as('carbonFront'), wing = k.as('carbonWing');
-    if (p.front === 'stock') {
-      splitter(front, 0.232, 1.12, 0.42);
-      for (const [y, s] of [[0.33, 0.9], [0.415, 0.96]]) front.out.gloss.add(body.sweep(s, 1.13, [[0.05, y], [0.05, y + 0.007], [-0.02, y + 0.03], [-0.02, y]], { taper: 0.08 }), true);
-    } else frontLip(front, p.front === 'deep' ? 'deep' : 'street', 0.232, 1.12);
-    // Bonnet: an open scoop in the middle, outlets beside it, a quick-release pin on each front corner.
-    if (p.bonnet === 'stock') scoop(k, { half: 0.25, z0: 1.6, z1: 0.96, h: 0.062 });
-    if (p.bonnet !== 'smooth') louvres(k, 0.44, 0.6, 1.42, 1.14);
-    for (const r of [[0.024, 0.004, 'trim'], [0.016, 0.008, 'chrome'], [0.005, 0.02, 'chrome']]) out[r[2]].add(new THREE.CylinderGeometry(r[0] * 0.94, r[0], r[1], 24).translate(0.6, body.topAt(0.6, 2.02) + r[1] / 2 - 0.001, 2.02), true);
-    // Flanks: bolted arches, a skirt with a flat blade under it, a race cap on the left quarter.
-    for (const z of [d.axle, -d.axle]) proFender(k, z);
-    const s0 = body.outline.sAtZ(d.axle - d.arch - 0.03), s1 = body.outline.sAtZ(-d.axle + d.arch + 0.03);
-    out.trim.add(body.sweep(s0, s1, [[0.028, 0.168], [0.044, 0.18], [0.046, 0.2], [0.032, 0.232], [0.012, 0.262], [-0.004, 0.27], [-0.06, 0.27], [-0.06, 0.168]], { taper: 0.1 }), true);
-    out.trim.add(body.sweep(s0 + 0.02, s1 - 0.02, [[0.085, 0.15], [0.085, 0.158], [-0.06, 0.16], [-0.06, 0.148]], { taper: 0.2 }), true);
-    fuelCap(k, -1.83, 0.865);
-    // Tail: a black band across the whole car with two long light bars a side and a ribbed panel in the middle.
-    frame(k, cut('band'), 0.04);
-    k.picture('tail', 'brawlerTail');
-    for (const [a, b] of [[0.315, 0.592], [0.606, 0.882]]) {
-      const lens = [[a, 0.729], [b, 0.729], [b - (b > 0.8 ? 0.012 : 0), 0.847], [a, 0.847]];
-      out.trim.add(body.loft({ rear: true, round: 0.026, pts: [[a - 0.007, 0.722], [b + 0.006, 0.722], [b + (b > 0.8 ? -0.006 : 0.006), 0.854], [a - 0.007, 0.854]] }, [[1, -0.038], [1, -0.006], [0.97, -0.004], [0.9, -0.01], [0.02, -0.01]]), true);
-      ribbed(k, 'tail', lens, { off: -0.003, ribs: 7, lying: true, rear: true, amp: 0.0012, edge: 0.006 });
-    }
-    k.patch('gloss', null, [[0, 0.715], [0.295, 0.715], [0.295, 0.861], [0, 0.861]], -0.03, { rear: true });
-    for (let i = 0; i < 5; i++) out.trim.add(body.sweep(L - 0.29, L + 0.29, [[-0.03, 0.727 + i * 0.027], [-0.02, 0.73 + i * 0.027], [-0.02, 0.738 + i * 0.027], [-0.03, 0.741 + i * 0.027]], { div: 0.08 }));
-    out.chrome.add(body.sweep(L - 0.86, L + 0.86, [[-0.006, 0.867], [0.004, 0.869], [0.005, 0.873], [0.003, 0.877], [-0.006, 0.878]], { div: 0.06, taper: 0.05 }));
-    recess(k, cut('plate'), 0.028);
-    out.trim.add(body.loft({ rear: true, round: 0.008, pts: [[0.385, 0.55], [0.585, 0.55], [0.585, 0.59], [0.385, 0.59]] }, [[1, 0], [1, 0.003], [0.95, 0.003], [0.02, 0.003]]), true);
-    ribbed(k, 'reverse', [[0.39, 0.554], [0.58, 0.554], [0.58, 0.586], [0.39, 0.586]], { off: 0.004, ribs: 20, rear: true });
-    // Valance: an open black tunnel with deep fins, a pipe in each end of it.
-    const zR = d.outline[d.outline.length - 1][1];
-    recess(k, cut('valance'), 0.14);
-    for (const x of [0, 0.15, 0.3]) out.gloss.add(roundBox(0.01, 0.17, 0.34, 0.004, 1).rotateX(0.14).translate(x, 0.225, zR + 0.13), x > 0);
-    out.trim.add(body.sweep(L - 0.96, L + 0.96, [[0.02, 0.2], [0.028, 0.19], [0.02, 0.178], [-0.3, 0.15], [-0.3, 0.2]], { taper: 0.12 }));
-    if (p.wing === 'stock') proWing(wing);
-    else if (p.wing === 'duck') duckTail(wing, 0.8, 0.985);
-    // Stickers: plate, race number on doors and bonnet, sponsors, windscreen banner.
-    proSticker(k, 'number', 0.2, -0.27, 0.44, 0.8);
-    out.plate.add(new THREE.PlaneGeometry(0.36, 0.115).rotateY(Math.PI).translate(0, 0.556, body.wall(L, 0.556, -0.018, new THREE.Vector3()).z));
-    proRemap(out.plate, out.plate.size - 4, 'plate', false);
-    proSticker(k, 'torqwerk', 0.42, -0.12, 0.83, 0.9);
-    proSticker(k, 'sideways', 0.38, -0.3, 0.29, 0.355);
-    proSticker(k, 'moonshift', -1.92, -2.25, 0.54, 0.6);
-    proTopSticker(k, 'number', 0.42, 2.04, 1.69);
-    proTopSticker(k, 'hexgrip', 0.5, 0.93, 0.83);
-    proBanner(k);
-    doorMirrors(k, 1.0, 1.025, 0.16, { w: 0.185, h: 0.104, square: 0.5 });
-    doorHandles(out.dark, out.trim, body, -0.58, 0.82, 0.15);
-    cowl(k);
-    for (const x of [0.32, -0.28]) out.trim.add(roundBox(0.54, 0.012, 0.018, 0.005, 2).rotateY(0.1).rotateX(0.5).translate(x, 0.975, 0.54));
-    if (p.exhaust === 'quad') return pipes(k, [0.44, 0.6], 0.3, -2.47, 0.044);
-    if (p.exhaust === 'center') return pipes(k, [0.075], 0.3, -2.47, 0.044);
-    return [exhaust(out.chrome, out.dark, 0.52, 0.3, -2.47, 0.052), exhaust(out.chrome, out.dark, -0.52, 0.3, -2.47, 0.052)];
-  },
-
+  kaido86: buildKaido,
+  brawlerV8: buildBrawler,
   raijinGt: buildRaijin,
 };
 
@@ -271,7 +129,7 @@ export function buildModel(spec, color, livery = false, parts) {
 
   /** All geometry of the car with these parts, in buckets by material. */
   function shape(p) {
-  const out = Object.fromEntries(NAMES.map((n) => [n, new Bucket()]));
+  const out = Object.fromEntries([...NAMES, 'wipers'].map((n) => [n, new Bucket()])); // wipers: the front ones, they join the trim below
   for (const g of body.skin()) out.paint.add(g, true);
   for (const g of body.liners(d.size.trackWidth / 2 - d.tireWidth / 2 - 0.06)) out.dark.add(g, true);
   underbody(out.dark, d);
@@ -310,13 +168,14 @@ export function buildModel(spec, color, livery = false, parts) {
       tex.plate ??= art('plate', text);
     },
   };
-  const tips = BUILD[id](kit);
-  return { out, cabin, seat, tips };
+  const tips = BUILD[id](kit), wipersAt = out.trim.i.length;
+  if (out.wipers.size) out.trim.add(out.wipers.build()); // last, so that showWipers() can leave them out
+  return { out, cabin, seat, tips, wipersAt };
   }
   const partsOf = (b) => { const { finish, ...carbon } = finishOf(b); return { ...bodyOf(b), ...carbon }; };
   let current = partsOf(parts);
   const first = shape(current), { cabin, seat } = first;
-  let tips = first.tips;
+  let tips = first.tips, wipersAt = first.wipersAt, wipersShown = true;
 
   const paintMap = paintTexture(body, id, color, livery);
   textures.push(paintMap);
@@ -347,7 +206,7 @@ export function buildModel(spec, color, livery = false, parts) {
     glass: M(S, { color: '#0a0d0f', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.4, side: THREE.FrontSide, depthWrite: false }),
     lens: M(S, { color: '#ffffff', roughness: 0.04, metalness: 1, transparent: true, opacity: 0.17, envMapIntensity: 1.3, side: THREE.FrontSide, depthWrite: false }), // clear lamp cover: a thin mirror film, so only its reflections show
     interior: cabinMat('leather', { color: '#2a2c31' }),
-    seatCloth: cabinMat(id === 'raijinGt' ? 'suede' : 'cloth', { color: CABIN[id].cloth }),
+    seatCloth: cabinMat(CABIN[id].fabric ?? 'cloth', { color: CABIN[id].cloth }),
     seatAccent: cabinMat('paint', { color: CABIN[id].accent, rough: 0.7 }),
     cage: cabinMat('paint', { color: CABIN[id].cage, rough: 0.45 }),
   };
@@ -414,7 +273,6 @@ export function buildModel(spec, color, livery = false, parts) {
       if (!changed.length) return false;
       current = p;
       paint.userData.setCarbonBonnet(p.carbonBonnet);
-      if (changed.every((k) => k === 'carbonBonnet')) return true; // drawn by the paint shader, no new shape
       const s = shape(p);
       for (const name of NAMES) {
         const b = s.out[name], g = geometryOf(b), old = built[name];
@@ -424,8 +282,14 @@ export function buildModel(spec, color, livery = false, parts) {
         built[name] = g;
         old.dispose();
       }
-      tips = s.tips;
+      tips = s.tips; wipersAt = s.wipersAt;
+      this.showWipers(wipersShown);
       return true;
+    },
+    /** Draw the front wipers at rest, or leave them out while the rain on the glass draws its own sweeping ones (js/car/glassDrops.js). */
+    showWipers(on) {
+      wipersShown = on;
+      built.trim.setDrawRange(0, on ? Infinity : wipersAt);
     },
     /** Repaint in place: same texture and material, only the canvas is redrawn, and that not for a new finish. No-op when nothing changes. */
     setPaint(c, on = true, finish = look.finish) {

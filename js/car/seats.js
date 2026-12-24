@@ -33,16 +33,16 @@ const LOOKS = {
     cW: [[0, 0.24], [0.5, 0.258], [1, 0.252]], cB: [[0, 0.115], [0.45, 0.142], [1, 0.118]], cC: [[0, 0.07], [0.6, 0.088], [0.9, 0.1], [1, 0.07]],
     bW: [[0, 0.222], [0.3, 0.24], [0.7, 0.262], [0.9, 0.232], [1, 0.17]], bB: [[0, 0.128], [0.35, 0.176], [0.7, 0.168], [0.9, 0.12], [1, 0.1]], bC: [[0, 0.1], [0.3, 0.118], [0.7, 0.1], [1, 0.1]],
   },
-  /** Eighties: all cloth, low soft bolsters, broad upright pipes. */
+  /** Eighties sport seat: plain dark bolsters, a checked cloth centre sewn into three broad fields, webbing that lies on the seat. */
   retro: {
-    shell: 'seatCloth', lean: 0.3, height: 0.54, rest: 0.115, pipes: [6, 6], upright: true,
+    shell: 'interior', lean: 0.3, height: 0.54, rest: 0.125, pipes: [3, 3], upright: true, sewn: true,
     cW: [[0, 0.225], [0.5, 0.242], [1, 0.235]], cB: [[0, 0.105], [0.45, 0.128], [1, 0.108]], cC: [[0, 0.07], [0.6, 0.09], [0.9, 0.1], [1, 0.07]],
     bW: [[0, 0.215], [0.4, 0.235], [0.75, 0.235], [0.92, 0.205], [1, 0.16]], bB: [[0, 0.12], [0.4, 0.158], [0.75, 0.15], [0.92, 0.115], [1, 0.1]], bC: [[0, 0.1], [0.3, 0.116], [0.7, 0.102], [1, 0.1]],
   },
 };
 
 function sportSeat(out, x, floor, z, look = 'sport', hoop = null) {
-  const { shell: cover, lean, height: L, rest, pipes: [nc, nb], upright, cW, cB, cC, bW, bB, bC } = LOOKS[look];
+  const { shell: cover, lean, height: L, rest, pipes: [nc, nb], upright, sewn, cW, cB, cC, bW, bB, bC } = LOOKS[look];
   const uv = (g) => metricUv(g, 9), N = 26;
   // Seat frames: a point at distance `t` along the part, `a` across, `h` out of the padding.
   const cushion = (t, a, h) => [x + a, floor + 0.075 + 0.045 * t + h, z - 0.04 + 0.5 * t];
@@ -62,7 +62,7 @@ function sportSeat(out, x, floor, z, look = 'sport', hoop = null) {
   const panel = (frame, width, centre, t0, t1, pipes) => {
     const at = (u, v, off) => { const t = t0 + (t1 - t0) * v, w = along(width, t) * 0.55, a = (u * 2 - 1) * w; return frame(t, a, along(centre, t) + 0.004 + off + (upright ? 0.007 : 0.003) * Math.abs(Math.sin((upright ? u : v) * Math.PI * pipes)) ** 0.5 + 0.006 * (u * 2 - 1) ** 6); };
     const up = new THREE.Vector3(...frame(0.5, 0, 0.2)).sub(new THREE.Vector3(...frame(0.5, 0, 0))).normalize();
-    const g = proGrid(upright ? pipes * 6 + 1 : 9, pipes * 6 + 1, (u, v) => [...at(u, v, 0), up.x, up.y, up.z]);
+    const g = proGrid(upright ? pipes * 6 + 1 : 9, sewn ? 15 : pipes * 6 + 1, (u, v) => [...at(u, v, 0), up.x, up.y, up.z]);
     g.computeVertexNormals();
     out.seatCloth.add(uv(g));
     for (const u of [0, 1]) {
@@ -81,8 +81,9 @@ function sportSeat(out, x, floor, z, look = 'sport', hoop = null) {
   for (const s of [0.17, -0.17]) steel.add(roundBox(0.035, 0.05, 0.5, 0.008, 1).translate(x + s, floor + 0.04, z + 0.2));
   // Side shell with the recliner wheel.
   for (const s of [1, -1]) out.interior.add(uv(roundBox(0.022, 0.11, 0.4, 0.01, 2).translate(x + s * 0.238, floor + 0.095, z + 0.16)));
+  if (sewn) sewnParts(out, { frames: [cushion, back], widths: [cW, bW], bolsters: [cB, bB], centres: [cC, bC], x, floor, z, rest, head: [hy, hz], hoop });
   // Harness: two shoulder straps from the lap over the back to the hoop behind the seat, one lap strap.
-  if (hoop) {
+  if (hoop && !sewn) {
     const buckle = new THREE.Vector3(...back(0.1, 0, 0.16));
     for (const s of [1, -1]) {
       const path = new THREE.CatmullRomCurve3([buckle, ...[0.35, 0.6, 0.85, 0.97].map((t) => new THREE.Vector3(...back(t, s * (0.045 + 0.04 * t), along(bC, t) + 0.018))), new THREE.Vector3(x + s * 0.08, hy - 0.005, hz - 0.1), new THREE.Vector3(x + s * 0.07, hoop.y, hoop.z)]);
@@ -92,6 +93,98 @@ function sportSeat(out, x, floor, z, look = 'sport', hoop = null) {
       out.seatAccent.add(proSweep(16, 4, (i, j) => { const p = lap.getPointAt(i / 15); return [p.x, p.y + [0.02, 0.02, -0.02, -0.02][j], p.z + [1, -1, -1, 1][j] * 0.0015]; }));
     }
     out.cage.add(new THREE.CylinderGeometry(0.026, 0.026, 0.014, 20).rotateX(Math.PI / 2 - lean).translate(buckle.x, buckle.y, buckle.z + 0.004));
+  }
+}
+
+/** Woven strap through `pts`, each [place, way out of what it lies on], `w` half its width. */
+function webbing(pts, w, n = 26) {
+  const path = new THREE.CatmullRomCurve3(pts.map(([p]) => p), false, 'centripetal'), tan = new THREE.Vector3(), up = new THREE.Vector3(), across = new THREE.Vector3(), m = pts.length - 1;
+  return loftRings(n, 6, (i, j) => {
+    const t = i / (n - 1), k = Math.min(m - 1, Math.floor(t * m)), p = path.getPoint(t);
+    path.getTangent(t, tan);
+    across.crossVectors(tan, up.lerpVectors(pts[k][1], pts[k + 1][1], t * m - k)).normalize(); up.crossVectors(across, tan).normalize();
+    const [a, h] = [[1, 0], [0.94, 0.0014], [-0.94, 0.0014], [-1, 0], [-0.94, -0.0012], [0.94, -0.0012]][j];
+    return p.addScaledVector(across, a * w).addScaledVector(up, h).toArray();
+  });
+}
+
+/** What the sewn seat has beside its padding: seams on the bolsters, a framed head rest, runners on the floor, and a harness with its round lock. */
+function sewnParts(out, { frames, widths, bolsters, centres, x, floor, z, rest, head: [hy, hz], hoop }) {
+  const V = (p) => new THREE.Vector3(...p), way = (frame, t, a, h) => V(frame(t, a, h + 0.1)).sub(V(frame(t, a, h))).normalize();
+  frames.forEach((frame, k) => { // welt along the crest of both bolsters
+    for (const s of [1, -1]) out.seatAccent.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => { const t = 0.1 + 0.8 * i / 8; return V(frame(t, s * along(widths[k], t) * 0.835, along(bolsters[k], t) + 0.0004)); })), 20, 0.0019, 5));
+  });
+  // Head rest: a rubber sleeve on each post, a welt around its front.
+  const oval = Array.from({ length: 24 }, (_, i) => { const a = i / 24 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), n = 1 / (c ** 6 + s ** 6) ** (1 / 6); return new THREE.Vector3(c * n * 0.08, s * n * (rest / 2 - 0.022), 0.0545); });
+  out.seatAccent.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(oval, true), 36, 0.0017, 5).rotateX(-0.16).translate(x, hy + 0.033 + rest / 2, hz - 0.006));
+  for (const s of [0.055, -0.055]) out.interior.add(new THREE.CylinderGeometry(0.0115, 0.014, 0.014, 14).translate(x + s, hy + 0.001, hz + 0.004));
+  // Runners: a rail in a channel, a foot with a bolt at both ends, the bar that unlocks them, the wheel for the back.
+  for (const s of [0.17, -0.17]) {
+    out.interior.add(roundBox(0.05, 0.014, 0.56, 0.003, 1).translate(x + s, floor + 0.017, z + 0.2));
+    for (const e of [-0.085, 0.485]) { out.interior.add(roundBox(0.06, 0.01, 0.05, 0.003, 1).translate(x + s, floor + 0.015, z + e)); out.interior.add(new THREE.CylinderGeometry(0.009, 0.009, 0.01, 6).translate(x + s, floor + 0.023, z + e)); }
+  }
+  out.interior.add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.33, 10).rotateZ(Math.PI / 2).translate(x, floor + 0.045, z + 0.475));
+  for (const s of [1, -1]) out.interior.add(new THREE.CylinderGeometry(0.036, 0.038, 0.02, 24).rotateZ(Math.PI / 2).translate(x + s * 0.253, floor + 0.13, z + 0.012));
+  if (!hoop) return;
+  // Harness: shoulder straps over the back to the bar behind it, lap straps over the bolsters to the floor.
+  const [cushion, back] = frames, [cW, bW] = widths, [cB] = bolsters, [cC, bC] = centres, lock = V(cushion(0.3, 0, along(cC, 0.3) + 0.022)), lift = way(cushion, 0.3, 0, 0.1);
+  const on = (frame, t, a, h) => [V(frame(t, a, h)), way(frame, t, a, h)], out_ = new THREE.Vector3();
+  for (const s of [1, -1]) {
+    const y = (t) => along(bC, t) + 0.0145;
+    out.seatAccent.add(webbing([[lock.clone().add(new THREE.Vector3(s * 0.012, 0, -0.01)), lift], on(cushion, 0.2, s * 0.03, along(cC, 0.2) + 0.018), on(back, 0.13, s * 0.042, y(0.13) + 0.006), on(back, 0.32, s * 0.052, y(0.32)), on(back, 0.55, s * 0.062, y(0.55)), on(back, 0.78, s * 0.07, y(0.78)),
+      on(back, 0.96, s * 0.074, y(0.96)), [V([x + s * 0.074, hy + 0.006, hz - 0.03]), new THREE.Vector3(0, 1, 0)], [V([x + s * 0.07, hoop.y + 0.02, hoop.z + 0.012]), new THREE.Vector3(0, 0.7, -0.7)]], 0.0225, 36));
+    const [p, up] = on(back, 0.42, s * 0.0565, y(0.42) + 0.002), turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), up);
+    out.interior.add(roundBox(0.056, 0.034, 0.007, 0.003, 1).applyQuaternion(turn).translate(p.x, p.y, p.z)); // adjuster
+    const side = out_.set(s, 0, 0).clone(), slope = new THREE.Vector3(s * 0.6, 0.8, 0), w = along(cW, 0.2), b = along(cB, 0.2);
+    out.seatAccent.add(webbing([[lock.clone().add(new THREE.Vector3(s * 0.016, 0, 0)), lift], on(cushion, 0.26, s * w * 0.42, along(cC, 0.26) + 0.018), [V(cushion(0.22, s * w * 0.72, b)), new THREE.Vector3(-s * 0.35, 0.95, 0)], [V(cushion(0.2, s * w * 0.9, b + 0.007)), slope],
+      [V(cushion(0.17, s * (w * 1.02 + 0.016), b * 0.55)), side], [V([x + s * 0.27, floor + 0.05, z + 0.01]), side]], 0.0225, 24));
+  }
+  const toLift = (g) => g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), lift)).translate(lock.x, lock.y, lock.z), turned = (pts, n) => new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(r, h)), n);
+  out.interior.add(toLift(turned([[0.031, -0.006], [0.031, 0.004], [0.028, 0.0075], [0.0001, 0.0075]], 24)));
+  out.cage.add(toLift(turned([[0.019, 0.007], [0.019, 0.012], [0.017, 0.0145], [0.0001, 0.0145]], 20)));
+  out.interior.add(toLift(roundBox(0.03, 0.007, 0.006, 0.002, 1).translate(0, 0.0155, 0)));
+}
+
+/**
+ * Bolted cage behind the front seats: a main hoop that follows the inside of the glasshouse down to the floor, a diagonal, the bar the
+ * harness hangs on, two stays to the back; foam on what a head can reach, plates with bolts at the feet.
+ * @param {object} o cabin: the glasshouse; belt, floor: heights; z: of the hoop; hoop: { y, z } of the harness bar; tail: z of the feet of the stays
+ */
+export function rollCage(out, { cabin, belt, floor, z, hoop, tail }) {
+  const R = 0.018, V = (x, y, q) => new THREE.Vector3(x, y, q), p = V(0, 0, 0);
+  const wall = (y) => { // half width of the glasshouse at height y beside the hoop
+    let lo = cabin.pillarA[1], hi = cabin.columns, t = 0;
+    for (let k = 0; k < 4; k++) {
+      let a = 0, b = 1; for (let i = 0; i < 14; i++) { const m = (a + b) / 2; if (cabin.point((lo + hi) / 2, m, p).y < y) a = m; else b = m; } t = a;
+      let c = cabin.pillarA[1], d = cabin.sideColumn * 2; for (let i = 0; i < 16; i++) { const m = (c + d) / 2; if (cabin.point(m, t, p).z > z) c = m; else d = m; } lo = hi = c;
+    }
+    return cabin.point(lo, t, p).x;
+  };
+  const top = (x) => cabin.roofAt(x, z) - 0.074, leg = 0.605, yt = top(0.4), inset = 0.05, xs = Math.min(leg, wall(belt + 0.09) - inset), xt = wall(yt - 0.05) - inset;
+  const tube = (bucket, pts, r, n, m, closed = false) => out[bucket].add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, closed, 'centripetal'), n, r, m));
+  const hoopPts = [V(leg, floor + 0.01, z), V(leg, belt - 0.05, z), V(xs, belt + 0.09, z), V(xt, yt - 0.05, z), V(xt - 0.012, yt - 0.018, z), V(xt - 0.045, top(xt - 0.045) + 0.002, z), V(xt - 0.1, top(xt - 0.1) + 0.004, z)], mirrored = hoopPts.map((q) => V(-q.x, q.y, q.z)).reverse();
+  tube('cage', [...hoopPts, V(0, top(0), z), ...mirrored], R, 72, 10);
+  const node = V(xt - 0.02, yt - 0.03, z), low = V(-leg, belt - 0.04, z);
+  tube('cage', [low, V(node.x, node.y, z)], R * 0.9, 1, 10);
+  out.cage.add(new THREE.CylinderGeometry(R * 0.95, R * 0.95, leg * 2, 12).rotateZ(Math.PI / 2).translate(0, hoop.y, hoop.z));
+  for (const s of [1, -1]) {
+    const foot = V(0.545 * s, belt - 0.005, tail);
+    tube('cage', [V(node.x * s, node.y, z), foot], R * 0.95, 1, 10);
+    out.cage.add(roundBox(0.1, 0.008, 0.12, 0.002, 1).translate(foot.x, foot.y, foot.z), false);
+    out.cage.add(roundBox(0.12, 0.012, 0.13, 0.003, 1).translate(leg * s, floor + 0.016, z));
+    for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      out.interior.add(new THREE.CylinderGeometry(0.0075, 0.0075, 0.01, 6).translate(leg * s + a * 0.044, floor + 0.026, z + b * 0.048));
+      out.interior.add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.009, 6).translate(foot.x + a * 0.037, foot.y + 0.007, foot.z + b * 0.046));
+    }
+    // Weld beads where tubes meet, foam from the shoulder over the head with straps around it.
+    for (const [q, r] of [[V(node.x * s, node.y, z), R * 1.32], [V(leg * s, hoop.y, z), R * 1.25]]) out.cage.add(new THREE.SphereGeometry(r, 14, 8).translate(q.x, q.y, q.z));
+    const soft = new THREE.CatmullRomCurve3([hoopPts[2].clone().lerp(hoopPts[3], 0.3), hoopPts[3].clone().lerp(hoopPts[2], 0.22)].map((q) => V(q.x * s, q.y, q.z)));
+    const over = new THREE.CatmullRomCurve3([0.1, 0.4, 0.7, 1].map((t) => { const x = (xt - 0.08) * (1 - t) + 0.06 * t; return V(x * s, top(x) - 0.004, z); }));
+    for (const [c, n] of [[soft, 3], [over, 5]]) {
+      out.interior.add(new THREE.TubeGeometry(c, 8, 0.029, 12));
+      const tan = V(0, 0, 0), up = V(0, 1, 0);
+      for (let k = 0; k <= n; k++) { const t = k / n, end = k === 0 || k === n, turn = new THREE.Quaternion().setFromUnitVectors(up, c.getTangentAt(t, tan)), q = c.getPointAt(t); out[end ? 'interior' : 'seatAccent'].add(new THREE.CylinderGeometry(end ? 0.027 : 0.0298, end ? 0.027 : 0.0298, end ? 0.012 : 0.006, 12).applyQuaternion(turn).translate(q.x, q.y, q.z)); }
+    }
   }
 }
 
@@ -127,7 +220,7 @@ export function sportCabin(out, body, d, { seatZ, floor, look = 'sport', carpet 
   }));
   out[carpet].add(uv(shelf.build()));
   for (const x of [0.42, -0.42]) out.interior.add(new THREE.CylinderGeometry(0.075, 0.08, 0.016, 28).translate(x, body.topAt(0.42, z0 - 0.25) + 0.01, z0 - 0.23));
-  if (hoop) { out.cage.add(new THREE.CylinderGeometry(0.018, 0.018, wide * 2 - 0.1, 10).rotateZ(Math.PI / 2).translate(0, hoop.y, hoop.z)); return; }
+  if (hoop) { if (!LOOKS[look].sewn) out.cage.add(new THREE.CylinderGeometry(0.018, 0.018, wide * 2 - 0.1, 10).rotateZ(Math.PI / 2).translate(0, hoop.y, hoop.z)); return; } // a full cage brings its own bar
   // Three-point belts: from the pillar down behind each seat.
   for (const s of [1, -1]) {
     const path = new THREE.CatmullRomCurve3([[wide - 0.09, 1.13, seatZ - 0.16], [wide - 0.075, 0.95, seatZ - 0.12], [wide - 0.1, 0.7, seatZ - 0.06], [wide - 0.12, floor + 0.04, seatZ - 0.03]].map(([x, y, z]) => new THREE.Vector3(x * s, y, z)));

@@ -232,6 +232,25 @@ class Outline {
   }
 }
 
+/**
+ * Gives every vertex a normal, also where the ones of its faces cancelled out or the faces have no size. A normal without a
+ * length turns into NaN in the shader, and the bloom spreads one such pixel over the whole picture.
+ */
+export function mendNormals(pos, nrm, ix) {
+  for (let j = 0; j < nrm.length; j += 3) if (Math.abs(nrm[j]) + Math.abs(nrm[j + 1]) + Math.abs(nrm[j + 2]) < 1e-3) mendNormal(pos, nrm, ix, j / 3);
+}
+/** The normal of any face with a size at vertex v, else straight up. */
+function mendNormal(pos, nrm, ix, v) {
+  const n = ix ? ix.length : pos.length / 3, P = (k) => new THREE.Vector3().fromArray(pos, k * 3);
+  for (let i = 0; i < n; i += 3) {
+    const [a, b, c] = ix ? [ix[i], ix[i + 1], ix[i + 2]] : [i, i + 1, i + 2];
+    if (a !== v && b !== v && c !== v) continue;
+    const o = P(a), q = P(b).sub(o).cross(P(c).sub(o));
+    if (q.lengthSq() > 1e-16) { q.normalize().toArray(nrm, v * 3); return; }
+  }
+  nrm[v * 3] = 0; nrm[v * 3 + 1] = 1; nrm[v * 3 + 2] = 0;
+}
+
 /** Collects triangles for one material. */
 export class Bucket {
   constructor() { this.p = []; this.n = []; this.uv = []; this.i = []; }
@@ -242,6 +261,7 @@ export class Bucket {
   add(g, mirror = false) {
     // Straight from the arrays: a car sends some 200000 vertices through here.
     const pos = g.attributes.position.array, nrm = g.attributes.normal.array, uv = g.attributes.uv?.array, ix = g.index?.array, n = ix ? ix.length : pos.length / 3, { p, n: N, uv: U, i: I } = this;
+    mendNormals(pos, nrm, ix);
     for (const k of mirror ? [1, -1] : [1]) {
       const base = p.length / 3, one = k > 0 ? 1 : 2, two = 3 - one;
       for (let j = 0, q = p.length; j < pos.length; j += 3) { p[q++] = pos[j] * k; p[q++] = pos[j + 1]; p[q++] = pos[j + 2]; }

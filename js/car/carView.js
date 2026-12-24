@@ -17,7 +17,7 @@ const DEFAULT_COLOR = { kaido86: '#e8e4da', brawlerV8: '#c2181b', raijinGt: '#0f
 const LEAN_MAX = 0.02;                       // rad of extra body lean on top of the simulated one
 const TUCK = 0.012;                          // m a compressed tire may rise into its arch before the body rides up
 /** Head lamp centre per car in model space: [x (each side), height, z forward]. Tail lamps sit mirrored at the back. */
-export const LAMPS = { kaido86: [0.6, 0.62, 1.98], brawlerV8: [0.66, 0.64, 2.25], raijinGt: [0.66, 0.655, 2.11] };
+export const LAMPS = { kaido86: [0.575, 0.637, 2.0], brawlerV8: [0.66, 0.64, 2.25], raijinGt: [0.66, 0.655, 2.11] };
 /** m the light stands behind the lamp centres, so a wall at the bumper is still in front of it. The own car throws no shadow in it. */
 const BEAM_BACK = 0.6;
 export const LENS_OFF = 0.55, LENS_ON = 3.2;
@@ -155,6 +155,7 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
       cockpit.update(car, dt);
       figure?.update(car, dt);
       drops.update(dt, inCockpit ? this.rain : 0, car.speed);
+      model.showWipers(!drops.mesh.visible);
       wear.update(car, dt, this.road);
       showWear();
       inv.copy(group.quaternion).invert();

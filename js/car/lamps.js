@@ -127,14 +127,14 @@ export function tailLamp(k, cut, depth = 0.03, dish = 0) {
 
 /**
  * Moulded lens with ribs: lies `off` above the skin over the four corners [s, y] (inner low, outer low, outer high,
- * inner high), its edge rolls in by `edge`. `ribs` upright flutes, or lying ones with `lying`. `rect` is the part
+ * inner high), its edge rolls in by `edge` (0: a plain sheet with fewer triangles, for a lens in its own rim). `ribs` upright flutes, or lying ones with `lying`. `rect` is the part
  * [u0, v0, u1, v1] of the lamp picture it shows.
  */
 export function ribbed(k, bucket, c, { off = 0.001, ribs = 24, amp = 0.0012, lying = false, rear = false, edge = 0.007, rect = [0, 0, 1, 1] } = {}) {
   const { body, out } = k, L = body.outline.length, at = new THREE.Vector3(), n = new THREE.Vector3(), lip = [0, 0.004, 0.012, 0.03];
-  const nu = (lying ? 14 : ribs * 4) + 7, nv = (lying ? ribs * 4 : 6) + 7;
+  const ends = edge ? 7 : 1, nu = (lying ? (edge ? 14 : 10) : ribs * 4) + ends, nv = (lying ? ribs * 4 : 6) + ends;
   /** Even steps with a few close ones at both ends for the rolled edge. */
-  const step = (i, m) => (i < 4 ? lip[i] : i > m - 5 ? 1 - lip[m - 1 - i] : 0.03 + 0.94 * (i - 3) / (m - 7));
+  const step = (i, m) => (!edge ? i / (m - 1) : i < 4 ? lip[i] : i > m - 5 ? 1 - lip[m - 1 - i] : 0.03 + 0.94 * (i - 3) / (m - 7));
   const g = proGrid(nu, nv, (a, b) => {
     const u = step(Math.round(a * (nu - 1)), nu), v = step(Math.round(b * (nv - 1)), nv), s = (c[0][0] * (1 - u) + c[1][0] * u) * (1 - v) + (c[3][0] * (1 - u) + c[2][0] * u) * v, y = (c[0][1] * (1 - u) + c[1][1] * u) * (1 - v) + (c[3][1] * (1 - u) + c[2][1] * u) * v;
     const d = Math.min(u, 1 - u, v, 1 - v), roll = edge * (1 - Math.min(1, d / 0.012)) ** 2, rib = amp * Math.abs(Math.sin(Math.PI * ribs * (lying ? v : u)));
@@ -147,20 +147,46 @@ export function ribbed(k, bucket, c, { off = 0.001, ribs = 24, amp = 0.0012, lyi
   out[bucket].add(g, true);
 }
 
+/** Black frame around a lamp or grille that sits `set` behind the skin: a wall from the back, a rolled front edge, a short way in. */
+export function bezel(k, cut, set, { wide = 0.005, deep = 0.05 } = {}) {
+  k.out.trim.add(k.body.loft(cut, [[1, -set - deep, wide], [1, -set + 0.001, wide], [1, -set + 0.003, wide * 0.6], [1, -set + 0.0025, 0], [1, -set, -0.001], [1, -set - 0.008, -0.0015]]), true);
+}
+
 /**
- * Rectangular headlamp of the eighties: a metal box with a square-cut reflector, a bulb behind a small shield and a
- * ribbed cover glass. `c` as in ribbed(); `bulb` is the radius of the bulb shield.
+ * One cell of a moulded lamp: a lens with a raised rim and a ribbed face a little lower, `set` behind the skin. The other
+ * arguments as for ribbed(); clear() closes a row of cells with one pane.
  */
-export function boxLamp(k, c, { depth = 0.055, round = 0.012, ribs = 26, bulb = 0.02 } = {}) {
+export function lensCell(k, bucket, c, { set = 0.01, rear = false, rect = [0, 0, 1, 1], ...ribs } = {}) {
+  const { body, out } = k, L = body.outline.length, a = Math.min(...c.map((p) => p[0])), b = Math.max(...c.map((p) => p[0])), y0 = Math.min(...c.map((p) => p[1])), y1 = Math.max(...c.map((p) => p[1]));
+  const rim = body.loft({ rear, round: 0.004, pts: c }, [[1, -set - 0.02], [1, -set, -0.0003], [1, -set + 0.0014, -0.0014], [1, -set + 0.0014, -0.0032], [1, -set - 0.0003, -0.0068]], { flat: true }), uv = rim.attributes.uv;
+  for (let i = 0; i < uv.count; i++) { const s = uv.getX(i); uv.setXY(i, rect[0] + (rect[2] - rect[0]) * ((rear ? L - s : s) - a) / (b - a), rect[1] + (rect[3] - rect[1]) * (uv.getY(i) - y0) / (y1 - y0)); }
+  out[bucket].add(rim, true);
+  const cs = (a + b) / 2, cy = (y0 + y1) / 2, e = 0.0018;
+  ribbed(k, bucket, c.map(([s, y]) => [s + (s < cs ? e : -e), y + (y < cy ? e : -e)]), { off: -set - 0.002, rear, rect, edge: 0, ...ribs });
+}
+
+/** Clear pane over an opening or a row of lamp cells, `set` behind the skin: a thin mirror film. */
+export function clear(k, cut, set) {
+  k.out.lens.add(k.body.loft(cut, [[1, -set], [0.75, -set], [0.5, -set], [0.25, -set], [0.02, -set]], { smooth: true }), true);
+}
+
+/**
+ * Square headlamp in its own black frame, all of it behind the edge of the skin: frame, bright rim, square-cut reflector with a
+ * projector in the middle, fluted glass. `c` as in ribbed(), `set` metres behind the skin, `r` radius of the projector.
+ */
+export function squareLamp(k, c, { set = 0.011, depth = 0.07, round = 0.008, ribs = 30, r = 0.034 } = {}) {
   const { body, out } = k, cut = { pts: c, round }, at = new THREE.Vector3(), n = new THREE.Vector3();
   const s0 = (c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4, y0 = (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4;
-  out.chrome.add(body.loft(cut, [[1.0, -0.014], [1.0, 0.0005], [0.985, 0.0015], [0.97, -0.004]]), true);
-  const rows = [[0.97, -0.004], [0.95, -depth * 0.3], [0.86, -depth * 0.6], [0.7, -depth * 0.82], [0.48, -depth * 0.95], [0.04, -depth]], g = body.loft(cut, rows), uv = g.attributes.uv;
-  for (let i = 0; i < uv.count; i++) { const a = uv.getX(i) * Math.PI * 2, r = rows[Math.round(uv.getY(i) * (rows.length - 1))][0]; uv.setXY(i, CELL.left + Math.cos(a) * r * HALF[0], MID + Math.sin(a) * r * HALF[1]); }
+  bezel(k, cut, set, { wide: 0.009 });
+  out.chrome.add(body.loft(cut, [[1, -set - 0.004, -0.0015], [1, -set - 0.005, -0.0045], [1, -set - 0.012, -0.0052]]), true);
+  const rows = [[1, -0.012, -0.005], [0.93, -depth * 0.35], [0.82, -depth * 0.62], [0.66, -depth * 0.84], [0.45, -depth * 0.96], [0.04, -depth]], g = body.loft(cut, rows.map(([a, off, m]) => [a, off - set, m ?? 0])), uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) { const a = uv.getX(i) * Math.PI * 2, q = rows[Math.round(uv.getY(i) * (rows.length - 1))][0]; if (q > 0.9) uv.setXY(i, q === 1 ? 0.12 : 0.5, STRIP); else uv.setXY(i, CELL.left + Math.cos(a) * q * HALF[0], MID + Math.sin(a) * q * HALF[1]); }
   out.head.add(g, true);
-  body.wall(s0, y0, -depth * 0.96, at); body.wallNormal(s0, y0, n);
+  body.wall(s0, y0, -set - depth * 0.36, at); body.wallNormal(s0, y0, n);
   const yaw = Math.atan2(n.x, n.z), put = (q) => place(q, at, yaw);
-  out.chrome.add(put(turned([[bulb, 0.022], [bulb * 0.96, 0.026], [bulb * 0.5, 0.031], [0.001, 0.032]], 'left', bulb, 20)), true);
-  out.head.add(put(turned(dome(bulb * 0.62, 0, bulb * 0.9, 5), 'right', bulb, 16)), true);
-  ribbed(k, 'lens', c.map(([s, y]) => [s + (s0 - s) * 0.02, y + (y0 - y) * 0.03]), { off: -0.0005, ribs, amp: 0.0016, edge: 0.003 });
+  out.chrome.add(put(turned([[r, -depth * 0.5], [r, 0.004], [r * 0.95, 0.006], [r * 0.88, 0.002], [r * 0.8, -0.012]], 'left', r)), true);
+  out.trim.add(put(turned([[r * 0.82, -0.012], [r * 0.78, -0.004], [r * 0.7, -0.003]], 'left', r)), true);
+  out.head.add(put(turned(dome(r * 0.72, -0.005, r * 0.36), 'right', r * 0.72)), true);
+  ribbed(k, 'lens', c.map(([s, y]) => [s + (s < s0 ? 0.002 : -0.002), y + (y < y0 ? 0.002 : -0.002)]), { off: -set - 0.003, ribs, amp: 0.0014, edge: 0 });
 }
+

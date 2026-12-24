@@ -41,13 +41,19 @@ const PASSES = {
  */
 export const BLOOM_MAX = 8;
 
-/** Patch the high-pass shader of an UnrealBloomPass so its input luminance is capped at BLOOM_MAX. Call before the first render. */
+/**
+ * Patch the high-pass shader of an UnrealBloomPass so its input luminance is capped at BLOOM_MAX and a pixel that is not a
+ * number stays out: the blur would spread it over the whole picture. Call before the first render.
+ */
 export function capBloomInput(bloom) {
   const hp = bloom.materialHighPassFilter;
   const from = 'vec4 texel = texture2D( tDiffuse, vUv );';
   if (!hp.fragmentShader.includes(from)) throw new Error('UnrealBloomPass high-pass shader changed: bloom cap not applied');
   hp.defines = { ...hp.defines, BLOOM_MAX: BLOOM_MAX.toFixed(1) };
-  hp.fragmentShader = hp.fragmentShader.replace(from, from + '\n\t\t\ttexel.rgb *= min( 1.0, BLOOM_MAX / max( luminance( texel.rgb ), 1e-4 ) );');
+  hp.fragmentShader = hp.fragmentShader.replace(from, `${from}
+			float bright = luminance( texel.rgb );
+			if ( isnan( bright ) || isinf( bright ) ) texel.rgb = vec3( 0.0 );
+			else texel.rgb *= min( 1.0, BLOOM_MAX / max( bright, 1e-4 ) );`);
   hp.needsUpdate = true;
   return bloom;
 }
