@@ -19,10 +19,11 @@ const STICKS = {
   kaido86: { foot: [-0.034, 0.002, 0.6], knob: [0.226, -0.0487], pose: 'knob' },
   brawlerV8: { foot: [-0.028, 0.003, 0.6], knob: [0.17, -0.033], pose: 'tee' },
   raijinGt: { foot: [-0.018, 0.0135, 0.55], knob: [0.1538, -0.0312], pose: 'knob' },
+  valkor: { foot: [-0.018, 0.001, 0.55], knob: [0.1258, -0.0256], pose: 'knob' },
 };
 
-/** Foot of the handbrake lever: on the console, on the driver's side, beside the seat. */
-export const brakePivot = (seat) => new THREE.Vector3(0.13, seat.floor + seat.consoleH, seat.seatZ + 0.48);
+/** Foot of the handbrake lever: on the console, on the driver's side, beside the seat. The ways of the hand (driverHands.js) fit a foot up to 174 mm behind the wheel; where the seat is further back (Valkor) it stands 164 mm behind it. */
+export const brakePivot = (seat) => new THREE.Vector3(0.13, seat.floor + seat.consoleH, seat.wheel.z - seat.seatZ - 0.48 > 0.2 ? seat.wheel.z - 0.164 : seat.seatZ + 0.48);
 
 /** Middle of the grip of the handbrake, space of the lever. */
 export const brakeGrip = () => new THREE.Vector3(0, BRAKE_LEN - 0.04, 0);

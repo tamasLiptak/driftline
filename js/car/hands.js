@@ -33,6 +33,7 @@ const LOOK = {
   kaido86: { suit: '#34476a', cuff: '#1c1d21', glove: '#3a3c42', panel: '#62656c', stripe: null },
   brawlerV8: { suit: '#25262b', cuff: '#18191c', glove: '#2f3136', panel: '#d06a1c', stripe: '#d06a1c' },
   raijinGt: { suit: '#1d2740', cuff: '#15171c', glove: '#31353d', panel: '#27559f', stripe: '#27559f' },
+  valkor: { suit: '#232427', cuff: '#141517', glove: '#2c2d30', panel: '#c25a1c', stripe: '#c25a1c' },
 };
 
 /** Collects skinned geometry in rest (mesh) space with up to two bones per vertex. */

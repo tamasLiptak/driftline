@@ -254,7 +254,7 @@ function drive(id) {
   const { uniforms: light } = cabinLight(seat); // shared by the whole cabin
   return { seat, cockpit, car, brake, step, put, gloves, sleeves, inRim, inBrake, deepest, light };
 }
-const IDS = ['raijinGt', 'kaido86', 'brawlerV8'];
+const IDS = ['raijinGt', 'kaido86', 'brawlerV8', 'valkor'];
 
 test('the gear lever: at rest its geometry stands as it is stored, and its foot does not move', () => {
   for (const id of IDS) {

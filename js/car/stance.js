@@ -5,6 +5,7 @@ export const STANCE = {
   kaido86:   { drop: 0.045, spacer: [0.022, 0.027], camber: [0.06, 0.045] },  // m, m per side, rad
   brawlerV8: { drop: 0.04,  spacer: [0.05, 0.06],   camber: [0.07, 0.05] },
   raijinGt:  { drop: 0.03,  spacer: [0.042, 0.054], camber: [0.065, 0.045] },
+  valkor:    { drop: 0.03,  spacer: [0.002, 0.004], camber: [0.055, 0.04] },
 };
 
 /** Stance of car `id`; unknown ids get the Kaido's. */

@@ -9,6 +9,6 @@ export const STYLES = {
   // Narrow pass (9 m, 1 m runoff): the simple driver leaves little room, so the clean settings are listed.
   'kurogane-pass': {
     grip: [...grip([12], 7), ...grip([11], 8), ...grip([10], 5), ...grip([9], 8)],
-    drift: [...drift([30], [10], 7), ...drift([30], [11], 5), ...drift([25], [10], 7)],
+    drift: [...drift([30], [10], 7), ...drift([30], [11], 5), ...drift([25], [10, 11], 7)],
   },
 };

@@ -139,7 +139,7 @@ test('smoke: at most MAX_LAMPS lamps, dark ones do not count', () => {
   assert.match(smoke.mesh.material.vertexShader, /left = max\(0\.0, 1\.0 - d2 \* uLampPos\[i\]\.w\);\s*if \(left <= 0\.0\) continue;/);
 });
 
-const lampOf = { kaido86: [0.6, 0.62, 1.98], raijinGt: [0.66, 0.655, 2.11] };
+const lampOf = { kaido86: [0.6, 0.62, 1.98], raijinGt: [0.66, 0.655, 2.11], valkor: [0.7, 0.66, 2.12] };
 const lit = (list) => list.filter((l) => l.power > 0);
 const street = (x, intensity = 70) => ({ intensity, position: V(x, 6.7, 0) });
 

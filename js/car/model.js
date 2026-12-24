@@ -10,25 +10,31 @@ import { cabinLight } from './cabinMaterial.js';
 import { buildBrawler } from './bodyBrawler.js';
 import { buildKaido } from './bodyKaido.js';
 import { buildRaijin } from './bodyRaijin.js';
+import { buildValkor } from './bodyValkor.js';
 import { rollCage, sportCabin } from './seats.js';
 import { bodyOf, finishOf } from './build.js';
+
+/** Height of the skin at the very end of the tail. */
+const tailTop = (d) => (d.topY ? d.topY : d.deck.at(-1).top)[d.topY ? d.topY.length - 1 : 0][1];
 
 /** Boxes that close the car from below and behind the wheels. */
 function underbody(b, d) {
   const inner = d.size.trackWidth / 2 - d.tireWidth / 2 - 0.05;
   const zF = d.outline[0][1], zR = d.outline[d.outline.length - 1][1], lo = d.sill - 0.02;
   const box = (w, y0, y1, z0, z1) => b.add(new THREE.BoxGeometry(w * 2, y1 - y0, z1 - z0).translate(0, (y0 + y1) / 2, (z0 + z1) / 2));
-  const core = d.topY[d.topY.length - 1][1] - 0.12;
+  const core = tailTop(d) - 0.12;
   // `tailSill`: height of the underside behind the rear wheels, for a tail whose lower edge is all in view.
-  const wide = d.halfWidth - 0.1, gap = d.arch + 0.02;
+  // `tuck`: how much narrower the ends are, [front, rear], for a body with strongly rounded corners. `hollow`: depth of a hollow in the tail.
+  // `bow`: [height, distance from the tip of the nose] of the core under a bonnet that falls away early.
+  const wide = d.halfWidth - 0.1, gap = d.arch + 0.02, tuck = d.tuck ?? [0, 0];
   if (d.floor) { // an open cabin: the core is low between the bulkhead and the rear shelf
-    box(inner, lo, core, d.axle - d.arch - 0.12, zF - 0.16);
+    box(inner, lo, d.bow ? d.bow[0] : core, d.axle - d.arch - 0.12, zF - (d.bow ? d.bow[1] : 0.16));
     box(inner, lo, d.floor, d.tailSill ? -d.axle - gap : zR + 0.16, d.axle - d.arch - 0.12);
-    box(inner, d.floor, core, zR + 0.16, -d.axle + d.arch - 0.24);
+    box(inner, d.floor, core, zR + 0.16 + (d.hollow ?? 0), -d.axle + d.arch - 0.24);
   } else box(inner, lo, core, zR + 0.16, zF - 0.16);
-  box(wide - 0.08, lo, 0.45, d.axle + gap, zF - 0.2);
+  box(wide - 0.08 - tuck[0], lo, 0.45, d.axle + gap, zF - 0.2);
   box(wide, lo, Math.min(0.45, (d.floor ?? 1) - 0.01), -d.axle + gap, d.axle - gap);
-  box(wide - 0.06, d.tailSill ?? lo, 0.45, zR + 0.2, -d.axle - gap);
+  box(wide - 0.06 - tuck[1], d.tailSill ?? lo, 0.45, zR + 0.2 + (d.hollow ?? 0), -d.axle - gap);
 }
 
 /**
@@ -38,7 +44,7 @@ function underbody(b, d) {
  */
 function interior(out, body, cabin, d, id) {
   const belt = body.topAt(0, -0.3), seatZ = d.cabin.top.a[1] - 0.42, head = d.size.height;
-  const floor = d.floor ?? d.topY[d.topY.length - 1][1] - 0.12; // top of the dark core under the cabin
+  const floor = d.floor ?? tailTop(d) - 0.12; // top of the dark core under the cabin
   sportCabin(out, body, d, { seatZ, floor, ...CABIN[id].seats });
   if (id === 'kaido86') rollCage(out, { cabin, belt, floor, z: seatZ - 0.22, hoop: { y: floor + 0.5, z: seatZ - 0.22 }, tail: seatZ - 0.9 });
   return seatMeasures(body, cabin, d, belt, seatZ, head, floor);
@@ -109,12 +115,14 @@ const CABIN = {
   kaido86: { glow: 'kaidoTailGlow', headGlow: 'lampHeadGlow', fabric: 'check', cloth: '#ffffff', accent: '#a8251d', cage: '#a8251d', seats: { look: 'retro', carpet: 'interior', belts: 'harness' } },
   brawlerV8: { glow: 'brawlerTailGlow', headGlow: 'lampHeadGlow', fabric: 'suede', cloth: '#3b3d43', accent: '#c9641c', cage: '#3a3e43', seats: { look: 'muscle', carpet: 'interior', belts: 'harness' } },
   raijinGt: { glow: 'raijinTailGlow', headGlow: 'lampHeadGlow', fabric: 'suede', cloth: '#353c4a', accent: '#2a63bd', cage: '#3a3e43', seats: {} },
+  valkor: { glow: 'valkorTailGlow', headGlow: 'lampHeadGlow', fabric: 'leather', cloth: '#b4531c', accent: '#1b1c1f', cage: '#3a3e43', seats: { look: 'modern', carpet: 'interior' } },
 };
 
 const BUILD = {
   kaido86: buildKaido,
   brawlerV8: buildBrawler,
   raijinGt: buildRaijin,
+  valkor: buildValkor,
 };
 
 let blank = null;
@@ -215,7 +223,7 @@ export function buildModel(spec, color, livery = false, parts) {
     lampAmber: M(S, { color: '#e07a16', emissive: '#a34a00', emissiveIntensity: 0.25, roughness: 0.3 }),
     cooler: M(S, { color: '#8d9297', map: tex.cooler ?? null, roughness: 0.45, metalness: 0.5 }),
     plate: M(S, { map: tex.plate ?? tex.sticker ?? null, roughness: 0.5 }),
-    sticker: paint,   // livery stickers: Kaido and Raijin on the paint atlas; the cockpit lining must not copy them (it would cover the windscreen banner)
+    sticker: paint,   // livery stickers: Kaido, Raijin and Valkor on the paint atlas; the cockpit lining must not copy them (it would cover the windscreen banner)
     glass: M(S, { color: '#0a0d0f', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.4, side: THREE.FrontSide, depthWrite: false }),
     lens: M(S, { color: '#ffffff', roughness: 0.04, metalness: 1, transparent: true, opacity: 0.17, envMapIntensity: 1.3, side: THREE.FrontSide, depthWrite: false }), // clear lamp cover: a thin mirror film, so only its reflections show
     interior: cabinMat('leather', { color: '#2a2c31' }),

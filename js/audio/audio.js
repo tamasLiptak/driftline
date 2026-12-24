@@ -20,7 +20,7 @@ const CHIRP = { on: 0.3, off: 0.1, gap: 0.45, level: 0.5 };
 /** Damp tarmac still squeals a little; how much of the dry squeal is left. */
 const DAMP_SQUEAL = 0.3;
 /** Per engine: where the cabin booms (Hz), and the gear change (pitch and level of its thud and clunk). */
-const CABIN = { four: { boom: 150, shift: [1.2, 0.85] }, six: { boom: 125, shift: [1, 1] }, v8: { boom: 95, shift: [0.78, 1.3] } };
+const CABIN = { four: { boom: 150, shift: [1.2, 0.85] }, six: { boom: 125, shift: [1, 1] }, twin: { boom: 105, shift: [0.9, 1.25] }, v8: { boom: 95, shift: [0.78, 1.3] } };
 const GRAIN_AHEAD = 0.1;   // s of squeal grains scheduled ahead of the audio clock
 const GRAIN_RATE = [0.7, 1.3]; // playback rate range of the squeal recording (before per-grain jitter)
 

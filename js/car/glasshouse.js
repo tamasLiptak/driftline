@@ -66,6 +66,21 @@ export function buildGlasshouse(body, c) {
     const tx = X(i + 8) - X(i - 8), tz = Z(i + 8) - Z(i - 8), l = Math.hypot(tx, tz) || 1;
     nx[i] = -tz / l; nz[i] = tx / l;
   }
+  // `roll`: the walls run on along their slope into the roof instead of standing up into a round of 90 degrees. They end `fillet` before
+  // the line where they would meet the roof; edge() is the arc from there onto it.
+  let edge = null;
+  if (c.roll) {
+    const ex = Float64Array.from(top.x), ez = Float64Array.from(top.z);
+    for (let i = 0; i <= N; i++) {
+      const y = roofAt(ex[i], ez[i]), dx = ex[i] - base.x[i], dy = y - y0[i], dz = ez[i] - base.z[i], k = r / Math.hypot(dx, dy, dz);
+      top.x[i] = ex[i] - dx * k; top.z[i] = ez[i] - dz * k; y1[i] = y - dy * k;
+    }
+    edge = (i, g, out) => {
+      const k = i > N ? 2 * N - i : Math.abs(i), a = Math.min(N - 1, Math.floor(k)), f = k - a, mix = (v) => v[a] + (v[a + 1] - v[a]) * f, x = mix(ex), z = mix(ez);
+      const qx = x - mix(nx) * r, qz = z - mix(nz) * r, s = (1 - g) ** 2, m = 2 * g * (1 - g), e = g * g;
+      return out.set((s * mix(top.x) + m * x + e * qx) * (k === i ? 1 : -1), s * mix(y1) + m * roofAt(x, z) + e * roofAt(qx, qz), s * mix(top.z) + m * z + e * qz);
+    };
+  }
   const point = (i, t, out) => {
     const flip = i < 0 || i > N ? -1 : 1, k = i < 0 ? -i : i > N ? 2 * N - i : i, a = Math.min(N - 1, Math.floor(k)), f = k - a, mix = (v) => v[a] + (v[a + 1] - v[a]) * f;
     const bx = mix(base.x), bz = mix(base.z), by = mix(y0), swell = c.bulge * 4 * t * (1 - t);
@@ -186,7 +201,7 @@ export function buildGlasshouse(body, c) {
     normal(i, 1, sideways);
     for (let j = 0; j <= ROUND; j++) {
       const g = j / ROUND * Math.PI / 2, k = r * (1 - Math.cos(g));
-      p.set(x - mx * k, 0, z - mz * k); p.y = roofAt(p.x, p.z) - r + r * Math.sin(g);
+      if (edge) edge(i, j / ROUND, p); else { p.set(x - mx * k, 0, z - mz * k); p.y = roofAt(p.x, p.z) - r + r * Math.sin(g); }
       put(out.paint, p, n.copy(sideways).multiplyScalar(Math.cos(g)).addScaledVector(roofNormal(p.x, p.z, up), Math.sin(g)).normalize());
     }
     const qx = p.x, qz = p.z, end = clamp(qz, zRear, zFront);
@@ -196,7 +211,7 @@ export function buildGlasshouse(body, c) {
 
   const half = holes[0].line, edgeAt = (l, pick) => pick(...l.filter((q) => q[1] > 0.3 && q[1] < 0.7).map((q) => q[0]));
   const front = edgeAt(S.line, Math.min), span = post.w / 2 / (point(foot[0] + 1, 0.5, v1).distanceTo(point(foot[0], 0.5, v2)) || 1), cut = (foot[0] + head[0]) / 2;
-  return { paint: out.paint.build(), trim: out.trim.build(), glass: out.glass.build(), base: Array.from(base.x, (x, i) => [x, base.z[i]]), roofAt, point, columns: N, sideColumn: A + COUNT[1] * 0.3,
+  return { paint: out.paint.build(), trim: out.trim.build(), glass: out.glass.build(), base: Array.from(base.x, (x, i) => [x, base.z[i]]), roofAt, point, edge, columns: N, sideColumn: A + COUNT[1] * 0.3,
     pillarA: [edgeAt(half, Math.max), front], windows: [[front, cut - span], [cut + span, edgeAt(S.line, Math.max)]], height: [tLow, tHigh] };
 }
 

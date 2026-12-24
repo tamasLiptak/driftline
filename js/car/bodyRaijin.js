@@ -10,7 +10,7 @@ import { decal, banner, cowl, openTop, plainUv, wingSection, skinUv, recess, sco
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 /** Flat plate of thickness `t` standing upright along the car, outline [[z, y], ...], its edges broken; middle at x. */
-function plate(x, t, pts, round = 0) {
+export function plate(x, t, pts, round = 0) {
   const s = new THREE.Shape(), n = pts.length, cut = Math.min(0.0015, t / 4);
   pts.forEach((p, i) => {
     const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n], to = (q) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]), k = Math.min(0.48, round / l); return [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]; }, [u, v] = [to(a), to(b)];
@@ -81,7 +81,7 @@ function wipers(k) {
 }
 
 /** Door handle: a lever in body colour across a hollow that is cut into the door (cut `handle`). */
-function handles(k, cut) {
+export function handles(k, cut) {
   const { body, out } = k, s = cut.pts.map((p) => p[0]), y = cut.pts.map((p) => p[1]), mid = (y[0] + y[2]) / 2;
   out.paint.add(skinUv(body.loft(cut, [[1, 0], [0.97, -0.004], [0.9, -0.013], [0.78, -0.019], [0.4, -0.022], [0.02, -0.022]], { flat: true }), body, (a, b) => [a, b]), true);
   const n = 18, lever = proSweep(n, 12, (i, j) => {
@@ -106,7 +106,7 @@ function plateRecess(k, cut) {
 }
 
 /** Two openings in the bonnet with painted slats that rise to the rear, so the air leaves backwards; the black below them goes into `bonnetParts`. */
-function louvres(k, x0, x1, z0, z1, n = 5) {
+export function louvres(k, x0, x1, z0, z1, n = 5) {
   const { body, out } = k, r = 0.012, deep = -0.017, e = 0.004, ring = [];
   for (const [cx, cz, a0] of [[x1 - r, z0 - r, 0], [x0 + r, z0 - r, 1], [x0 + r, z1 + r, 2], [x1 - r, z1 + r, 3]]) for (let i = 0; i <= 4; i++) { const a = (a0 + i / 4) * Math.PI / 2; ring.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]); }
   openTop(out.paint, ring);
@@ -137,9 +137,9 @@ function louvres(k, x0, x1, z0, z1, n = 5) {
 
 /**
  * Door mirrors: a painted cap over a black base with a gap line between them, flat below and with a hard lower edge, on a foot
- * that stands on the door. (x, y, z): middle of the glass, which faces the driver.
+ * that stands on the door. (x, y, z): middle of the glass, which faces the driver. `cap`: bucket of the upper half.
  */
-function mirrors(k, x, y, z) {
+export function mirrors(k, x, y, z, cap = 'paint') {
   const { body, out } = k, split = -0.03, N = 11, C = 5;
   // Seen from behind, outward to the right: [out, up, radius of the corner].
   const shape = [[-0.098, -0.05, 0.012], [0.07, -0.056, 0.014], [0.1, -0.022, 0.03], [0.088, 0.05, 0.026], [-0.074, 0.06, 0.026], [-0.103, 0.0, 0.03]];
@@ -164,7 +164,7 @@ function mirrors(k, x, y, z) {
     const t = i / (N - 1) * 0.985, [px, py] = pts[j], r = Math.cos(t * Math.PI / 2) ** 0.5;
     return [-0.02 + (px + 0.02) * (0.25 + 0.75 * r) * grow, h + (py - h) * r, long * Math.sin(t * Math.PI / 2)];
   });
-  out.paint.add(turn(plainUv(withUv(hull(half(split, 1), split, 1)), body)), true);
+  out[cap].add(turn(plainUv(withUv(hull(half(split, 1), split, 1)), body)), true);
   out.trim.add(turn(hull(half(split - 0.003, -1), split - 0.003, 0.985)), true);
   out.dark.add(turn(hull(outline.map(([a, b]) => [a * 0.95, split + (b - split) * 0.88]), split, 0.95, 0.094)), true); // what the gap shows
   out.trim.add(turn(proSweep(2, outline.length, (i, j) => [outline[j][0] * 0.975, outline[j][1] * 0.965, -0.011 * i - 0.0005])), true);

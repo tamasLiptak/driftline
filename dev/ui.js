@@ -17,7 +17,8 @@ const ui = document.getElementById('ui');
 const SPECS = {
   kaido86: { id: 'kaido86', name: 'Kaido 86', mass: 980, powerKw: 125, redline: 7600, driftEase: 0.9 },
   brawlerV8: { id: 'brawlerV8', name: 'Brawler V8', mass: 1680, powerKw: 338, redline: 6500, driftEase: 0.6 },
-  raijinGt: { id: 'raijinGt', name: 'Raijin GT', mass: 1380, powerKw: 180, redline: 7400, driftEase: 0.85 }
+  raijinGt: { id: 'raijinGt', name: 'Raijin GT', mass: 1380, powerKw: 180, redline: 7400, driftEase: 0.85 },
+  valkor: { id: 'valkor', name: 'Valkor', mass: 1620, powerKw: 320, redline: 7200, driftEase: 0.75 }
 };
 
 // --- fake track: a wobbly loop, 1 m per point ---------------------------------------------

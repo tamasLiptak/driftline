@@ -88,6 +88,19 @@ const RAW_SPECS = {
     grip: [1.0, 1.0], peakSlip: [0.175, 0.135], driftEase: 0.85,
     brakeG: 1.3, brakeBias: 0.635, dragCoef: 0.55, boostFade: [42, 63], // m/s
   },
+  valkor: {
+    id: 'valkor', name: 'Valkor',
+    mass: 1620, powerKw: 320, redline: 7200,
+    gears: [3.2, 2.08, 1.52, 1.16, 0.88], finalDrive: 3.54, reverseRatio: 3.1,
+    torqueCurve: [0.46, 0.66, 0.88, 0.98, 1, 1, 1, 0.99, 0.95, 0.88, 0.78], // two turbos: a broad plateau from low revs
+    engineInertia: 0.11, idle: 0.12, launchRpm: 0.42, engineFriction: 0.15,
+    maxSteer: 50 * DEG, wheelbase: 2.86, trackWidth: 1.62, wheelRadius: 0.33, wheelInertia: 1.37,
+    length: 4.8, width: 1.89, height: 1.41, clearance: 0.16,
+    cgHeight: 0.49, frontWeight: 0.52, gyration: { pitch: 1.4, yaw: 1.42, roll: 0.58 },
+    springFreq: [1.75, 1.8], damping: 0.42, travel: 0.21, antiRoll: [14500, 9300], rollCenter: 0.08,
+    grip: [1.0, 1.0], peakSlip: [0.17, 0.135], driftEase: 0.75,
+    brakeG: 1.35, brakeBias: 0.63, dragCoef: 0.68, boostFade: [46, 70], // m/s
+  },
 };
 
 /** All cars, by id. */
@@ -95,6 +108,7 @@ export const CAR_SPECS = {
   kaido86: defineCar(RAW_SPECS.kaido86),
   brawlerV8: defineCar(RAW_SPECS.brawlerV8),
   raijinGt: defineCar(RAW_SPECS.raijinGt),
+  valkor: defineCar(RAW_SPECS.valkor),
 };
 
 /**
@@ -105,7 +119,7 @@ export const PART_EFFECTS = deepFreeze({
   // Turbo: powerKw factor per car, and a factor per point of torqueCurve (0, 0.1 .. 1 of redline): lag below
   // 0.4, more from 0.5 up. defineCar() rescales the curve to the new power, so the absolute torque falls below
   // 0.4 of redline and rises by the power factor from 0.5 up.
-  turbo: { power: { kaido86: 1.18, brawlerV8: 1.11, raijinGt: 1.16 }, curve: [0.74, 0.76, 0.79, 0.82, 0.85, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05] },
+  turbo: { power: { kaido86: 1.18, brawlerV8: 1.11, raijinGt: 1.16, valkor: 1.1 }, curve: [0.74, 0.76, 0.79, 0.82, 0.85, 1.05, 1.05, 1.05, 1.05, 1.05, 1.05] },
   intake: { power: 1.03 },
   coilover: { springFreq: 1.15, damping: 1.1, antiRoll: 1.15, cgHeight: -0.015 }, // factors; cgHeight in m
   grip: { grip: [1.045, 1.045] }, // [front, rear] factors

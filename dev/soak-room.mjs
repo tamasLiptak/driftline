@@ -5,7 +5,7 @@ const root = pathToFileURL(process.cwd() + '/').href;
 const { createNetClient } = await import(root + 'js/net/client.js');
 const B = await import(root + 'js/car/build.js');
 const make = B.defaultBuild ?? B.stockBuild ?? (() => null);
-const CARS = ['kaido86', 'brawlerV8', 'raijinGt'], AT = [8, 14, 22, 35, 55, 100, 170];
+const CARS = ['kaido86', 'brawlerV8', 'raijinGt', 'valkor'], AT = [8, 14, 22, 35, 55, 100, 170];
 export default async (page) => {
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await page.run(`window.__g = { gaps: [], last: performance.now() }; const f = (t) => { __g.gaps.push(t - __g.last); __g.last = t; requestAnimationFrame(f); }; requestAnimationFrame(f)`);

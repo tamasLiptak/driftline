@@ -31,7 +31,7 @@ const { createCar } = await import('../js/physics/state.js');
 const { CAR_SPECS, buildSpec } = await import('../js/physics/specs.js');
 const { WHEELS, WHEEL_COLORS, defaultBuild } = await import('../js/car/build.js');
 
-const IDS = ['kaido86', 'brawlerV8', 'raijinGt'];
+const IDS = ['kaido86', 'brawlerV8', 'raijinGt', 'valkor'];
 const finite = (g) => {
   const a = g.attributes.position.array;
   for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false;
@@ -199,7 +199,7 @@ test('carView.setLook with the driven spec: the body sits COILOVER_DROP low what
 
 test('body parts: every variant swaps geometry in the same meshes and materials, moves the flames, never adds a light', async () => {
   const { BODY_SLOTS, bodyParts } = await import('../js/car/build.js');
-  const PIPES = { kaido86: { stock: 1, twin: 2, big: 1 }, brawlerV8: { stock: 2, quad: 4, center: 2 }, raijinGt: { stock: 1, twin: 2, quad: 4 } };
+  const PIPES = { kaido86: { stock: 1, twin: 2, big: 1 }, brawlerV8: { stock: 2, quad: 4, center: 2 }, raijinGt: { stock: 1, twin: 2, quad: 4 }, valkor: { stock: 4, big: 2, center: 4 } };
   for (const id of IDS) {
     const scene = new THREE.Scene();
     const view = createCarView(scene, CAR_SPECS[id], { build: defaultBuild(id) });

@@ -15,7 +15,7 @@ const { buildModel } = await import('../js/car/model.js');
 const { CAR_SPECS } = await import('../js/physics/specs.js');
 const { createDriverMesh } = await import('../js/car/driverShape.js');
 
-const CARS = ['raijinGt', 'kaido86', 'brawlerV8'];
+const CARS = ['raijinGt', 'kaido86', 'brawlerV8', 'valkor'];
 const models = Object.fromEntries(CARS.map((id) => [id, buildModel(CAR_SPECS[id], '#ffffff', true)]));
 const drivers = Object.fromEntries(CARS.map((id) => [id, createDriverMesh(id, models[id].seat)]));
 

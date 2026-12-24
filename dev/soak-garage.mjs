@@ -1,6 +1,6 @@
 // Developer tool: hangs and memory in the garage. Opens the bonnet, changes the car and starts races at bad moments, over and over.
 // Usage: node dev/play.mjs --script=dev/soak-garage.mjs   (about a minute). From round 2 on the counts must stay the same.
-const CARS = ['kaido86', 'brawlerV8', 'raijinGt'];
+const CARS = ['kaido86', 'brawlerV8', 'raijinGt', 'valkor'];
 export default async (page) => {
   await page.run(`window.__g = { max: 0, last: performance.now(), n: 0 }; const f = (t) => { const d = t - __g.last; __g.last = t; __g.n++; if (d > __g.max) __g.max = d; requestAnimationFrame(f); }; requestAnimationFrame(f);
     window.__btn = (row, k) => { const all = [...document.querySelectorAll('button')]; const r = [...document.querySelectorAll('*')].filter((e) => e.children.length && e.textContent.trim().startsWith(row) && e.querySelectorAll('button').length === 2).pop(); r?.querySelectorAll('button')[k]?.click(); return !!r; };

@@ -15,6 +15,7 @@ const CAR_INFO = {
   kaido86: { tag: 'Lightweight coupe', line: 'Light and forgiving. Easy to catch, happy at high revs.' },
   brawlerV8: { tag: 'Big-block muscle', line: 'Heavy with huge torque. Big, slow angles and lots of smoke.' },
   raijinGt: { tag: 'Straight-six coupe', line: 'Planted and quick. Turns in sharp and holds long, steady drifts.' },
+  valkor: { tag: 'Twin-turbo coupe', line: 'Wide, fast and full of grip. Push it hard, then it slides with authority.' },
 };
 // Bars are drawn against fixed scales, so the cars compare at a glance.
 const STATS = [

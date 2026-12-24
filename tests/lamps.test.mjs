@@ -77,7 +77,8 @@ test('the skin leaves the inside of every opening free and faces outwards around
         return best;
       }));
       const [, low] = body.uvWall(0, Math.min(...loop.map((p) => p[1]))), [, high] = body.uvWall(0, c[1]);
-      assert.ok(near > 0.7 * (high - low), `${id}: skin at the middle of an opening`);
+      const wide = (Math.max(...loop.map((p) => p[0])) - Math.min(...loop.map((p) => p[0]))) / 2; // an upright slit is narrower than high, a slanted one narrower still
+      assert.ok(near > Math.min(0.7 * (high - low), loop.centre ? 1 : 0.35 * wide), `${id}: skin at the middle of an opening`);
     }
     for (const g of parts.slice(2)) {
       const p = g.attributes.position, n = g.attributes.normal, ix = g.index, at = (i) => [p.getX(i), p.getY(i), p.getZ(i)];

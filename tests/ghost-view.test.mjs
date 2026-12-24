@@ -26,7 +26,7 @@ const { CAR_SPECS, buildSpec } = await import('../js/physics/specs.js');
 const { createCar } = await import('../js/physics/car.js');
 const { revealAll } = await import('../js/fx/warmup.js');
 
-const IDS = ['kaido86', 'brawlerV8', 'raijinGt'];
+const IDS = ['kaido86', 'brawlerV8', 'raijinGt', 'valkor'];
 const meshesOf = (root) => { const out = []; root.traverse((o) => o.isMesh && out.push(o)); return out; };
 const spawn = { pos: { x: 0, y: 0, z: 0 }, yaw: 0 };
 

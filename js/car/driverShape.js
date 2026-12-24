@@ -25,6 +25,7 @@ const bump = (x, at, w) => Math.exp(-(((x - at) / w) ** 2));
  */
 const LOOK = {
   raijinGt: { helmet: ['#b3b8c0', '#1b3f86', '#e6e9ee', '#15171c'], jacket: ['#2c2d31', '#2a3548', '#6c6e73'], glove: ['#4f4d4a', '#1d1c1d', '#1c3768'], belt: '#5a5d64', dash: ['#2c2f35', '#292b30'] },
+  valkor: { helmet: ['#2a2c30', '#0f5a40', '#c9ccd0', '#141517'], jacket: ['#232427', '#a8501c', '#6c6e73'], glove: ['#3a3a3c', '#161617', '#c25a1c'], belt: '#2a2b2e', dash: ['#1f2023', '#2a2b2e'] },
   kaido86: { helmet: ['#c9c4b7', '#a3221b', '#24262b', '#16171a'], jacket: ['#2e3846', '#7d7a70', '#1d242e'], glove: ['#878177', '#232225', '#7c1b17'], belt: '#a8251d', harness: true, dash: ['#24262a', '#33373e'] },
   brawlerV8: { helmet: ['#bdb4a2', '#c25512', '#1b1c20', '#17181b'], jacket: ['#2d2d30', '#55534f', '#1a1a1c'], glove: ['#765638', '#241d19', '#8f3f12'], belt: '#c9641c', harness: true, dash: ['#1d1e21', '#26272b'] },
 };
@@ -58,6 +59,12 @@ const HELMET_PAINT = {
     if (edge > -0.012) { over(c, h[1], smooth(-PIXEL, PIXEL, edge)); over(c, h[2], line(edge - 0.008, 0.0035, PIXEL)); over(c, h[3], line(edge + 0.0055, 0.0026, PIXEL)); }
     if (y > 0.05) over(c, h[2], line(x - 0.03, 0.006, PIXEL) * smooth(0.057, 0.064, y));
     if (z > 0 && y < -0.1) over(c, h[3], smooth(-0.104, -0.108, y) * smooth(0, 0.03, z));
+  },
+  // Dark grey, one broad green stripe off the middle line on each side between thin light ones, dark below the visor.
+  valkor(c, h, x, y, z) {
+    if (y > 0.02) { const top = smooth(0.02, 0.035, y), at = Math.abs(x) - 0.045 - 0.25 * Math.max(0, -z); over(c, h[1], line(at, 0.016, PIXEL) * top); over(c, h[2], line(at - 0.021, 0.0026, PIXEL) * top); }
+    const low = y + 0.07 - 0.1 * Math.min(0, z);
+    if (low < 0) over(c, h[3], smooth(PIXEL, -PIXEL, low));
   },
   // Eighties: warm white, a red band over the middle between two dark lines and one round the chin.
   kaido86(c, h, x, y, z) {
@@ -467,7 +474,7 @@ function steeringWheel(S, rest, bone) {
 /**
  * Edge of the dash, m [z from its rear edge, y from its top], from the top down into the dark; and the hood over the gauges, in their plane
  * (x to the left, y up, both from the middle of the dials): outline, z of its brow, height of the dials under the dash top (js/car/cockpit*.js);
- * dials: [x, y, radius]; flow: [z, m lower], where the hood runs out into the dash.
+ * dials: [x, y, radius]; flow: [z, m lower], where the hood runs out into the dash; lean: rad about x of that plane; rim: how far the brow reaches inward.
  */
 const circle = (n, from, to, at) => Array.from({ length: n }, (_, i) => at(from + (to - from) * i / (n - 1)));
 const hump = (s) => circle(6, s > 0 ? -0.1 : 1.95, s > 0 ? 1.95 : Math.PI + 0.1, (a) => [s * 0.073 + Math.cos(a) * 0.094, Math.sin(a) * 0.094]);
@@ -475,6 +482,9 @@ const DASH = {
   // Leather that rolls over its edge; a deep arch over three dials.
   raijinGt: { edge: [[-0.009, -0.01], [-0.013, -0.036], [0.008, -0.052], [0.004, -0.09], [0.02, -0.14], [0.07, -0.27]], sink: 0.03, brow: -0.056, flow: [0.21, 0.066],
     hood: circle(11, -0.06, Math.PI + 0.06, (a) => [Math.sign(Math.cos(a)) * Math.abs(Math.cos(a)) ** 0.8 * 0.164, Math.sin(a) * 0.1 - 0.004]), dials: [[0, 0, 0.056], [0.095, -0.006, 0.034], [-0.095, -0.006, 0.034]] },
+  // Low and wide: a soft roll over a slim band, one flat curved screen that stands on it.
+  valkor: { edge: [[0.052, -0.012], [0.046, -0.034], [0.034, -0.066], [0.011, -0.108], [-0.011, -0.14], [0.07, -0.25]], sink: 0.038, brow: -0.018, lean: 0.1, flow: [0.014, 0], rim: [0.985, 0.975],
+    hood: [[0.17, -0.066], [0.17, 0.06], [0.164, 0.066], [-0.499, 0.066], [-0.505, 0.06], [-0.505, -0.066]], dials: [[0.075, -0.022, 0.042], [-0.075, -0.022, 0.042], [-0.4, 0, 0.05]] },
   // Flat and boxy: a thick square edge with a tray under it, a wide box over the instruments.
   kaido86: { edge: [[-0.014, -0.006], [-0.016, -0.07], [0.034, -0.086], [0.03, -0.12], [0.02, -0.13], [0.07, -0.25]], sink: 0.03, brow: -0.058,
     hood: [[0.238, -0.03], [0.238, 0.088], [0.226, 0.1], [-0.226, 0.1], [-0.238, 0.088], [-0.238, -0.03]], dials: [[0, 0, 0.056], [0.095, 0, 0.034], [-0.095, 0, 0.034]] },
@@ -489,7 +499,7 @@ const UNDER = 0.01; // m, the dash under the outside of windscreen and pillars: 
 
 /** Dash, hood, dials and steering column, for cars without a cockpit: seen through the glass only, so in few triangles. */
 function dashboard(S, id, seat, hub, bone) {
-  const { dashTop, dashRear: R, cabin, wheel } = seat, { edge, sink, brow, hood, dials, bulge = 0, flow = [0.11, 0.02] } = DASH[id], TOP = dashTop - 0.016;
+  const { dashTop, dashRear: R, cabin, wheel } = seat, { edge, sink, brow, hood, dials, bulge = 0, flow = [0.11, 0.02], lean = -0.24, rim = [0.94, 0.93] } = DASH[id], TOP = dashTop - 0.016;
   const q = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3();
   /** Place under the glasshouse at column i and height y: [x, z]. */
   const under = (i, y) => {
@@ -534,10 +544,10 @@ function dashboard(S, id, seat, hub, bone) {
   const M = V.length + edge.length + 1, leather = swatch('dash'), panel = swatch('panel'), dial = swatch('dial'), still = () => [bone];
   S.loft(cols.length, M, (i, j) => section[i][j], (i, j) => (j > V.length + 2 && j < M - 1 ? panel() : leather()), still, (i, j) => (j < V.length ? 0.04 : j === M - 1 ? 1 : 0.2 + 0.75 * (j - V.length) / (edge.length - 1)));
   // Hood: over the dash and back to its brow, then inside to a dark plate with the dials.
-  const gauge = new THREE.Matrix4().makeRotationX(-0.24).setPosition(wheel.x, dashTop - sink, R - 0.02), on = (x, y, z) => { q.set(x, y, z).applyMatrix4(gauge); return [q.x, q.y, q.z]; };
+  const gauge = new THREE.Matrix4().makeRotationX(lean).setPosition(wheel.x, dashTop - sink, R - 0.02), on = (x, y, z) => { q.set(x, y, z).applyMatrix4(gauge); return [q.x, q.y, q.z]; };
   const tall = Math.max(...hood.map(([, y]) => y)), PLATE = -0.014;
   S.loft(4, hood.length, (i, j) => {
-    const [x, y] = hood[j], out = lerp(PLATE - 0.004, brow, smooth(-0.02, 0.5 * tall, y)), k = [1, 1, 0.94, 0.93][i];
+    const [x, y] = hood[j], out = lerp(PLATE - 0.004, brow, smooth(-0.02, 0.5 * tall, y)), k = [1, 1, ...rim][i];
     return on(x * k, y * k - (i ? 0 : flow[1]), [flow[0], out, out - 0.001, PLATE][i]);
   }, leather, still, (i) => [0.05, 0.1, 0.5, 1][i]);
   for (const [x, y, r] of dials) S.loft(2, 9, (i, j) => { const w = j / 9 * 2 * Math.PI; return on(x + Math.cos(w) * r, y + Math.sin(w) * r, PLATE + [0.004, -0.003][i]); }, dial, still, () => 0.45);

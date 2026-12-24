@@ -11,6 +11,7 @@ import { Mold, at, bent, bolts, createBayMaterial, rounded } from './engines/par
 import { brawler } from './engines/brawler.js';
 import { kaido } from './engines/kaido.js';
 import { raijin } from './engines/raijin.js';
+import { valkor } from './engines/valkor.js';
 
 /**
  * Engines by car id. An engine: { accent: colour of its silicone hoses, build(mold, frame, { turbo, intake }), wideCore?, slam? };
@@ -18,7 +19,7 @@ import { raijin } from './engines/raijin.js';
  * well and would show above a low shelf, and closes the wheel house behind them. slam: how far the panel behind the nose lies under
  * the skin, m. A car without an engine keeps its bonnet shut.
  */
-export const ENGINES = { raijinGt: raijin, kaido86: kaido, brawlerV8: brawler };
+export const ENGINES = { raijinGt: raijin, kaido86: kaido, brawlerV8: brawler, valkor };
 
 export const OPEN_ANGLE = 58 * Math.PI / 180;
 export const OPEN_TIME = 0.9, CLOSE_TIME = 0.6; // s

@@ -699,7 +699,7 @@ test('pops: rock answers with a louder echo than open land, the cockpit hears le
 
 test('pops: a hard row at full throttle never reaches full scale, with every recording', async () => {
   const samples = await realSamples();
-  for (const id of ['kaido86', 'raijinGt', 'brawlerV8']) {
+  for (const id of ['kaido86', 'raijinGt', 'brawlerV8', 'valkor']) {
     const { out } = render({ samples, engine: CAR_SPECS[id], seconds: 1.2, car: makeCar({ rpm: 1, throttle: 1 }), script: (t, c, a) => { if (Math.round(t / FRAME) % 6 === 0) a.pop(1, 0, t < 0.1); } });
     assert.equal(nanCount(out), 0);
     assert.ok(peak(out) < 0.98, `${id} ${peak(out)}`);

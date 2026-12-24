@@ -85,6 +85,13 @@ export function skinAbove(cabin, openings) {
       for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (across(x, m).z > z) lo = m; else hi = m; }
       return lo < (openings?.screen.hi ?? 0) ? p.y - 0.0075 : p.y;
     }
+    if (cabin.edge) { // a roof that runs into the windscreen along its slope: up the arc between them, then the roof itself
+      const arc = (g) => { let lo = 0, hi = reach; for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (cabin.edge(m, g, p).x < x) lo = m; else hi = m; } return p; };
+      if (z <= arc(1).z) return cabin.roofAt(x, z);
+      let lo = 0, hi = 1;
+      for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (arc(m).z > z) lo = m; else hi = m; }
+      return p.y;
+    }
     const roof = cabin.roofAt(x, z), r = cabin.roofAt(x, edge) - y, d = edge - z;
     return d < r ? roof - r + Math.sqrt(r * r - (r - d) ** 2) : roof;
   };

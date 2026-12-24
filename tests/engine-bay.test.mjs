@@ -43,8 +43,9 @@ test('ways of the lid: from shut to open and back, with a small settle', () => {
   assert.ok(OPEN_ANGLE > 0.95 && OPEN_ANGLE < 1.09);
 });
 
-test('all three cars have an engine', () => {
-  for (const id of ['raijinGt', 'kaido86', 'brawlerV8']) assert.ok(ENGINES[id] && CARS.find((c) => c.id === id).F, id);
+test('all four cars have an engine of their own', () => {
+  for (const id of ['raijinGt', 'kaido86', 'brawlerV8', 'valkor']) assert.ok(ENGINES[id] && CARS.find((c) => c.id === id).F, id);
+  assert.equal(new Set(Object.values(ENGINES)).size, 4);
 });
 
 test('frame: the lid ends at the panel under the windscreen, for every car', () => {
@@ -348,6 +349,53 @@ test('brawlerV8: the name on the brace is read from in front of the car', () => 
     assert.ok(high[1] > 0 && high[2] < 0, `the letters stand along ${high}`);
     const face = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
     assert.ok(face[1] > 0 && face[2] > 0, `it faces ${face}`);
+  }
+});
+
+/** Big parts of the Valkor's bay, listed as those of the Brawler. */
+const VALKOR = [
+  ['head', 'cast', [-0.075, 0.732, 1.369], [0.34, 0.196, 0.628]],
+  ['ribbed intake', 'plastic', [0.19, 0.735, 1.364], [0.205, 0.314, 0.574]],
+  ['bars of the V', 'blackSteel', [0.314, 0.855, 1.612], [0.59, 0.059, 0.418], { pair: true }],
+  ['rear cover', 'trim', [-0.07, 0.879, 1.154], [0.408, 0.15, 0.222]],
+  ['front cover, whole', 'trim', [-0.075, 0.837, 1.526], [0.428, 0.176, 0.456], { turbo: false }],
+  ['front cover, half', 'trim', [-0.012, 0.837, 1.526], [0.301, 0.176, 0.456], { turbo: true }],
+  ['panel over the radiator', 'trim', [0, 0.781, 1.907], [1.335, 0.148, 0.336]],
+  ['seal behind the engine', 'rubber', [0, 0.939, 1.145], [1.221, 0.07, 0.222]],
+  ['coolant tank', 'plastic', [-0.43, 0.797, 1.395], [0.146, 0.156, 0.145], { turbo: false }],
+  ['air boxes', 'plastic', [0.481, 0.739, 1.578], [0.265, 0.183, 0.296], { pair: true, turbo: false, intake: 'stock' }],
+  ['air box, left', 'plastic', [0.481, 0.739, 1.578], [0.265, 0.183, 0.296], { intake: 'stock' }],
+  ['ribbed hoses', 'rubber', [0.189, 0.658, 1.709], [0.402, 0.176, 0.2], { pair: true, turbo: false, intake: 'stock' }],
+  ['open filters', 'filter', [0.405, 0.706, 1.642], [0.149, 0.132, 0.151], { pair: true, turbo: false, intake: 'cold-air' }],
+  ['open filter, left', 'filter', [0.445, 0.706, 1.646], [0.144, 0.132, 0.148], { turbo: true, intake: 'cold-air' }],
+  ['open filter, right', 'filter', [-0.585, 0.699, 1.795], [0.14, 0.12, 0.139], { turbo: true, intake: 'cold-air' }],
+  ['charge pipe to the throttle', 'accent', [-0.035, 0.555, 1.792], [0.526, 0.398, 0.201], { turbo: true }],
+];
+
+test('valkor: every big part is there in its fitting, in its place and on its side', () => {
+  const { id, F } = CARS.find((c) => c.id === 'valkor'), near = (a, b) => a.every((v, c) => Math.abs(v - b[c]) < 0.03);
+  for (const [turbo, intake] of FITTINGS) {
+    const pieces = piecesOf(id, F, turbo, intake);
+    for (const [name, surface, mid, size, on = {}] of VALKOR) {
+      if ((on.turbo ?? turbo) !== turbo || (on.intake ?? intake) !== intake) continue;
+      for (const s of on.pair ? [1, -1] : [1]) assert.ok(pieces.some((p) => p.surface === surface && near(p.size, size) && near(p.mid, [mid[0] * s, mid[1], mid[2]])), `turbo ${turbo} ${intake}: ${name}, side ${s}, missing`);
+    }
+    const count = (surface, least) => pieces.filter((p) => p.surface === surface && Math.min(...p.size) > least).length;
+    assert.equal(count('filter', 0.1), intake === 'cold-air' ? 2 : 0, 'open filters');
+    assert.equal(count('hot', 0.05) > 1, turbo, 'big turbines');
+  }
+});
+
+test('valkor: the name lies in relief on the cover and reads from the nose to the windscreen', () => {
+  const { id, F } = CARS.find((c) => c.id === 'valkor');
+  for (const [turbo, intake] of FITTINGS) {
+    // V, A with its bar, L, K in two parts, O, R: the first letter is the nearest to the nose.
+    const parts = piecesOf(id, F, turbo, intake).filter((p) => p.surface === 'satin').sort((a, b) => b.mid[2] - a.mid[2]);
+    assert.equal(parts.length, 8);
+    assert.ok(parts[0].mid[2] - parts[7].mid[2] > 0.17 && parts.every((p) => Math.abs(p.mid[0] + 0.03) < 0.02), 'one line along the car');
+    // The tip of the V is its foot: who stands in front of the car sees the tops of the letters on the left (-x).
+    const V = parts[0], tip = V.points.filter((p) => p[0] > V.hi[0] - 0.002).map((p) => p[2]), open = V.points.filter((p) => p[0] < V.lo[0] + 0.002).map((p) => p[2]);
+    assert.ok(Math.max(...open) - Math.min(...open) > 2 * (Math.max(...tip) - Math.min(...tip)));
   }
 });
 

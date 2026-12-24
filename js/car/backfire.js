@@ -14,10 +14,12 @@
 
 /**
  * Character per car: pops per second at the start of a lift and at the limiter, chance of a train, loudness, most pops in one second.
+ * `shift`, if given: the crack of an upshift always comes and is this much harder.
  */
 const CHARACTER = {
   brawlerV8: { rate: 7.5, limiter: 2.8, train: 0.25, level: 1, most: 7 },
   raijinGt: { rate: 11, limiter: 4, train: 0.42, level: 0.9, most: 10 },
+  valkor: { rate: 16, limiter: 5.5, train: 0.65, level: 1.1, most: 15, shift: 1.3 }, // tuned twin turbo: hard, loud, in long trains, a shot at every upshift
   default: { rate: 14, limiter: 5.4, train: 0.55, level: 0.8, most: 12 },
 };
 
@@ -146,8 +148,8 @@ export function createBackfire(spec, seed = 1) {
 
       // Upshift: the ignition cut between two gears. The revs of the step before count, this step may already have the new gear's.
       const up = gear !== null && gear > 0 && car.gear > gear;
-      if (up && throttle > SHIFT.throttle && lastRev > SHIFT.rev && random() < SHIFT.chance) {
-        burst(0.45 + 0.5 * lastRev * lastRev, lastRev, 'shift');
+      if (up && throttle > SHIFT.throttle && lastRev > SHIFT.rev && (random() < SHIFT.chance || c.shift)) {
+        burst((0.45 + 0.5 * lastRev * lastRev) * (c.shift ?? 1), lastRev, 'shift');
       }
       gear = Number.isFinite(car.gear) ? car.gear : gear;
       lastRev = rev;

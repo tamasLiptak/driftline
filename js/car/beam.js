@@ -14,7 +14,7 @@ import * as THREE from 'three';
 export const BEAM = { candela: 45000, near: 40, wide: 50, high: 26, reach: 55, glint: 1.2, graze: 0.35 };
 
 /** Linear colour of the lamps, for an eye used to daylight: about 3000 K halogen, 4000 K, 5500 K. */
-const TINT = { kaido86: [1, 0.66, 0.34], brawlerV8: [1, 0.805, 0.625], raijinGt: [1, 0.96, 0.93] };
+const TINT = { kaido86: [1, 0.66, 0.34], brawlerV8: [1, 0.805, 0.625], raijinGt: [1, 0.96, 0.93], valkor: [0.94, 0.98, 1] };
 
 /** Colour of a car's headlamps, linear, luminance 1. @param {string} carId @returns {THREE.Color} */
 export function lampColor(carId) {

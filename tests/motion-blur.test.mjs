@@ -46,7 +46,7 @@ test('the streak is as long at 60 as at 165 pictures a second, and gone when tim
 });
 
 test('the box of a car holds its body and leaves the road out', () => {
-  for (const id of ['kaido86', 'brawlerV8', 'raijinGt']) {
+  for (const id of ['kaido86', 'brawlerV8', 'raijinGt', 'valkor']) {
     const s = buildSpec(id), { center, half } = carBox(s), ground = -s.restHeight;
     assert.ok(center.y - half.y > ground && center.y - half.y < ground + s.clearance, id);
     assert.ok(center.y + half.y > ground + s.height && half.x > s.width / 2, id);

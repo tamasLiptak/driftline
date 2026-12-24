@@ -30,7 +30,7 @@ const bowl = (r, neck, deep, n = 8) => Array.from({ length: n + 1 }, (_, i) => {
 const place = (g, at, yaw, pitch = 0) => g.rotateX(-pitch).rotateY(yaw).translate(at.x, at.y, at.z);
 
 /** Housing and seam every lamp shares. `lit`: bucket of the metal walls (with a lamp picture), black without. */
-function shell(k, cut, depth, lit = null) {
+export function shell(k, cut, depth, lit = null) {
   const { body, out } = k;
   /** Metal shade along the depth: the u of the strip per row. */
   const shade = (g, rows) => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const t = uv.getY(i) * (rows.length - 1), a = Math.min(rows.length - 2, Math.floor(t)); uv.setXY(i, rows[a] + (rows[a + 1] - rows[a]) * (t - a), STRIP); } return g; };
@@ -224,6 +224,56 @@ export function lightLoop(k, c, { round = 0.024, wide = 0.014, high = 0.011, set
   out.tail.add(tube, true);
   const inner = c.map(([s, y], i) => [s + (i % 3 ? -wide : wide) * 0.8, y + (i < 2 ? wide : -wide) * 0.8]);
   ribbed(k, 'tail', inner, { off: -set + 0.002, ribs: 5, lying: true, rear: true, edge: 0, rect: [0, 0.02, 0.9, 0.46] });
+}
+
+/**
+ * Open light bar: an even glowing tube along the points `pts` ([s, y], s from the middle of the nose, or of the tail with `rear`), its corners
+ * rounded by `round` metres, both ends running out into the floor. `wide` and `high`: section of the tube, `set`: how far its floor lies behind the skin.
+ * `across(v)`: place in the picture of the bucket for v from one edge of the tube (0) to the other (1).
+ */
+export function lightLine(k, bucket, pts, { round = 0.012, wide = 0.012, high = 0.008, set = 0.02, rear = false, across = (v) => [0.5, 0.52 + 0.46 * v] } = {}) {
+  const { body, out } = k, L = body.outline.length, line = [], at = new THREE.Vector3(), SEC = 7, last = pts.length - 1;
+  const toward = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]), t = Math.min(0.48, round / l); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
+  const straight = (q) => { const p = line[line.length - 1], n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.02)); for (let e = 1; e <= n; e++) line.push([p[0] + (q[0] - p[0]) * e / n, p[1] + (q[1] - p[1]) * e / n]); };
+  pts.forEach((p, i) => {
+    if (i === 0) { line.push(p); return; }
+    if (i === last) { straight(p); return; }
+    const a = toward(p, pts[i - 1]), b = toward(p, pts[i + 1]);
+    straight(a);
+    for (let e = 1; e <= 5; e++) { const t = e / 5, u = 1 - t; line.push([a[0] * u * u + 2 * u * t * p[0] + b[0] * t * t, a[1] * u * u + 2 * u * t * p[1] + b[1] * t * t]); }
+  });
+  const N = line.length - 1, side = line.map((p, i) => { const a = line[Math.max(0, i - 1)], b = line[Math.min(N, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; });
+  const g = proGrid(N + 1, SEC, (u, v) => {
+    const i = Math.round(u * N), [s, y] = line[i], a = v * Math.PI, d = -Math.cos(a) * wide / 2, end = i === 0 || i === N ? 0 : 1, S = s + side[i][0] * d, Y = y + side[i][1] * d;
+    body.wall(rear ? L - S : S, Y, high * end * Math.sin(a) ** 0.7 - set, at);
+    body.wallNormal(rear ? L - S : S, Y, NORMAL);
+    return [...at.toArray(), ...NORMAL.toArray()];
+  });
+  g.computeVertexNormals();
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, ...across(uv.getY(i)));
+  out[bucket].add(g, true);
+}
+const NORMAL = new THREE.Vector3();
+
+/**
+ * Slim modern headlamp: a black housing with two projectors behind square bright masks, under each a bracket of light (`lines`, paths for lightLine()),
+ * a clear cover flush with the skin. `eyes`: [s, y, radius] of the projectors.
+ */
+export function bracketLamp(k, cut, { depth = 0.07, eyes, lines, set = 0.022 }) {
+  const { body, out } = k, at = new THREE.Vector3(), n = new THREE.Vector3();
+  shell(k, cut, depth);
+  // A black shelf that carries the brackets: everything between them lies deeper.
+  for (const [s, y, r] of eyes) {
+    body.wall(s, y, -depth * 0.62, at); body.wallNormal(s, y, n);
+    const yaw = Math.atan2(n.x, n.z) * 0.7, put = (g) => place(g, at, yaw);
+    out.gloss.add(put(turned([[r * 1.32, -0.02], [r * 1.3, 0.004], [r * 1.18, 0.007], [r * 1.05, 0.002]], 'left', r, 36)), true);
+    out.chrome.add(put(turned([[r * 1.05, 0.002], [r * 1.02, 0.0045], [r * 0.98, 0.002], [r * 0.95, -0.006]], 'left', r, 36)), true);
+    out.head.add(put(turned(dome(r * 0.95, -0.004, r * 0.34), 'right', r * 0.95, 28)), true);
+  }
+  // The middle of the lens in the lamp picture is its brightest place.
+  for (const path of lines) lightLine(k, 'head', path, { wide: 0.0125, high: 0.009, set, round: 0.014, across: () => [CELL.right, MID] });
+  clear(k, cut, -0.0008);
 }
 
 /**

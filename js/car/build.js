@@ -2,7 +2,7 @@
 // The look (paint, livery, wheels) lives in js/car/carView.js, the parts' effect on driving in
 // js/physics/specs.js buildSpec(), the sound in js/audio/audio.js. All names are generic.
 
-export const CAR_IDS = ['kaido86', 'brawlerV8', 'raijinGt'];
+export const CAR_IDS = ['kaido86', 'brawlerV8', 'raijinGt', 'valkor'];
 
 /** Paint colours. Index into this list is what a build stores. */
 export const PAINTS = Object.freeze([
@@ -18,7 +18,8 @@ export const PAINTS = Object.freeze([
   { id: 'blaze', name: 'Blaze Orange', hex: '#ec6a12' },
   { id: 'violet', name: 'Night Violet', hex: '#5a2f8f' },
   { id: 'candy-pink', name: 'Candy Pink', hex: '#e2588f' },
-  { id: 'night-blue', name: 'Night Blue', hex: '#0f1f57' }, // builds store the index: new colours go at the end
+  { id: 'night-blue', name: 'Night Blue', hex: '#0f1f57' },
+  { id: 'forest-green', name: 'Forest Green', hex: '#0a5a41' }, // builds store the index: new colours go at the end
 ]);
 
 /** How the paint is laid on. Uniforms of one shader (js/car/carPaint.js): changing it compiles nothing. */
@@ -29,7 +30,7 @@ export const FINISH_NAMES = Object.freeze({ gloss: 'Gloss', matte: 'Matte', pear
 export const CARBON_KEYS = Object.freeze(['carbonWing', 'carbonFront', 'carbonBonnet']);
 
 /** Each car's own default paint (today's colour). */
-export const DEFAULT_PAINT = Object.freeze({ kaido86: 0, brawlerV8: 1, raijinGt: 12 });
+export const DEFAULT_PAINT = Object.freeze({ kaido86: 0, brawlerV8: 1, raijinGt: 12, valkor: 13 });
 
 /** Wheel designs. 'stock' is each car's current rim; the others are shared designs. */
 export const WHEELS = Object.freeze(['stock', 'six', 'split', 'mesh', 'dish']);
@@ -48,10 +49,10 @@ export const WHEEL_COLORS = Object.freeze([
  */
 export const BODY_SLOTS = Object.freeze(['wing', 'front', 'bonnet', 'exhaust']);
 export const BODY_PARTS = Object.freeze({
-  wing: Object.freeze({ kaido86: ['stock', 'clean', 'race'], brawlerV8: ['stock', 'clean', 'race'], raijinGt: ['stock', 'clean', 'race'] }),
-  front: Object.freeze({ kaido86: ['stock', 'deep', 'splitter'], brawlerV8: ['stock', 'deep', 'splitter'], raijinGt: ['stock', 'deep', 'splitter'] }),
-  bonnet: Object.freeze({ kaido86: ['stock', 'vented', 'scoop'], brawlerV8: ['stock', 'smooth', 'vented'], raijinGt: ['stock', 'smooth', 'scoop'] }),
-  exhaust: Object.freeze({ kaido86: ['stock', 'twin', 'big'], brawlerV8: ['stock', 'quad', 'center'], raijinGt: ['stock', 'twin', 'quad'] }),
+  wing: Object.freeze({ kaido86: ['stock', 'clean', 'race'], brawlerV8: ['stock', 'clean', 'race'], raijinGt: ['stock', 'clean', 'race'], valkor: ['stock', 'clean', 'race'] }),
+  front: Object.freeze({ kaido86: ['stock', 'deep', 'splitter'], brawlerV8: ['stock', 'deep', 'splitter'], raijinGt: ['stock', 'deep', 'splitter'], valkor: ['stock', 'deep', 'splitter'] }),
+  bonnet: Object.freeze({ kaido86: ['stock', 'vented', 'scoop'], brawlerV8: ['stock', 'smooth', 'vented'], raijinGt: ['stock', 'smooth', 'scoop'], valkor: ['stock', 'vented', 'scoop'] }),
+  exhaust: Object.freeze({ kaido86: ['stock', 'twin', 'big'], brawlerV8: ['stock', 'quad', 'center'], raijinGt: ['stock', 'twin', 'quad'], valkor: ['stock', 'big', 'center'] }),
 });
 for (const slot of BODY_SLOTS) for (const list of Object.values(BODY_PARTS[slot])) Object.freeze(list);
 /** The values of a slot on a car (the Kaido's for an unknown car). */

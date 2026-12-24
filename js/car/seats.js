@@ -35,6 +35,16 @@ const LOOKS = {
     cW: [[0, 0.24], [0.5, 0.258], [1, 0.252]], cB: [[0, 0.115], [0.45, 0.142], [1, 0.118]], cC: [[0, 0.07], [0.6, 0.088], [0.9, 0.1], [1, 0.07]],
     bW: [[0, 0.222], [0.3, 0.24], [0.7, 0.262], [0.9, 0.232], [1, 0.17]], bB: [[0, 0.128], [0.35, 0.176], [0.7, 0.168], [0.9, 0.12], [1, 0.1]], bC: [[0, 0.1], [0.3, 0.118], [0.7, 0.1], [1, 0.1]],
   },
+  /**
+   * Modern bucket: the back runs up into its own head rest (`whole`), orange leather all over; `inserts`: a black strip down the middle, black
+   * patches on the bolsters and a dark opening below the head rest, in the bucket of the plain interior.
+   */
+  modern: {
+    shell: 'seatCloth', lean: 0.3, height: 0.79, rest: 0, pipes: [5, 7], whole: true, inserts: 'interior', flute: 0.004,
+    cW: [[0, 0.235], [0.5, 0.254], [1, 0.246]], cB: [[0, 0.115], [0.45, 0.152], [1, 0.118]], cC: [[0, 0.07], [0.6, 0.085], [0.9, 0.1], [1, 0.07]],
+    bW: [[0, 0.212], [0.22, 0.228], [0.52, 0.266], [0.68, 0.25], [0.78, 0.165], [0.86, 0.135], [1, 0.112]],
+    bB: [[0, 0.128], [0.28, 0.188], [0.55, 0.176], [0.72, 0.122], [0.8, 0.108], [0.92, 0.116], [1, 0.1]], bC: [[0, 0.1], [0.24, 0.12], [0.55, 0.1], [0.74, 0.092], [0.84, 0.108], [0.94, 0.122], [1, 0.1]],
+  },
   /** Eighties sport seat: plain dark bolsters, a checked cloth centre sewn into three broad fields, webbing that lies on the seat. */
   retro: {
     shell: 'interior', lean: 0.3, height: 0.54, rest: 0.125, pipes: [3, 3], upright: true, sewn: true, caged: true,
@@ -44,7 +54,7 @@ const LOOKS = {
 };
 
 function sportSeat(out, x, floor, z, look = 'sport', hoop = null) {
-  const { shell: cover, lean, height: L, rest, pipes: [nc, nb], upright, flute = upright ? 0.007 : 0.003, sewn, posts, spread = 0, cW, cB, cC, bW, bB, bC } = LOOKS[look];
+  const { shell: cover, lean, height: L, rest, pipes: [nc, nb], upright, flute = upright ? 0.007 : 0.003, sewn, posts, spread = 0, whole, inserts, cW, cB, cC, bW, bB, bC } = LOOKS[look];
   const uv = (g) => metricUv(g, 9), N = 26;
   // Seat frames: a point at distance `t` along the part, `a` across, `h` out of the padding.
   const cushion = (t, a, h) => [x + a, floor + 0.075 + 0.045 * t + h, z - 0.04 + 0.5 * t];
@@ -74,14 +84,17 @@ function sportSeat(out, x, floor, z, look = 'sport', hoop = null) {
     }
   };
   panel(cushion, cW, cC, 0.14, 0.9, nc);
-  panel(back, bW, bC, 0.1, 0.9, nb);
+  panel(back, bW, bC, 0.1, whole ? 0.66 : 0.9, nb);
+  if (inserts) insertParts(out[inserts], { frames: [cushion, back], widths: [cW, bW], bolsters: [cB, bB], centres: [cC, bC], flute });
   // Headrest on two posts, seat rails.
   const [, hy, hz] = back(1, 0, 0.12);
-  out[cover].add(uv(roundBox(0.245, rest, 0.095, 0.042, 5).rotateX(-0.16).translate(x, hy + 0.03 + rest / 2, hz - 0.005)));
-  out.seatCloth.add(uv(roundBox(0.15, rest - 0.055, 0.02, 0.009, 3).rotateX(-0.16).translate(x, hy + 0.037 + rest / 2, hz + 0.038)));
   const steel = hoop ? out.interior : out.cage; // a painted cage keeps its colour to itself
-  if (posts) for (const s of [posts, -posts]) steel.add(new THREE.CylinderGeometry(0.006, 0.006, 0.105, 10).rotateX(0.4).translate(x + s, hy + 0.005, hz - 0.031));
-  else for (const s of [0.055, -0.055]) steel.add(new THREE.CylinderGeometry(0.006, 0.006, 0.12, 10).rotateX(-0.2).translate(x + s, hy + 0.02, hz));
+  if (!whole) {
+    out[cover].add(uv(roundBox(0.245, rest, 0.095, 0.042, 5).rotateX(-0.16).translate(x, hy + 0.03 + rest / 2, hz - 0.005)));
+    out.seatCloth.add(uv(roundBox(0.15, rest - 0.055, 0.02, 0.009, 3).rotateX(-0.16).translate(x, hy + 0.037 + rest / 2, hz + 0.038)));
+    if (posts) for (const s of [posts, -posts]) steel.add(new THREE.CylinderGeometry(0.006, 0.006, 0.105, 10).rotateX(0.4).translate(x + s, hy + 0.005, hz - 0.031));
+    else for (const s of [0.055, -0.055]) steel.add(new THREE.CylinderGeometry(0.006, 0.006, 0.12, 10).rotateX(-0.2).translate(x + s, hy + 0.02, hz));
+  }
   for (const s of [0.17, -0.17]) steel.add(roundBox(0.035, 0.05, 0.5, 0.008, 1).translate(x + s, floor + 0.04, z + 0.2));
   // Side shell with the recliner wheel.
   for (const s of [1, -1]) out.interior.add(uv(roundBox(0.022, 0.11, 0.4, 0.01, 2).translate(x + s * 0.238, floor + 0.095, z + 0.16)));
@@ -98,6 +111,23 @@ function sportSeat(out, x, floor, z, look = 'sport', hoop = null) {
     }
     out.cage.add(new THREE.CylinderGeometry(0.026, 0.026, 0.014, 20).rotateX(Math.PI / 2 - lean).translate(buckle.x, buckle.y, buckle.z + 0.004));
   }
+}
+
+/** Black leather on the modern bucket: patches that follow its padding 2 mm above it. */
+function insertParts(bucket, { frames, widths, bolsters, centres, flute }) {
+  /** Patch between t0 and t1, from a0 to a1 (shares of half the width), its edges sunk into the padding. */
+  const patch = (k, t0, t1, a0, a1, height, nu = 7, nv = 24, sink = 0.003) => {
+    const at = (u, v) => { const t = t0 + (t1 - t0) * v, a = a0 + (a1 - a0) * u, rim = Math.min(1, u * 6, (1 - u) * 6, v * 12, (1 - v) * 12); return frames[k](t, a * along(widths[k], t), height(t, a, v) - sink + (sink + 0.0025) * Math.sqrt(Math.max(0, rim))); };
+    const up = new THREE.Vector3(...frames[k](0.5, 0, 0.2)).sub(new THREE.Vector3(...frames[k](0.5, 0, 0))).normalize(), g = proGrid(nu, nv, (u, v) => [...at(u, v), up.x, up.y, up.z]);
+    g.computeVertexNormals();
+    bucket.add(metricUv(g, 9));
+  };
+  const crest = (k) => (t, a) => { const b = along(bolsters[k], t), q = Math.abs(a); return q < 0.8 ? b * (0.955 + 0.03 * ease(Math.min(1, Math.max(0, (q - 0.765) / 0.035)))) : b * (1 - 0.14 * ease(Math.min(1, Math.max(0, (q - 0.87) / 0.1)))); };
+  for (const [k, end] of [[0, 0.9], [1, 0.66]]) {
+    patch(k, k ? 0.1 : 0.14, end, -0.15, 0.15, (t) => along(centres[k], t) + 0.0045 + flute, 7, 30, 0);
+    for (const s of [1, -1]) patch(k, k ? 0.26 : 0.3, k ? 0.58 : 0.78, s * 0.8, s * 0.955, crest(k), 7, 18);
+  }
+  patch(1, 0.7, 0.765, -0.62, 0.62, (t) => along(centres[1], t) + 0.004, 13, 7); // the opening below the head rest
 }
 
 /** Woven strap through `pts`, each [place, way out of what it lies on], `w` half its width. */

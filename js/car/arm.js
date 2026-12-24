@@ -25,6 +25,7 @@ const AHEAD = new THREE.Vector3(0, 0, -1), AXIS = new THREE.Vector3(1, 0, 0);
  */
 const LOOK = {
   raijinGt: { glove: ['#4f4d4a', '#1d1c1d', '#1c3768', '#50555d'], sleeve: ['#2c2d31', '#1f1f23', '#6c6e73'] },
+  valkor: { glove: ['#3a3a3c', '#161617', '#c25a1c', '#6a6a6c'], sleeve: ['#232427', '#18191b', '#b8571e'] },
   kaido86: { glove: ['#878177', '#232225', '#7c1b17', '#77726a'], sleeve: ['#2e3846', '#222933', '#8a6d48'] },
   brawlerV8: { glove: ['#765638', '#241d19', '#8f3f12', '#a08058'], sleeve: ['#2d2d30', '#1c1c1e', '#6a655f'] },
 };

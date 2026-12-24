@@ -114,6 +114,42 @@ function drawPaint(g, body, id, color, livery) {
       for (let k = 0; k < 6; k++) for (let j = 0; j < 2; j++) if ((k + j) % 2 === 0) g.fillRect(x + 10 + k * 7, y + 14 + j * 14, 7, 14);
       text('NIGHT  RUN  CLUB', x + 160, y + h / 2, 22, '#f2f2ee', 0.95);
       }
+    } else if (id === 'valkor') {
+      const black = '#0d0e10', graphite = '#1a1c1f', copper = '#c4682c', light = '#d9dcdf';
+      // Livery: a graphite wedge that grows from the vent behind the front wheel to the tail, a copper line over it that breaks off twice;
+      // two graphite bands with a copper edge along bonnet and boot. Shapes only: the atlas is mirrored.
+      if (layer.flank) {
+        const N = 60, z0 = 0.86, z1 = -2.2, base = (t) => 0.36 + 0.33 * t * t, wide = (t) => 0.02 + 0.2 * t;
+        const band = (t0, t1, lo, hi, style) => {
+          const lower = [], upper = [];
+          for (let i = 0; i <= N; i++) { const t = t0 + (t1 - t0) * i / N; for (const [list, y] of [[lower, lo(t)], [upper, hi(t)]]) list.push([side(z0 + (z1 - z0) * t - (y - base(t)) * 0.8), py(y)]); }
+          poly([...lower, ...upper.reverse()], style);
+        };
+        band(0, 1, (t) => base(t) - wide(t), base, graphite);
+        for (const [a, b] of [[0.02, 0.4], [0.42, 0.52], [0.54, 1]]) band(a, b, (t) => base(t) + 0.012, (t) => base(t) + 0.026, copper);
+        const top = (x, x1, c) => { g.fillStyle = c; g.fillRect(0, ty(x), ATLAS.w, ty(x1) - ty(x)); };
+        top(0.1, 0.3, graphite); top(0.312, 0.324, copper);
+      }
+      // Lower edge all round: behind the splitter, the sills and the black corners of the tail.
+      g.fillStyle = black;
+      g.fillRect(0, py(0.212), side(d.axle + arch), ATLAS.split - py(0.212));
+      g.fillRect(side(sF), py(0.25), side(sR) - side(sF), ATLAS.split - py(0.25));
+      g.fillRect(side(-d.axle - arch), py(0.285), ATLAS.w - side(-d.axle - arch), ATLAS.split - py(0.285));
+      bake(null, 0.5);
+      // Under the wipers, along the foot of the screen.
+      const foot = Array.from({ length: 15 }, (_, i) => i / 14 * 0.74);
+      poly([...foot.map((x) => [tx(cowlEdge(d, x)), ty(x)]), ...foot.reverse().map((x) => [tx(cowlEdge(d, x) - 0.16), ty(x)])], black);
+      if (layer.stickers) {
+        let [x, y, w, h] = ATLAS_DECALS.banner;
+        g.fillStyle = black; g.fillRect(x, y, w, h);
+        g.fillStyle = copper; g.fillRect(x, y + h - 8, w, 4);
+        text('V A L K O R', x + w / 2, y + h / 2 - 2, 42, light, 1.2);
+        [x, y, w, h] = ATLAS_DECALS.wing;
+        g.fillStyle = black; round(g, x + 2, y + 6, w - 4, h - 12, 8); g.fill();
+        poly([[x + 2, y + 6], [x + 66, y + 6], [x + 48, y + h - 6], [x + 2, y + h - 6]], copper);
+        for (const o of [0, 13]) poly([[x + 12, y + 14 + o], [x + 28, y + 27 + o], [x + 44, y + 14 + o], [x + 44, y + 20 + o], [x + 28, y + 33 + o], [x + 12, y + 20 + o]], black); // chevrons
+        text('TWIN TURBO SIX', x + 188, y + h / 2, 24, light, 0.95);
+      }
     } else if (id === 'raijinGt') {
       const black = '#0e0f12', ice = '#e9eef4', cyan = '#38b6ee', carbon = '#17191d';
       const at = (pts) => pts.map(([z, y]) => [side(z), py(y)]);
@@ -277,6 +313,25 @@ const GAPS = {
       { on: 'flank', pts: [f(-1.4, 0.775), f(-1.4, 0.895), f(-1.53, 0.895), f(-1.53, 0.775)], r: 0.025, closed: true },
       { on: 'top', bonnet: true, pts: [[2.1, 0], [2.09, 0.5], [2.01, 0.67], [0.86, 0.775], [0.74, 0.765], [0.66, 0.72]], r: 0.06 },
       { on: 'top', pts: [[-1.875, 0], [-1.865, 0.64], [-1.98, 0.675], [-2.16, 0.6], [-2.25, 0.505], [-2.335, 0.5]], r: 0.05 },
+    ];
+  },
+  /** Long doors, a bonnet that reaches over the lamps, bumpers, boot lid and fuel flap. */
+  valkor({ end, f, d, arch, body }) {
+    const v = new THREE.Vector3(), edge = (s, dz, dx) => { body.round(s, Math.PI / 2, v); return [v.z - dz, Math.max(0, v.x - dx)]; };
+    // Where the gaps of the flank come over the edge of the top: the line on top goes on from there.
+    const over = (s) => { const [z, x] = edge(s, 0, 0); return [[z, x + 0.03], [z, x - 0.03]]; };
+    const nose = Array.from({ length: 10 }, (_, k) => edge(k * 0.075, 0.018, 0)), lid = end - 0.71;
+    return [
+      { on: 'flank', pts: [f(0.68, 0.97), f(0.735, 0.87), f(0.75, 0.76), f(0.75, 0.4), f(0.725, 0.262),
+        f(-0.42, 0.262), f(-0.53, 0.36), f(-0.625, 0.62), f(-0.625, 0.82), f(-0.6, 1.0)], r: 0.08 },
+      // Bumper and fender: from the lamp back to the wheel; bumper and quarter: from the tail lamp forward to the wheel.
+      { on: 'flank', pts: [[1.045, 0.72], [1.075, 0.66], f(d.axle + arch, 0.6)], r: 0.04 },
+      { on: 'flank', pts: [[end - 1.1, 0.865], [end - 1.12, 0.78], [end - 1.22, 0.69], f(-d.axle - arch + 0.03, 0.64)], r: 0.09 },
+      { on: 'flank', pts: [f(-1.52, 0.815), f(-1.52, 0.92), f(-1.645, 0.92), f(-1.645, 0.815)], r: 0.028, closed: true },
+      // Boot lid: under the plate, up through the lamps and round to the foot of the rear screen.
+      { on: 'flank', pts: [[end, 0.612], [end - 0.56, 0.612], [lid, 0.72], [lid, 1.04]], r: 0.07 },
+      { on: 'top', pts: [...over(lid), [-2.2, 0.62], [-2.02, 0.65], [-1.92, 0.685], [-1.8, 0.7]], r: 0.05 },
+      { on: 'top', bonnet: true, pts: [...nose, [1.86, 0.65], [1.6, 0.705], [1.2, 0.735], [0.9, 0.73], [0.66, 0.71]], r: 0.06 },
     ];
   },
 };
@@ -577,6 +632,9 @@ export const ART = {
   /** Brawler tail: glowing tubes around dark panes; *Glow is the lit part. */
   brawlerTail: () => loopPicture(['#4c0708', '#9c1614', '#c9302a'], '#12080a', '#240a0c', '#a81210'),
   brawlerTailGlow: () => loopPicture(['#7a0802', '#f42410', '#ff6a40'], '#0b0101', '#1c0302', '#3a0402'),
+  /** Valkor tail: a bright red bar in smoked glass; *Glow is the lit part. */
+  valkorTail: () => loopPicture(['#5a0808', '#b51b16', '#e23a30'], '#16090b', '#2a0c0f', '#a81210'),
+  valkorTailGlow: () => loopPicture(['#8a0a02', '#ff2a12', '#ff7a50'], '#0b0101', '#1c0302', '#3a0402'),
   /** Brawler livery sticker sheet (1024²): race number, plate and invented sponsors; `cells` are [x, y, w, h] in pixels. */
   proSheet: Object.assign(() => canvasTexture(1024, 1024, proDraw), { cells: PRO_CELLS }),
   plate: (text) => canvasTexture(256, 96, (g, w, h) => {

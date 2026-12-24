@@ -77,7 +77,7 @@ The garage's performance parts are the one place where the player changes the ph
 
 | Part | Effect |
 |---|---|
-| Turbo | power ×1.18 (Kaido) / ×1.11 (Brawler) / ×1.16 (Raijin); torque curve ×0.74–0.85 below 40 % rpm (lag), ×1.05 from 50 % |
+| Turbo | power ×1.18 (Kaido) / ×1.11 (Brawler) / ×1.16 (Raijin) / ×1.1 (Valkor); torque curve ×0.74–0.85 below 40 % rpm (lag), ×1.05 from 50 % |
 | Cold-air intake | power ×1.03 |
 | Coilover | `springFreq` ×1.15, `damping` ×1.10, `antiRoll` ×1.15, `cgHeight` −0.015 m (the view also drops 0.015 m) |
 | Grip tires | `grip` ×1.045 front and rear |

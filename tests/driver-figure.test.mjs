@@ -24,7 +24,7 @@ const { CAR_SPECS } = await import('../js/physics/specs.js');
 const { createCar } = await import('../js/physics/state.js');
 const { recordDrive } = await import('./helpers/recordDrive.mjs');
 
-const CARS = ['kaido86', 'brawlerV8', 'raijinGt'], RIM = 0.17, UPPER = 0.29, FORE = 0.27, FPS = 60, DT = 1 / FPS;
+const CARS = ['kaido86', 'brawlerV8', 'raijinGt', 'valkor'], RIM = 0.17, UPPER = 0.29, FORE = 0.27, FPS = 60, DT = 1 / FPS;
 const WRIST = new THREE.Vector3(0, 0.03, 0.105);
 const seats = Object.fromEntries(CARS.map((id) => [id, buildModel(CAR_SPECS[id], '#ffffff', false, null).seat]));
 const drives = {};

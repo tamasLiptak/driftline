@@ -71,7 +71,7 @@ test('gap map: 0 on every gap line, growing evenly to both sides, for every car'
 });
 
 test('gap map: the bonnet is 1 inside its loop and 0 outside', () => {
-  const inside = { kaido86: [[1.4, 0], [1.4, 0.5], [1.8, 0.4]], brawlerV8: [[1.4, 0], [1.4, 0.6], [2.1, 0.4]], raijinGt: [[1.4, 0], [1.4, 0.6], [2.0, 0.4]] };
+  const inside = { kaido86: [[1.4, 0], [1.4, 0.5], [1.8, 0.4]], brawlerV8: [[1.4, 0], [1.4, 0.6], [2.1, 0.4]], raijinGt: [[1.4, 0], [1.4, 0.6], [2.0, 0.4]], valkor: [[1.4, 0], [1.4, 0.65], [1.8, 0.4]] };
   for (const id of IDS) {
     const body = new Body(DESIGNS[id]), tex = gapField(body, id), d = DESIGNS[id];
     for (const [z, x] of inside[id]) assert.equal(read(tex, body.uvTop(x, z)).bonnet, 1, `${id} z ${z} x ${x}`);
@@ -184,17 +184,19 @@ test('carbon parts: their own mesh only when chosen, same meshes and materials, 
     const shown = () => { let n = 0; m.group.traverse((o) => { if (o.isMesh && o.visible) n++; }); return n; };
     const mats = () => { const s = new Set(); m.group.traverse((o) => { if (o.isMesh) s.add(o.material); }); return s; };
     const n0 = shown(), m0 = mats(), u = m.paint.userData;
-    assert.equal(m.carbon.visible, false, `${id}: no draw call without carbon`);
+    const own = id === 'valkor', bare = own ? m.carbon.geometry.attributes.position.count : 0; // roof, splitter, skirts and mirrors of the Valkor are always carbon
+    assert.equal(m.carbon.visible, own, `${id}: no draw call without carbon`);
     assert.equal(m.setParts({ ...defaultBuild(id), carbonWing: true }), true);
     assert.equal(m.carbon.visible, true, id);
     const wing = m.carbon.geometry.attributes.position.count;
+    assert.ok(own ? wing >= bare : wing > 0, id);
     assert.equal(shown() <= n0 + 1, true);
     assert.equal(m.setParts({ ...defaultBuild(id), carbonWing: true }), false, 'same again');
     assert.equal(m.setParts({ ...defaultBuild(id), carbonWing: true, carbonFront: true }), true);
-    assert.ok(m.carbon.geometry.attributes.position.count > wing, `${id}: the front too`);
+    assert.ok(own || m.carbon.geometry.attributes.position.count > wing, `${id}: the front too`);
     assert.deepEqual(mats(), m0);
     assert.equal(m.setParts({ ...defaultBuild(id), carbonBonnet: true }), true);
-    assert.equal(m.carbon.visible, id === 'brawlerV8', 'the bonnet is part of the skin, but the lip of a scoop is not');
+    assert.equal(m.carbon.visible, own || id === 'brawlerV8', 'the bonnet is part of the skin, but the lip of a scoop is not');
     assert.equal(shaderOf(m.paint).uniforms.uBonnet.value.y, 1);
     m.setParts(defaultBuild(id));
     assert.equal(shaderOf(m.paint).uniforms.uBonnet.value.y, 0);

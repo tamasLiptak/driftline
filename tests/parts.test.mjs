@@ -10,7 +10,7 @@ const within = (v, lo, hi, what) => assert.ok(v >= lo - 1e-9 && v <= hi + 1e-9, 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const changed = (a, b) => Object.keys(a).filter((k) => !same(a[k], b[k])).sort();
 const torque = (s, x) => s.peakTorque * sampleCurve(s.torqueCurve, x);
-const TURBO_BOUNDS = { kaido86: [1.15, 1.22], brawlerV8: [1.08, 1.14], raijinGt: [1.12, 1.19] };
+const TURBO_BOUNDS = { kaido86: [1.15, 1.22], brawlerV8: [1.08, 1.14], raijinGt: [1.12, 1.19], valkor: [1.07, 1.13] };
 
 /** Every number in a nested value, for the NaN check. */
 const numbers = (v, out = []) => {

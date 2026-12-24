@@ -31,6 +31,9 @@ export const SAMPLES = {
   sixMid: { url: 'audio/engine-six-mid.wav', rpm: 3549.3, loop: [0.02, 2.45429] },
   /** The same pull near the top, turbo whistle filtered out. */
   sixHigh: { url: 'audio/engine-six-high.wav', rpm: 6000, loop: [0.02, 1.78] },
+  /** Sporty straight six pulling hard on an airfield, microphone on the car: middle speed, and the same car further up. */
+  twinMid: { url: 'audio/engine-twin-mid.wav', rpm: 3874.1, loop: [0.02, 1.10413] },
+  twinHigh: { url: 'audio/engine-twin-high.wav', rpm: 5993.2, loop: [0.02, 1.40156] },
   /** Tire squeal, 3 s, squeal pitch about 474 Hz. Not seamless: play it in short overlapping grains. */
   tireSqueal: { url: 'audio/tire-squeal.wav', pitch: 474 },
   /** Second tire squeal, 1 s, squeal pitch about 531 Hz, quieter by RMS than the first (gain evens it out). */
@@ -56,6 +59,10 @@ export const SAMPLES = {
   exhaustCrack: { url: 'audio/exhaust-crack.wav', cuts: [[0, 0.055], [0.067, 0.055], [0.134, 0.048], [0.194, 0.06], [0.266, 0.06], [0.338, 0.037], [0.387, 0.05], [0.449, 0.045]] },
   /** Trains of cracks of the same exhaust, to play quietly behind a bang. */
   exhaustCrackle: { url: 'audio/exhaust-crackle.wav', cuts: [[0, 0.19], [0.202, 0.25], [0.464, 0.2], [0.676, 0.12], [0.808, 0.13]] },
+  /** Shots of two cars with anti-lag: sharp ones from close by with the street answering, and fat dull ones. */
+  twinBang: { url: 'audio/exhaust-twin-bang.wav', cuts: [[0, 0.13], [0.142, 0.12], [0.274, 0.18], [0.466, 0.13], [0.608, 0.16], [0.78, 0.1], [0.892, 0.18], [1.084, 0.12]] },
+  /** Trains of the same two, two or three shots each. */
+  twinCrackle: { url: 'audio/exhaust-twin-crackle.wav', cuts: [[0, 0.3], [0.312, 0.24], [0.564, 0.26], [0.836, 0.28]] },
   /** Air chopped by single wing beats of a bird, high-passed. Played slower they are the beats of the turbo flutter. */
   turboBeat: { url: 'audio/turbo-beat.wav', cuts: [[0, 0.075], [0.087, 0.075], [0.174, 0.075], [0.261, 0.075], [0.348, 0.075], [0.435, 0.075]] },
   /** Handbrake recorded inside a car: ratchet pull in [start s, length s], then a softer release click. */

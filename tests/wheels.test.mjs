@@ -10,7 +10,7 @@ const { createWheels, rimGeometry, wheelStyle } = await import('../js/car/wheels
 const { DESIGNS } = await import('../js/car/designs.js');
 const { WHEELS, WHEEL_COLORS } = await import('../js/car/build.js');
 
-const IDS = ['kaido86', 'brawlerV8', 'raijinGt'];
+const IDS = ['kaido86', 'brawlerV8', 'raijinGt', 'valkor'];
 const tris = (g) => g.index.count / 3;
 /** Share of triangles whose winding looks to the same side as their normals, and the smallest length of a normal. */
 function facing(g) {

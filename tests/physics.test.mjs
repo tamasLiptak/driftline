@@ -65,8 +65,8 @@ function assertFinite(value, path = 'car') {
 
 // --- engine and grip -----------------------------------------------------------------------------
 
-const ZERO_100 = { kaido86: [6.0, 8.5], brawlerV8: [4.0, 6.0], raijinGt: [5.0, 7.0] };
-const TOP_KMH = { kaido86: [180, 210], brawlerV8: [230, 265], raijinGt: [205, 235] };
+const ZERO_100 = { kaido86: [6.0, 8.5], brawlerV8: [4.0, 6.0], raijinGt: [5.0, 7.0], valkor: [4.4, 5.6] };
+const TOP_KMH = { kaido86: [180, 210], brawlerV8: [230, 265], raijinGt: [205, 235], valkor: [235, 260] };
 
 for (const spec of SPECS) {
   test(`${spec.id}: 0 to 100 km/h in Arcade`, (t) => {

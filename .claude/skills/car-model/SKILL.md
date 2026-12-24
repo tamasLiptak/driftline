@@ -57,17 +57,17 @@ the plan outline: 0 at the middle of the nose, `body.outline.length` at the midd
 
 | Part | File | Entry |
 |---|---|---|
-| Body shape, cabin, roof, arches | `js/car/designs.js` | `DESIGNS[id]`: `outline` from above, `topY` bonnet and belt line, `side`/`front`/`rear` how far the skin sits inside the outline at a height, `relief` raised areas, `cabin` |
+| Body shape, cabin, roof, arches | `js/car/designs.js` | `DESIGNS[id]`: `outline` from above, `topY` bonnet and belt line, `side`/`front`/`rear` how far the skin sits inside the outline at a height, `relief` raised areas, `cabin`. Or measured sections, as on the Valkor: `hull` all round the car and `deck` across it (`CONTRACT.md`), the way to go when pictures alone do not give the shape |
 | How shapes become a mesh | `js/car/shell.js` | `body.patch(corners, off)` lies on the skin, `body.sweep(s0, s1, section)` runs along it (lips, skirts), `roundBox`, `Bucket` |
-| Lamps with depth | `js/car/lamps.js` | `headLamp`, `tailLamp` (Raijin), `squareLamp`, `lensCell` (Kaido), `bowlLamp`, `lightLoop`, `reflector` (Brawler); the openings are `DESIGNS[id].cuts`, `Body.rim` closes the skin around them, `body.loft(cut, rows)` builds walls and covers |
+| Lamps with depth | `js/car/lamps.js` | `headLamp`, `tailLamp` (Raijin), `squareLamp`, `lensCell` (Kaido), `bowlLamp`, `lightLoop`, `reflector` (Brawler), `bracketLamp`, `lightLine` (Valkor); the openings are `DESIGNS[id].cuts`, `Body.rim` closes the skin around them, `body.loft(cut, rows)` builds walls and covers |
 | Intakes, plate recess, diffuser | `js/car/bodyParts.js` | `recess(kit, cut, …)` behind a `cuts` opening. `centre: true` runs an opening across the centre line: its points start and end at s = 0 (nose) or s = L (tail) |
-| Grilles, cowl, bonnet scoop, fuel cap, mirrors, wings, pipes | `js/car/bodyKaido.js`, `bodyBrawler.js`, `bodyRaijin.js` | one build function per car, listed in `BUILD` of `model.js`; shared builders (`cowl`, `scoop`, `pressed`, `mirrorPlate`, `screenWipers`) in `js/car/bodyParts.js`; `kit.patch(bucket, art, corners, off)` |
+| Grilles, cowl, bonnet scoop, fuel cap, mirrors, wings, pipes | `js/car/bodyKaido.js`, `bodyBrawler.js`, `bodyRaijin.js`, `bodyValkor.js` | one build function per car, listed in `BUILD` of `model.js`; shared builders (`cowl`, `scoop`, `pressed`, `mirrorPlate`, `screenWipers`) in `js/car/bodyParts.js`; `kit.patch(bucket, art, corners, off)` |
 | Materials of the outside | `js/car/model.js` | `mats` in `buildModel` |
 | Engine bay, engines | `js/car/engineBay.js`, `js/car/engines/<car>.js` | `ENGINES[id]`: `build`, `accent`, `wideCore`, `slam`; pipes, turbo and heat shields for all engines in `engines/parts.js` |
 | Panel gaps, vents, livery, lamp pictures | `js/car/paint.js` | `drawPaint` (one map per car), `ART` |
 | Metallic paint, opening under the glass | `js/car/carPaint.js` | `createCarPaint`, used by every car, needs `GAPS[id]` in `paint.js`; `userData.setColor`, `userData.open(box)` |
-| Dash, console, doors, steering wheel | `js/car/cockpit.js`, `cockpitGt.js`, `cockpitRetro.js`, `cockpitMuscle.js` | `STYLE[id].cabin`: `gt` (Raijin), `retro` (Kaido), `muscle` (Brawler). Shared vents, pedals, boots, door skins: `cockpitParts.js` |
-| Seats, bench, shelf, belts | `js/car/seats.js`, `interior()` in `model.js` | `sportCabin` with a look from `LOOKS` (`sport`, `retro`, `muscle`), chosen in `CABIN[id].seats`; needs `DESIGNS[id].floor` and `consoleH` |
+| Dash, console, doors, steering wheel | `js/car/cockpit.js`, `cockpitGt.js`, `cockpitRetro.js`, `cockpitMuscle.js`, `cockpitModern.js` | `STYLE[id].cabin`: `gt` (Raijin), `retro` (Kaido), `muscle` (Brawler), `modern` (Valkor). Shared vents, pedals, boots, door skins: `cockpitParts.js` |
+| Seats, bench, shelf, belts | `js/car/seats.js`, `interior()` in `model.js` | `sportCabin` with a look from `LOOKS` (`sport`, `retro`, `muscle`, `modern`), chosen in `CABIN[id].seats`; needs `DESIGNS[id].floor` and `consoleH` |
 | Roof, pillars, window openings | `js/car/glasshouse.js` | `DESIGNS[id].cabin`: `openings` (screen, rear, side), `post`, `ditch`; `buildGlasshouse` makes glass, seals, mouldings and roof from it |
 | Cabin surfaces | `js/car/interiorTextures.js`, `cabinMaterial.js`, `cabinShade.js` | `cabinSurface(light, kind)`: leather, suede, cloth, carpet and more in one program; the shade is baked into the vertices |
 | Mirrors | `js/car/mirrors.js` | Pictures behind the car on High and Ultra; the glass is `mirrorGlass` |
@@ -96,14 +96,14 @@ The order is the order of gain. The chase camera sees the tail, the garage and t
 | Rims | Flat spokes, one colour, empty behind | Spokes with a machined face and dark sides, wheel nuts, a disc with a hat, a caliper that fills the gap |
 | Glass | Black film | Dark edge band, lighter centre, the seats visible |
 
-Proportions that make a coupe believable (our three cars hold them): wheelbase about 4 wheel diameters, height
+Proportions that make a coupe believable (our cars hold them): wheelbase about 4 wheel diameters, height
 about 2.1 wheel diameters, cabin above the belt line about 30 % of the height, rear overhang longer than the front
 one. The tire fills its arch with 20 to 40 mm of air.
 
 Example: the Raijin's lamps. An opening in `cuts` (below the shoulder, the centre must see the whole edge), a housing
 that runs from bright to dark metal, turned bowls and domes, a `lens` cover that is a thin mirror film. The `glass`
 bucket is the dark window film and would blacken a lamp. Everything that lights up sits in `head` or `tail` with its
-own glow picture, so brake light, `setHeadlights`, ghosts and remote cars work without a change. All three
+own glow picture, so brake light, `setHeadlights`, ghosts and remote cars work without a change. All
 cars have lamps of this kind; a new car gets `cuts` and the lamp function closest to its shape.
 
 ## Fixed limits

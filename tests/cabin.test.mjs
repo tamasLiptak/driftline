@@ -31,7 +31,7 @@ const { CAR_SPECS } = await import('../js/physics/specs.js');
 const { defaultBuild, PAINTS } = await import('../js/car/build.js');
 const { WHEEL_RATIO } = await import('../js/car/steeringHands.js');
 
-const IDS = ['raijinGt', 'kaido86', 'brawlerV8'];
+const IDS = ['raijinGt', 'kaido86', 'brawlerV8', 'valkor'];
 const cars = Object.fromEntries(IDS.map((id) => {
   const b = defaultBuild(id), model = buildModel(CAR_SPECS[id], PAINTS[b.paint].hex, b.livery, b), cockpit = createCockpit(model.seat, CAR_SPECS[id]);
   cockpit.group.updateMatrixWorld(true);
@@ -174,7 +174,7 @@ test('metricUv: a pattern has the same scale on every side of a box', () => {
 });
 
 test('the dash stays low under the line of sight, so the road is free', () => {
-  for (const [id, limit] of [['raijinGt', -0.09], ['kaido86', -0.07], ['brawlerV8', -0.1]]) {
+  for (const [id, limit] of [['raijinGt', -0.09], ['kaido86', -0.07], ['brawlerV8', -0.1], ['valkor', -0.12]]) {
     const { seat, meshes } = cars[id], v = new THREE.Vector3(), up = new THREE.Vector3();
     let top = -9;
     for (const m of meshes) {
@@ -246,7 +246,7 @@ test('sun visors hang at least 15 mm under roof and header, and not in front of 
 });
 
 test('budget: draw calls and triangles of the cockpit', () => {
-  for (const [id, calls, tris] of [['raijinGt', 40, 129500], ['kaido86', 35, 132500], ['brawlerV8', 35, 127000]]) {
+  for (const [id, calls, tris] of [['raijinGt', 40, 129500], ['kaido86', 35, 132500], ['brawlerV8', 35, 127000], ['valkor', 40, 130000]]) {
     const { meshes } = cars[id], sum = meshes.reduce((n, m) => n + (m.geometry.index ?? m.geometry.attributes.position).count / 3, 0);
     assert.ok(meshes.length <= calls, `${id}: ${meshes.length} meshes`);
     assert.ok(sum <= tris, `${id}: ${sum} triangles`);
@@ -456,6 +456,39 @@ test('the seats of the Brawler: rolls across the back, posts of the head rest be
   }
 });
 
+test('the display of the Valkor: one glass over dials and map, what matters on it lies open to the eye, and it glows by itself', async () => {
+  const { SCREEN, SCREEN_LAYOUT: L } = await import('../js/car/cockpitModern.js'), { seat, meshes } = cars.valkor, ray = new THREE.Raycaster(), solid = meshes.filter((m) => !m.material.transparent), bad = [];
+  const faces = meshes.filter((m) => m.material.isMeshBasicMaterial && m.material.map?.image.width === L.w * 2);
+  assert.equal(faces.length, 1);
+  const [face] = faces, { uv, normal } = face.geometry.attributes, box = uvBox(face.geometry);
+  assert.ok(box.min.x < 1e-6 && box.max.x > 1 - 1e-6 && box.min.y < 1e-6 && box.max.y > 1 - 1e-6 && uv.count === normal.count);
+  for (const m of meshes) if (m.isSkinnedMesh) m.computeBoundingSphere();
+  // [name, x and y in units of the layout]: gear, shift lights, digits of the speed, the hub of the revs, the map right of the rim and the drift page.
+  const on = [['gear', L.gear.x, L.gear.y], ...[-4.5, 4.5].map((k) => ['shift lights', L.lights.x + k * L.lights.step, L.lights.y]), ...[-26, 0, 26].map((x) => ['speed', L.dials[1].x + x, L.dials[1].y]), ['revs', L.dials[0].x, L.dials[0].y], ...[730, 900, 1200].flatMap((x) => [20, 120, 235].map((y) => ['map and drift page', x, y]))];
+  for (const [name, X, Y] of on) {
+    const u = (X - L.x0) / L.w, v = 1 - (Y - L.y0) / L.h, x = SCREEN.left - u * (SCREEN.left - SCREEN.right), back = SCREEN.bend[1] * Math.max(0, SCREEN.bend[0] - x) ** 2;
+    const p = face.localToWorld(new THREE.Vector3(x, (v - 0.5) * 2 * SCREEN.half, -back)), way = p.clone().sub(seat.eye), far = way.length(), hit = (ray.set(seat.eye, way.normalize()), ray.intersectObjects(solid, false)[0]);
+    if (!hit || Math.abs(hit.distance - far) > 0.004) bad.push(`${name} at ${X}, ${Y}: ${hit ? `${hit.object.name || 'a glove'} ${((far - hit.distance) * 1000).toFixed()} mm before it` : 'nothing there'}`);
+  }
+  assert.equal(bad.length, 0, bad.join('; '));
+});
+
+test('the dash of the Valkor: nothing looks past it into the engine bay', () => {
+  const { seat } = cars.valkor, { near, glass, what } = look('valkor', [-1.6, 0.9, -1.3, 0], 900, 460), yTop = seat.floor + seat.consoleH;
+  const deep = what.filter((w, i) => w?.[0] === 'body' && near[i] > glass[i] + 1e-4 && w[1][1] > yTop && w[1][1] < seat.dashTop - 0.02 && w[1][2] > seat.dashRear + 0.1 && Math.abs(w[1][0]) < 0.7);
+  assert.equal(deep.length, 0, `${deep.length} pixels, first ${deep[0]?.[1]}`);
+});
+
+test('the seats of the Valkor carry their head rests: one shell without posts, black leather on the orange', () => {
+  const { model, seat } = cars.valkor, parts = model.cabin.children, [cover, orange] = parts.slice(parts.findIndex((m) => m.name === 'interior')), ray = new THREE.Raycaster(), back = new THREE.Vector3(0, -Math.sin(0.3), -Math.cos(0.3)), up = new THREE.Vector3(0, Math.cos(0.3), -Math.sin(0.3)), p = new THREE.Vector3();
+  model.group.updateMatrixWorld(true);
+  const first = (x, t) => { ray.set(p.set(x + 0.003, seat.floor + 0.12, seat.seatZ + 0.015).addScaledVector(up, 0.79 * t).addScaledVector(back, -0.35), back); return ray.intersectObjects([cover, orange], false)[0]?.object === orange ? 'orange' : 'black'; };
+  for (const x of [0.35, -0.35]) {
+    for (let t = 0.12; t < 0.99; t += 0.03) { first(x, t); assert.ok(ray.intersectObjects(parts, false)[0]?.distance < 0.42, `a gap in the seat at ${x}, ${t.toFixed(2)}`); } // the slot under the head rest has a dark ground
+    assert.deepEqual([first(x, 0.4), first(x + 0.08, 0.4), first(x, 0.73), first(x, 0.9)], ['black', 'orange', 'black', 'orange']);
+  }
+});
+
 test('the centre stack reaches the console without a gap', () => {
   for (const id of ['kaido86', 'brawlerV8']) {
     const { seat } = cars[id], { what } = look(id, [-1.2, 0.1, -1.4, -0.2], 520, 480), yTop = seat.floor + seat.consoleH;
@@ -464,7 +497,7 @@ test('the centre stack reaches the console without a gap', () => {
   }
 });
 
-for (const id of ['kaido86', 'brawlerV8']) test(`fingers fit around the rim of ${id}: 24 mm from its middle to the brow above it, 40 mm to everything else`, () => {
+for (const id of ['kaido86', 'brawlerV8', 'valkor']) test(`fingers fit around the rim of ${id}: 24 mm from its middle to the brow above it, 40 mm to everything else`, () => {
   const { cockpit, meshes } = cars[id], p = new THREE.Vector3();
   const wheel = meshes.find((m) => { m.geometry.computeBoundingBox(); const { min, max } = m.geometry.boundingBox; return m.parent !== cockpit.group && max.x > 0.18 && min.x < -0.18 && max.z < 0.03; }).parent;
   const turns = (m) => { for (let q = m; q; q = q.parent) if (q === wheel) return true; return false; }, back = wheel.matrixWorld.clone().invert(), least = { brow: [1], rest: [1] };

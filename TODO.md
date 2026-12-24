@@ -17,9 +17,6 @@ Not answered yet (asked 2026-12-24). Ask again when the user has played; remove 
 - Photo mode: pause, free camera, background blur, save the picture (user, 2026-12-23: later).
 - Car sound (reworked 2026-12-24): the turbo whine is still synthesized, no free recording was found. `audio/engine-four.wav` is
   not used any more and can go.
-- Next car: a wide modern sports coupe in deep metallic green. Tall twin grille, slim angular lamps with bright daytime
-  lines, long bonnet, carbon splitter, skirts and mirrors, black multi-spoke wheels (user, 2026-12-23). The reference picture
-  is kept locally in `dev/photos/reference/next-coupe/` (ignored by git). Own name, own badge and own grille shape.
 - Small open points of the car work (2026-12-24), none of them stops the game:
   - Seven players joining at the same moment: one hitch of 0.16 to 0.26 s (dev/soak-room.mjs).
   - Kaido and Raijin: when the hands change their grip, a glove dips about 25 mm into the dash for a moment.

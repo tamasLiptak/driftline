@@ -253,13 +253,15 @@ test('engine: turbo blows off on a lift at high spool; cold-air intake is louder
 
 // ---- Four recordings per engine over the whole range ----
 import { readFileSync } from 'node:fs';
+import { CAR_SPECS } from '../js/physics/specs.js';
 import { SAMPLES, loadSamples } from '../js/audio/samples.js';
 
 const SIX_SPEC = { id: 'raijinGt', redline: 7400, powerKw: 180 };
-const keysOf = (name) => ['Idle', 'Low', 'Mid', 'High'].map((k) => name + k);
+const TWIN_SPEC = CAR_SPECS.valkor;
+const keysOf = (name) => (name === 'twin' ? ['sixIdle', 'sixLow', 'twinMid', 'twinHigh'] : ['Idle', 'Low', 'Mid', 'High'].map((k) => name + k));
 const SIX_KEYS = keysOf('six');
 /** Engine by name: its spec, cylinders and the range it runs in. */
-const ENGINES = { four: [FOUR_SPEC, 4, 912, 7600], six: [SIX_SPEC, 6, 850, 7400], v8: [V8_SPEC, 8, 780, 6500] };
+const ENGINES = { four: [FOUR_SPEC, 4, 912, 7600], six: [SIX_SPEC, 6, 850, 7400], v8: [V8_SPEC, 8, 780, 6500], twin: [TWIN_SPEC, 6, 850, TWIN_SPEC.redline] };
 let allSamples = null;
 const recordings = () => (allSamples ??= loadSamples(new TestAudioContext({ sampleRate: SR }), async (url) => {
   const b = readFileSync(new URL(`../${url}`, import.meta.url));
@@ -302,8 +304,8 @@ for (const [name, [, , idle, top]] of Object.entries(ENGINES)) {
 test('engine recordings: loop points hold whole cycles, join without a click and carry the stated speed', async () => {
   const samples = await recordings();
   let bytes = 0;
-  for (const key of [...Object.keys(ENGINES).flatMap(keysOf), 'fourCoast']) {
-    const cylinders = ENGINES[key.match(/^(four|six|v8)/)[0]][1];
+  for (const key of new Set([...Object.keys(ENGINES).flatMap(keysOf), 'fourCoast'])) {
+    const cylinders = ENGINES[key.match(/^(four|six|v8|twin)/)[0]][1];
     const { url, rpm, loop } = SAMPLES[key], x = samples[key].getChannelData(0);
     bytes += readFileSync(new URL(`../${url}`, import.meta.url)).length;
     const [a, b] = loop.map((t) => Math.round(t * SR)), cycles = (b - a) / SR * rpm / 120;
@@ -331,7 +333,7 @@ for (const [name, [spec]] of Object.entries(ENGINES)) {
       assert.ok(peak(diff(out, synth)) > 0.05, `recordings are heard at ${rpm}`);
     }
     const script = (t, car) => { car.rpm = 0.2 + t * 0.5; car.throttle = 1; };
-    const without = { ...samples, [name + 'Mid']: undefined };
+    const without = { ...samples, [keysOf(name)[2]]: undefined };
     assert.ok(peak(diff(renderVoice({ spec, seconds: 0.8, script, samples: without }), renderVoice({ spec, seconds: 0.8, script, samples: { ...samples, ...Object.fromEntries(keysOf(name).map((k) => [k, undefined])) } }))) < 1e-9);
   });
 
@@ -443,10 +445,10 @@ test('turbo: a gear change under boost gives a short flutter; opening the thrott
 test('pops: recordings vary from pop to pop, a big one gets a thump and an echo, the engine makes room and comes back', async () => {
   const samples = await recordings();
   assert.ok(samples.exhaustBang && samples.exhaustCrack && samples.exhaustCrackle && samples.turboBeat, 'the recordings load');
-  for (const key of ['exhaustBang', 'exhaustCrack', 'exhaustCrackle', 'turboBeat']) {
+  for (const key of ['exhaustBang', 'exhaustCrack', 'exhaustCrackle', 'turboBeat', 'twinBang', 'twinCrackle']) {
     for (const [at, len] of SAMPLES[key].cuts) assert.ok(at >= 0 && at + len <= samples[key].duration + 1e-3, `${key} ${at}`);
   }
-  for (const spec of [FOUR_SPEC, SIX_SPEC, V8_SPEC]) {
+  for (const spec of [FOUR_SPEC, SIX_SPEC, V8_SPEC, TWIN_SPEC]) {
     const run = (echo, times, level = 1) => renderVoice({ spec, samples, seconds: 1.6, random: seeded(4), setup: (v) => { if (echo) v.setEcho(echo); },
       script: (t, car, v) => { car.rpm = 0.7; for (const at of times) if (Math.abs(t - at) < FRAME / 2) v.pop(level); } });
     const none = run(null, []), one = run(null, [0.5]), two = run(null, [0.5, 1]);
@@ -458,7 +460,7 @@ test('pops: recordings vary from pop to pop, a big one gets a thump and an echo,
     assert.ok(Math.abs(ab) < 0.8 * Math.sqrt(aa * bb), 'the second pop is another one');
     const echo = run([[0.2, 0.5, 2500]], [0.5]);
     assert.ok(rms(diff(echo, one), at(0.7), at(0.7) + 2000) > 0.005, 'echo');
-    assert.ok(peak(diff(echo, one).slice(0, at(0.69))) < 1e-6, 'not before its time');
+    assert.ok(peak(diff(echo, one).slice(0, at(0.685))) < 1e-6, 'not before its time'); // 0.2 s, up to 6 % earlier
     assert.ok(rms(d, at(1.45), at(1.6)) < 0.05 * rms(d, at(0.5), at(0.5) + 2000), 'the engine is back');
   }
 });

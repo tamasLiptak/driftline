@@ -238,6 +238,9 @@ const STYLE = {
       brake: 'brawlerV8', color: '#8d7350', side: '#382c1e', edge: '#dcc49c', lip: '#b79b72', rough: 0.36, tire: 'DRIFTLINE GRIP R' },
   raijinGt: { rim: 0.77, spokes: 6, wIn: 0.034, wMid: 0.027, wOut: 0.05, dish: 0.03, lipW: 0.014, concave: 0.032, pocket: 0.005, nuts: 5,
       brake: 'raijinGt', color: '#b9bec3', side: '#43484d', edge: '#eef1f3', lip: '#dfe3e6', rough: 0.3, tire: 'DRIFTLINE GRIP S' },
+  // Ten forked spokes in satin black: each is a pair, and each half splits again (`fork`: m from the axle) to meet its neighbour at the rim.
+  valkor: { rim: 0.8, spokes: 10, wIn: 0.0088, wMid: 0.0072, wOut: 0.011, dish: 0.034, lipW: 0.01, concave: 0.03, pocket: 0, nuts: 5, split: 0.082, fork: 0.13,
+      brake: 'valkor', color: '#2f3236', side: '#101113', edge: '#5b6066', lip: '#3a3d42', rough: 0.36, metal: 0.6, tire: 'DRIFTLINE GRIP R' },
 };
 
 /** Machined edge, flank and roughness that belong to a finish of WHEEL_COLORS. face: lighter than the finish, or satin black swallows its shape. */
@@ -255,6 +258,7 @@ const BRAKES = {
   kaido86: { disc: 0.76, face: 0, hat: null, span: 0.3, half: 0.027, pistons: 1, color: '#a5a196', rough: 0.5, metal: 0.6 },
   brawlerV8: { disc: 0.88, face: 2, hat: '#2b2e31', span: 0.54, half: 0.036, pistons: 3, color: '#b3140f', rough: 0.28, metal: 0 },
   raijinGt: { disc: 0.87, face: 1, hat: '#24272b', span: 0.5, half: 0.034, pistons: 3, color: '#c8922a', rough: 0.3, metal: 0.65 },
+  valkor: { disc: 0.9, face: 1, hat: '#24272b', span: 0.56, half: 0.037, pistons: 3, color: '#c01510', rough: 0.26, metal: 0 },
 };
 
 /**
@@ -281,20 +285,25 @@ export function wheelStyle(id, { wheel = 'stock', wheelColor = 0 } = {}) {
   return { key: `${wheel}:${finish.id}`, ...p, ...f, rim: st.rim, tire: st.tire, brake: st.brake, color: finish.hex, lip: p.lip ?? f.edge };
 }
 
-/** One spoke from the hub to the rim: a face (with a milled channel), machined edges and dark flanks. `lean`: rad it swings on its way out. */
-function spoke(mill, st, { face, inner, outer, apart = 0, lean = 0, steps }) {
+/**
+ * One spoke from the hub to the rim: a face (with a milled channel), machined edges and dark flanks. `lean`: rad it swings on its way out.
+ * `branch`: [t0, z0, y1, z1], a side arm instead: it leaves the spoke at its share t0, z0 beside the middle line, and ends at (y1, z1).
+ */
+function spoke(mill, st, { face, inner, outer, apart = 0, lean = 0, steps, branch = null }) {
   const lines = [], V = 0.0042; // width of the machined edge
   const edge = (i) => (lines[i] ??= []);
   let py = 0, pz = 0;
   const oy = outer * Math.cos(lean) - inner, oz = outer * Math.sin(lean); // a leaning spoke is straight, it only starts and ends at other hours
   const middle = (t) => {
+    if (branch) { py = inner + (branch[2] - inner) * t; pz = branch[1] + (branch[3] - branch[1]) * t; return; }
     py = inner + oy * t; pz = oz * t + apart * (0.16 + 0.84 * t ** 0.8);
   };
   for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
+    let t = i / steps;
     middle(Math.max(0, t - 0.01)); const y0 = py, z0 = pz;
     middle(Math.min(1, t + 0.01)); const l = Math.hypot(py - y0, pz - z0), sy = -(pz - z0) / l, sz = (py - y0) / l; // across the spoke
     middle(t);
+    if (branch) t = branch[0] + (1 - branch[0]) * t; // as deep and wide as the spoke beside it
     const waist = 0.45, half = t < waist ? st.wIn + (st.wMid - st.wIn) * Math.sin(t / waist * Math.PI / 2) : st.wMid + (st.wOut - st.wMid) * ((t - waist) / (1 - waist)) ** 2.6;
     const front = face - st.concave * (1 - t) ** 1.55, deep = 0.024 + 0.008 * (1 - t), flat = Math.max(0.0015, half - V);
     const ch = st.pocket * Math.sin(Math.PI * Math.min(1, Math.max(0, (t - 0.2) / 0.74))) ** 0.5, land = Math.max(0.004, half * 0.24);
@@ -408,6 +417,10 @@ export function rimGeometry(design, st) {
   for (const [side, lean] of ways) {
     spoke(mill, st, { face: face - (lean < 0 ? 0.0012 : 0), inner: 0.05, outer: inRim - 0.0065, apart: side * st.split / 2, lean: lean * st.twist,
         steps: st.cross ? 8 : 12 });
+    if (st.fork) {
+      const outer = inRim - 0.0065, t0 = (st.fork - 0.05) / (outer - 0.05), half = Math.PI / st.spokes;
+      spoke(mill, st, { face: face - 0.0008, inner: st.fork, outer, steps: 6, branch: [t0, side * st.split / 2 * (0.16 + 0.84 * t0 ** 0.8), outer * Math.cos(half), side * outer * Math.sin(half)] });
+    }
   }
   mill.around(v0, i0, st.spokes);
 

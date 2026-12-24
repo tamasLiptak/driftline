@@ -555,7 +555,7 @@ test('NaN and missing input are harmless, dt 0 freezes', () => {
 });
 
 test('a recorded drive with drifts, countersteer, handbrake and gear changes: no jump, and calm hands', () => {
-  for (const [carId, drift] of [['kaido86', true], ['raijinGt', true], ['kaido86', false]]) {
+  for (const [carId, drift] of [['kaido86', true], ['raijinGt', true], ['valkor', true], ['kaido86', false]]) {
     const drive = recordDrive({ carId, drift }), secs = drive.length * DT;
     const hands = createSteeringHands(), wheel = createWheelMotion(), body = createDriverMotion(), more = {};
     let prev = null, last = drive[0].gear, changes = 0, trip = 0, cut = 0, grips = 0, there = true;

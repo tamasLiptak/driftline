@@ -163,7 +163,7 @@ test('backfire: near the limit a crackle follows the bang', () => {
 });
 
 test('backfire: a limit per second, also at the limiter and when the throttle is feathered', () => {
-  const most = { kaido86: 12, raijinGt: 10, brawlerV8: 7 };
+  const most = { kaido86: 12, raijinGt: 10, brawlerV8: 7, valkor: 15 };
   for (const spec of SPECS) {
     const scripts = { limiter: [[12, 1, 1]], lifts: Array.from({ length: 8 }, () => LIFT(1)).flat() };
     for (const hz of [1.5, 2.5, 4, 8]) scripts[`${hz} Hz`] = Array.from({ length: Math.round(10 * hz) }, () => [[0.5 / hz, 1, 0.9], [0.5 / hz, 0, 0.9]]).flat();

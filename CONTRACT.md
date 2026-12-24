@@ -66,7 +66,7 @@ export function buildTrack(def: TrackDef): Track; // deterministic
 
 ```js
 export const DT = 1 / 120;
-export const CAR_SPECS: { kaido86: CarSpec, brawlerV8: CarSpec, raijinGt: CarSpec };
+export const CAR_SPECS: { kaido86: CarSpec, brawlerV8: CarSpec, raijinGt: CarSpec, valkor: CarSpec };
 /** CarSpec (public part; add tuning fields freely) */
 { id, name, mass, powerKw, redline /*rpm*/, gears: number[], maxSteer /*rad*/,
   wheelbase, trackWidth, wheelRadius, length, width, height, driftEase: 0..1 }
@@ -177,12 +177,12 @@ export function createNitro(): { update(firing, held, bar, dt): { amount 0..1, m
 // js/car/paint.js: gapLines(body, id) → { on: 'flank'|'top', pts, bonnet }[] in metres; gapField(body, id) → DataTexture in the layout of
 // the paint map: red = mm to the nearest gap (128 = on it, 127 steps = GAP_RANGE), green = inside the bonnet, blue = the distance
 // without a sign. One per car id, shared by all its models: nobody disposes it.
-// js/car/cockpitGt.js, cockpitRetro.js, cockpitMuscle.js: the cabins of the Raijin, the Kaido and the Brawler, chosen by
-// STYLE[id].cabin ('gt' | 'retro' | 'muscle') in cockpit.js; shared parts in cockpitParts.js, seats (LOOKS) and
+// js/car/cockpitGt.js, cockpitRetro.js, cockpitMuscle.js, cockpitModern.js: the cabins of the Raijin, the Kaido, the Brawler and the Valkor,
+// chosen by STYLE[id].cabin ('gt' | 'retro' | 'muscle' | 'modern') in cockpit.js; shared parts in cockpitParts.js, seats (LOOKS) and
 // the roll cage of the Kaido (rollCage) in seats.js.
 // screenShroud(B, seat, end, half, t, rise) in cockpitParts.js: dark cover from the dash to the foot of the windscreen, so no body colour
 // shows there; rise lifts it in the corners.
-// gtCabin(), retroCabin() and muscleCabin() return { group, update(car, dt), geos, mats, textures };
+// gtCabin(), retroCabin(), muscleCabin() and modernCabin() return { group, update(car, dt), geos, mats, textures };
 // the owner disposes the last three. Remote cars get the seats, a driver with a steering wheel and
 // the lining of the body for door cards, but no dash; their skin is open under the glass, as the player's.
 // js/car/interiorTextures.js: cabinSurface(light, kind, o?) for every surface of a cabin, cabinPicture(light, map, lit) for printed panels, UV and
@@ -190,7 +190,7 @@ export function createNitro(): { update(firing, held, bar, dt): { amount 0..1, m
 // and sleeve. js/car/cabinShade.js: bakeShade(seat, geometries, { solids, lamps }) stores in each vertex how much light gets there.
 // js/car/lamps.js: lamps as geometry behind DESIGNS[id].cuts; lit parts go into the head and tail buckets. js/car/solids.js: proGrid, proSweep,
 // loftRings turn a formula into a mesh.
-// js/car/engines/raijin.js, kaido.js, brawler.js: one engine per file, { accent, wideCore?, slam?, *build(m, F, { turbo, intake }) }, yields between
+// js/car/engines/raijin.js, kaido.js, brawler.js, valkor.js: one engine per file, { accent, wideCore?, slam?, *build(m, F, { turbo, intake }) }, yields between
 // its pieces; engines/parts.js: Mold (collects shapes into one mesh, the surface stored per vertex) and the parts every bay needs.
 // js/car/stance.js: pure data. The view lowers the body by drop, pushes each wheel out by spacer and tilts it by
 // camber (front, rear). A bump stop lifts body and eye when a tire would rise more than 12 mm into its arch.
@@ -268,6 +268,8 @@ Three outputs: exhaust into `dest`, intake (honk, roar, turbo) into `intake` (de
 the garage preview leave it out). audio.js balances them per view: the exhaust is dull in the cockpit, the intake steps forward.
 The throttle is heard as level (`coast`), brightness (`bite`, a high shelf over synth and recordings) and intake. All numbers that make a car
 itself are in `PROFILES`: `coast`, `bite`, `answer`, `honk`, `gulp`, `valves`, `shift { cut, blip, kick }`, `limiter { hz, floor }`, `turbo`.
+Optional: `grind` [level, dry level] (a hoarse, saturated exhaust under load), `turbo.stock` (share of the turbo sound without the part),
+`pop.gain`, `pop.duck` and `pop.crackle` (louder bangs with a dry crack on top). `pop.bangs` and `pop.trains` name recordings of its own. The Valkor (`twin`) uses them all; it idles and pulls away on the recordings of the six and has its own from 2100 rpm (`twinMid`, `twinHigh`).
 Every engine plays four recordings `<four|six|v8><Idle|Low|Mid|High>` over its whole range: `engineLayers(name, rpm)` crossfades neighbours
 (`LAYER_FADES`) at equal power, `engineMix(name, rpm, load)` sets recordings against synth. All start together on the same firing phase and are
 pitched by the same engine speed, so they stay in step. `fourCoast` takes over from the others with a closed throttle. If one recording of an
@@ -276,7 +278,7 @@ An entry with `loop: [start, end]` (seconds) is already seamless between these p
 
 Recordings (`js/audio/samples.js`, files in `audio/`, credits in `audio/CREDITS.md`):
 `loadSamples(ac)` fetches and decodes `SAMPLES` (four per engine as above, `fourCoast`, `tireSqueal`, `tireSqueal2`, `tireSqueal3`, `tireChirp`, `nitroIgnite`, `nitroGas`, `nitroFlame`, `nitroBang`, `nitroEnd`,
-`handbrake`, `shifter`, `thud`, `fireRoar`, `exhaustBang`, `exhaustCrack`, `exhaustCrackle`, `turboBeat`, `rainLight`, `rainHeavy`, `thunder`, `splash1`-`splash3`) once after unlock; a file
+`handbrake`, `shifter`, `thud`, `fireRoar`, `exhaustBang`, `exhaustCrack`, `exhaustCrackle`, `turboBeat`, `twinMid`, `twinHigh`, `twinBang`, `twinCrackle`, `rainLight`, `rainHeavy`, `thunder`, `splash1`-`splash3`) once after unlock; a file
 that fails to load is just missing and the synthesized sound plays alone. The engine gets them through
 `createEngineVoice(ac, dest, noise, spec, samples)` and, when loading finishes later, `voice.setSamples(samples)`.
 
@@ -633,9 +635,17 @@ model.setParts(build) -> boolean                // rebuilds the geometry of ever
 //   stations: [{ z, side }]                       flank profiles along the car, blended between
 //   creases: [{ on: 'flank'|'top', line: [[z, y or x]], depth, sharp, name?, width?, fade? }]   folds in the skin
 //   archLip: { width, turn, lift? }               the edge of a wheel opening, turned inward
+//   hull: [{ s, rim, side: [[y, inset], ...], rear? }]   measured sections all round the car instead of side/stations/front/rear/flare: how far the
+//                                                 skin lies inside the outline at a height; s from the nose, with rear: true from the tail;
+//                                                 rim = the height at which the flank meets the top. Goes together with deck:
+//   deck: [{ z, top: [[x, y], ...] }]             sections across bonnet, belt and boot instead of topY/crown/relief
+//   tuck: [front, rear], tailSill, hollow, bow: [y, back]   the hidden black boxes under the body, smaller where the ends are round, the tail is
+//                                                 hollow or the bonnet falls away early (underbody() in js/car/model.js)
+//   cabin.roll: true                              the walls of the glasshouse run into the roof along their slope; the cabin then has edge(i, g, out),
+//                                                 the arc from the top of the wall (g 0) onto the roof (g 1)
 //   cabin.openings { screen, rear, side }, cabin.post, cabin.ditch   windows cut into one closed shell: buildGlasshouse(body, cabin)
 //                                                 (js/car/glasshouse.js), same result as buildCabin plus height
-// Outside parts of a car: BUILD[id] in js/car/model.js, one file per car (js/car/bodyKaido.js, bodyBrawler.js, bodyRaijin.js), shared
+// Outside parts of a car: BUILD[id] in js/car/model.js, one file per car (js/car/bodyKaido.js, bodyBrawler.js, bodyRaijin.js, bodyValkor.js), shared
 // builders in js/car/bodyParts.js. Every normal must have a length: Bucket.add() and the cockpit repair others with mendNormals()
 // (js/car/shell.js), because one NaN pixel on screen used to turn the whole picture black through the bloom.
 // The glass of the door mirrors is a mesh named mirrorGlass, uv 0..1 per glass, upright.

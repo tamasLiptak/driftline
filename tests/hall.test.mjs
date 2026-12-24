@@ -10,7 +10,7 @@ const { FOCUS_PARTS, SLIDE_WAY, focusView, overviewView } = await import('../js/
 const { CAR_SPECS } = await import('../js/physics/specs.js');
 
 const THREE = await import('three');
-const plan = hallPlan(), CARS = ['kaido86', 'brawlerV8', 'raijinGt'], ASPECTS = [16 / 9, 21 / 9, 4 / 3];
+const plan = hallPlan(), CARS = ['kaido86', 'brawlerV8', 'raijinGt', 'valkor'], ASPECTS = [16 / 9, 21 / 9, 4 / 3];
 const [W, H, D] = plan.size, [X, Z] = plan.center;
 const span = (i) => ({ x0: i.x - i.w / 2, x1: i.x + i.w / 2, y0: i.y ?? 0, y1: (i.y ?? 0) + i.h, z0: i.z - i.d / 2, z1: i.z + i.d / 2 });
 const out = (v, a, b) => Math.max(a - v, 0, v - b);

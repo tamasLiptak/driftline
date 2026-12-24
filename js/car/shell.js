@@ -12,7 +12,12 @@
 //     soft ends (at most 0.3 m), one number or [front, rear]. A line that reaches the nose or the tail runs through the centre line.
 //   archLip: { width, turn, lift? }   edge of the wheel openings: a flat band `width` wide that stands `lift` (3 mm) proud of
 //     the fender and turns `turn` metres inward. `flare` stays the swelling around it.
-// Without the three fields a design gives the plain mesh it always gave. With one of them rows and columns go where the shape bends.
+//   hull: [{ s, side: [[y, inset], ...], rim }], deck: [{ z, top: [[x, y], ...] }]   sections all round the car (s from the nose centre,
+//     `rear: true` from the tail centre) and across bonnet, belt and boot, for a body whose nose and tail are formed in depth. They take the
+//     place of side, stations, front, rear and flare, and of crown and relief. `rim` is the height at which flank and top meet, best where the
+//     skin leans at 45 to 65 degrees; both kinds of section run on a little past it. shoulder[0] is then the way the edge between them is
+//     rounded over on each side.
+// Without these fields a design gives the plain mesh it always gave. With one of them rows and columns go where the shape bends.
 import * as THREE from 'three';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -45,6 +50,27 @@ function smoothProfile(pts, pitch) {
   return (x) => {
     const u = clamp((x - x0) / pitch, 0, N), i = Math.min(N - 1, Math.floor(u)), t = u - i, s = 1 - t, t2 = t * t, s2 = s * s;
     return (c[i] * s2 * s + c[i + 1] * (3 * t2 * t - 6 * t2 + 4) + c[i + 2] * (3 * s2 * s - 6 * s2 + 4) + c[i + 3] * t2 * t) / 6;
+  };
+}
+
+/**
+ * Smooth surface through sections [{ at, f }] across u: a monotone cubic from section to section, laid on an even grid and read as a cubic
+ * B-spline, so that paint shows no kinks. Both sides of v0 and of the first and last section mirror when `even`.
+ */
+function sheet(sections, [u0, u1, du], [v0, v1, dv], even) {
+  const nu = Math.round((u1 - u0) / du), nv = Math.ceil((v1 - v0) / dv), W = nv + 3, C = new Float64Array((nu + 3) * W);
+  du = (u1 - u0) / nu;
+  for (let j = 0; j < W; j++) {
+    const v = v0 + (j - 1) * dv, f = profile(sections.map((q) => [q.at, q.f(even ? Math.abs(v) : v)]));
+    for (let i = 0; i < nu + 3; i++) { const u = u0 + (i - 1) * du; C[i * W + j] = f(u < u0 ? 2 * u0 - u : u > u1 ? 2 * u1 - u : u); }
+  }
+  return (u, v) => {
+    const a = clamp((u - u0) / du, 0, nu), b = clamp((v - v0) / dv, 0, nv), i = Math.min(nu - 1, Math.floor(a)), j = Math.min(nv - 1, Math.floor(b)), t = a - i, w = b - j;
+    const s = 1 - t, t2 = t * t, s2 = s * s, p0 = s2 * s, p1 = 3 * t2 * t - 6 * t2 + 4, p2 = 3 * s2 * s - 6 * s2 + 4, p3 = t2 * t;
+    const x = 1 - w, w2 = w * w, x2 = x * x, q0 = x2 * x, q1 = 3 * w2 * w - 6 * w2 + 4, q2 = 3 * x2 * x - 6 * x2 + 4, q3 = w2 * w;
+    let o = i * W + j, sum = 0;
+    for (const p of [p0, p1, p2, p3]) { sum += p * (C[o] * q0 + C[o + 1] * q1 + C[o + 2] * q2 + C[o + 3] * q3); o += W; }
+    return sum / 36;
   };
 }
 
@@ -345,19 +371,26 @@ export class Body {
   constructor(d) {
     this.d = d;
     /** Built with the fields for creased bodies (see the top of the file). */
-    this.shaped = !!(d.stations || d.creases || d.archLip);
+    this.shaped = !!(d.stations || d.creases || d.archLip || d.hull);
     this.outline = new Outline(d.outline, this.shaped);
-    this.topY = profile(d.topY);
-    this.side = profile(d.side ?? d.stations[0].side);
-    this.front = profile(d.front);
-    this.rear = profile(d.rear);
+    if (d.hull) {
+      const L = this.outline.length, at = (h) => (h.rear ? L - h.s : h.s), wall = d.hull.map((h) => ({ at: at(h), f: profile(h.side) }));
+      this.hull = sheet(wall, [0, L, 0.035], [d.sill - 0.02, 1.14, 0.02], false);
+      this.rimAt = smoothProfile(d.hull.map((h) => [at(h), h.rim]), 0.05);
+      const deck = [...d.deck].sort((a, b) => a.z - b.z), z0 = deck[0].z, z1 = deck.at(-1).z;
+      this.deck = sheet(deck.map((q) => ({ at: q.z, f: profile(q.top) })), [z0, z1, 0.04], [0, 0.96, 0.02], true);
+    }
+    this.topY = profile(d.topY ?? [[0, 0], [1, 0]]);
+    this.side = profile(d.side ?? d.stations?.[0].side ?? [[0, 0], [1, 0]]);
+    this.front = profile(d.front ?? [[0, 0], [1, 0]]);
+    this.rear = profile(d.rear ?? [[0, 0], [1, 0]]);
     this.zMin = d.outline[d.outline.length - 1][1] - 0.05;
     this.zMax = d.outline[0][1] + 0.05;
     this._o = { x: 0, z: 0, nx: 0, nz: 0 };
     if (this.shaped) {
-      this.topY = smoothProfile(d.topY, 0.06);
+      this.topY = this.hull ? (z) => this.deck(z, 0) : smoothProfile(d.topY, 0.06);
       if (d.stations?.some((q, i, all) => i && q.z <= all[i - 1].z)) throw new Error('stations must be sorted by z');
-      this.stations = (d.stations ?? [{ z: 0, side: d.side }]).map((q) => ({ z: q.z, side: smoothProfile(q.side, 0.02) }));
+      this.stations = (d.stations ?? [{ z: 0, side: d.side ?? [[0, 0], [1, 0]] }]).map((q) => ({ z: q.z, side: smoothProfile(q.side, 0.02) }));
       this.lift = d.archLip ? d.archLip.lift ?? 0.003 : 0;
       this._frames = new Array(1024);
     }
@@ -375,7 +408,7 @@ export class Body {
   /** Height of hood, belt and deck above the ground; `plain` leaves the creases out. */
   topAt(x, z, plain = false) {
     const d = this.d, r = x / d.halfWidth;
-    let y = this.topY(z) - d.crown * r * r * (1 + r * r * 0.6) + (d.relief ? d.relief(Math.abs(x), z) : 0);
+    let y = this.hull ? this.deck(z, Math.abs(x)) : this.topY(z) - d.crown * r * r * (1 + r * r * 0.6) + (d.relief ? d.relief(Math.abs(x), z) : 0);
     if (plain) return y;
     for (const c of this.topCreases) {
       const k = c.strength(-z);
@@ -399,7 +432,7 @@ export class Body {
     const d = this.d, S = this.stations, f = o.nz * o.nz, F = { s: 0, o, f, i: 0, t: 0, arches: [], folds: [], edge: 0, y: NaN, v: 0 };
     while (F.i < S.length - 2 && o.z > S[F.i + 1].z) F.i++;
     if (S.length > 1) F.t = clamp((o.z - S[F.i].z) / (S[F.i + 1].z - S[F.i].z), 0, 1);
-    for (const z of [d.axle, -d.axle]) if (Math.abs(o.z - z) < d.arch + 0.45 && f < 1) F.arches.push({ dz: o.z - z, flare: z > 0 ? d.flare[0] : d.flare[1] });
+    for (const z of [d.axle, -d.axle]) if (Math.abs(o.z - z) < d.arch + 0.45 && f < 1) F.arches.push({ dz: o.z - z, flare: this.hull ? 0 : z > 0 ? d.flare[0] : d.flare[1] });
     for (const c of this.flankCreases) {
       let k = c.strength(o.s);
       if (!k) continue;
@@ -442,11 +475,14 @@ export class Body {
     if (!plain && y === F.y) return F.v; // wall() and wallNormal() ask for the same point
     const d = this.d, f = F.f;
     let v = 0;
-    if (f < 1) v += (1 - f) * this.sideAt(F, y);
-    if (f > 0) v += f * (F.o.nz > 0 ? this.front(y) : this.rear(y));
+    if (this.hull) v = this.hull(F.o.s, y);
+    else {
+      if (f < 1) v += (1 - f) * this.sideAt(F, y);
+      if (f > 0) v += f * (F.o.nz > 0 ? this.front(y) : this.rear(y));
+    }
     for (const { dz, flare } of F.arches) {
       const r = this.archGap(dz, y), g = Math.max(0, r) / d.flareWidth;
-      v -= (1 - f) * flare * Math.exp(-g * g);
+      if (!this.hull) v -= (1 - f) * flare * Math.exp(-g * g);
       if (this.lift && r < this.lipZone) v -= (1 - f) * this.lift * fold(r - d.archLip.width, Infinity, LIP.step, LIP.edge);
     }
     if (plain) return v;
@@ -502,6 +538,7 @@ export class Body {
   shoulder(s) {
     const kept = this._shoulders.get(s);
     if (kept !== undefined) return kept;
+    if (this.hull) { const y = this.rimAt(s) - this.d.shoulder[0]; if (this._shoulders.size > 3000) this._shoulders.clear(); this._shoulders.set(s, y); return y; }
     let y = this.topY((this.shaped ? this.frame(s).o : this.outline.at(s, this._o)).z) - this.radius(s);
     for (let k = 0; k < 3; k++) { this.wall(s, y, 0, this._e); y = this.topAt(this._e.x, this._e.z) - this.radius(s); }
     if (this._shoulders.size > 3000) this._shoulders.clear();
@@ -528,6 +565,12 @@ export class Body {
 
   /** Point on the rounded shoulder, a = 0 at the flank, π/2 on top. */
   round(s, a, out) {
+    if (this.hull) {
+      // From the flank just below the rim to the top just inside it, bent towards the place where both meet.
+      const r = this.d.shoulder[0], y = this.shoulder(s), F = this.frame(s), { x, z, nx, nz } = F.o, k0 = F.edge ||= this.insetAt(F, y), k1 = this.insetAt(F, y + r), k2 = k1 + r;
+      const t = a / (Math.PI / 2), u = 1 - t, yc = Math.min(y + r, this.topAt(x - nx * k1, z - nz * k1)), k = u * u * k0 + 2 * u * t * k1 + t * t * k2;
+      return out.set(x - nx * k, u * u * y + 2 * u * t * yc + t * t * this.topAt(x - nx * k2, z - nz * k2), z - nz * k);
+    }
     const r = this.radius(s), y = this.shoulder(s), F = this.shaped ? this.frame(s) : null;
     const o = F ? F.o : this.outline.at(s, this._o), k = (F ? F.edge ||= this.insetAt(F, y) : this.inset(o, y)) + r * (1 - Math.cos(a));
     out.set(o.x - o.nx * k, 0, o.z - o.nz * k);
