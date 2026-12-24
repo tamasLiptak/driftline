@@ -141,6 +141,26 @@ export function vent(B, x, y, z, w, h, { slats = 4, upright = false, frame = 'da
 }
 
 /**
+ * Round vent of radius r on a panel, placed by the matrix `m` (it looks at -z there): a bright ring on a dark barrel, a black throat,
+ * curved slats in front of a row crosswise, and a knob in the middle.
+ */
+export function roundVent(B, m, r) {
+  const put = (bucket, g) => B[bucket].add(g.applyMatrix4(m)), turned = (pts, n) => new THREE.LatheGeometry(pts.map(([a, h]) => new THREE.Vector2(a, h)), n).rotateX(-Math.PI / 2);
+  put('dark', turned([[r + 0.0095, -0.022], [r + 0.0095, 0.004], [r + 0.0085, 0.0062], [r + 0.0062, 0.0068]], 44));
+  put('metal', turned([[r + 0.0064, 0.0058], [r + 0.0058, 0.0092], [r + 0.0042, 0.0106], [r + 0.0022, 0.0104], [r + 0.0004, 0.0086], [r, 0.006]], 48));
+  put('dark', turned([[r + 0.0001, 0.006], [r - 0.0016, -0.008]], 48));
+  put('black', turned([[r, -0.0065], [0.0001, -0.0065]], 32));
+  const slats = 4, chord = (at) => 2 * Math.sqrt(Math.max(0, (r - 0.0008) ** 2 - at * at));
+  for (let k = 0; k < slats; k++) { // thin, a little curved, the front edge rounded
+    const at = ((k + 0.5) / slats - 0.5) * 2 * r, long = chord(Math.abs(at) + 0.002);
+    put('panel', loftRings(2, 8, (i, j) => { const e = [[-1, 0.4], [-0.6, 0.9], [0.4, 0.8], [1, 0.3], [1, -0.3], [0.4, -0.5], [-0.6, -0.6], [-1, -0.4]][j]; return [(i - 0.5) * long, e[1] * 0.0012 + 0.0012 * (1 - e[0] * e[0]), e[0] * 0.0055]; }).rotateX(0.32).translate(0, at, -0.0012));
+  }
+  for (let k = 1; k < 6; k++) { const at = (k / 6 - 0.5) * 2 * r; put('dark', roundBox(0.0012, chord(at), 0.003, 0.0005, 1).translate(at, 0, 0.0048)); }
+  put('dark', turned([[r * 0.27, -0.002], [r * 0.27, 0.0066], [r * 0.22, 0.0082]], 24));
+  put('metal', turned([[r * 0.225, 0.008], [r * 0.2, 0.0088], [0.0001, 0.0084]], 24));
+}
+
+/**
  * Marks a part that moves inside its mesh (attribute aMove, js/car/cabinMaterial.js).
  * @param {number | ((y: number) => number)} share how far it follows the gear lever: 1 = shaft and knob, or by its height
  */
@@ -252,6 +272,26 @@ export function keyCap(w, h, d, b = 0.0012) {
   return g;
 }
 
+/**
+ * The plate g without its underside, every edge longer than `most` m split in the middle until none is left: light and shade of the cabin are baked into the corners, so a
+ * plate of a few long triangles would show their outline.
+ */
+export function fine(g, most) {
+  const src = g.index ? g.toNonIndexed() : g, names = ['position', 'normal', 'uv'], size = { position: 3, normal: 3, uv: 2 }, out = { position: [], normal: [], uv: [] };
+  const corner = (i) => names.map((n) => Array.from(src.attributes[n].array.slice(i * size[n], (i + 1) * size[n]))), mid = (a, b) => a.map((v, k) => v.map((c, j) => (c + b[k][j]) / 2));
+  const long = (a, b) => Math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1], a[0][2] - b[0][2]);
+  const split = (a, b, c) => {
+    const [ab, bc, ca] = [long(a, b), long(b, c), long(c, a)], l = Math.max(ab, bc, ca);
+    if (l <= most) { for (const p of [a, b, c]) names.forEach((n, k) => out[n].push(...p[k])); return; }
+    const [p, q, s] = l === ab ? [a, b, c] : l === bc ? [b, c, a] : [c, a, b], m = mid(p, q);
+    split(p, m, s); split(m, q, s);
+  };
+  for (let i = 0; i < src.attributes.position.count; i += 3) if (src.attributes.normal.getY(i) > -0.9) split(corner(i), corner(i + 1), corner(i + 2));
+  const made = new THREE.BufferGeometry();
+  for (const n of names) made.setAttribute(n, new THREE.Float32BufferAttribute(out[n], size[n]));
+  return made;
+}
+
 /** Turned part along +y with `ribs` along its side, `deep` m, on the points of the outline [radius, height] whose radius is over `from`. */
 export function ribbed(pts, ribs, deep, from = 0) {
   const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), ribs * 2), p = g.attributes.position, rows = pts.length;
@@ -265,11 +305,13 @@ export function ribbed(pts, ribs, deep, from = 0) {
  * end of the dash at the painted skin that runs on below the glass.
  * @param {(x: number) => number[]} end [y, z], where the dash ends at x; half: how far to the side it reaches, m
  * @param {number} [t] share of the height of the glass where the shroud ends: behind the dark edge of the windscreen
+ * @param {number} [rise] how much higher it ends in the corners, where the body can swell inward at the feet of the pillars; it then
+ *   reaches a little past them too
  */
-export function screenShroud(B, { cabin }, end, half, t = 0.055) {
+export function screenShroud(B, { cabin }, end, half, t = 0.055, rise = 0) {
   const p = new THREE.Vector3(), n = 60, row = (k) => {
-    const i = cabin.pillarA[1] * (k / n * 2 - 1);
-    cabin.point(i, t, p);
+    const i = (cabin.pillarA[1] + (rise ? 2 : 0)) * (k / n * 2 - 1);
+    cabin.point(i, t + rise * smooth(0.86, 0.98, Math.abs(k / n * 2 - 1)), p);
     const x = p.x * 0.985, [y, z] = end(Math.min(half, Math.abs(x)));
     return [[Math.sign(x) * Math.min(half, Math.abs(x)), y - 0.004, Math.min(z, p.z) - 0.012], [x, p.y, p.z - 0.008], [x, p.y - 0.05, p.z - 0.004]];
   };

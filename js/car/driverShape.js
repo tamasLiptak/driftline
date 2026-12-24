@@ -480,7 +480,7 @@ const DASH = {
     hood: [[0.238, -0.03], [0.238, 0.088], [0.226, 0.1], [-0.226, 0.1], [-0.238, 0.088], [-0.238, -0.03]], dials: [[0, 0, 0.056], [0.095, 0, 0.034], [-0.095, 0, 0.034]] },
   // A thick padded roll over a hollow band; one hump per dial.
   brawlerV8: { edge: [[-0.008, -0.008], [-0.018, -0.028], [0.006, -0.06], [0.012, -0.12], [0.018, -0.15], [0.07, -0.262]], sink: 0.043, brow: -0.056,
-    bulge: 0.007, // m, the raised middle of the bonnet is lower again where the windscreen comes down
+    bulge: 0.004, // m, the raised middle of the bonnet is lower again where the windscreen comes down
     hood: [...hump(1), ...hump(-1)], dials: [[0.073, 0, 0.062], [-0.073, 0, 0.062]] },
 };
 const SKIN = 0.012;  // m, the skin of the body lies this far above the foot of the glasshouse (point() at height 0)

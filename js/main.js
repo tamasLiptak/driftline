@@ -1472,7 +1472,7 @@ async function warmUp(wait = true) {
   }
   view.setView(mode);
   surroundings?.fill(scene, cars[0].pos); // now that the shadow map is there
-  mirrors?.update(scene, cars[0], 0);
+  mirrors?.warm(scene, cars[0]);
   redraw = true;
 }
 

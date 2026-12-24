@@ -158,7 +158,7 @@ export function flameLook(kind: 'nitro'|'pop', t): { length, width, glow, core, 
 export function createBackfire(spec, seed = 1): { update(car, dt): Array<{ kind: 'pop', intensity, first, cause: 'lift'|'limiter'|'shift' }>, reset() };
 // js/car/mirrors.js: one wide picture of what is behind the car, shared by the rear-view and both door mirrors of the cockpit view.
 // tierSettings().mirror = { width, every } or null (Low, Medium): the glass then shows a still road, hills and sky in the scene's colours.
-export function createMirrors(renderer, settings): { texture, crop(name, aspect?), update(scene, car, dt), dispose() } | null;
+export function createMirrors(renderer, settings): { texture, crop(name, aspect?), update(scene, car, dt), warm(scene, car), dispose() } | null;
 export function showMirrors(group, mirrors | null): void;   // main.js: on a view change and after a world is loaded
 // scene.userData.smoke.userData.seenFrom(camera) (js/fx/smoke.js) gives the smoke for the camera that looks back.
 // js/car/wear.js: what a run does to a car's looks, every value 0..1, pure numbers. The views pass brakes to the wheels and dust, soil and
@@ -180,7 +180,8 @@ export function createNitro(): { update(firing, held, bar, dt): { amount 0..1, m
 // js/car/cockpitGt.js, cockpitRetro.js, cockpitMuscle.js: the cabins of the Raijin, the Kaido and the Brawler, chosen by
 // STYLE[id].cabin ('gt' | 'retro' | 'muscle') in cockpit.js; shared parts in cockpitParts.js, seats (LOOKS) and
 // the roll cage of the Kaido (rollCage) in seats.js.
-// screenShroud(B, seat, end, half) in cockpitParts.js: dark cover from the dash to the foot of the windscreen, so no body colour shows there.
+// screenShroud(B, seat, end, half, t, rise) in cockpitParts.js: dark cover from the dash to the foot of the windscreen, so no body colour
+// shows there; rise lifts it in the corners.
 // gtCabin(), retroCabin() and muscleCabin() return { group, update(car, dt), geos, mats, textures };
 // the owner disposes the last three. Remote cars get the seats, a driver with a steering wheel and
 // the lining of the body for door cards, but no dash; their skin is open under the glass, as the player's.

@@ -59,9 +59,9 @@ the plan outline: 0 at the middle of the nose, `body.outline.length` at the midd
 |---|---|---|
 | Body shape, cabin, roof, arches | `js/car/designs.js` | `DESIGNS[id]`: `outline` from above, `topY` bonnet and belt line, `side`/`front`/`rear` how far the skin sits inside the outline at a height, `relief` raised areas, `cabin` |
 | How shapes become a mesh | `js/car/shell.js` | `body.patch(corners, off)` lies on the skin, `body.sweep(s0, s1, section)` runs along it (lips, skirts), `roundBox`, `Bucket` |
-| Lamps with depth | `js/car/lamps.js` | `headLamp`, `tailLamp` (Raijin), `squareLamp`, `lensCell` (Kaido), `roundLamp` (Brawler); the openings are `DESIGNS[id].cuts`, `Body.rim` closes the skin around them, `body.loft(cut, rows)` builds walls and covers |
+| Lamps with depth | `js/car/lamps.js` | `headLamp`, `tailLamp` (Raijin), `squareLamp`, `lensCell` (Kaido), `bowlLamp`, `lightLoop`, `reflector` (Brawler); the openings are `DESIGNS[id].cuts`, `Body.rim` closes the skin around them, `body.loft(cut, rows)` builds walls and covers |
 | Intakes, plate recess, diffuser | `js/car/bodyParts.js` | `recess(kit, cut, …)` behind a `cuts` opening. `centre: true` runs an opening across the centre line: its points start and end at s = 0 (nose) or s = L (tail) |
-| Grilles, cowl, bonnet scoop, fuel cap, mirrors, wings, pipes | `js/car/bodyKaido.js`, `bodyBrawler.js`, `bodyRaijin.js` | one build function per car, listed in `BUILD` of `model.js`; shared builders (`cowl`, `scoop`, `fuelCap`, `screenWipers`) in `js/car/bodyParts.js`; `kit.patch(bucket, art, corners, off)` |
+| Grilles, cowl, bonnet scoop, fuel cap, mirrors, wings, pipes | `js/car/bodyKaido.js`, `bodyBrawler.js`, `bodyRaijin.js` | one build function per car, listed in `BUILD` of `model.js`; shared builders (`cowl`, `scoop`, `pressed`, `mirrorPlate`, `screenWipers`) in `js/car/bodyParts.js`; `kit.patch(bucket, art, corners, off)` |
 | Materials of the outside | `js/car/model.js` | `mats` in `buildModel` |
 | Engine bay, engines | `js/car/engineBay.js`, `js/car/engines/<car>.js` | `ENGINES[id]`: `build`, `accent`, `wideCore`, `slam`; pipes, turbo and heat shields for all engines in `engines/parts.js` |
 | Panel gaps, vents, livery, lamp pictures | `js/car/paint.js` | `drawPaint` (one map per car), `ART` |
@@ -73,7 +73,7 @@ the plan outline: 0 at the middle of the nose, `body.outline.length` at the midd
 | Ride height, wheel offset, camber | `js/car/stance.js` | `STANCE[id]` |
 | Switching lamps, garage look, light sources | `js/car/carView.js` | `LAMPS[id]`, `update` (brake), `setHeadlights`, `setLook` |
 | Paint colours | `js/car/build.js` | `PAINTS`: saves store the index, new ones go at the end |
-| Garage body parts (wing, front, bonnet, exhaust) | `js/car/build.js`, `js/car/body<Car>.js` | `BODY_PARTS[slot][carId]` (three ids, `stock` first), `BODY_NAMES`. In `BUILD[id]` read `k.parts`; shared builders `proWing`, `duckTail`, `frontLip`, `splitter`, `pipes` (returns the flame tips). Photo a variant with `node dev/photos.mjs <id> --parts=wing:race,front:splitter` |
+| Garage body parts (wing, front, bonnet, exhaust) | `js/car/build.js`, `js/car/body<Car>.js` | `BODY_PARTS[slot][carId]` (three ids, `stock` first), `BODY_NAMES`. In `BUILD[id]` read `k.parts`; shared builders `proWing`, `frontLip`, `splitter`; the build function returns the tips for the exhaust flames. Photo a variant with `node dev/photos.mjs <id> --parts=wing:race,front:splitter` |
 
 Paint map scale: 2.7 to 3.1 mm per pixel along the flank, 1.8 mm up and down. Details under 6 mm vanish there:
 build them as geometry.

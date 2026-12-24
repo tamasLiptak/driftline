@@ -157,25 +157,31 @@ function drawPaint(g, body, id, color, livery) {
         text('INLINE  SIX', x + w / 2, y + h / 2 - 3, 27, ice, 1.05);
       }
     } else {
-      // Pro-drift livery in black and white over the base colour, so it reads on any paint. Race numbers and
-      // sponsors are stickers (ART.proSheet): the atlas is shared by both mirrored halves, text would read backwards.
       const black = '#0d0e10', white = '#f3f2ee';
-      // Flank: black lower body that kicks up behind the door, a white flash and a thin pinstripe above its edge.
+      const at = (pts) => pts.map(([z, y]) => [side(z), py(y)]);
+      // Livery in black and white over the base colour, so it reads on any paint. Race numbers and sponsors are stickers (ART.proSheet): the
+      // atlas is shared by both mirrored halves, text would read backwards. Two broad bands along bonnet, roof and boot, and one that climbs
+      // from the door over the rear wheel with a thin line in front of it.
       if (layer.flank) {
-        const edge = [[2.6, 0.4], [0.75, 0.37], [-0.5, 0.39], [-0.9, 0.58], [-1.05, 0.63], [-2.6, 0.6]];
-        const run = (dy) => edge.map(([z, y]) => [z > 2.3 ? 0 : z < -2.4 ? ATLAS.w : side(z), py(y + dy)]);
-        poly([...run(0), [ATLAS.w, ATLAS.split], [0, ATLAS.split]], black);
-        poly([...run(0.035), ...run(0.075).reverse()], white);
-        line(run(0.1), 4, black);
-      } else valance(0.42, black);
-      bake(0.71);
-      // Plan view: black glasshouse and white pinstripes along the bonnet.
-      if (layer.flank) {
-        g.fillStyle = black;
-        g.fillRect(tx(0.36), ty(0) - 3, tx(-1.86) - tx(0.36), ty(0.78) - ty(0) + 3);
-        g.fillStyle = white;
-        g.fillRect(tx(2.15), ty(0.25), tx(0.82) - tx(2.15), ty(0.27) - ty(0.25));
+        const slash = (z0, z1, style) => poly(at([[z0, 0.28], [z1, 0.28], [z1 - 0.42, 1.0], [z0 - 0.42, 1.0]]), style);
+        slash(-0.6, -0.66, white); slash(-0.7, -1.02, black); slash(-1.06, -1.12, white);
+        g.fillStyle = black; g.fillRect(0, ty(0.085), ATLAS.w, ty(0.4) - ty(0.085));
+        g.fillStyle = white; for (const x of [0.06, 0.414]) g.fillRect(0, ty(x), ATLAS.w, ty(0.011) - ty(0));
       }
+      // Lower edge all round: the piece under the rear bumper up to its step, the strip behind the sills and the one behind the chin spoiler.
+      poly([...at([[-1.7, 0.384], [-1.82, 0.384], [-2.0, 0.391], [-2.2, 0.397]]), [px(L - 0.9), py(0.4)], [ATLAS.w, py(0.401)], [ATLAS.w, ATLAS.split], [side(-1.7), ATLAS.split]], black);
+      g.fillStyle = black;
+      g.fillRect(side(sF), py(0.283), side(sR) - side(sF), ATLAS.split - py(0.283));
+      g.fillRect(0, py(0.232), side(d.axle + arch), ATLAS.split - py(0.232));
+      // The lips of the wheel openings go black where the end of the sill or of the chin spoiler meets them.
+      for (const [z, y] of [[d.axle + arch, 0.262], [sF, 0.296], [sR, 0.296]]) g.fillRect(side(z) - px(0.024), py(y), px(0.048), ATLAS.split - py(y));
+      bake(null, 0.5);
+      // Under the character line and below the fold of the belt.
+      const waist = body.creases.find((c) => c.name === 'waist'), over = Array.from({ length: 61 }, (_, i) => { const z = 0.8 - 2.5 * i / 60; return [side(z), py(waist.at(z) - 0.012)]; });
+      soft(g, (c) => trace(c, over), 26, 0.1);
+      // Under the wipers, along the foot of the screen.
+      const foot = Array.from({ length: 15 }, (_, i) => i / 14 * 0.7);
+      poly([...foot.map((x) => [tx(cowlEdge(d, x)), ty(x)]), ...foot.reverse().map((x) => [tx(cowlEdge(d, x) - 0.16), ty(x)])], black);
     }
     // Shade toward the sills. Dirt is a matter of the shader (setDirt).
     const shade = g.createLinearGradient(0, py(0.42), 0, ATLAS.split);
@@ -235,23 +241,27 @@ const GAPS = {
       { on: 'top', bonnet: true, pts: [...nose, edge(0.765, 0.022, 0.05), ...wing, [0.77, 0.71], [0.66, 0.655]], r: 0.03 },
     ];
   },
-  /** Long doors, bolt-on fenders, bumpers, bonnet and boot lid. */
-  brawlerV8({ end, f, d, arch }) {
-    const r = arch + 0.13, M = 32;
-    const fender = (z) => ({ on: 'flank', pts: Array.from({ length: M + 1 }, (_, k) => {
-      const a = -0.3 + k / M * (Math.PI + 0.6);
-      return f(z + Math.cos(a) * r, d.wheelY + Math.sin(a) * r);
-    }) });
+  /** Long doors, bumpers with the corners of the nose and tail, bonnet and boot lid. */
+  brawlerV8({ end, f, d, arch, body }) {
+    const v = new THREE.Vector3(), edge = (s, dz, dx) => { body.round(s, Math.PI / 2, v); return [v.z - dz, Math.max(0, v.x - dx)]; };
+    // Where the gaps of the flank come over the edge of the top: the line on top goes on from there.
+    const over = (s) => { const [z, x] = edge(s, 0, 0); return [[z, x + 0.03], [z, x - 0.03]]; };
+    const nose = Array.from({ length: 10 }, (_, k) => edge(k * 0.066, 0.016, 0)), front = f(0.49, 0)[0], rear = f(-0.7, 0)[0], corner = 0.965, tail = end - 0.985;
     return [
-      { on: 'flank', pts: [f(0.5, 0.96), f(0.58, 0.82), f(0.615, 0.68), f(0.6, 0.42), f(0.555, 0.29),
-        f(-0.6, 0.29), f(-0.73, 0.42), f(-0.76, 0.68), f(-0.73, 0.98)], r: 0.1 },
-      { on: 'flank', pts: [[0, 0.522], [0.99, 0.522], f(d.axle + r, 0.522)] },
-      { on: 'flank', pts: [[0.985, 0.53], [0.985, 0.72], [0.95, 0.76]], r: 0.025 },
-      { on: 'flank', pts: [[end, 0.69], [end - 0.99, 0.69], f(-d.axle - r, 0.66)], r: 0.04 },
-      { on: 'flank', pts: [[end - 0.975, 0.99], [end - 0.97, 0.78], [end - 0.99, 0.7]], r: 0.025 },
-      { on: 'top', bonnet: true, pts: [[2.24, 0], [2.22, 0.56], [2.12, 0.71], [0.78, 0.8], [0.58, 0.79], [0.45, 0.72]], r: 0.06 },
-      { on: 'top', pts: [[-2.17, 0], [-2.15, 0.7], [-2.25, 0.735], [-2.42, 0.66]], r: 0.04 },
-      fender(d.axle), fender(-d.axle),
+      { on: 'flank', pts: [[front, 0.95], [front, 0.76], f(0.522, 0.62), f(0.505, 0.44), f(0.46, 0.312),
+        f(-0.5, 0.312), f(-0.605, 0.44), f(-0.66, 0.65), [rear, 0.77], [rear, 0.97]], r: 0.09 },
+      { on: 'top', pts: [...over(front), [0.44, 0.76]], r: 0.03 },
+      { on: 'top', pts: [...over(rear), [-0.7, 0.76]] },
+      // Bumper and fender: down from the corner of the bonnet beside the slot, then back to the wheel.
+      { on: 'flank', pts: [[corner, 0.86], [corner, 0.6], [1.07, 0.535], f(d.axle + arch, 0.522)], r: 0.09 },
+      // Bumper and quarter: down from the end of the boot edge, then forward to the wheel.
+      { on: 'flank', pts: [[tail, 0.97], [tail, 0.6], [end - 1.1, 0.492], f(-d.axle - arch, 0.482)], r: 0.09 },
+      // Boot lid: under the blade spoiler over the band, up beside it and round to the foot of the rear screen.
+      { on: 'flank', pts: [[end, 0.8965], [end - 0.79, 0.8965], [end - 0.79, 0.97]], r: 0.03 },
+      { on: 'top', pts: [...over(end - 0.79), [-2.2, 0.742], [-1.9, 0.79], [-1.72, 0.775]], r: 0.05 },
+      { on: 'top', pts: [over(tail)[0], [over(tail)[0][0], 0.82], [-2.335, 0.765]], r: 0.01 }, // under the end of the blade spoiler to the corner of the boot lid
+      { on: 'top', pts: [...over(corner), [2.09, 0.752]], r: 0.03 },
+      { on: 'top', bonnet: true, pts: [...nose, [2.13, 0.742], [1.6, 0.765], [0.8, 0.79], [0.58, 0.785], [0.45, 0.72]], r: 0.05 },
     ];
   },
   /** Long doors, wings, bumpers, sills, bonnet, boot lid and fuel flap. */
@@ -501,11 +511,17 @@ function lampCell(g, right, draw) {
   g.restore();
 }
 
-/** Light bar of a tail lamp, 512 x 128: three strokes from wide to narrow around ribs in `inner`. */
-const barPicture = (base, strokes, inner) => canvasTexture(512, 128, (g, w, h) => {
-  g.fillStyle = base; g.fillRect(0, 0, w, h);
-  g.fillStyle = inner; for (let y = 34; y < h - 30; y += 9) g.fillRect(40, y, w - 80, 5);
-  strokes.forEach((style, i) => { g.strokeStyle = style; g.lineWidth = [26, 19, 8][i]; round(g, 20, 19, w - 40, h - 38, 22); g.stroke(); });
+/**
+ * Picture of the light loops (lightLoop() in lamps.js), 512 x 128: the upper half runs across the glowing tube, the lower one is the smoked pane
+ * inside with fine ribs, its right end one plain colour for side markers and reflectors.
+ */
+const loopPicture = (tube, pane, rib, plain) => canvasTexture(512, 128, (g, w, h) => {
+  const k = g.createLinearGradient(0, 0, 0, h / 2);
+  tube.forEach((c, i) => { k.addColorStop(i / 2 / (tube.length - 1), c); k.addColorStop(1 - i / 2 / (tube.length - 1), c); });
+  g.fillStyle = k; g.fillRect(0, 0, w, h / 2);
+  g.fillStyle = pane; g.fillRect(0, h / 2, w, h / 2);
+  g.fillStyle = rib; for (let y = h / 2 + 7; y < h - 4; y += 9) g.fillRect(0, y, w, 3);
+  g.fillStyle = plain; g.fillRect(w * 0.93, h / 2, w * 0.07, h / 2);
 });
 
 /** Textures for patches; drawn once per car type. All are used as colour and as emission map. */
@@ -558,9 +574,9 @@ export const ART = {
     for (const [x, r] of [[192, 190], [448, 80]]) { const k = g.createRadialGradient(x, 60, 4, x, 60, r); k.addColorStop(0, '#ff6a44'); k.addColorStop(0.3, '#ee2210'); k.addColorStop(1, '#4a0202'); g.fillStyle = k; g.fillRect(x < 384 ? 0 : 384, 0, x < 384 ? 384 : 128, h); }
     prisms(g, w, h);
   }),
-  /** Brawler tail: a closed light bar around a dark ribbed middle; *Glow is the lit bar. */
-  brawlerTail: () => barPicture('#2b0506', ['#7a0d0d', '#c81f1a', '#e2473a'], 'rgba(120,12,12,0.5)'),
-  brawlerTailGlow: () => barPicture('#140101', ['#7a0a04', '#f0200e', '#ff8a5c'], 'rgba(90,4,2,0.6)'),
+  /** Brawler tail: glowing tubes around dark panes; *Glow is the lit part. */
+  brawlerTail: () => loopPicture(['#4c0708', '#9c1614', '#c9302a'], '#12080a', '#240a0c', '#a81210'),
+  brawlerTailGlow: () => loopPicture(['#7a0802', '#f42410', '#ff6a40'], '#0b0101', '#1c0302', '#3a0402'),
   /** Brawler livery sticker sheet (1024²): race number, plate and invented sponsors; `cells` are [x, y, w, h] in pixels. */
   proSheet: Object.assign(() => canvasTexture(1024, 1024, proDraw), { cells: PRO_CELLS }),
   plate: (text) => canvasTexture(256, 96, (g, w, h) => {

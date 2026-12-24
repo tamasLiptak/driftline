@@ -19,15 +19,16 @@ function underbody(b, d) {
   const zF = d.outline[0][1], zR = d.outline[d.outline.length - 1][1], lo = d.sill - 0.02;
   const box = (w, y0, y1, z0, z1) => b.add(new THREE.BoxGeometry(w * 2, y1 - y0, z1 - z0).translate(0, (y0 + y1) / 2, (z0 + z1) / 2));
   const core = d.topY[d.topY.length - 1][1] - 0.12;
+  // `tailSill`: height of the underside behind the rear wheels, for a tail whose lower edge is all in view.
+  const wide = d.halfWidth - 0.1, gap = d.arch + 0.02;
   if (d.floor) { // an open cabin: the core is low between the bulkhead and the rear shelf
     box(inner, lo, core, d.axle - d.arch - 0.12, zF - 0.16);
-    box(inner, lo, d.floor, zR + 0.16, d.axle - d.arch - 0.12);
+    box(inner, lo, d.floor, d.tailSill ? -d.axle - gap : zR + 0.16, d.axle - d.arch - 0.12);
     box(inner, d.floor, core, zR + 0.16, -d.axle + d.arch - 0.24);
   } else box(inner, lo, core, zR + 0.16, zF - 0.16);
-  const wide = d.halfWidth - 0.1, gap = d.arch + 0.02;
   box(wide - 0.08, lo, 0.45, d.axle + gap, zF - 0.2);
   box(wide, lo, Math.min(0.45, (d.floor ?? 1) - 0.01), -d.axle + gap, d.axle - gap);
-  box(wide - 0.06, lo, 0.45, zR + 0.2, -d.axle - gap);
+  box(wide - 0.06, d.tailSill ?? lo, 0.45, zR + 0.2, -d.axle - gap);
 }
 
 /**
@@ -40,11 +41,11 @@ function interior(out, body, cabin, d, id) {
   const floor = d.floor ?? d.topY[d.topY.length - 1][1] - 0.12; // top of the dark core under the cabin
   sportCabin(out, body, d, { seatZ, floor, ...CABIN[id].seats });
   if (id === 'kaido86') rollCage(out, { cabin, belt, floor, z: seatZ - 0.22, hoop: { y: floor + 0.5, z: seatZ - 0.22 }, tail: seatZ - 0.9 });
-  return seatMeasures(cabin, d, belt, seatZ, head, floor);
+  return seatMeasures(body, cabin, d, belt, seatZ, head, floor);
 }
 
 /** Where the driver sits, in body space: eye, wheel, dash and door measurements the cockpit is built from. */
-function seatMeasures(cabin, d, belt, seatZ, head, floor) {
+function seatMeasures(body, cabin, d, belt, seatZ, head, floor) {
   // Point on the inside of the cabin at column i (0 = windscreen centre) and height y.
   const N = cabin.columns, v = new THREE.Vector3();
   const at = (i, y) => {
@@ -67,6 +68,21 @@ function seatMeasures(cabin, d, belt, seatZ, head, floor) {
   }
   // The same box from outside: a little smaller and ending behind the feet of the front pillars, or it would bite into them.
   const open = { x: at(cabin.sideColumn, belt)[0] - 0.035, y0: floor - 0.05, y1: belt + 0.03, z0: seatZ - 0.75, z1: dashRear + 0.25 };
+  // The body's top skin runs under the cabin at sill height. From the seat it is cut away inside this box,
+  // which opens the foot well down to the dark core (the floor).
+  const cutaway = { x: at(cabin.sideColumn, belt)[0] - 0.01, y0: floor - 0.05, y1: belt + 0.06, z0: seatZ - 0.75, z1: dashRear + 0.25 };
+  // On the Brawler the skin climbs out of both boxes toward the hip and would stand there as a strip of body colour. They get as high as it; the
+  // one from the seat reaches the foot of the glasshouse, the one from outside stays inside its sides, which lean in.
+  let high = 0;
+  for (let z = cutaway.z0 - 0.06; z < 0; z += 0.05) high = Math.max(high, body.topAt(0, z) + 0.006);
+  if (high > cutaway.y1) {
+    for (let i = cabin.sideColumn; v.z > cutaway.z0; i += 4) cutaway.x = Math.max(cutaway.x, at(i, belt)[0] - 0.002);
+    for (let i = Math.ceil(cabin.pillarA[1]) + 6; i < cabin.sideColumn; i += 4) open.x = Math.min(open.x, at(i, high)[0] - 0.004);
+    open.y1 = high;
+    for (let i = Math.floor(cabin.pillarA[0]); i <= cabin.pillarA[1] + 6; i++) { const [x, z] = at(i, high); if (x < open.x + 0.02) open.z1 = Math.min(open.z1, z - 0.04); }
+    cutaway.z0 = open.z0 -= 0.06; // well under the front edge of the shelf
+    cutaway.y1 = high + 0.045; // with the painted edge of the quarter window, whose sill climbs; higher up it closes the gap beside the front pillar
+  }
   if (d.cabin.openings) for (let i = Math.floor(cabin.pillarA[0]); i <= cabin.pillarA[1] + 6; i++) for (let t = 0; t < 0.2; t += 0.01) { cabin.point(i, t, v); if (v.x < open.x && v.y < open.y1) open.z1 = Math.min(open.z1, v.z - 0.04); }
   // Where pillars still reach into the box, its front corners are cut off along their feet, which run back and outward.
   open.slant = [0, 9];
@@ -84,17 +100,14 @@ function seatMeasures(cabin, d, belt, seatZ, head, floor) {
     side: at(cabin.sideColumn, belt)[0],          // inner half width at the window sill
     cabin,                                        // the glasshouse: point(column, height), roofAt(x, z), pillarA
     rear: d.cabin.base.c[1],
-    // The body's top skin runs under the cabin at sill height. From the seat it is cut away inside this box,
-    // which opens the foot well down to the dark core (the floor).
-    cutaway: { x: at(cabin.sideColumn, belt)[0] - 0.01, y0: floor - 0.05, y1: belt + 0.06, z0: seatZ - 0.75, z1: dashRear + 0.25 },
-    open,
+    cutaway, open,
   };
 }
 
 /** Per car: tail lamp glow map, kind and colour of the seat cloth, seat accents (belts), cage. */
 const CABIN = {
   kaido86: { glow: 'kaidoTailGlow', headGlow: 'lampHeadGlow', fabric: 'check', cloth: '#ffffff', accent: '#a8251d', cage: '#a8251d', seats: { look: 'retro', carpet: 'interior', belts: 'harness' } },
-  brawlerV8: { glow: 'brawlerTailGlow', headGlow: 'lampHeadGlow', cloth: '#33353b', accent: '#c9641c', cage: '#3a3e43', seats: { look: 'muscle', carpet: 'interior', belts: 'harness' } },
+  brawlerV8: { glow: 'brawlerTailGlow', headGlow: 'lampHeadGlow', fabric: 'suede', cloth: '#3b3d43', accent: '#c9641c', cage: '#3a3e43', seats: { look: 'muscle', carpet: 'interior', belts: 'harness' } },
   raijinGt: { glow: 'raijinTailGlow', headGlow: 'lampHeadGlow', fabric: 'suede', cloth: '#353c4a', accent: '#2a63bd', cage: '#3a3e43', seats: {} },
 };
 

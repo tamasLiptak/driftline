@@ -15,7 +15,7 @@ import { bakeShade } from './cabinShade.js';
 import { line, NITRO_AT, seamLine, visorPlace } from './cockpitParts.js';
 import { gtCabin, gtWheel } from './cockpitGt.js';
 import { retroCabin, retroWheel } from './cockpitRetro.js';
-import { muscleCabin, muscleWheel, twinHood } from './cockpitMuscle.js';
+import { muscleCabin, muscleWheel } from './cockpitMuscle.js';
 
 const RIM = 0.17;            // m, rim radius (to the tube centre)
 const TUBE = 0.0175;         // m, rim tube radius
@@ -25,11 +25,11 @@ const RIM_DEEP = 0.0105;     // m, the dials lie this far behind their rings
 
 /**
  * Per car: colours, `cabin`, the builder of its dash, doors and steering wheel (CABINS), `rim`, the surface of the wheel,
- * and `glow`, the light of its dials at night.
+ * `glow`, the light of its dials at night, and `metal`, numbers of its metal that differ (cabinSurface).
  */
 const STYLE = {
   kaido86: { accent: '#b3261e', thread: '#85888e', dash: '#25272b', panel: '#50545b', cloth: '#6a7078', suede: '#3b3d42', carpet: '#33353a', spoke: '#a4a8ad', rim: 'leather', glow: '#ff9a4a', cabin: 'retro' },
-  brawlerV8: { accent: '#d06a1c', thread: '#e2701c', dash: '#1d1e21', panel: '#26272b', cloth: '#303238', suede: '#25262a', carpet: '#222327', spoke: '#a3a8ae', rim: 'leather', glow: '#ff8a3a', cabin: 'muscle' },
+  brawlerV8: { accent: '#d06a1c', thread: '#ee7a22', dash: '#26272b', panel: '#34363b', cloth: '#303238', suede: '#33353a', carpet: '#26272b', metal: { metal: 0.5, rough: 0.42 }, spoke: '#a9adb2', rim: 'leather', glow: '#ffa562', cabin: 'muscle' },
   raijinGt: { accent: '#2a5db4', thread: '#3a68ae', dash: '#2c2f35', panel: '#292b30', cloth: '#3a3f49', suede: '#43464e', carpet: '#2c3038', spoke: '#858c96', rim: 'suede', glow: '#86b4ff', cabin: 'gt' },
 };
 const CABINS = { gt: [gtCabin, gtWheel], retro: [retroCabin, retroWheel], muscle: [muscleCabin, muscleWheel] };
@@ -63,12 +63,12 @@ export function createCockpit(seat, spec) {
   CABINS[style.cabin][1](W, { rim: RIM, tube: TUBE, dish: DISH });
   // The rim's uv run once around it and once around the tube.
   const wheelMats = {
-    rim: surface(style.rim, { shade, color: style.rim === 'suede' ? '#1b1c20' : '#232428', per: 1, tile: [3.6, 0.4] }), spoke: surface('metal', { shade, color: style.spoke }), dark: surface('gloss', { shade, color: '#141518' }),
+    rim: surface(style.rim, { shade, color: style.rim === 'suede' ? '#1b1c20' : '#232428', per: 1, tile: [3.6, 0.4] }), spoke: surface('metal', { shade, color: style.spoke, ...style.metal }), dark: surface('gloss', { shade, color: '#141518' }),
     marker: surface('paint', { shade, color: style.accent }), seam: surface('stitch', { shade, color: '#202125', thread: style.thread }),
     button: surface('metal', { shade, color: '#c0161c', rough: 0.3 }),
   };
   wheelMats.button.emissive.set('#ff1208').multiplyScalar(0.035); // lit from behind like the switches: seen at night, lost in daylight
-  for (const [name, b] of Object.entries(W)) if (b.size) spin.add(new THREE.Mesh(keep(b.build()), wheelMats[name]));
+  for (const [name, b] of Object.entries(W)) if (b.size) { const mesh = new THREE.Mesh(keep(b.build()), wheelMats[name]); mesh.name = `wheel ${name}`; spin.add(mesh); }
   group.add(mount);
   mount.updateMatrix();
 
@@ -77,8 +77,9 @@ export function createCockpit(seat, spec) {
   own.push(dial);
   const glassMat = mat(THREE.MeshStandardMaterial, { color: '#0b0d10', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.6, depthWrite: false });
   const gauge = new THREE.Group();
-  gauge.position.set(seat.wheel.x, seat.dashTop - (style.cabin === 'muscle' ? 0.043 : 0.03), seat.dashRear - 0.02);
-  gauge.rotation.x = -0.24;
+  const deep = style.cabin === 'muscle'; // the dials of the Brawler look up at the eye out of their barrels
+  gauge.position.set(seat.wheel.x, seat.dashTop - (deep ? 0.0475 : 0.03), seat.dashRear - 0.02);
+  gauge.rotation.x = deep ? 0.16 : -0.24;
   const faceH = FACE_W * GAUGE_H / GAUGE_W;
   gauge.add(dial.group);
   const glass = new Parts();
@@ -184,9 +185,9 @@ function glyphTexture() {
 }
 
 function createDials(spec, style) {
-  const twin = style.cabin === 'muscle'; // two big dials, the small one between their feet
-  const layout = twin ? [{ x: 256, y: 208, r: 42 }, { x: 118, y: 128, r: 112 }, { x: 394, y: 128, r: 112 }] : [{ x: 74, y: 124, r: 50 }, { x: 236, y: 118, r: 102 }, { x: 418, y: 124, r: 78 }];
-  const [temp, tach, speedo] = layout;
+  const twin = style.cabin === 'muscle'; // two big dials; the small ones belong to the dash
+  const layout = twin ? [{ x: 123.3, y: 128, r: 98.6 }, { x: 388.7, y: 128, r: 98.6 }] : [{ x: 74, y: 124, r: 50 }, { x: 236, y: 118, r: 102 }, { x: 418, y: 124, r: 78 }];
+  const [tach, speedo] = layout.slice(-2), temp = twin ? null : layout[0];
   const faceH = FACE_W * GAUGE_H / GAUGE_W, px = FACE_W / GAUGE_W;
   const at = (x, y, z = 0) => new THREE.Vector3((0.5 - x / GAUGE_W) * FACE_W, (0.5 - y / GAUGE_H) * faceH, z);
   const canvas = document.createElement('canvas');
@@ -198,11 +199,11 @@ function createDials(spec, style) {
   const KMH = 280;
   const ink = '#e4e8ee', font = 'system-ui, sans-serif';
 
-  /** One face: `n` numbered steps with `fine` ticks between them, `red`: where the red zone begins (0..1). */
-  function face(d, { n, fine, labels }, label, red) {
+  /** One face: `n` numbered steps with `fine` ticks between them, `red`: where the red zone begins (0..1), `low`: how far below the middle its label stands. */
+  function face(d, { n, fine, labels }, label, red, low = 0.72) {
     const g = b.createRadialGradient(d.x, d.y - d.r * 0.35, d.r * 0.1, d.x, d.y, d.r);
     g.addColorStop(0, '#191b20'); g.addColorStop(0.62, '#0d0e11'); g.addColorStop(1, '#040405');
-    if (twin && d !== temp) { g.addColorStop(0.72, '#0d0e11'); g.addColorStop(0.9, '#4a0d0a'); }
+
     b.fillStyle = g;
     b.beginPath(); b.arc(d.x, d.y, d.r, 0, Math.PI * 2); b.fill();
     const arc = (r, w, color, from = 0, to = 1) => { b.strokeStyle = color; b.lineWidth = d.r * w; b.beginPath(); b.arc(d.x, d.y, d.r * r, A0 + SWEEP * from, A0 + SWEEP * to); b.stroke(); };
@@ -221,13 +222,13 @@ function createDials(spec, style) {
     for (let k = 0; k <= n; k++) { const a = A0 + SWEEP * k / n; b.fillStyle = red && k / n > red + 1e-6 ? '#ff6a5c' : ink; b.fillText(labels(k), d.x + Math.cos(a) * d.r * 0.655, d.y + Math.sin(a) * d.r * 0.655); }
     b.fillStyle = '#9aa1ab';
     b.font = `600 ${(d.r * 0.1).toFixed(1)}px ${font}`;
-    b.fillText(label, d.x, d.y + d.r * 0.72);
+    b.fillText(label, d.x, d.y + d.r * low);
   }
   b.fillStyle = '#060708';
   b.fillRect(0, 0, GAUGE_W, GAUGE_H);
-  face(temp, { n: 2, fine: 4, labels: (k) => ['C', '', 'H'][k] }, 'TEMP', 0.8);
-  face(tach, { n: top, fine: 4, labels: (k) => String(k) }, 'x1000 rpm', redline / 1000 / top);
-  face(speedo, { n: 7, fine: 4, labels: (k) => String(k * 40) }, 'km/h', 0);
+  if (temp) face(temp, { n: 2, fine: 4, labels: (k) => ['C', '', 'H'][k] }, 'TEMP', 0.8);
+  face(tach, { n: top, fine: 4, labels: (k) => String(k) }, 'x1000 rpm', redline / 1000 / top, twin ? 0.33 : undefined);
+  face(speedo, { n: 7, fine: 4, labels: (k) => String(k * 40) }, 'km/h', 0, twin ? -0.27 : undefined);
   // Dark disc for the gear in the tachometer.
   b.fillStyle = '#050607';
   b.beginPath(); b.arc(tach.x, tach.y - tach.r * 0.1, tach.r * 0.3, 0, Math.PI * 2); b.fill();
@@ -243,20 +244,21 @@ function createDials(spec, style) {
   const add = (g, m, pos) => { geos.push(g); const mesh = new THREE.Mesh(g, m); if (pos) mesh.position.copy(pos); group.add(mesh); return mesh; };
   if (style.cabin !== 'retro') {
     // The hoods are round: the face loses the corners that hold no dial.
-    const w = FACE_W / 2, h = faceH / 2, c = 0.03, g = new THREE.ShapeGeometry(new THREE.Shape((twin ? twinHood(h + 0.002) : [[-w, -h], [w, -h], [w, h - c], [w - c, h], [c - w, h], [-w, h - c]]).map(([x, y]) => new THREE.Vector2(x, y))));
+    const w = FACE_W / 2, h = faceH / 2, c = 0.03, round = ({ x, r }) => { const s = new THREE.Shape(); s.absarc((x / GAUGE_W - 0.5) * FACE_W, 0, (r + 10) * px, 0, Math.PI * 2); return s; };
+    const g = new THREE.ShapeGeometry(twin ? layout.map(round) : new THREE.Shape([[-w, -h], [w, -h], [w, h - c], [w - c, h], [c - w, h], [-w, h - c]].map(([x, y]) => new THREE.Vector2(x, y))), 32);
     const p = g.attributes.position, uv = g.attributes.uv;
     for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / FACE_W + 0.5, p.getY(i) / faceH + 0.5);
     add(g.rotateY(Math.PI), basic({ map: faceTex }));
   } else add(new THREE.PlaneGeometry(FACE_W, faceH).rotateY(Math.PI), basic({ map: faceTex }));
 
   // Needles: built pointing at canvas angle 0 (local −x), turned about z by the canvas angle. They float above the face,
-  // taper to the tip and have a short tail, so they move against the scale when the head turns.
+  // taper to the tip and have a short tail (twin: under the cap, off the digits), so they move against the scale when the head turns.
   const needle = (d, color, z) => {
-    const r = d.r * px, w = Math.max(0.0011, r * 0.034), sh = new THREE.Shape([[0.2 * r, -w], [0.2 * r, w], [-0.5 * r, w * 0.75], [-0.86 * r, w * 0.25], [-0.86 * r, -w * 0.25], [-0.5 * r, -w * 0.75]].map(([x, y]) => new THREE.Vector2(x, y)));
+    const r = d.r * px, w = Math.max(0.0011, r * 0.034), tail = (twin ? 0.1 : 0.2) * r, sh = new THREE.Shape([[tail, -w], [tail, w], [-0.5 * r, w * 0.75], [-0.86 * r, w * 0.25], [-0.86 * r, -w * 0.25], [-0.5 * r, -w * 0.75]].map(([x, y]) => new THREE.Vector2(x, y)));
     return add(new THREE.ShapeGeometry(sh, 1).rotateX(Math.PI), basic({ color }), at(d.x, d.y, z));
   };
-  const nTemp = needle(temp, style.accent, -0.005), nSpeed = needle(speedo, style.accent, -0.005), nTach = needle(tach, '#ff6a1a', -0.005);
-  nTemp.rotation.z = A0 + SWEEP * 0.48;
+  if (temp) needle(temp, style.accent, -0.005).rotation.z = A0 + SWEEP * 0.48;
+  const nSpeed = needle(speedo, twin ? '#ff6a1a' : style.accent, -0.005), nTach = needle(tach, '#ff6a1a', -0.005);
 
   // Shift lights: ten dots whose vertex colours are written. In the same mesh, never rewritten: the caps on the needles.
   const lights = new Parts(), per = [];
@@ -267,7 +269,7 @@ function createDials(spec, style) {
     lights.add(c);
   }
   const caps = lights.size;
-  for (const d of [temp, speedo]) lights.add(new THREE.LatheGeometry([[0.13, 0], [0.13, 0.1], [0.1, 0.14], [0.0001, 0.15]].map(([r, h]) => new THREE.Vector2(r * d.r * px, h * d.r * px)), 24).rotateX(-Math.PI / 2).translate(...at(d.x, d.y, -0.0045).toArray()));
+  for (const d of temp ? [temp, speedo] : [speedo]) lights.add(new THREE.LatheGeometry([[0.13, 0], [0.13, 0.1], [0.1, 0.14], [0.0001, 0.15]].map(([r, h]) => new THREE.Vector2(r * d.r * px, h * d.r * px)), 24).rotateX(-Math.PI / 2).translate(...at(d.x, d.y, -0.0045).toArray()));
   // The gear sits on a dark disc over the hub of the tachometer needle.
   lights.add(new THREE.LatheGeometry([[0.31, 0], [0.31, 0.045], [0.29, 0.06], [0.0001, 0.06]].map(([r, h]) => new THREE.Vector2(r * tach.r * px, h * tach.r * px)), 40).rotateX(-Math.PI / 2).translate(...at(tach.x, tach.y - tach.r * 0.1, -0.0035).toArray()));
   const lightGeo = lights.build();
@@ -293,7 +295,8 @@ function createDials(spec, style) {
     return { mesh, tex, m, set(ch) { const i = GLYPHS.indexOf(ch); tex.offset.x = (i < 0 ? GLYPHS.length - 1 : i) / 16; } };
   };
   const gearGlyph = glyph(tach.x, tach.y - tach.r * 0.08, tach.r * 0.5, '#ffffff', -0.0072);
-  const kmhGlyphs = [-1, 0, 1].map((k) => glyph(speedo.x + k * speedo.r * 0.2, speedo.y + speedo.r * 0.36, speedo.r * 0.34, '#ffffff'));
+  const [apart, low, tall] = twin ? [0.18, 0.29, 0.3] : [0.2, 0.36, 0.34]; // twin: inside the ring, clear of the scale and of the boss of the wheel
+  const kmhGlyphs = [-1, 0, 1].map((k) => glyph(speedo.x + k * speedo.r * apart, speedo.y + speedo.r * low, speedo.r * tall, '#ffffff'));
   const owned = [gearGlyph, ...kmhGlyphs];
 
   let shown = { rpm: -1, kmh: -1, gear: '', lit: -1 };
@@ -481,7 +484,7 @@ function buildCabinTrim(seat, style, light, { openings, gauge, mount, layout, su
 
   const look = {
     dash: ['leather', { color: style.dash }], panel: ['plastic', { color: style.panel }], cloth: ['cloth', { color: style.cloth }], suede: ['suede', { color: style.suede }],
-    carpet: ['carpet', { color: style.carpet }], dark: ['gloss', { color: '#141518' }], black: ['paint', { color: '#020203', rough: 1 }], metal: ['metal', { color: '#81868c' }],
+    carpet: ['carpet', { color: style.carpet }], dark: ['gloss', { color: '#141518' }], black: ['paint', { color: '#020203', rough: 1 }], metal: ['metal', { color: '#81868c', ...style.metal }],
     accent: ['paint', { color: style.accent }], mirror: ['paint', { color: '#aab3bb' }], seam: ['stitch', { color: style.dash, thread: style.thread }], carbon: ['carbon', {}],
   };
   const out = new THREE.Group(), shaded = own.pictures.map((p) => p.mesh.geometry);
@@ -489,7 +492,9 @@ function buildCabinTrim(seat, style, light, { openings, gauge, mount, layout, su
     if (!b.size) continue;
     const g = keep(b.build());
     shaded.push(g);
-    out.add(new THREE.Mesh(g, material(...look[name])));
+    const mesh = new THREE.Mesh(g, material(...look[name]));
+    mesh.name = name;
+    out.add(mesh);
   }
   for (const p of own.pictures) { p.mesh.material = cabinPicture(light, p.pic, p.lit, p.look); own.mats.push(p.mesh.material); }
   // The seats belong to the body (seats.js); here they only stand in the light.

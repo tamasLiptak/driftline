@@ -18,6 +18,7 @@ const SURFACES = {
   shield: ['#b5b2ac', 0.34, 1, 'dimple'], hot: ['#8d7c6c', 0.42, 0.95, 'cast'], braid: ['#aeb1b5', 0.32, 0.9, 'braid'],
   fins: ['#8d9196', 0.4, 0.9, 'fins'], label: ['#ffffff', 0.4, 0, 'label'], accent: ['#ffffff', 0.34, 0, 'accent'],
   body: ['#ffffff', 0.2, 0, 'body'], shade: ['#0a0a0b', 0.95, 0, 'plain'], red: ['#b3161a', 0.35, 0, 'plain'], yellow: ['#d9b21c', 0.4, 0, 'plain'],
+  satin: ['#c9ccd0', 0.36, 0.92, 'plain'], trim: ['#141517', 0.56, 0, 'plain'],
   blue: ['#1c4fb0', 0.4, 0, 'plain'], filter: ['#a3171b', 0.85, 0, 'cast'],
 };
 /** 0..1 value of a colour as the vertices store it: the square root of the linear value, so that dark tones keep their steps. */
@@ -32,7 +33,7 @@ export function heatTint(t) {
 }
 
 /** Where the pictures of the labels lie in their sheet, [x, y, w, h] in px of 512 x 256. */
-export const LABELS = { plate: [0, 0, 352, 64], battery: [0, 68, 256, 92], fuse: [260, 68, 128, 92], hot: [392, 68, 120, 60], cap: [356, 0, 64, 64], vin: [0, 164, 200, 80], radiator: [204, 164, 220, 48] };
+const LABELS = { plate: [0, 0, 352, 64], battery: [0, 68, 256, 92], fuse: [260, 68, 128, 92], hot: [392, 68, 120, 60], cap: [356, 0, 64, 64], vin: [0, 164, 200, 80], radiator: [204, 164, 220, 48], brawler: [204, 214, 306, 42] };
 
 function labelSheet() {
   const c = document.createElement('canvas');
@@ -48,6 +49,7 @@ function labelSheet() {
   at('cap', '#111214', (w, h) => { g.strokeStyle = '#f0c419'; g.lineWidth = 3; g.beginPath(); g.arc(w / 2, h / 2, 26, 0, 7); g.stroke(); text('OIL', 13, h / 2 + 1, 20, '#f0c419', '800'); });
   at('vin', '#c9ccd0', (w, h) => { text('KUROGANE WORKS', 8, 14, 15, '#17181a', '800'); g.fillStyle = '#17181a'; for (let i = 0; i < 4; i++) g.fillRect(8, 28 + i * 12, [150, 120, 170, 96][i], 4); });
   at('radiator', '#d7dade', (w, h) => { text('HEXCOOL', 10, h * 0.54, 36, '#1a1c1f'); });
+  at('brawler', '#111214', (w, h) => { text('BRAWLER', 34, h * 0.54, 32, '#f4f5f6'); text('V8', 218, h * 0.54, 32, '#f0641e'); });
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
@@ -173,7 +175,7 @@ export const unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, 
 export function at(x, y, z, rx = 0, ry = 0, rz = 0) {
   return new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz, 'ZYX')).setPosition(x, y, z);
 }
-/** Placement with the local y axis along `dir`, and `side` (made upright to it) as local x. */
+/** Placement with the local y axis along `dir`, and `side` (made upright to it) as local x. Without a `side`, `dir` has to be a unit vector: a short one along x would lie on the side it gets. */
 export function along(p, dir, side = Math.abs(dir[0]) > 0.9 ? [0, 0, 1] : [1, 0, 0]) {
   const y = unit(dir), z = unit(cross(side, y)), x = cross(y, z);
   return new THREE.Matrix4().set(x[0], y[0], z[0], p[0], x[1], y[1], z[1], p[1], x[2], y[2], z[2], p[2], 0, 0, 0, 1);
@@ -516,13 +518,13 @@ export function cap(m, p, dir, r, surface = 'plastic', label = null) {
   });
 }
 
-/** Cone air filter: pleated cotton between a rubber base and a polished cap; opens at p, the cone runs along dir. */
-export function coneFilter(m, p, dir, r = 0.075, length = 0.15) {
+/** Cone air filter: pleated cotton between a rubber base and a polished cap; opens at p, the cone runs along dir. n: pleats, seg: steps round base and cap. */
+export function coneFilter(m, p, dir, r = 0.075, length = 0.15, { n = 44, seg = 32 } = {}) {
   m.in(along(p, dir), () => {
-    m.use('rubber').lathe([[r * 0.6, -0.03], [r * 0.66, -0.028], [r * 0.66, 0], [r, 0.002], [r * 1.05, 0.008], [r * 1.05, 0.02], [r * 0.96, 0.026]], 32);
-    const n = 44, ring = (y, k) => Array.from({ length: n * 2 }, (_, j) => { const a = j / (n * 2) * Math.PI * 2, q = k * r * (j % 2 ? 1 : 0.88); return [Math.cos(a) * q, y, -Math.sin(a) * q]; });
+    m.use('rubber').lathe([[r * 0.6, -0.03], [r * 0.66, -0.028], [r * 0.66, 0], [r, 0.002], [r * 1.05, 0.008], [r * 1.05, 0.02], [r * 0.96, 0.026]], seg);
+    const ring = (y, k) => Array.from({ length: n * 2 }, (_, j) => { const a = j / (n * 2) * Math.PI * 2, q = k * r * (j % 2 ? 1 : 0.88); return [Math.cos(a) * q, y, -Math.sin(a) * q]; });
     m.use('filter').skin([ring(0.022, 0.97), ring(length * 0.55, 0.84), ring(length - 0.012, 0.7)]);
-    m.use('polished').lathe([[r * 0.74, length - 0.018], [r * 0.76, length - 0.014], [r * 0.76, length - 0.003], [r * 0.7, length + 0.003], [r * 0.4, length + 0.007], [r * 0.36, length + 0.012], [0, length + 0.013]], 32);
+    m.use('polished').lathe([[r * 0.74, length - 0.018], [r * 0.76, length - 0.014], [r * 0.76, length - 0.003], [r * 0.7, length + 0.003], [r * 0.4, length + 0.007], [r * 0.36, length + 0.012], [0, length + 0.013]], seg);
   });
   clamp(m, add(p, unit(dir), -0.014), dir, r * 0.66, 1);
 }
@@ -557,10 +559,10 @@ export function battery(m, w = 0.2, h = 0.17, d = 0.14) {
   for (const s of [-1, 1]) { m.use('zinc').in(at(s * (w / 2 + 0.016), 0, d * 0.16), () => m.lathe([[0.003, 0], [0.003, h + 0.018], [0, h + 0.018]], 8)); bolt(m, [s * (w / 2 + 0.016), h + 0.006, d * 0.16], [0, 1, 0], 0.006); }
 }
 
-/** Brake booster on the firewall at p (looking along +z): vacuum can, master cylinder, fluid tank and lines. */
-export function booster(m, p, r = 0.105) {
+/** Brake booster on the firewall at p (looking along +z): vacuum can, master cylinder, fluid tank and lines. seg: steps round the can, top: builds the cap of the tank. */
+export function booster(m, p, r = 0.105, { seg = 36, top = cap } = {}) {
   m.in(along(p, [0, 0, 1]), () => {
-    m.use('blackSteel').lathe([[r * 0.8, 0], [r * 0.97, 0.012], [r, 0.035], [r * 1.035, 0.038], [r * 1.035, 0.046], [r, 0.049], [r * 0.95, 0.07], [r * 0.62, 0.086], [r * 0.58, 0.092], [r * 0.3, 0.094], [0, 0.094]], 36);
+    m.use('blackSteel').lathe([[r * 0.8, 0], [r * 0.97, 0.012], [r, 0.035], [r * 1.035, 0.038], [r * 1.035, 0.046], [r, 0.049], [r * 0.95, 0.07], [r * 0.62, 0.086], [r * 0.58, 0.092], [r * 0.3, 0.094], [0, 0.094]], seg);
     for (let j = 0; j < 3; j++) { const a = j / 3 * 6.283 + 0.5; m.in(at(Math.cos(a) * r * 0.78, 0.076, Math.sin(a) * r * 0.78, 0, -a), () => m.box(0.03, 0.006, 0.012, 0.002)); }
   });
   const q = add(p, [0, 0, 0.09]);
@@ -570,7 +572,7 @@ export function booster(m, p, r = 0.105) {
   // Tank: milky plastic, half full, black cap.
   m.use('tank').in(at(q[0], q[1] + 0.052, q[2] + 0.066), () => m.box(0.06, 0.048, 0.1, 0.012));
   m.use('tank', '#b98a2e').in(at(q[0], q[1] + 0.036, q[2] + 0.066), () => m.box(0.0606, 0.012, 0.1006, 0.004));
-  cap(m, add(q, [0, 0.074, 0.082]), [0, 1, 0], 0.022, 'plastic');
+  top(m, add(q, [0, 0.074, 0.082]), [0, 1, 0], 0.022, 'plastic');
   for (const z of [0.04, 0.09]) m.use('rubber').in(at(q[0], q[1] + 0.018, q[2] + z), () => m.lathe([[0.011, 0], [0.011, 0.014]], 12));
   for (const [z, y] of [[0.045, 0.0], [0.095, 0.0]]) line(m, [add(q, [-0.022, y, z]), add(q, [-0.05, y - 0.02, z]), add(q, [-0.06, y - 0.07, z - 0.05]), add(q, [-0.07, y - 0.1, z - 0.1])], 0.0028, 'zinc', 8);
 }
@@ -636,38 +638,38 @@ export function airPipe(m, pts, r, bend = 0.085) {
   return way;
 }
 
-/** Blow-off valve standing on a pipe at p, along dir. */
-export function blowOff(m, p, dir) {
+/** Blow-off valve standing on a pipe at p, along dir. seg: steps round it, screws: on its lid. */
+export function blowOff(m, p, dir, { seg = 24, screws = 6 } = {}) {
   m.in(along(p, dir), () => {
-    m.use('polished').lathe([[0.016, 0.02], [0.016, 0.05], [0.026, 0.052], [0.027, 0.055], [0.027, 0.062], [0.024, 0.064]], 24);
-    m.use('accent').lathe([[0.024, 0.064], [0.0265, 0.067], [0.0265, 0.09]], 24);
-    m.use('machined').lathe([[0.0265, 0.09], [0.029, 0.091], [0.029, 0.096], [0.025, 0.102], [0.012, 0.104], [0.006, 0.105], [0.006, 0.114], [0, 0.114]], 24);
+    m.use('polished').lathe([[0.016, 0.02], [0.016, 0.05], [0.026, 0.052], [0.027, 0.055], [0.027, 0.062], [0.024, 0.064]], seg);
+    m.use('accent').lathe([[0.024, 0.064], [0.0265, 0.067], [0.0265, 0.09]], seg);
+    m.use('machined').lathe([[0.0265, 0.09], [0.029, 0.091], [0.029, 0.096], [0.025, 0.102], [0.012, 0.104], [0.006, 0.105], [0.006, 0.114], [0, 0.114]], seg);
     m.use('polished').in(along([0, 0.058, 0.02], [0, 0.25, 1]), () => m.lathe([[0.015, 0], [0.017, 0.022], [0.021, 0.034], [0.019, 0.034], [0.014, 0.02], [0.013, 0.004]], 20));
-    for (let k = 0; k < 6; k++) { const a = k / 6 * 6.283; screw(m, [Math.cos(a) * 0.0235, 0.096, Math.sin(a) * 0.0235], [0, 1, 0], 0.003, 'steel'); }
+    for (let k = 0; k < screws; k++) { const a = k / screws * 6.283; screw(m, [Math.cos(a) * 0.0235, 0.096, Math.sin(a) * 0.0235], [0, 1, 0], 0.003, 'steel'); }
   });
   clamp(m, add(p, unit(dir), 0.052), dir, 0.0275, 2);
 }
 
 /** Snail around the z axis at c: the channel grows for one turn and leaves downwards on the outside. @returns end of the channel */
-export function snail(m, c, surface, { r0, r1, ring, out, tint }) {
-  const n = 30, way = [], size = [];
+export function snail(m, c, surface, { r0, r1, ring, out, tint, n = 30, radial = 16 }) {
+  const way = [], size = [];
   for (let i = 0; i <= n; i++) { const t = i / n, a = Math.PI * (1.86 * (1 - t)), q = ring + (r0 + (r1 - r0) * t) * 0.55; way.push([c[0] + Math.cos(a) * q, c[1] + Math.sin(a) * q, c[2]]); size.push(r0 + (r1 - r0) * t); }
   const last = way[n], end = [last[0], last[1] - out, last[2]];
   for (const k of [0.5, 1]) { way.push(mix(last, end, k)); size.push(r1); }
   const at01 = (t) => { const x = t * (size.length - 1), i = Math.min(size.length - 2, Math.floor(x)); return size[i] + (size[i + 1] - size[i]) * (x - i); };
-  m.use(surface).tube(way, at01, { radial: 16, side: [0, 0, 1], tint });
+  m.use(surface).tube(way, at01, { radial, side: [0, 0, 1], tint });
   return end;
 }
 
 /**
  * Sheet of a heat shield, upright from a to b ([x, z]) and from height foot up to just under the bonnet, its edge under a rubber
- * trim. `hole`: [way along the wall, height, radius] of the opening for a pipe.
+ * trim. `hole`: [way along the wall, height, radius] of the opening for a pipe. n: pieces of the upper edge, more where the bonnet has a step.
  */
-export function shieldWall(m, F, a, b, foot, hole = null) {
+export function shieldWall(m, F, a, b, foot, hole = null, n = 2) {
   const d = unit([b[0] - a[0], 0, b[1] - a[1]]), l = Math.hypot(b[0] - a[0], b[1] - a[1]), h = (t) => F.roof(a[0] + d[0] * t, a[1] + d[2] * t) - 0.006 - foot;
   // Plate lying in the wall: local x along it, local -z up.
   const place = new THREE.Matrix4().set(d[0], -d[2], 0, a[0], 0, 0, -1, foot, d[2], d[0], 0, a[1], 0, 0, 0, 1);
-  m.use('machined').in(place, () => m.plate([[0, 0], [l, 0], [l, -h(l)], [l / 2, -h(l / 2)], [0, -h(0)]], 0.003, { b: 0.0008, under: true, holes: hole ? [Array.from({ length: 24 }, (_, j) => { const t = j / 24 * 6.283; return [hole[0] + Math.cos(t) * hole[2], -(hole[1] - foot) + Math.sin(t) * hole[2]]; })] : [] }));
-  m.use('rubber').tube([0, 0.5, 1].map((t) => [a[0] + d[0] * l * t, foot + h(l * t), a[1] + d[2] * l * t]), 0.0055, { radial: 8, caps: true });
+  m.use('machined').in(place, () => m.plate([[0, 0], [l, 0], ...Array.from({ length: n + 1 }, (_, k) => { const t = l * (n - k) / n; return [t, -h(t)]; })], 0.003, { b: 0.0008, under: true, holes: hole ? [Array.from({ length: 24 }, (_, j) => { const t = j / 24 * 6.283; return [hole[0] + Math.cos(t) * hole[2], -(hole[1] - foot) + Math.sin(t) * hole[2]]; })] : [] }));
+  m.use('rubber').tube(Array.from({ length: n + 1 }, (_, k) => k / n).map((t) => [a[0] + d[0] * l * t, foot + h(l * t), a[1] + d[2] * l * t]), 0.0055, { radial: 8, caps: true });
   for (const t of [0.12, 0.88]) screw(m, [a[0] + d[0] * l * t - d[2] * 0.003, foot + 0.03, a[1] + d[2] * l * t + d[0] * 0.003], [-d[2], 0, d[0]], 0.005, 'steel');
 }

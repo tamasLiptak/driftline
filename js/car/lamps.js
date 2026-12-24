@@ -81,28 +81,6 @@ export function headLamp(k, cut, { depth, bulbs }) {
 }
 
 /**
- * Round headlamp standing free in a wider opening: black bezel, chrome ring, a thin light ring, reflector bowl with its
- * bulb or a projector, domed glass. `set` is how far the bezel sits behind the skin.
- */
-export function roundLamp(k, s, y, r, { set = 0.02, projector = false } = {}) {
-  const { body, out } = k, at = new THREE.Vector3(), n = new THREE.Vector3();
-  body.wall(s, y, -set, at); body.wallNormal(s, y, n);
-  const yaw = Math.atan2(n.x, n.z) * 0.6, put = (g) => place(g, at, yaw), deep = r * 0.62;
-  out.trim.add(put(turned([[r * 1.14, -0.07], [r * 1.14, 0.002], [r * 1.1, 0.007], [r * 1.03, 0.008], [r, 0.003]], 'left', r, 44)), true);
-  out.chrome.add(put(turned([[r * 1.005, -0.004], [r * 1.005, 0.005], [r * 0.97, 0.007], [r * 0.94, 0.002]], 'left', r, 44)), true);
-  out.head.add(put(turned([[r * 0.94, 0.001], [r * 0.92, 0.004], [r * 0.86, 0.004], [r * 0.84, -0.001]], 'right', r * 3, 44)), true);
-  out.head.add(put(turned(bowl(r * 0.85, r * 0.16, deep), 'left', r * 0.85, 44)), true);
-  if (projector) {
-    out.trim.add(put(turned([[r * 0.56, -deep], [r * 0.54, -0.006], [r * 0.46, -0.004]], 'left', r)), true);
-    out.head.add(put(turned(dome(r * 0.47, -0.008, r * 0.24), 'right', r * 0.47)), true);
-  } else {
-    out.chrome.add(put(turned([[r * 0.24, -deep * 0.42], [r * 0.2, -deep * 0.34], [0.001, -deep * 0.28]], 'left', r, 20)), true);
-    out.head.add(put(turned(dome(r * 0.17, -deep, r * 0.4, 5), 'right', r * 0.5, 16)), true);
-  }
-  out.lens.add(put(turned(dome(r * 0.95, 0.003, r * 0.2, 6), 'left', r, 44)), true);
-}
-
-/**
  * Round tail lamp: chrome ring, red outer lens with a raised lip, dark groove, bright core lens, thin clear cover. With `dish` the
  * lamp sits that deep (m) at the end of a painted slope.
  */
@@ -190,3 +168,73 @@ export function squareLamp(k, c, { set = 0.011, depth = 0.07, round = 0.008, rib
   ribbed(k, 'lens', c.map(([s, y]) => [s + (s < s0 ? 0.002 : -0.002), y + (y < y0 ? 0.002 : -0.002)]), { off: -set - 0.003, ribs, amp: 0.0014, edge: 0 });
 }
 
+/**
+ * Round lamp deep in a black bowl of its own: the bowl with a rolled edge, a bright ring at its floor and a lens in the middle, all under a
+ * clear dome. The middle is a projector, or with `reflector` a dished mirror with its bulb. `set`: metres from the skin to the edge of the bowl.
+ */
+export function bowlLamp(k, s, y, r, { set = 0.03, reflector = false } = {}) {
+  const { body, out } = k, at = new THREE.Vector3(), n = new THREE.Vector3();
+  body.wall(s, y, -set, at); body.wallNormal(s, y, n);
+  const yaw = Math.atan2(n.x, n.z) * 0.6, put = (g) => place(g, at, yaw), add = (bucket, pts, cell, full, seg = 44) => out[bucket].add(put(turned(pts, cell, full, seg)), true);
+  add('trim', [[r * 1.17, -0.06], [r * 1.17, 0.003], [r * 1.145, 0.0085], [r * 1.09, 0.0105], [r * 1.05, 0.0085], [r * 1.02, 0.003]], 'left', r);
+  add('gloss', [[r * 1.02, 0.003], [r * 0.99, -0.008], [r * 0.955, -0.02]], 'left', r);
+  add('chrome', [[r * 0.965, -0.02], [r * 0.955, -0.0165], [r * 0.935, -0.016]], 'left', r);
+  // The light ring: the picture is bright in the middle of the lens cell, dark at its edge.
+  add('head', [[r * 0.94, -0.018], [r * 0.925, -0.0135], [r * 0.875, -0.012], [r * 0.825, -0.0135], [r * 0.81, -0.019]], 'right', r * 3);
+  if (reflector) {
+    add('head', bowl(r * 0.81, r * 0.15, r * 0.6).map(([a, z]) => [a, z - 0.019]), 'left', r * 0.81);
+    add('chrome', [[r * 0.24, -0.03], [r * 0.2, -0.0265], [0.001, -0.024]], 'left', r, 20);
+    add('head', dome(r * 0.17, -r * 0.6 - 0.019, r * 0.4, 5), 'right', r * 0.5, 16);
+  } else {
+    add('gloss', [[r * 0.81, -0.019], [r * 0.76, -0.027], [r * 0.64, -0.034], [r * 0.58, -0.035]], 'left', r);
+    add('chrome', [[r * 0.6, -0.036], [r * 0.59, -0.022], [r * 0.565, -0.0195], [r * 0.535, -0.022], [r * 0.52, -0.03]], 'left', r);
+    add('head', dome(r * 0.525, -0.026, r * 0.26), 'right', r * 0.525);
+  }
+  add('lens', dome(r * 1.03, 0.0035, r * 0.16, 6), 'left', r);
+}
+
+/**
+ * Closed light bar: an even glowing tube around the four corners `c` ([s, y], as for Body.patch, s from the middle of the tail) with a smoked pane
+ * in its middle. Upper half of the tail picture across the tube, lower half on the pane. `wide`: width of the tube, `high`: how far it stands
+ * out of the floor that lies `set` behind the skin.
+ */
+export function lightLoop(k, c, { round = 0.024, wide = 0.014, high = 0.011, set = 0.026 } = {}) {
+  const { body, out } = k, L = body.outline.length, line = [], at = new THREE.Vector3(), n = new THREE.Vector3(), up = new THREE.Vector3(), side = new THREE.Vector3(), near = new THREE.Vector3();
+  // The line as [s, y, inward s, inward y]: rounded corners with straight pieces between them.
+  for (let q = 0; q < 4; q++) {
+    const p = c[q], way = (o) => { const l = Math.hypot(o[0] - p[0], o[1] - p[1]); return [(o[0] - p[0]) / l, (o[1] - p[1]) / l]; }, a = way(c[(q + 3) % 4]), b = way(c[(q + 1) % 4]);
+    const from = line[line.length - 1], start = [p[0] + a[0] * round, p[1] + a[1] * round];
+    if (from) for (let e = 1; e < 4; e++) line.push([from[0] + (start[0] - from[0]) * e / 4, from[1] + (start[1] - from[1]) * e / 4, from[2], from[3]]);
+    for (let e = 0; e <= 6; e++) {
+      const t = e / 6, u = 1 - t, l = Math.hypot(b[0] * u + a[0] * t, b[1] * u + a[1] * t);
+      line.push([start[0] * u * u + 2 * u * t * p[0] + (p[0] + b[0] * round) * t * t, start[1] * u * u + 2 * u * t * p[1] + (p[1] + b[1] * round) * t * t, (b[0] * u + a[0] * t) / l, (b[1] * u + a[1] * t) / l]);
+    }
+  }
+  for (let e = 1; e < 4; e++) { const a = line[line.length - e], b = line[0]; line.push([a[0] + (b[0] - a[0]) * e / 4, a[1] + (b[1] - a[1]) * e / 4, a[2], a[3]]); }
+  const N = line.length, SEC = 7;
+  const tube = proGrid(N + 1, SEC, (u, v) => {
+    const [s, y, ds, dy] = line[Math.round(u * N) % N], a = v * Math.PI, d = wide / 2 * (1 - Math.cos(a)), S = L - s - ds * d, Y = y + dy * d;
+    body.wall(S, Y, high * Math.sin(a) ** 0.7 - set, at); body.wallNormal(S, Y, n);
+    // Across the tube, towards the middle of the loop.
+    body.wall(S - ds * 0.002, Y + dy * 0.002, 0, side).sub(body.wall(S, Y, 0, near)).normalize();
+    up.copy(n).multiplyScalar(Math.sin(a) + 0.05).addScaledVector(side, -Math.cos(a)).normalize();
+    return [...at.toArray(), ...up.toArray()];
+  }), uv = tube.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), 0.52 + 0.46 * uv.getY(i));
+  out.tail.add(tube, true);
+  const inner = c.map(([s, y], i) => [s + (i % 3 ? -wide : wide) * 0.8, y + (i < 2 ? wide : -wide) * 0.8]);
+  ribbed(k, 'tail', inner, { off: -set + 0.002, ribs: 5, lying: true, rear: true, edge: 0, rect: [0, 0.02, 0.9, 0.46] });
+}
+
+/**
+ * Small lamp or reflector of one colour in a black bed that follows the skin: corners as [s0, s1, y0, y1]. `spot`: place of its colour in the
+ * picture of the bucket, `off`: metres in front of the skin.
+ */
+export function reflector(k, bucket, [s0, s1, y0, y1], { rear = false, spot = [0.97, 0.25], off = 0 } = {}) {
+  const { body, out } = k, L = body.outline.length, a = rear ? L - s1 : s0, b = rear ? L - s0 : s1, r = Math.min(0.004, (y1 - y0) / 4);
+  const raised = (e, foot, edge, top) => [[foot, y0 - e], [off + edge, y0 - e], [off + top, y0 - e + r], [off + top, y1 + e - r], [off + edge, y1 + e], [foot, y1 + e]];
+  out.trim.add(body.sweep(a - 0.0045, b + 0.0045, raised(0.0045, off - 0.004, 0.002, 0.0035), { div: 0.03 }), true);
+  const lens = body.sweep(a, b, raised(0, off, 0.0045, 0.0065), { div: 0.03 }), uv = lens.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, ...spot);
+  out[bucket].add(lens, true);
+}

@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 const THREE = await import('three');
 const { Body } = await import('../js/car/shell.js');
-const { DESIGNS } = await import('../js/car/designs.js');
 
 const V = () => new THREE.Vector3(), DEG = 180 / Math.PI;
 const hashOf = (parts) => {
@@ -62,22 +61,36 @@ function openEdges(parts) {
 }
 
 // ---- nothing changes for a design without the new fields
-// Taken from the game as it was on 2026-12-23. When a car gets its new body, its line here goes; keep at least one old design.
-const PINNED = {
-  brawlerV8: ['8f9c24ad9e11e7f60b8427fff94ba45ce218d3a5', '938e2e23dcdf655e7425104d09bbe2c165673825'],
+// The first body of the Brawler, as the game had it on 2026-12-23, and the body the builder made of it then.
+const bump = (v, a, b) => { const t = Math.min(1, Math.max(0, (b - v) / (b - a))); return t * t * (3 - 2 * t); };
+const OLD = {
+  halfWidth: 0.96, axle: 1.36, wheelY: 0.34, arch: 0.42, sill: 0.2, tireWidth: 0.27,
+  outline: [[0, 2.34], [0.42, 2.33], [0.7, 2.285], [0.85, 2.17], [0.91, 1.88], [0.932, 1.36], [0.912, 0.5], [0.908, 0], [0.932, -0.8], [0.955, -1.36], [0.938, -1.9], [0.9, -2.2], [0.8, -2.375], [0.46, -2.445], [0, -2.46]],
+  topY: [[-2.46, 0.972], [-2.3, 1.004], [-1.75, 1.028], [-1.35, 1.018], [-0.8, 0.972], [-0.2, 0.948], [0.5, 0.948], [0.75, 0.943], [1.5, 0.905], [2.1, 0.842], [2.34, 0.785]],
+  crown: 0.035, shoulder: [0.075, 0.05, 0.03],
+  relief: (x, z) => 0.04 * bump(x, 0.2, 0.36) * bump(Math.abs(z - 1.35), 0.5, 1.0),
+  side: [[0.18, 0.075], [0.28, 0.03], [0.4, 0.02], [0.55, 0.027], [0.68, 0.012], [0.735, 0], [0.76, 0.002], [0.8, 0.012], [0.9, 0.038], [1.02, 0.08]],
+  front: [[0.18, 0.12], [0.22, 0.035], [0.28, 0.016], [0.39, 0.012], [0.42, 0], [0.5, 0], [0.525, 0.012], [0.55, 0.03], [0.68, 0.016], [0.7, 0.004], [0.74, 0], [0.8, 0.02]],
+  rear: [[0.18, 0.12], [0.26, 0.03], [0.36, 0.004], [0.5, 0], [0.63, 0.004], [0.68, 0.014], [0.71, 0.034], [0.86, 0.026], [0.885, 0.006], [0.92, 0], [1.0, 0.012]],
+  flare: [0.06, 0.07], flareWidth: 0.14, fineCorners: true,
+  cuts: [
+    { name: 'grille', centre: true, round: 0.035, pts: [[0, 0.548], [0.855, 0.556], [0.84, 0.692], [0, 0.7]] },
+    { name: 'chin', centre: true, round: 0.03, pts: [[0, 0.25], [0.6, 0.25], [0.54, 0.376], [0, 0.376]] },
+    { name: 'duct', round: 0.018, pts: [[0.7, 0.262], [0.93, 0.272], [0.91, 0.366], [0.67, 0.366]] },
+    { name: 'band', rear: true, centre: true, round: 0.03, pts: [[0, 0.708], [0.91, 0.712], [0.895, 0.864], [0, 0.868]] },
+    { name: 'plate', rear: true, centre: true, round: 0.02, pts: [[0, 0.484], [0.245, 0.484], [0.225, 0.628], [0, 0.628]] },
+    { name: 'valance', rear: true, centre: true, round: 0.025, pts: [[0, 0.214], [0.74, 0.222], [0.64, 0.372], [0, 0.372]] },
+  ],
 };
-const isOld = (d) => !d.stations && !d.creases && !d.archLip;
+const PINNED = { skin: '8f9c24ad9e11e7f60b8427fff94ba45ce218d3a5', rest: '938e2e23dcdf655e7425104d09bbe2c165673825' };
 
-test('a design without stations, creases and lips gives exactly the body it gave before', (t) => {
-  for (const [id, [skin, rest]] of Object.entries(PINNED)) {
-    const d = DESIGNS[id], b = new Body(d), parts = [];
-    if (!isOld(d)) { t.diagnostic(`${id} has a new body: remove its line in PINNED`); continue; }
-    assert.equal(hashOf(b.skin()), skin, `${id}: skin`);
-    parts.push(...b.liners(0.6));
-    for (const c of d.cuts) parts.push(b.loft(c, [[1, 0], [0.9, -0.05]]), b.loft(c, [[1, 0], [0.5, 0.002]], { smooth: true }));
-    parts.push(b.patch([[1.9, 0.4], [2.4, 0.4], [2.4, 0.6], [1.9, 0.6]], 0.003), b.sweep(1.9, 3.5, [[0, 0.2], [0.03, 0.2], [0.03, 0.24], [0, 0.24]], { taper: 0.1 }));
-    assert.equal(hashOf(parts), rest, `${id}: liners, lofts, patch, sweep`);
-  }
+test('a design without stations, creases and lips gives exactly the body it gave before', () => {
+  const b = new Body(OLD), parts = [];
+  assert.equal(hashOf(b.skin()), PINNED.skin, 'skin');
+  parts.push(...b.liners(0.6));
+  for (const c of OLD.cuts) parts.push(b.loft(c, [[1, 0], [0.9, -0.05]]), b.loft(c, [[1, 0], [0.5, 0.002]], { smooth: true }));
+  parts.push(b.patch([[1.9, 0.4], [2.4, 0.4], [2.4, 0.6], [1.9, 0.6]], 0.003), b.sweep(1.9, 3.5, [[0, 0.2], [0.03, 0.2], [0.03, 0.24], [0, 0.24]], { taper: 0.1 }));
+  assert.equal(hashOf(parts), PINNED.rest, 'liners, lofts, patch, sweep');
 });
 
 // ---- stations

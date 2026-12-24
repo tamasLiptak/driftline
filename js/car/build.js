@@ -48,8 +48,8 @@ export const WHEEL_COLORS = Object.freeze([
  */
 export const BODY_SLOTS = Object.freeze(['wing', 'front', 'bonnet', 'exhaust']);
 export const BODY_PARTS = Object.freeze({
-  wing: Object.freeze({ kaido86: ['stock', 'clean', 'race'], brawlerV8: ['stock', 'clean', 'duck'], raijinGt: ['stock', 'clean', 'race'] }),
-  front: Object.freeze({ kaido86: ['stock', 'deep', 'splitter'], brawlerV8: ['stock', 'street', 'deep'], raijinGt: ['stock', 'deep', 'splitter'] }),
+  wing: Object.freeze({ kaido86: ['stock', 'clean', 'race'], brawlerV8: ['stock', 'clean', 'race'], raijinGt: ['stock', 'clean', 'race'] }),
+  front: Object.freeze({ kaido86: ['stock', 'deep', 'splitter'], brawlerV8: ['stock', 'deep', 'splitter'], raijinGt: ['stock', 'deep', 'splitter'] }),
   bonnet: Object.freeze({ kaido86: ['stock', 'vented', 'scoop'], brawlerV8: ['stock', 'smooth', 'vented'], raijinGt: ['stock', 'smooth', 'scoop'] }),
   exhaust: Object.freeze({ kaido86: ['stock', 'twin', 'big'], brawlerV8: ['stock', 'quad', 'center'], raijinGt: ['stock', 'twin', 'quad'] }),
 });
@@ -58,8 +58,8 @@ for (const slot of BODY_SLOTS) for (const list of Object.values(BODY_PARTS[slot]
 export const bodyParts = (slot, carId) => BODY_PARTS[slot]?.[carId] ?? BODY_PARTS[slot]?.kaido86 ?? ['stock'];
 /** Display names of the body part values. */
 export const BODY_NAMES = Object.freeze({
-  wing: { stock: 'Stock', clean: 'None', race: 'Race wing', duck: 'Duck tail' },
-  front: { stock: 'Stock', deep: 'Deep lip', splitter: 'Splitter', street: 'Street lip' },
+  wing: { stock: 'Stock', clean: 'None', race: 'Race wing' },
+  front: { stock: 'Stock', deep: 'Deep lip', splitter: 'Splitter' },
   bonnet: { stock: 'Stock', vented: 'Vented', scoop: 'Scoop', smooth: 'Smooth' },
   exhaust: { stock: 'Stock', twin: 'Twin', big: 'Big bore', quad: 'Quad', center: 'Centre pair' },
 });

@@ -16,6 +16,14 @@ const KAIDO_DOOR = [[0.18, 0.04], [0.26, 0.022], [0.38, 0.01], [0.5, 0.002], ...
 const KAIDO_FRONT = [[0.18, 0.022], [0.22, 0.006], [0.28, -0.002], [0.36, -0.005], [0.48, -0.003], [0.54, 0], ...KAIDO_UPPER];
 const KAIDO_REAR = [[0.18, 0.03], [0.22, 0.01], [0.28, -0.002], [0.36, -0.005], [0.48, -0.003], [0.54, 0], ...KAIDO_UPPER];
 
+/** Half width of the plateau on the bonnet of the Brawler at z. */
+const plateau = (z) => 0.36 + 0.1 * (z - 0.6) / 1.6;
+
+// Flank of the Brawler from the sill up: at the wheels full and upright, at the door hollow below the character line; both roll under to the sill.
+const BRAWLER_FRONT = [[0.18, 0.05], [0.26, 0.02], [0.36, 0.009], [0.5, 0.003], [0.68, 0], [0.76, 0.002], [0.82, 0.011], [0.9, 0.034]];
+const BRAWLER_DOOR = [[0.18, 0.062], [0.25, 0.036], [0.32, 0.024], [0.44, 0.026], [0.56, 0.027], [0.68, 0.016], [0.78, 0.004], [0.83, 0.008], [0.9, 0.028], [1.02, 0.08]];
+const BRAWLER_REAR = [[0.18, 0.05], [0.26, 0.02], [0.36, 0.007], [0.5, 0], [0.72, 0], [0.82, 0.004], [0.9, 0.016], [0.96, 0.036], [1.04, 0.075]];
+
 export const DESIGNS = {
   /** Small two-door hatch coupe of the eighties: folded steel, a dark row of lamps under a sharp bonnet edge, bumpers of their own. */
   kaido86: {
@@ -63,34 +71,54 @@ export const DESIGNS = {
     },
   },
 
-  /** Wide muscle coupe built as a pro-drift widebody: long bonnet, short deck, low glasshouse set far back. */
+  /** Wide muscle coupe: long bonnet with a plateau, short deck, a hip over the rear wheel, a deep black slot across the nose, a gloss band across the tail. */
   brawlerV8: {
     size: { length: 4.8, width: 1.92, height: 1.36, wheelbase: 2.72, trackWidth: 1.6, wheelRadius: 0.34 },
-    halfWidth: 0.96, axle: 1.36, wheelY: 0.34, arch: 0.42, sill: 0.2, tireWidth: 0.27,
-    outline: [[0, 2.34], [0.42, 2.33], [0.7, 2.285], [0.85, 2.17], [0.91, 1.88], [0.932, 1.36], [0.912, 0.5], [0.908, 0], [0.932, -0.8], [0.955, -1.36], [0.938, -1.9], [0.9, -2.2], [0.8, -2.375], [0.46, -2.445], [0, -2.46]],
+    halfWidth: 0.96, axle: 1.36, wheelY: 0.34, arch: 0.4, sill: 0.2, tireWidth: 0.27, tailSill: 0.206,
+    outline: [[0, 2.34], [0.42, 2.33], [0.72, 2.288], [0.862, 2.175], [0.912, 1.9], [0.932, 1.36], [0.914, 0.5], [0.908, 0], [0.93, -0.8], [0.955, -1.36], [0.94, -1.9], [0.905, -2.2], [0.808, -2.375], [0.46, -2.445], [0, -2.46]],
     topY: [[-2.46, 0.972], [-2.3, 1.004], [-1.75, 1.028], [-1.35, 1.018], [-0.8, 0.972], [-0.2, 0.948], [0.5, 0.948], [0.75, 0.943], [1.5, 0.905], [2.1, 0.842], [2.34, 0.785]], // a hip over the rear wheel
-    crown: 0.035, shoulder: [0.075, 0.05, 0.03],
-    relief: (x, z) => 0.04 * bump(x, 0.2, 0.36) * bump(Math.abs(z - 1.35), 0.5, 1.0),
-    side: [[0.18, 0.075], [0.28, 0.03], [0.4, 0.02], [0.55, 0.027], [0.68, 0.012], [0.735, 0], [0.76, 0.002], [0.8, 0.012], [0.9, 0.038], [1.02, 0.08]],
-    front: [[0.18, 0.12], [0.22, 0.035], [0.28, 0.016], [0.39, 0.012], [0.42, 0], [0.5, 0], [0.525, 0.012], [0.55, 0.03], [0.68, 0.016], [0.7, 0.004], [0.74, 0], [0.8, 0.02]],
-    rear: [[0.18, 0.12], [0.26, 0.03], [0.36, 0.004], [0.5, 0], [0.63, 0.004], [0.68, 0.014], [0.71, 0.034], [0.86, 0.026], [0.885, 0.006], [0.92, 0], [1.0, 0.012]],
-    // Bolted-on wide fenders: the arches reach over wheels set out by the stance spacers.
-    flare: [0.06, 0.07], flareWidth: 0.14, fineCorners: true,
+    crown: 0.035, shoulder: [0.048, 0.03, 0.022],
+    // Plateau on the bonnet: its straight edges run from the foot of the windscreen out to the lamps.
+    relief: (x, z) => { const e = plateau(z); return 0.04 * bump(x, e, e + 0.075) * bump(-z, -0.98, -0.62) * bump(z, 1.8, 2.24); },
+    stations: [{ z: -1.45, side: BRAWLER_REAR }, { z: -0.1, side: BRAWLER_DOOR }, { z: 1.45, side: BRAWLER_FRONT }],
+    // A brow over the slot that leans out, the slot, then a tall smooth bumper that rolls under.
+    front: [[0.18, 0.12], [0.21, 0.055], [0.25, 0.024], [0.33, 0.008], [0.4, 0.002], [0.47, 0], [0.525, 0.006], [0.545, 0.016], [0.62, 0.012], [0.69, 0.004], [0.715, -0.003], [0.74, -0.003], [0.77, 0.006]],
+    // Lower piece tucked in, an upright bumper, the band of the lamps a little inside, the edge of the boot over it.
+    rear: [[0.18, 0.15], [0.23, 0.092], [0.3, 0.048], [0.37, 0.02], [0.42, 0.006], [0.5, 0], [0.66, 0.003], [0.695, 0.008], [0.712, 0.02], [0.87, 0.03], [0.888, 0.022], [0.92, 0.006], [0.96, 0.002], [1.0, 0.006]],
+    creases: [
+      // From behind the front wheel level through the door, then up in a hip over the rear wheel and into the pillar.
+      { name: 'waist', on: 'flank', line: [[-1.95, 0.905], [-1.5, 0.897], [-1.15, 0.868], [-0.8, 0.82], [-0.4, 0.786], [0.3, 0.774], [1.02, 0.766]], depth: 0.013, sharp: 1, width: [0.17, 0.075], fade: [0.24, 0.3] },
+      { name: 'front fender', on: 'flank', line: archLine(1.36, 0.34, 0.47), depth: 0.012, sharp: 0.9, width: [0.055, 0.02], fade: 0.14 },
+      { name: 'rear fender', on: 'flank', line: archLine(-1.36, 0.34, 0.476), depth: 0.013, sharp: 0.9, width: [0.055, 0.02], fade: 0.14 },
+      { name: 'sill', on: 'flank', line: [[-0.86, 0.345], [0.86, 0.33]], depth: 0.009, sharp: 1, width: [0.06, 0.12], fade: 0.24 },
+      { name: 'rear step', on: 'flank', line: [[-2.6, 0.402], [-2.2, 0.398], [-1.82, 0.385]], depth: 0.013, sharp: 1, width: [0.007, 0.12], fade: 0.06 },
+      { name: 'plateau', on: 'top', line: [[0.66, plateau(0.66)], [2.2, plateau(2.2)]], depth: 0.005, sharp: 1, width: [0.22, 0.06], fade: [0.25, 0.2] },
+      { name: 'wing', on: 'top', line: [[0.75, 0.812], [2.0, 0.782]], depth: 0.008, sharp: 0.8, width: [0.14, 0.07], fade: [0.22, 0.25] },
+    ],
+    archLip: { width: 0.013, turn: 0.026 },
+    flare: [0.06, 0.05], flareWidth: 0.1,
     floor: 0.47, consoleH: 0.21,
     cuts: [
-      { name: 'grille', centre: true, round: 0.035, pts: [[0, 0.548], [0.855, 0.556], [0.84, 0.692], [0, 0.7]] },
-      { name: 'chin', centre: true, round: 0.03, pts: [[0, 0.25], [0.6, 0.25], [0.54, 0.376], [0, 0.376]] },
-      { name: 'duct', round: 0.018, pts: [[0.7, 0.262], [0.93, 0.272], [0.91, 0.366], [0.67, 0.366]] },
-      { name: 'band', rear: true, centre: true, round: 0.03, pts: [[0, 0.708], [0.91, 0.712], [0.895, 0.864], [0, 0.868]] },
-      { name: 'plate', rear: true, centre: true, round: 0.02, pts: [[0, 0.484], [0.245, 0.484], [0.225, 0.628], [0, 0.628]] },
-      { name: 'valance', rear: true, centre: true, round: 0.025, pts: [[0, 0.214], [0.74, 0.222], [0.64, 0.372], [0, 0.372]] },
+      { name: 'slot', centre: true, round: 0.032, pts: [[0, 0.553], [0.47, 0.553], [0.55, 0.547], [0.862, 0.552], [0.9, 0.625], [0.87, 0.694], [0, 0.704]] },
+      { name: 'mouth', centre: true, round: 0.03, pts: [[0, 0.262], [0.49, 0.262], [0.575, 0.36], [0, 0.372]] },
+      { name: 'duct', c: [0.735, 0.314], r: 0.043 },
+      { name: 'band', rear: true, centre: true, round: 0.03, pts: [[0, 0.713], [0.905, 0.717], [0.888, 0.86], [0, 0.867]] },
+      { name: 'plate', rear: true, centre: true, round: 0.02, pts: [[0, 0.497], [0.232, 0.497], [0.216, 0.634], [0, 0.634]] },
+      { name: 'valance', rear: true, centre: true, round: 0.025, pts: [[0, 0.226], [0.35, 0.226], [0.33, 0.34], [0, 0.34]] },
+      { name: 'outlet', rear: true, round: 0.036, pts: [[0.44, 0.252], [0.72, 0.256], [0.72, 0.348], [0.44, 0.348]] },
+      { name: 'handle', round: 0.014, pts: [[3.452, 0.695], [3.625, 0.695], [3.625, 0.747], [3.452, 0.747]] },
     ],
     cabin: {
-      base: { front: 0.6, a: [0.77, 0.33], c: [0.765, -1.82], rear: -2.12, bow: 0.03 },
-      top: { front: -0.2, a: [0.585, -0.31], c: [0.56, -1.2], rear: -1.32, bow: 0.02 },
-      round: 0.1, fillet: 0.06, bulge: 0.02,
-      roof: [[-1.4, 1.272], [-0.95, 1.343], [-0.55, 1.356], [-0.18, 1.316]], roofCrown: 0.022,
-      cut: { front: 0.915, a: 0.035, b: [0.55, 0.58], bMaterial: 'trim', c: 0.76, rear: 0.13 },
+      base: { front: 0.6, a: [0.77, 0.33], c: [0.765, -1.72], rear: -2.0, bow: 0.02 },
+      top: { front: -0.2, a: [0.585, -0.31], c: [0.565, -1.13], rear: -1.235, bow: 0.014 },
+      round: 0.08, fillet: 0.05, bulge: 0.014,
+      roof: [[-1.3, 1.29], [-0.95, 1.34], [-0.55, 1.356], [-0.18, 1.316]], roofCrown: 0.022,
+      // A thick rear pillar, the lower edge of the quarter window kicks up to a point.
+      openings: {
+        screen: { gap: 0.03, lo: 0.05, hi: 0.97, round: 0.03 }, rear: { gap: 0.06, lo: 0.08, hi: 0.95, round: 0.05 },
+        side: [[0.2, 0.982, 0.03], [-0.84, 1.0, 0.16], [-1.17, 1.105, 0.04], [-0.98, 1.215, 0.12], [-0.62, 1.262, 0.25], [-0.385, 1.252, 0.035]],
+      },
+      post: { z: [-0.7, -0.67], w: 0.06 }, ditch: 0.5,
     },
   },
 

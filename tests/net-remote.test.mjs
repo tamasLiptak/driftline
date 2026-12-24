@@ -185,12 +185,12 @@ test('remote cars: body parts are part of the look, a part change builds the car
   const players = new Map([[2, { id: 2, name: 'Two', car: 'brawlerV8', look }]]);
   remote.sync(players, 1);
   const before = [...remote.templates.keys()];
-  players.set(2, { id: 2, name: 'Two', car: 'brawlerV8', look: { ...look, wing: 'duck', exhaust: 'quad' } });
+  players.set(2, { id: 2, name: 'Two', car: 'brawlerV8', look: { ...look, wing: 'race', exhaust: 'quad' } });
   remote.sync(players, 1);
   const after = [...remote.templates.keys()];
   assert.equal(after.length, 1, 'the old shared model is freed');
   assert.notDeepEqual(after, before);
-  assert.deepEqual(remote.templates.get(after[0]).model.parts, { wing: 'duck', front: 'stock', bonnet: 'stock', exhaust: 'quad' });
+  assert.deepEqual(remote.templates.get(after[0]).model.parts, { wing: 'race', front: 'stock', bonnet: 'stock', exhaust: 'quad' });
   assert.equal(lightsIn(scene), 0);
   remote.dispose?.();
 });

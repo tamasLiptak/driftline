@@ -41,8 +41,11 @@ for (const id of Object.keys(CAR_SPECS)) test(`${id}: every normal of body, gara
   const wheels = createWheels(model.design, id, defaultBuild(id)), figure = createDriverFigure(id, model.seat, CAR_SPECS[id], { wheel: true });
   for (const geometry of wheels.geometries) assert.deepEqual(broken({ traverse: (f) => f({ geometry, material: { name: 'wheel' } }) }).slice(0, 5), []);
   assert.deepEqual(broken({ traverse: (f) => f(figure.mesh) }).slice(0, 5), [], 'driver');
-  const bay = createEngineBay(model, CAR_SPECS[id], defaultBuild(id));
-  bay.step(Infinity);
-  assert.deepEqual([...broken(bay.group), ...broken(bay.lid)].slice(0, 5), [], 'engine bay');
-  bay.dispose(); cockpit.dispose(); model.dispose();
+  for (const turbo of [false, true]) for (const intake of ['stock', 'cold-air']) {
+    const bay = createEngineBay(model, CAR_SPECS[id], { ...defaultBuild(id), turbo, intake });
+    bay.step(Infinity);
+    assert.deepEqual([...broken(bay.group), ...broken(bay.lid)].slice(0, 5), [], `engine bay, turbo ${turbo}, ${intake}`);
+    bay.dispose();
+  }
+  cockpit.dispose(); model.dispose();
 });

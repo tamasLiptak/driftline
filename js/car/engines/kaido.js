@@ -338,7 +338,8 @@ export const kaido = {
       const way = bent([throttle, [throttle[0], throttle[1], mouth[2] - 0.03], [mouth[0] + 0.05, mouth[1], mouth[2]], mouth], 0.08, 0.13), e = way.length - 1;
       m.use('gloss').tube(way, (t) => 0.0365 + 0.003 * Math.sin(Math.PI * t), { radial: 24 });
       clamp(m, add(way[0], [0, 0, 0.012]), [0, 0, 1], 0.037, 0.9);
-      clamp(m, add(way[e], unit(sub(way[e - 1], way[e])), 0.014), sub(way[e], way[e - 1]), 0.037, 0.9);
+      const out = unit(sub(way[e], way[e - 1]));
+      clamp(m, add(way[e], out, -0.014), out, 0.037, 0.9);
       const nib = add(way[0], [0.006, 0.034, 0.05]);
       m.use('gloss').in(along(nib, [0.2, 1, 0]), () => m.lathe([[0.0085, -0.004], [0.0085, 0.012], [0.007, 0.014]], 12));
       line(m, [add(nib, [0.001, 0.006, 0]), add(nib, [0.012, 0.034, -0.008]), world([-0.215, 0.07, LONG - 0.03]), world([-CAM - 0.034, 0.05, LONG - 0.045])], 0.0062, 'rubber', 14);

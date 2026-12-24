@@ -14,6 +14,7 @@ const { buildModel } = await import('../js/car/model.js');
 const { CAR_SPECS } = await import('../js/physics/specs.js');
 const { bodyParts, defaultBuild } = await import('../js/car/build.js');
 const { CLOSE_TIME, ENGINES, OPEN_ANGLE, OPEN_TIME, bayFrame, closingAt, cowlEdge, createEngineBay, openingAt } = await import('../js/car/engineBay.js');
+const { Mold } = await import('../js/car/engines/parts.js');
 
 /** Counts what is made and not yet freed. */
 const alive = new Set();
@@ -42,8 +43,8 @@ test('ways of the lid: from shut to open and back, with a small settle', () => {
   assert.ok(OPEN_ANGLE > 0.95 && OPEN_ANGLE < 1.09);
 });
 
-test('the Raijin and the Kaido have an engine', () => {
-  for (const id of ['raijinGt', 'kaido86']) assert.ok(ENGINES[id] && CARS.find((c) => c.id === id).F, id);
+test('all three cars have an engine', () => {
+  for (const id of ['raijinGt', 'kaido86', 'brawlerV8']) assert.ok(ENGINES[id] && CARS.find((c) => c.id === id).F, id);
 });
 
 test('frame: the lid ends at the panel under the windscreen, for every car', () => {
@@ -98,7 +99,7 @@ each('lid lies on the skin when shut, clears windscreen, wings and engine on its
   const paint = model.group.children.find((o) => o.material === model.paint).geometry, P = paint.attributes.position, whole = paint.index.array.slice();
   /** Height of the car's own skin at x, z: on its triangles, as it is drawn. */
   const faces = [];
-  for (let t = 0; t < whole.length; t += 3) { const q = [0, 1, 2].map((k) => [P.getX(whole[t + k]), P.getY(whole[t + k]), P.getZ(whole[t + k])]); if (q.every((c) => c[2] > 0.5 && c[1] > F.top(c[0], c[2]) - 0.02)) faces.push(q); }
+  for (let t = 0; t < whole.length; t += 3) { const q = [0, 1, 2].map((k) => [P.getX(whole[t + k]), P.getY(whole[t + k]), P.getZ(whole[t + k])]); if (q.every((c) => c[2] > F.corner[1] - 0.2 && c[1] > F.top(c[0], c[2]) - 0.02)) faces.push(q); }
   const drawn = (x, z, y) => {
     let best = 9;
     for (const [a, b, c] of faces) {
@@ -162,6 +163,178 @@ each('everything stays inside the body and under the shut lid', ({ id, model, bu
   }
 });
 
+each('no triangle that is drawn has a normal without length, with every engine', ({ id, F }) => {
+  for (const [turbo, intake] of FITTINGS) {
+    const m = new Mold(32768), at = (a, i) => a.subarray(i * 3, i * 3 + 3), dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    for (const _ of ENGINES[id].build(m, F, { turbo, intake }));
+    for (let t = 0; t < m.index.length; t += 3) {
+      const [a, b, c] = m.index.slice(t, t + 3), p = [a, b, c].map((i) => at(m.pos, i));
+      if (Math.min(dist(p[0], p[1]), dist(p[1], p[2]), dist(p[2], p[0])) < 1e-6) continue;
+      for (const i of [a, b, c]) assert.ok(Math.hypot(...at(m.nrm, i)) > 1e-3, `turbo ${turbo} ${intake}: at ${[...at(m.pos, i)].map((v) => v.toFixed(3))}`);
+    }
+  }
+});
+
+each('nothing touches the lid or its inner frame on the way up', ({ id, model, build, F }) => {
+  const [, py, pz] = F.pivot;
+  for (const [turbo, intake] of FITTINGS) {
+    const bay = createEngineBay(model, CAR_SPECS[id], { ...build, turbo, intake });
+    bay.setOpen(1);
+    let worst = [-9];
+    for (const o of bay.group.children) {
+      if (!o.isMesh || o.rotation.x) continue; // struts move
+      // Only what lies close under the lid can meet it: everything else moves away from it.
+      const p = o.geometry.attributes.position, high = Array.from({ length: p.count }, (_, i) => i).filter((i) => p.getY(i) > F.top(p.getX(i), p.getZ(i)) - 0.12);
+      for (const t of [0.01, 0.03, 0.07, 0.15, 0.3, 0.5, 0.75, 1.02]) {
+        const c = Math.cos(t * OPEN_ANGLE), s = Math.sin(t * OPEN_ANGLE);
+        for (const i of high) {
+          // The point as the lid sees it: turned back round the hinges.
+          const x = p.getX(i), Y = p.getY(i) - py, Z = p.getZ(i) - pz, y = py + Y * c - Z * s, z = pz + Y * s + Z * c, deep = y - F.top(x, z) + 0.017;
+          if (deep > worst[0] && F.sd(x, z) > 0.045) worst = [deep, t, x, p.getY(i), p.getZ(i)];
+        }
+      }
+    }
+    assert.ok(worst[0] < 0, `turbo ${turbo} ${intake}: into the lid, [deep, open, x, y, z] ${worst.map((v) => v.toFixed(3))}`);
+    bay.dispose();
+  }
+});
+
+/** The separate pieces of an engine as its file builds them: surface, middle and size of each, its corners as [x, y, z, u, v], three to a triangle. */
+function piecesOf(id, F, turbo, intake) {
+  const m = new Mold(32768), uses = [], use = m.use;
+  m.use = (name, hex) => { uses.push([name, m.index.length]); return use.call(m, name, hex); };
+  for (const _ of ENGINES[id].build(m, F, { turbo, intake }));
+  // Vertices at one place or in one triangle belong together.
+  const up = Array.from({ length: m.count }, (_, i) => i), top = (a) => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; }, at = new Map(), found = new Map();
+  for (let i = 0; i < m.count; i++) { const k = [0, 1, 2].map((c) => Math.round(m.pos[i * 3 + c] * 2e4)).join(); if (at.has(k)) up[top(i)] = top(at.get(k)); else at.set(k, i); }
+  for (let t = 0; t < m.index.length; t += 3) for (const k of [1, 2]) up[top(m.index[t])] = top(m.index[t + k]);
+  for (let t = 0, u = 0; t < m.index.length; t += 3) {
+    while (uses[u + 1]?.[1] <= t) u++;
+    const root = top(m.index[t]);
+    if (!found.has(root)) found.set(root, { surface: uses[u][0], lo: [9, 9, 9], hi: [-9, -9, -9], points: [] });
+    const piece = found.get(root);
+    for (const k of [0, 1, 2]) {
+      const p = [0, 1, 2].map((c) => m.pos[m.index[t + k] * 3 + c]);
+      piece.points.push([...p, ...m.part.subarray(m.index[t + k] * 2, m.index[t + k] * 2 + 2)]);
+      p.forEach((v, c) => { piece.lo[c] = Math.min(piece.lo[c], v); piece.hi[c] = Math.max(piece.hi[c], v); });
+    }
+  }
+  return [...found.values()].map((e) => ({ ...e, mid: e.lo.map((v, c) => (v + e.hi[c]) / 2), size: e.lo.map((v, c) => e.hi[c] - v) }));
+}
+
+/**
+ * Big parts of the Brawler's bay: [name, surface, middle, size, only with]. Left is +x. pair: another one mirrored on the other side.
+ * Heights follow the bonnet: a new shape of it that moves them by more than 3 cm needs new numbers here.
+ */
+const BRAWLER = [
+  ['intake with its ribs', 'satin', [0, 0.807, 1.309], [0.363, 0.223, 0.533]],
+  ['throttle body', 'cast', [0, 0.802, 1.627], [0.109, 0.109, 0.063]],
+  ['cylinder heads', 'cast', [0.205, 0.629, 1.305], [0.206, 0.231, 0.539], { pair: true }],
+  ['head covers', 'wrinkleBlack', [0.265, 0.689, 1.307], [0.156, 0.178, 0.513], { pair: true }],
+  ['fuel rails', 'accent', [0.204, 0.826, 1.315], [0.022, 0.044, 0.441], { pair: true }],
+  ['loom of the coils', 'plastic', [0.269, 0.768, 1.257], [0.013, 0.033, 0.46], { pair: true }],
+  ['oil cap', 'gloss', [0.309, 0.739, 1.533], [0.053, 0.053, 0.058]],
+  ['belt', 'rubber', [-0.004, 0.498, 1.682], [0.548, 0.368, 0.038]],
+  ['alternator', 'cast', [0.232, 0.587, 1.613], [0.134, 0.133, 0.127]],
+  ['steering pump', 'cast', [-0.222, 0.569, 1.602], [0.12, 0.121, 0.148]],
+  ['radiator tanks', 'polished', [0.378, 0.534, 2.092], [0.048, 0.448, 0.05], { pair: true }],
+  ['cover of the nose', 'trim', [0, 0.786, 2.144], [1.128, 0.081, 0.208]],
+  ['scuttle cover', 'trim', [0, 0.893, 0.75], [1.258, 0.083, 0.392]],
+  ['strut brace', 'steel', [0, 0.878, 1.123], [1.079, 0.109, 0.317]],
+  ['plates on the towers', 'machined', [0.599, 0.842, 1.297], [0.172, 0.007, 0.124], { pair: true }],
+  ['battery', 'plastic', [-0.563, 0.639, 1.964], [0.205, 0.151, 0.145]],
+  ['fuse box', 'plastic', [-0.622, 0.772, 1.605], [0.165, 0.054, 0.2]],
+  ['battery cable', 'red', [-0.511, 0.764, 1.757], [0.068, 0.042, 0.245]],
+  ['brake booster', 'blackSteel', [0.445, 0.777, 0.977], [0.211, 0.211, 0.094]],
+  ['coolant tank', 'tank', [0.65, 0.785, 1.5], [0.126, 0.046, 0.136]],
+  ['washer tank', 'tank', [-0.666, 0.771, 1.085], [0.121, 0.124, 0.126]],
+  ['anti-roll bar', 'blackSteel', [0, 0.406, 1.596], [1.105, 0.068, 0.233]],
+  ['front header pipes', 'hot', [0.374, 0.453, 1.322], [0.219, 0.197, 0.33], { pair: true, turbo: false }],
+  ['rear header pipes', 'hot', [0.36, 0.463, 1.135], [0.191, 0.213, 0.06], { pair: true, turbo: false }],
+  ['tube to the throttle', 'steel', [0.172, 0.754, 1.817], [0.437, 0.184, 0.327], { turbo: false, intake: 'stock' }],
+  ['tube to the throttle', 'steel', [0.191, 0.754, 1.817], [0.476, 0.184, 0.327], { turbo: false, intake: 'cold-air' }],
+  ['turbines', 'hot', [0.41, 0.677, 1.644], [0.167, 0.152, 0.064], { pair: true, turbo: true }],
+  ['compressors', 'polished', [0.41, 0.671, 1.755], [0.183, 0.169, 0.057], { pair: true, turbo: true }],
+  ['pipe from the filter to the turbos', 'polished', [0.021, 0.661, 1.866], [0.914, 0.068, 0.096], { turbo: true, intake: 'stock' }],
+  ['pipe from the filter to the turbos', 'polished', [0.04, 0.661, 1.866], [0.953, 0.068, 0.096], { turbo: true, intake: 'cold-air' }],
+  ['pipe to the throttle', 'polished', [-0.236, 0.637, 1.902], [0.541, 0.392, 0.493], { turbo: true }],
+  ['pipes to the cooler', 'polished', [0.476, 0.473, 1.937], [0.06, 0.282, 0.423], { pair: true, turbo: true }],
+  ['blow-off valve', 'polished', [-0.205, 0.805, 1.895], [0.064, 0.06, 0.096], { turbo: true }],
+  ['lid of the air box', 'plastic', [0.589, 0.727, 1.974], [0.211, 0.101, 0.246], { intake: 'stock' }],
+  ['open filter', 'filter', [0.618, 0.709, 1.935], [0.106, 0.145, 0.145], { turbo: false, intake: 'cold-air' }],
+  ['open filter', 'filter', [0.619, 0.661, 1.881], [0.107, 0.12, 0.119], { turbo: true, intake: 'cold-air' }],
+  ['shield of the filter', 'machined', [0.596, 0.654, 1.95], [0.214, 0.368, 0.336], { intake: 'cold-air' }],
+];
+
+test('brawlerV8: every big part is there, in its place and on its side', () => {
+  const { id, F } = CARS.find((c) => c.id === 'brawlerV8'), near = (a, b) => a.every((v, c) => Math.abs(v - b[c]) < 0.03);
+  for (const [turbo, intake] of FITTINGS) {
+    const pieces = piecesOf(id, F, turbo, intake);
+    for (const [name, surface, mid, size, on = {}] of BRAWLER) {
+      const fits = (on.turbo ?? turbo) === turbo && (on.intake ?? intake) === intake, same = pieces.filter((p) => p.surface === surface && near(p.size, size));
+      for (const s of on.pair ? [1, -1] : [1]) {
+        const place = [mid[0] * s, mid[1], mid[2]], what = `turbo ${turbo} ${intake}: ${name} at ${place}`;
+        const hit = same.some((p) => near(p.mid, place));
+        // A name with several entries differs by fitting: those may lie closer together than the allowance.
+        if (fits || !BRAWLER.some((o) => o[0] === name && o[2] !== mid)) assert.equal(hit, fits, `${what} ${fits ? 'missing' : 'belongs to another fitting'}; alike: ${same.map((p) => `[${p.mid.map((v) => v.toFixed(3))}]`).join(' ')}`);
+      }
+    }
+  }
+});
+
+test('brawlerV8: eight ribs on the intake, close under the lid, the brace behind and clear of it', () => {
+  const { id, F } = CARS.find((c) => c.id === 'brawlerV8'), pieces = piecesOf(id, F, false, 'stock');
+  const intake = pieces.filter((p) => p.surface === 'satin').sort((a, b) => b.points.length - a.points.length)[0], brace = pieces.filter((p) => p.surface === 'steel').sort((a, b) => b.size[0] - a.size[0])[0];
+  // Outline of its top along the middle: a rib counts when it falls away by 4 mm behind its crest.
+  const ridge = new Map();
+  for (const [x, y, z] of intake.points) if (Math.abs(x) < 0.02) { const k = Math.round(z * 250); ridge.set(k, Math.max(ridge.get(k) ?? 0, y)); }
+  let ribs = 0, last = 0, up = true;
+  for (const [, y] of [...ridge].sort((a, b) => a[0] - b[0])) {
+    if (up ? y > last : y < last) last = y;
+    else if (Math.abs(y - last) > 0.004) { if (up) ribs++; up = !up; last = y; }
+  }
+  assert.equal(ribs, 8);
+  const gap = Math.min(...intake.points.map(([x, y, z]) => F.roof(x, z) - y));
+  assert.ok(gap > 0 && gap < 0.03, `${gap} m under the lid`);
+  assert.ok(Math.max(...brace.points.filter(([x]) => Math.abs(x) < 0.2).map((p) => p[2])) < intake.lo[2], 'the brace runs behind the intake');
+  let apart = 9;
+  for (const a of brace.points) for (const b of intake.points) if (Math.abs(a[2] - b[2]) < apart) apart = Math.min(apart, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+  assert.ok(apart > 0.01, `brace ${apart} m from the intake`);
+});
+
+test('brawlerV8: four coils on each bank, a lead from each of them down to its plug', () => {
+  const { id, F } = CARS.find((c) => c.id === 'brawlerV8');
+  for (const [turbo, intake] of FITTINGS) {
+    const pieces = piecesOf(id, F, turbo, intake), dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), like = (surface, size) => pieces.filter((p) => p.surface === surface && p.size.every((v, c) => Math.abs(v - size[c]) < 0.01));
+    const leads = like('accent', [0.092, 0.169, 0.031]), coils = like('gloss', [0.049, 0.053, 0.07]), boots = pieces.filter((p) => p.surface === 'accent' && Math.max(...p.size) < 0.045);
+    for (const s of [1, -1]) {
+      const [L, C] = [leads, coils].map((all) => all.filter((p) => p.mid[0] * s > 0).sort((a, b) => a.mid[2] - b.mid[2])), what = `turbo ${turbo} ${intake}, side ${s}`;
+      assert.deepEqual([L.length, C.length], [4, 4], `${what}: leads, coils`);
+      L.forEach((lead, i) => {
+        const high = lead.points.reduce((a, b) => (b[1] > a[1] ? b : a)), low = lead.points.reduce((a, b) => (b[1] < a[1] ? b : a));
+        assert.ok(dist(high, C[i].mid) < 0.05, `${what}: lead ${i} starts ${dist(high, C[i].mid)} m from its coil`);
+        for (const [end, name] of [[high, 'coil'], [low, 'plug']]) assert.ok(boots.some((b) => dist(b.mid, end) < 0.025), `${what}: lead ${i} has no boot at the ${name}`);
+        if (i) assert.ok(Math.abs(lead.mid[2] - L[i - 1].mid[2] - 0.112) < 0.005, `${what}: lead ${i} is off its cylinder`);
+      });
+    }
+  }
+});
+
+test('brawlerV8: the name on the brace is read from in front of the car', () => {
+  const { id, F } = CARS.find((c) => c.id === 'brawlerV8');
+  const [label, ...more] = piecesOf(id, F, false, 'stock').filter((p) => p.surface === 'label' && Math.hypot(p.mid[0], p.mid[1] - 0.922, p.mid[2] - 0.999) < 0.03);
+  assert.ok(label && !more.length, 'one label on the brace');
+  for (let t = 0; t < label.points.length; t += 3) {
+    const [a, b, c] = label.points.slice(t, t + 3), e = b.map((v, k) => v - a[k]), f = c.map((v, k) => v - a[k]);
+    // Ways the picture runs: to its right (u) and to its top (v). Who stands in front of the car has +x on the right.
+    const det = e[3] * f[4] - e[4] * f[3], right = [0, 1, 2].map((k) => (e[k] * f[4] - f[k] * e[4]) / det), high = [0, 1, 2].map((k) => (f[k] * e[3] - e[k] * f[3]) / det);
+    assert.ok(right[0] > 0 && Math.abs(right[1]) + Math.abs(right[2]) < 0.05 * right[0], `the line runs along ${right}`);
+    assert.ok(high[1] > 0 && high[2] < 0, `the letters stand along ${high}`);
+    const face = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+    assert.ok(face[1] > 0 && face[2] > 0, `it faces ${face}`);
+  }
+});
+
 test('a wide core: no dark side of it stands over the shelf beside the engine while the bonnet is open', () => {
   for (const { id, model, build, F } of CARS.filter((c) => ENGINES[c.id].wideCore)) {
     const bay = createEngineBay(model, CAR_SPECS[id], build), { geometry: g } = model.group.children.find((o) => o.name === 'underbody'), P = g.attributes.position, I = g.index.array;
@@ -219,7 +392,7 @@ test('a car without an engine keeps its bonnet shut', () => {
   }
 });
 
-test('the Kaido needs the wide core: its engine reaches the sides of the dark core', () => assert.equal(ENGINES.kaido86.wideCore, true));
+test('the Kaido and the Brawler need the wide core: their bays reach the sides of the dark core', () => { for (const id of ['kaido86', 'brawlerV8']) assert.equal(ENGINES[id].wideCore, true, id); });
 
 each('the building comes in small pieces', ({ id, model, build }) => {
   for (const [turbo, intake] of FITTINGS) {

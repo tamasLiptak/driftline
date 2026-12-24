@@ -206,7 +206,7 @@ export function buildRaijin(k) {
   const front = k.as('carbonFront'), wing = k.as('carbonWing');
   out.paint.add(painted(-1.14, 1.14, [[0, 0.254], [0.014, 0.249], [0.02, 0.244], [0.034, 0.224], [0.036, 0.217], [0.03, 0.212], [-0.03, 0.21], [-0.03, 0.254]], 0.12));
   if (p.front === 'stock') front.out.trim.add(body.sweep(-1.14, 1.14, [[0.022, 0.212], [0.024, 0.2], [0.07, 0.194], [0.075, 0.189], [0.072, 0.182], [0.05, 0.176], [-0.1, 0.17], [-0.1, 0.212]], { taper: 0.3 }));
-  else if (p.front === 'deep') frontLip(front, 'deep', 0.224, 1.14);
+  else if (p.front === 'deep') frontLip(front, 0.224, 1.14);
   else splitter(front, 0.224, 0.86, 0.4);
   const s0 = at(d.axle - d.arch - 0.015), s1 = at(-d.axle + d.arch + 0.015);
   out.paint.add(painted(s0, s1, [[0, 0.276], [0.012, 0.271], [0.034, 0.247], [0.04, 0.238], [0.034, 0.202], [0, 0.194], [-0.02, 0.194], [-0.02, 0.276]], 0.12), true);

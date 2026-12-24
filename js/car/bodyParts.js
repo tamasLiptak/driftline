@@ -1,10 +1,9 @@
-// Parts that more than one car wears: exhausts, handles, mirrors, stickers, wings, lips, intakes, scoops. Each takes the kit `k` of
+// Parts that more than one car wears: exhausts, mirror plates, stickers, wings, lips, intakes, scoops. Each takes the kit `k` of
 // buildModel() (model.js) or a body and adds geometry to its buckets. What only one car has lies in that car's own file.
 import * as THREE from 'three';
 import { ATLAS, Bucket, roundBox } from './shell.js';
-import { fitGlass } from './mirrors.js';
 import { ART } from './paint.js';
-import { loftRings, proGrid, proSweep } from './solids.js';
+import { proGrid, proSweep } from './solids.js';
 
 /** Exhaust pipe opening to the rear; returns the tip position. */
 export function exhaust(chrome, dark, x, y, z, r) {
@@ -12,14 +11,6 @@ export function exhaust(chrome, dark, x, y, z, r) {
     .rotateX(-Math.PI / 2).translate(x, y, z));
   dark.add(new THREE.CircleGeometry(r * 0.84, 16).rotateY(Math.PI).translate(x, y, z + 0.06));
   return new THREE.Vector3(x, y, z);
-}
-
-/** Door handle on both flanks at (z, y): dark recess with a slim lever, set on the skin. */
-export function doorHandles(dark, chrome, body, z, y, len) {
-  const s = body.outline.sAtZ(z), p = body.wall(s, y, 0, new THREE.Vector3()), n = body.wallNormal(s, y, new THREE.Vector3());
-  const yaw = Math.atan2(-n.z, n.x);
-  dark.add(roundBox(0.012, 0.036, len + 0.02, 0.008, 2).rotateY(yaw).translate(p.x, p.y, p.z), true);
-  chrome.add(roundBox(0.016, 0.014, len, 0.006, 2).rotateY(yaw).translate(p.x + n.x * 0.006, p.y + 0.006, p.z + n.z * 0.006), true);
 }
 
 /** Atlas rect [x, y, w, h] in px to a UV at (u, v) inside it, v = 0 at the bottom. */
@@ -117,28 +108,6 @@ export function proBanner(k) {
   proRemap(k.out.sticker, from, 'banner', false);
 }
 
-// Lip of a bolt-on fender [radial, outward]: upright inner face, rounded crest, sloping back onto the flare.
-export const WIDE_LIP = [[0.002, -0.006], [0.002, 0.026], [0.002, 0.026], [0.01, 0.036], [0.026, 0.036], [0.07, 0.008], [0.08, -0.006], [0.08, -0.006]];
-
-/** Bolt-on fender over the arch at axle `z`: a lip around the opening and a ring of rivets on the flare. */
-export function proFender(k, z, { section: sec = WIDE_LIP, rivets = 9 } = {}) {
-  const { body, d, out } = k, p = new THREE.Vector3(), n = new THREE.Vector3();
-  const a0 = Math.asin((d.sill - 0.01 - d.wheelY) / d.arch), span = Math.PI - 2 * a0;
-  const at = (a, r, off) => {
-    const zz = z + Math.cos(a) * (d.arch + r), y = d.wheelY + Math.sin(a) * (d.arch + r);
-    return body.wall(body.outline.sAtZ(zz), y, off, p).toArray();
-  };
-  out.trim.add(proSweep(40, sec.length, (i, j) => at(a0 + span * i / 39, ...sec[j])), true);
-  if (!rivets) return;
-  const dome = new THREE.SphereGeometry(0.011, 10, 4, 0, Math.PI * 2, 0, Math.PI / 2), up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion();
-  for (let r = 0; r < rivets; r++) {
-    const a = a0 + 0.12 + (span - 0.24) * r / (rivets - 1), zz = z + Math.cos(a) * (d.arch + 0.105), y = d.wheelY + Math.sin(a) * (d.arch + 0.105), s = body.outline.sAtZ(zz);
-    body.wall(s, y, 0.001, p); body.wallNormal(s, y, n);
-    out.chrome.add(dome.clone().applyQuaternion(q.setFromUnitVectors(up, n)).translate(p.x, p.y, p.z), true);
-  }
-  dome.dispose();
-}
-
 /**
  * Inverted cambered wing section, trailing edge up: [z, y] from the trailing edge over the top to the nose at (zLE, yLE)
  * and back below.
@@ -165,10 +134,10 @@ export function skinUv(g, body, at) {
 }
 
 /** Recess behind an opening: a painted edge that turns inwards, dark walls, and a floor for a mesh or a cooler. */
-export function recess(k, cut, depth, { edge = 0.014, floor = null, rep = 10 } = {}) {
+export function recess(k, cut, depth, { edge = 0.014, floor = null, rep = 10, walls = 'trim' } = {}) {
   const { body, out } = k;
   out.paint.add(skinUv(body.loft(cut, [[1, 0], [1, -edge * 0.35, -0.0025], [1, -edge, -0.004]], { flat: true }), body, (s, y) => [s, y]), true);
-  out.trim.add(body.loft(cut, [[1, -edge, -0.004], [1, -depth, -0.012]]), true);
+  out[walls].add(body.loft(cut, [[1, -edge, -0.004], [1, -depth, -0.012]]), true);
   const g = body.loft(cut, [[1, -depth, -0.011], [0.5, -depth], [0.01, -depth]], { flat: !!floor });
   if (!floor) { out.dark.add(g, true); return; }
   const uv = g.attributes.uv, [rx, ry, y0 = 0] = Array.isArray(rep) ? rep : [rep, rep];
@@ -215,16 +184,6 @@ export function scoop(k, { half, z0, z1, h }) {
   for (let i = 0; i < q.count; i++) q.setXY(i, q.getX(i) * 6, q.getY(i) * 0.75);
   out.grille.add(mesh);
   out.trim.add(roundBox(0.012, h * 0.94, 0.07, 0.004, 2).translate(0, body.topAt(0, z0) + h * 0.44, z0 - 0.047));
-}
-
-/** Racing fuel cap on the left flank: black seat, polished flip lid with a ring of screws. */
-export function fuelCap(k, z, y, r = 0.058) {
-  const { body, out } = k, s = body.outline.sAtZ(z), p = body.wall(s, y, 0, new THREE.Vector3()), n = body.wallNormal(s, y, new THREE.Vector3());
-  const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n), put = (g) => g.applyQuaternion(turn).translate(p.x, p.y, p.z);
-  const lathe = (pts) => put(new THREE.LatheGeometry(pts.map(([a, b]) => new THREE.Vector2(a * r, b)), 40));
-  out.trim.add(lathe([[1.22, -0.012], [1.2, 0.004], [1.0, 0.006]]));
-  out.chrome.add(lathe([[1.02, 0], [1.02, 0.012], [0.98, 0.015], [0.84, 0.015], [0.8, 0.01], [0.74, 0.01], [0.7, 0.016], [0.3, 0.02], [0.0001, 0.021]]));
-  for (let i = 0; i < 8; i++) { const a = (i + 0.5) / 8 * Math.PI * 2; out.trim.add(put(new THREE.CylinderGeometry(0.0032, 0.0032, 0.003, 10).translate(Math.cos(a) * r * 0.91, 0.0155, Math.sin(a) * r * 0.91))); }
 }
 
 /** Point of the glasshouse at column i and height t, `off` metres above it. */
@@ -309,22 +268,6 @@ export function louvres(k, x0, x1, z0, z1, n = 5) {
   }
 }
 
-/** Door mirrors: a shell with a flat glass in a dark frame, on a foot at the corner of the side window. `square`: 1 oval, 0 a box. */
-export function doorMirrors(k, x, y, z, { w = 0.2, h = 0.125, square = 0.62, shell = 'paint' } = {}) {
-  const { body, out } = k, N = 10, M = 24;
-  const ring = (t, i) => { const a = i / M * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), f = (v) => Math.sign(v) * Math.abs(v) ** square, r = Math.cos(t * Math.PI / 2) ** 0.55; return [f(c) * w / 2 * r - 0.012 * t * (c > 0 ? 1 : 0), f(s) * h / 2 * r + 0.004 * t, 0.1 * Math.sin(t * Math.PI / 2)]; };
-  const at = (g) => g.rotateY(-0.16).translate(x, y, z);
-  out[shell].add(at(plainUv(withUv(proSweep(N, M, (i, j) => ring(i / (N - 1) * 0.985, j))), body)), true);
-  out.trim.add(at(proSweep(2, M, (i, j) => { const q = ring(0, j); return [q[0] * 0.985, q[1] * 0.985, -0.012 * i - 0.0005]; })), true);
-  const glass = new THREE.Shape(Array.from({ length: M }, (_, j) => { const q = ring(0, j); return new THREE.Vector2(-q[0] * 0.91, q[1] * 0.88); }));
-  // Both glasses have uv 0..1 from left to right as the driver sees them, for the picture of js/car/mirrors.js.
-  const left = at(new THREE.ShapeGeometry(glass).rotateY(Math.PI).translate(0, 0, -0.0135)), right = left.clone(), q = right.attributes.position, m = right.attributes.normal, ix = right.index.array;
-  for (let i = 0; i < q.count; i++) { q.setX(i, -q.getX(i)); m.setX(i, -m.getX(i)); }
-  for (let i = 0; i < ix.length; i += 3) [ix[i + 1], ix[i + 2]] = [ix[i + 2], ix[i + 1]];
-  out.mirror.add(fitGlass(left)).add(fitGlass(right));
-  out.trim.add(proSweep(6, 12, (i, j) => { const t = i / 5, a = j / 12 * Math.PI * 2; return [x - 0.07 - 0.11 * t, y - h / 2 + 0.016 - 0.035 * t * t + Math.sin(a) * (0.011 + 0.012 * t), z + 0.035 + Math.cos(a) * (0.03 + 0.03 * t)]; }), true);
-}
-
 /** proSweep() makes no UVs; the paint bucket needs them. */
 export function withUv(g) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
@@ -360,26 +303,10 @@ export function proWing(k, { span = 1.68, zLE = -2.2, yLE = 1.3, x = 0.4, sticke
   out.trim.add(roundBox(0.05, 0.012, 0.11, 0.004, 1).translate(x, foot - 0.002, zLE), true);
 }
 
-/** Duck tail in body colour along the edge of the boot or hatch, `half` wide each way, on a deck edge at height y0. */
-export function duckTail(k, half, y0) {
-  const { body, out } = k, L = body.outline.length, N = 60, o = { x: 0, z: 0, nx: 0, nz: 0 };
-  const section = [[-0.16, 0.888], [-0.1, 0.905], [-0.045, 0.93], [-0.014, 0.944], [-0.004, 0.943], [-0.005, 0.934], [-0.03, 0.918], [-0.062, 0.885], [-0.075, 0.85], [-0.16, 0.85]];
-  out.paint.add(plainUv(withUv(loftRings(N, section.length, (i, j) => {
-    const s = half * (1 - 2 * i / (N - 1)), e = Math.min(1, (half - Math.abs(s)) / 0.16), up = e * (2 - e), [off, y] = section[j];
-    body.outline.at(L - s, o);
-    return [o.x + o.nx * off, y0 + (y - 0.86) * (0.2 + 0.8 * up), o.z + o.nz * off];
-  })), body));
-}
-
-/**
- * Lip under the front bumper, `half` along the outline each way, its top at the bumper's lower edge y.
- * 'street' is the Kaido's own small lip, 'deep' reaches further down and out.
- */
-export function frontLip(k, kind, y, half) {
-  const sec = kind === 'deep'
-    ? [[0, 0], [0.02, -0.006], [0.045, -0.026], [0.08, -0.042], [0.09, -0.054], [0.088, -0.08], [0.072, -0.092], [-0.12, -0.094], [-0.12, 0]]
-    : [[0, 0], [0.014, -0.004], [0.03, -0.021], [0.056, -0.034], [0.064, -0.044], [0.062, -0.066], [0.05, -0.076], [-0.1, -0.078], [-0.1, 0]];
-  k.out.trim.add(k.body.sweep(-half, half, sec.map(([a, b]) => [a, y + b]), { taper: kind === 'deep' ? 0.14 : 0.12 }));
+/** Deep lip under the front bumper, `half` along the outline each way, its top at the bumper's lower edge y. */
+export function frontLip(k, y, half) {
+  const sec = [[0, 0], [0.02, -0.006], [0.045, -0.026], [0.08, -0.042], [0.09, -0.054], [0.088, -0.08], [0.072, -0.092], [-0.12, -0.094], [-0.12, 0]];
+  k.out.trim.add(k.body.sweep(-half, half, sec.map(([a, b]) => [a, y + b]), { taper: 0.14 }));
 }
 
 /** Flat splitter well out in front on two rods, a stepped lip above it; top of the lip at y, rods from the bumper at rodY. */
@@ -392,9 +319,67 @@ export function splitter(k, y, half, rodY) {
   out.chrome.add(new THREE.SphereGeometry(0.011, 12, 8).translate(...rod[1].toArray()), true);
 }
 
-/** Exhaust tips: one pipe at x, or a mirrored pair at ±x for each entry of xs. */
-export function pipes(k, xs, y, z, r, pair = true) {
-  const tips = [];
-  for (const x of xs) for (const side of pair ? [1, -1] : [1]) tips.push(exhaust(k.out.chrome, k.out.dark, x * side, y, z, r));
-  return tips;
+/**
+ * Pressed or moulded part with hard folds and shut ends: ring i < n of corners j < m from at(i, j) -> [x, y, z]. Along the way it is smooth;
+ * across it every side is flat, except at the corners in `soft`, which are rounded over.
+ */
+export function pressed(n, m, at, soft = []) {
+  const P = Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => new THREE.Vector3(...at(i, j)))), b = new Bucket(), a = new THREE.Vector3(), c = new THREE.Vector3(), o = P[0][0];
+  let volume = 0;
+  const count = (u, v, w) => { volume += a.subVectors(u, o).dot(c.subVectors(v, o).cross(w.clone().sub(o))); };
+  for (let i = 0; i < n - 1; i++) for (let j = 0; j < m; j++) { const k = (j + 1) % m; count(P[i][j], P[i][k], P[i + 1][k]); count(P[i][j], P[i + 1][k], P[i + 1][j]); }
+  const out = volume > 0;
+  // Outward normal of the side between corner j and the next one, at every ring.
+  const side = P.map((ring, i) => ring.map((p, j) => {
+    const along = c.subVectors(P[Math.min(n - 1, i + 1)][j], P[Math.max(0, i - 1)][j]);
+    return new THREE.Vector3().subVectors(ring[(j + 1) % m], p).cross(along).normalize().multiplyScalar(out ? 1 : -1);
+  }));
+  const put = (p, q) => b.vert(p.x, p.y, p.z, q.x, q.y, q.z, 0, 0);
+  for (let j = 0; j < m; j++) {
+    const k = (j + 1) % m, first = b.size, turned = (i, corner, other) => (soft.includes(corner) ? a.copy(side[i][j]).add(side[i][other]).normalize() : side[i][j]);
+    for (let i = 0; i < n; i++) { put(P[i][j], turned(i, j, (j + m - 1) % m)); put(P[i][k], turned(i, k, k)); }
+    for (let i = 0; i < n - 1; i++) { const f = first + i * 2; if (out) b.quad(f, f + 1, f + 3, f + 2); else b.quad(f, f + 2, f + 3, f + 1); }
+  }
+  const centre = (ring) => ring.reduce((s, p) => s.add(p), new THREE.Vector3()).divideScalar(m);
+  for (const i of [0, n - 1]) {
+    const mid = centre(P[i]), way = mid.clone().sub(centre(P[i ? n - 2 : 1])).normalize(), f = put(mid, way);
+    for (const p of P[i]) put(p, way);
+    for (let j = 0; j < m; j++) { const u = f + 1 + j, v = f + 1 + (j + 1) % m; if (out === i > 0) b.i.push(f, u, v); else b.i.push(f, v, u); }
+  }
+  return b.build();
+}
+
+/** Column and height [i, t] of the glasshouse at length z and height y, on its side near the door mirror. */
+export function sideOfGlass(cabin, z, y) {
+  const p = new THREE.Vector3(), up = new THREE.Vector3(), on = new THREE.Vector3();
+  let i = cabin.windows[0][0], t = 0.25;
+  for (let n = 0; n < 8; n++) {
+    cabin.point(i, t, p); cabin.point(i, t + 0.01, up).sub(p); cabin.point(i + 0.5, t, on).sub(p);
+    const rise = (y - p.y) / up.y;
+    t += rise * 0.01; i += (z - p.z - up.z * rise) / on.z * 0.5;
+  }
+  return [i, t];
+}
+
+/**
+ * Black plate that fills the front corner of the door window and carries the mirror. `corners`: three [z, y, rounding], front, top, rear. It
+ * follows the glass; its back stays outside the pillar, whose other side is the lining the driver sees.
+ */
+export function mirrorPlate(cabin, corners) {
+  const loop = [], mid = [0, 1].map((k) => corners.reduce((s, c) => s + c[k], 0) / 3);
+  corners.forEach(([z, y, r], c) => {
+    const [from, to] = [corners[(c + 2) % 3], corners[(c + 1) % 3]].map(([a, b]) => new THREE.Vector2(a - z, b - y).setLength(r));
+    for (let e = 0; e <= 4; e++) { const u = e / 4, a = (1 - u) ** 2, b = u * u; loop.push([z + from.x * a + to.x * b, y + from.y * a + to.y * b]); }
+    const last = loop[loop.length - 1], [nz, ny, nr] = corners[(c + 1) % 3], next = new THREE.Vector2(z - nz, y - ny).setLength(nr);
+    for (let q = 1; q < 6; q++) loop.push([last[0] + (nz + next.x - last[0]) * q / 6, last[1] + (ny + next.y - last[1]) * q / 6]);
+  });
+  // From the middle of the back over the edge to the middle of the face: [size, metres above the glass, how far the normal leans out].
+  const rings = [[0.02, 0.0008, -0.01], [0.5, 0.0008, -0.01], [1, 0.0008, -0.01], [1, 0.0008, 1], [1, 0.0055, 1], [1, 0.0055, 0.6], [0.97, 0.0075, 0.3], [0.97, 0.0075, 0], [0.5, 0.0075, 0], [0.02, 0.0075, 0]];
+  const place = Object.fromEntries([0.02, 0.5, 0.97, 1].map((size) => [size, loop.map(([z, y]) => sideOfGlass(cabin, mid[0] + (z - mid[0]) * size, mid[1] + (y - mid[1]) * size))]));
+  const n = new THREE.Vector3(), edge = new THREE.Vector3();
+  return proGrid(loop.length + 1, rings.length, (u, v) => {
+    const c = Math.round(u * loop.length) % loop.length, [z, y] = loop[c], [size, off, lean] = rings[Math.round(v * (rings.length - 1))], p = onGlass(cabin, ...place[size][c], off);
+    n.copy(onGlass(cabin, ...place[size][c], off + 0.01)).sub(p).normalize().multiplyScalar(lean < 0 ? -1 : 1 - lean);
+    return [...p.toArray(), ...n.add(edge.set(0, y - mid[1], z - mid[0]).setLength(Math.max(0, lean))).normalize().toArray()];
+  });
 }

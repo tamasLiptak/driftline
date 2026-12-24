@@ -283,7 +283,7 @@ function createTreesBehind() {
  * @param {THREE.WebGLRenderer} renderer
  * @param {{ width: number, every: number }|null} settings tierSettings(tier).mirror
  * @returns {{ texture: THREE.Texture, crop(name: 'inner'|'left'|'right', aspect?: number): { offset: THREE.Vector2, repeat: THREE.Vector2 },
- *   update(scene: THREE.Scene, car: object, dt: number): void, dispose(): void }|null} null: this tier or this browser has no mirror
+ *   update(scene: THREE.Scene, car: object, dt: number): void, warm(scene: THREE.Scene, car: object): void, dispose(): void }|null} null: this tier or this browser has no mirror
  */
 export function createMirrors(renderer, settings) {
   if (!settings || !(renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'))) return null;
@@ -321,7 +321,7 @@ export function createMirrors(renderer, settings) {
   /** False when a listed light went out of the scene: the car was changed, the list belongs to the old one. */
   const lit = () => { for (let i = 0; i < lights.length; i++) for (let o = lights[i]; o; o = o.parent) if (!o.visible) return false; return true; };
 
-  function draw(scene) {
+  function draw(scene, warm = false) {
     const { children, matrixWorldAutoUpdate } = scene;
     drawn.length = 0;
     for (let i = 0; i < world.length; i++) drawn.push(world[i]);
@@ -332,8 +332,9 @@ export function createMirrors(renderer, settings) {
       addParts(o, at, scale, drawn);
     }
     // Smoke behind the car (js/fx/smoke.js), sorted for this camera. Its distance picture belongs to the screen, not to this one.
-    const smoke = scene.userData.smoke?.userData.seenFrom?.(camera), soft = smoke?.material.uniforms.uSoft, was = soft?.value;
-    if (smoke) drawn.push(smoke);
+    const puffs = scene.userData.smoke, smoke = puffs?.userData.seenFrom?.(camera) ?? (warm ? puffs : null);
+    const soft = smoke?.material.uniforms.uSoft, was = soft?.value, visible = smoke?.visible;
+    if (smoke) { drawn.push(smoke); smoke.visible = true; }
     const before = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
     const { autoClear } = renderer, shadows = renderer.shadowMap.autoUpdate;
     renderer.autoClear = true;
@@ -347,6 +348,7 @@ export function createMirrors(renderer, settings) {
       renderer.render(scene, camera);
     } finally {
       if (soft) soft.value = was;
+      if (smoke) smoke.visible = visible;
       scene.children = children;
       scene.matrixWorldAutoUpdate = matrixWorldAutoUpdate;
       renderer.autoClear = autoClear;
@@ -369,6 +371,13 @@ export function createMirrors(renderer, settings) {
       if (fresh || at.distanceToSquared(listed) > LIST * LIST || z.dot(looked) < TURN) list(scene);
       last.copy(at);
       draw(scene);
+    },
+    /** One picture behind the loading screen, with an empty puff in it: the smoke is lit here, so it needs a program of its own. */
+    warm(scene, car) {
+      place(car);
+      list(scene);
+      last.copy(at);
+      draw(scene, true);
     },
     dispose() {
       row.dispose();

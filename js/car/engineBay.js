@@ -8,6 +8,7 @@ import { gapField, gapLines } from './paint.js';
 import { createCarPaint } from './carPaint.js';
 import { PAINTS, cleanBuild } from './build.js';
 import { Mold, at, bent, bolts, createBayMaterial, rounded } from './engines/parts.js';
+import { brawler } from './engines/brawler.js';
 import { kaido } from './engines/kaido.js';
 import { raijin } from './engines/raijin.js';
 
@@ -17,7 +18,7 @@ import { raijin } from './engines/raijin.js';
  * well and would show above a low shelf, and closes the wheel house behind them. slam: how far the panel behind the nose lies under
  * the skin, m. A car without an engine keeps its bonnet shut.
  */
-export const ENGINES = { raijinGt: raijin, kaido86: kaido };
+export const ENGINES = { raijinGt: raijin, kaido86: kaido, brawlerV8: brawler };
 
 export const OPEN_ANGLE = 58 * Math.PI / 180;
 export const OPEN_TIME = 0.9, CLOSE_TIME = 0.6; // s
@@ -279,6 +280,7 @@ const outside = (model) => model.group.children.filter((o) => o.isMesh && o.geom
  */
 function* takeLid(model, F, wideCore) {
   const cut = [], parts = [], back = F.corner[1] - 0.01, nose = F.nose(0) + 0.01, wide = F.d.halfWidth, floor = F.pan + 0.005;
+  let seen = 0;
   for (const mesh of outside(model)) {
     const g = mesh.geometry, P = g.attributes.position.array, Nn = g.attributes.normal.array, U = g.attributes.uv.array, I = g.index.array, skin = mesh.material === model.paint;
     const out = [], pos = [], nrm = [], uv = [], idx = [], ids = new Map(), depth = new Map();
@@ -291,6 +293,7 @@ function* takeLid(model, F, wideCore) {
     for (let t = 0; t < I.length; t += 3) {
       const a = I[t], b = I[t + 1], c = I[t + 2], za = P[a * 3 + 2], zb = P[b * 3 + 2], zc = P[c * 3 + 2], hi = Math.max(za, zb, zc), lo = Math.min(za, zb, zc);
       if (hi < back || lo > nose) continue;
+      if (++seen % 4096 === 0) yield; // a skin with many faces takes long
       const xs = [P[a * 3], P[b * 3], P[c * 3]], ys = [P[a * 3 + 1], P[b * 3 + 1], P[c * 3 + 1]], x = (xs[0] + xs[1] + xs[2]) / 3, z = (za + zb + zc) / 3, yLo = Math.min(...ys);
       if (Math.abs(x) < wide && Math.min(ys[0] - F.top(xs[0], za), ys[1] - F.top(xs[1], zb), ys[2] - F.top(xs[2], zc)) > -0.02) {
         const s = [sdAt(a), sdAt(b), sdAt(c)], n = (s[0] > 0) + (s[1] > 0) + (s[2] > 0);

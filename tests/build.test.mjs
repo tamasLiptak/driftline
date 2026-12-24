@@ -75,7 +75,7 @@ test('build: body parts are per car, stock first, the look only', async () => {
     assert.ok(Object.isFrozen(list));
   }
   // A value another car offers, or junk, is repaired to stock on this car.
-  assert.equal(cleanBuild('brawlerV8', { wing: 'race' }).wing, 'stock');
+  assert.equal(cleanBuild('brawlerV8', { bonnet: 'scoop' }).bonnet, 'stock');
   assert.equal(cleanBuild('kaido86', { exhaust: 'center' }).exhaust, 'stock');
   for (const junk of [null, 1, 'STOCK', ['twin'], {}]) assert.equal(cleanBuild('kaido86', { exhaust: junk }).exhaust, 'stock');
   // Old saves without body parts load as stock; body parts never make a build tuned.

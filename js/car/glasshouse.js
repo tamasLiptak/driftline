@@ -163,9 +163,12 @@ export function buildGlasshouse(body, c) {
 
   // ---- moulding along the waist from the front corner of the door to the end of the windows, drip mouldings on the roof
   const back = S.frame.reduce((a, b) => (b.i > a.i ? b : a)), waist = [];
-  for (let i = S.i0 - 3; i < back.i; i += 6) waist.push([i, 0]);
+  for (let i = S.i0 - 3; i < back.i; i += back.i - i > 8 ? 6 : 1) waist.push([i, 0]);
   waist.push([back.i, 0]);
-  strip(out.trim, line(waist), [[0.004, 0.0005], [0.0045, 0.0075], [0.012, 0.0095], [0.0205, 0.0085], [0.0245, 0.0045], [0.026, 0]], false, put);
+  // Its end runs out into the skin instead of stopping as a blunt cut.
+  const trimLine = line(waist), tip = trimLine[trimLine.length - 1].p;
+  for (const f of trimLine) f.thin = Math.min(1, f.p.distanceTo(tip) / 0.06);
+  strip(out.trim, trimLine, [[0.004, 0.0005], [0.0045, 0.0075], [0.012, 0.0095], [0.0205, 0.0085], [0.0245, 0.0045], [0.026, 0]], false, put);
   if (c.ditch) {
     const ditch = Array.from({ length: 25 }, (_, k) => {
       const z = c.top.a[1] - 0.035 + (c.top.c[1] - c.top.a[1] + 0.085) * k / 24, x = c.ditch * (1 - 0.03 * (k / 24) ** 2), e = 0.01;
@@ -206,7 +209,7 @@ function ways(line, closed) {
   });
 }
 
-/** Band along a line with the section [[m, n], ...] in the frame of each point; every side of the section has its own normals. */
+/** Band along a line with the section [[m, n], ...] in the frame of each point; every side of the section has its own normals. `thin` of a point (1 when left out) shrinks it there. */
 function strip(b, line, section, closed, put) {
   const p = new THREE.Vector3(), n = new THREE.Vector3(), L = line.length + (closed ? 1 : 0);
   for (let j = 0; j < section.length - 1; j++) {
@@ -214,7 +217,8 @@ function strip(b, line, section, closed, put) {
     for (let k = 0; k < L; k++) {
       const f = line[k % line.length];
       n.copy(f.n).multiplyScalar(m1 - m0).addScaledVector(f.m, h0 - h1).normalize();
-      put(b, p.copy(f.p).addScaledVector(f.m, m0).addScaledVector(f.n, h0), n); put(b, p.copy(f.p).addScaledVector(f.m, m1).addScaledVector(f.n, h1), n);
+      const { thin = 1 } = f;
+      put(b, p.copy(f.p).addScaledVector(f.m, m0 * thin).addScaledVector(f.n, h0 * thin), n); put(b, p.copy(f.p).addScaledVector(f.m, m1 * thin).addScaledVector(f.n, h1 * thin), n);
     }
     for (let k = 0; k < L - 1; k++) {
       const a = first + k * 2;

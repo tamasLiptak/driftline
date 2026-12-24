@@ -163,6 +163,20 @@ test('the smoke behind the car is drawn without the depth picture of the screen'
   m.dispose();
 });
 
+test('the warm-up draws the smoke even when there is none, so its program is there before the first drift', () => {
+  const renderer = fakeRenderer(), { scene } = stage(), m = createMirrors(renderer, tierSettings('ultra').mirror);
+  const smoke = ball(0, -3, 1, new THREE.ShaderMaterial({ uniforms: { uSoft: { value: 1 } } })), shown = [];
+  smoke.visible = false;
+  smoke.userData.seenFrom = () => null;
+  scene.userData.smoke = smoke;
+  const draw = renderer.render; renderer.render = function (s, c) { shown.push(s.children.includes(smoke) && smoke.visible); draw.call(this, s, c); };
+  m.warm(scene, carAt());
+  assert.equal(smoke.visible, false, 'hidden again');
+  m.update(scene, carAt(0, 200), 0.016);
+  assert.deepEqual(shown, [true, false]);
+  m.dispose();
+});
+
 test('collectBehind leaves out what is too small or too far to see, and the drops and leaves around the player', () => {
   const scene = new THREE.Scene(), far = ball(0, -900), speck = ball(0, -200, 0.05), near = ball(0, -10), leaves = ball(0, -5, 1, new THREE.ShaderMaterial({ transparent: true }));
   const skid = ball(0, 0, 1, new THREE.ShaderMaterial({ transparent: true, uniforms: { tRoad: { value: null } } })), hidden = new THREE.Group(), trees = new THREE.Group();

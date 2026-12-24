@@ -264,7 +264,7 @@ export function buildKaido(k) {
   // Lip: closed against the bumper, hollow in front, its edge turned down.
   const front = k.as('carbonFront'), end = at(d.axle + ARCH.r + ARCH.wide + 0.004);
   if (p.front === 'splitter') splitter(front, 0.226, 0.8, 0.36);
-  else if (p.front === 'deep') frontLip(front, 'deep', 0.226, end - 0.01);
+  else if (p.front === 'deep') frontLip(front, 0.226, end - 0.01);
   else front.out.trim.add(body.sweep(-end, end, [[-0.02, 0.232], [0.004, 0.232], [0.011, 0.226], [0.017, 0.206], [0.034, 0.19], [0.056, 0.183], [0.061, 0.178], [0.06, 0.15], [0.054, 0.147], [-0.09, 0.15]], { div: 0.045 }));
   for (const z of [d.axle, -d.axle]) boltArch(k, z);
   skirt(k);

@@ -3,12 +3,20 @@ import './helpers/three.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const ctx = new Proxy(function () {}, {
-  get: (t, k) => (k === 'measureText' ? () => ({ width: 10 }) : k === Symbol.toPrimitive ? () => 0 : ctx),
-  set: () => true,
-  apply: () => ctx,
-});
-globalThis.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx, style: {} }) };
+/** Canvas that draws nothing but keeps what is written on it and where: texts, [string, x, y] in pixels. */
+function paper() {
+  const texts = [], kept = [];
+  let [x0, y0, k0] = [0, 0, 1];
+  const own = {
+    measureText: () => ({ width: 10 }), [Symbol.toPrimitive]: () => 0,
+    save: () => { kept.push([x0, y0, k0]); }, restore: () => { [x0, y0, k0] = kept.pop() ?? [x0, y0, k0]; },
+    translate: (x, y) => { x0 += x * k0; y0 += y * k0; }, scale: (k) => { k0 *= k; },
+    fillText: (s, x, y) => { texts.push([String(s), x0 + x * k0, y0 + y * k0]); },
+  };
+  const ctx = new Proxy(function () {}, { get: (t, k) => own[k] ?? ctx, set: () => true, apply: () => ctx });
+  return { width: 0, height: 0, getContext: () => ctx, style: {}, texts };
+}
+globalThis.document ??= { createElement: paper };
 
 const THREE = await import('three');
 const { buildModel } = await import('../js/car/model.js');
@@ -207,7 +215,7 @@ test('sun visors hang at least 15 mm under roof and header, and not in front of 
 });
 
 test('budget: draw calls and triangles of the cockpit', () => {
-  for (const [id, calls, tris] of [['raijinGt', 40, 129500], ['kaido86', 35, 132500], ['brawlerV8', 35, 152500]]) {
+  for (const [id, calls, tris] of [['raijinGt', 40, 129500], ['kaido86', 35, 132500], ['brawlerV8', 35, 127000]]) {
     const { meshes } = cars[id], sum = meshes.reduce((n, m) => n + (m.geometry.index ?? m.geometry.attributes.position).count / 3, 0);
     assert.ok(meshes.length <= calls, `${id}: ${meshes.length} meshes`);
     assert.ok(sum <= tris, `${id}: ${sum} triangles`);
@@ -234,7 +242,7 @@ test('nothing of the body lies in the foot well above the carpet: it would flick
 /**
  * What the driver sees over a window of the view: a small software picture, one entry per pixel, of the nearest mesh. The window
  * is given in slopes: u to the left, v up, both per metre ahead. Paint is left out where the game cuts it away for the driver's
- * seat (js/car/carView.js), and its back faces are the lining. `glass` pixels hold the distance of the window instead.
+ * seat (js/car/carView.js); the back faces of the pillars are the dark lining. `glass` pixels hold the distance of the window instead.
  */
 function look(id, [u0, u1, v0, v1], W, H) {
   const { model, seat, meshes } = cars[id], near = new Float32Array(W * H), glass = new Float32Array(W * H), what = new Array(W * H).fill(null);
@@ -242,6 +250,7 @@ function look(id, [u0, u1, v0, v1], W, H) {
   const cut = ([x, y, z]) => (Math.abs(x) < o.x && y > o.y0 && y < o.y1 && z > o.z0 && z < o.z1 && Math.abs(x) + o.slant[0] * z < o.slant[1])
     || (Math.abs(x) < c.x && y > c.y0 && y < c.y1 && z > c.z0 && z < c.z1);
   model.group.updateMatrixWorld(true);
+  const pillars = model.cabin.children.find((m) => m.material === model.paint);
   model.group.traverse((m) => { if (m.isMesh && m.geometry.attributes.position && !model.inner.children.includes(m)) named.set(m, m.material === model.paint ? 'paint' : m.material.transparent ? 'glass' : 'body'); });
   for (const m of meshes) if (!m.isSkinnedMesh && !m.material.transparent) named.set(m, 'cabin');
   for (const [m, kind] of named) {
@@ -250,7 +259,8 @@ function look(id, [u0, u1, v0, v1], W, H) {
       p.forEach((q, k) => q.fromBufferAttribute(a, idx.getX(t + k)).applyMatrix4(m.matrixWorld).sub(eye));
       if (p.some((q) => q.z < 0.03)) continue;
       const [A, B, C] = p.map((q) => [(u1 - q.x / q.z) / (u1 - u0) * W - 0.5, (v1 - q.y / q.z) / (v1 - v0) * H - 0.5, 1 / q.z]), area = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
-      if (kind === 'paint' ? area > -1e-9 : Math.abs(area) < 1e-9) continue; // paint: only what looks at the driver
+      if (kind === 'paint' && m !== pillars ? area > -1e-9 : Math.abs(area) < 1e-9) continue; // paint: only what looks at the driver
+      const seen = kind === 'paint' && area > 0 ? 'lining' : kind;
       for (let y = Math.max(0, Math.ceil(Math.min(A[1], B[1], C[1]))); y <= Math.min(H - 1, Math.max(A[1], B[1], C[1])); y++) for (let x = Math.max(0, Math.ceil(Math.min(A[0], B[0], C[0]))); x <= Math.min(W - 1, Math.max(A[0], B[0], C[0])); x++) {
         const w1 = ((x - A[0]) * (C[1] - A[1]) - (y - A[1]) * (C[0] - A[0])) / area, w2 = ((B[0] - A[0]) * (y - A[1]) - (B[1] - A[1]) * (x - A[0])) / area;
         if (w1 < 0 || w2 < 0 || w1 + w2 > 1) continue;
@@ -259,7 +269,7 @@ function look(id, [u0, u1, v0, v1], W, H) {
         if (inv <= near[i]) continue;
         const z = 1 / inv, at = [eye.x + z * (u1 - (x + 0.5) / W * (u1 - u0)), eye.y + z * (v1 - (y + 0.5) / H * (v1 - v0)), eye.z + z];
         if (kind === 'paint' && cut(at)) continue;
-        near[i] = inv; what[i] = [kind, at];
+        near[i] = inv; what[i] = [seen, at];
       }
     }
   }
@@ -279,8 +289,13 @@ test('the dash of the Kaido hides no more of the road than the plain one before 
   assert.ok(covered <= 222700, `${covered} of 462000 pixels`); // 222683 before the extra dials came in
 });
 
+test('the dash of the Brawler hides no more of the road than the one before it did', () => {
+  const { what } = look('brawlerV8', [-1.1, 0.6, -0.33, 0.1], 1100, 420), covered = what.filter((w) => w?.[0] === 'cabin').length;
+  assert.ok(covered <= 209136, `${covered} of 462000 pixels`);
+});
+
 test('needles and bars of the dash move as fast at 30 as at 150 frames a second', () => {
-  for (const id of ['raijinGt', 'kaido86']) {
+  for (const id of IDS) {
     const { cockpit, meshes } = cars[id], lit = meshes.filter((m) => m.material.isMeshBasicMaterial), step = (seconds, rate, rpm, throttle) => { for (let i = 0; i < seconds * rate; i++) cockpit.update({ rpm, throttle, speed: 0, steer: 0, gear: 1 }, 1 / rate); };
     const read = () => lit.flatMap((m) => [m.quaternion.z, m.scale.x]);
     const run = (rate) => { step(20, rate, 0.1, 0); const rest = read(); step(0.2, rate, 0.6, 1); return [rest, read()]; };
@@ -312,14 +327,114 @@ test('the three extra dials of the Kaido lie open to the eye, whole and inside t
   assert.equal(bad.length, 0, `${bad.length} of ${seen}: ${bad[0]} ... ${bad.at(-1)}`);
 });
 
-test('the centre stack of the Kaido reaches the console without a gap', () => {
-  const { seat } = cars.kaido86, { what } = look('kaido86', [-1.2, 0.1, -1.4, -0.2], 520, 480), yTop = seat.floor + seat.consoleH;
-  const deep = what.filter((w) => w && Math.abs(w[1][0]) < 0.1 && w[1][1] > yTop && w[1][1] < seat.dashTop - 0.05 && w[1][2] > seat.dashRear + 0.02);
-  assert.equal(deep.length, 0, `${deep.length} pixels look past the stack, first ${deep[0]?.[1]}`);
+/** Gauges of the Brawler in body space: [name, middle, radius of what has to be seen, first angle and sweep of the scale]. */
+function brawlerDials() {
+  const { seat, cockpit, meshes } = cars.brawlerV8, faces = [];
+  const gauge = cockpit.group.children.find((g) => g.isGroup && g.children.some((c) => c.material?.transparent && c.renderOrder === 6)); // the two big ones behind their glass
+  for (const s of [1, -1]) faces.push([s > 0 ? 'revs' : 'speed', gauge.localToWorld(new THREE.Vector3(s * 0.07, 0, -0.001)), gauge.quaternion, 0.052]);
+  for (const m of meshes) { // the small ones are printed discs: their middle is the mean of the points that lie on that part of the picture (DIAL)
+    if (m.material.map?.repeat.x !== 0.5) continue;
+    const a = m.geometry.attributes.position, uv = m.geometry.attributes.uv, box = [0, 1].map(() => new THREE.Box3()), p = new THREE.Vector3();
+    for (let i = 0; i < a.count; i++) { const x = uv.getX(i) * 512, y = (1 - uv.getY(i)) * 352; if (y < 130 && x > 250) box[x < 381 ? 0 : 1].expandByPoint(p.fromBufferAttribute(a, i)); }
+    box.forEach((b, k) => faces.push([['oil', 'water'][k], b.getCenter(new THREE.Vector3()), null, 0.026, b.getSize(new THREE.Vector3())]));
+  }
+  return { seat, meshes, faces };
+}
+
+test('the four dials of the Brawler lie in a row and open to the eye: no rim, brow or glove before their numbers, inside the picture at 80 degrees', () => {
+  const { seat, meshes, faces } = brawlerDials(), ray = new THREE.Raycaster(), solid = meshes.filter((m) => !m.material.transparent), bad = [];
+  assert.deepEqual(faces.map(([n]) => n), ['revs', 'speed', 'oil', 'water']);
+  const [revs, speed, oil, water] = faces.map(([, p]) => p);
+  assert.ok(oil.x > revs.x + 0.1 && revs.x > speed.x + 0.1 && speed.x > water.x + 0.1, 'oil, revs, speed, water from left to right');
+  for (const m of meshes) if (m.isSkinnedMesh) m.computeBoundingSphere();
+  for (const [name, mid, turn, r, size] of faces) {
+    if (size) assert.ok(size.x > 0.04 && size.y > 0.045, `${name}: ${size.toArray()}`);
+    for (let k = 0; k <= 16; k++) for (const share of k % 15 < 2 ? [0, 0.66] : [0, 0.66, 0.86]) { // the numbers from 7:30 to 4:30, the scale but for its two ends: boss and buttons of the wheel reach them
+      const a = Math.PI * (0.75 + 1.5 * k / 16), p = new THREE.Vector3(-Math.cos(a) * r * share, -Math.sin(a) * r * share, 0);
+      if (turn) p.applyQuaternion(turn);
+      p.add(mid);
+      const way = p.clone().sub(seat.eye), far = way.length(), side = Math.abs(way.x / way.z);
+      ray.set(seat.eye, way.normalize());
+      const hit = ray.intersectObjects(solid, false)[0];
+      if (hit && hit.distance < far - 0.012) bad.push(`${name} at ${k}/16, ${share}: hidden by ${hit.object.isSkinnedMesh ? 'a glove' : hit.object.material.color?.getHexString()} ${hit.point.toArray().map((q) => q.toFixed(3))}`);
+      if (side > Math.tan(40 * Math.PI / 180) * 0.99) bad.push(`${name}: outside of the picture, ${side.toFixed(3)}`);
+    }
+  }
+  assert.equal(bad.length, 0, `${bad.length}: ${bad.join('; ')}`);
 });
 
-test('fingers fit around the rim of the Kaido: 24 mm from its middle to the brow above it, 40 mm to everything else', () => {
-  const { cockpit, meshes } = cars.kaido86, p = new THREE.Vector3();
+/**
+ * What stands where in the Brawler: [part, the way one looks at it, the place where the look must end, mesh, what is printed there].
+ * Ways: 'eye' from the driver's eye, else the direction of a look that begins 50 mm before the place. Places are measured from the edge
+ * of the dash (D), the top of the console (C) or the floor under the dash (F). Printed: the nearest word, or the piece of the picture.
+ */
+const PLACES = [
+  ...[0.43, 0.33, 0.235].map((x) => [`pedal at ${x}`, [0, -0.3, 1], ['F', x, 0.13, 0.336], 'metal']),
+  ['lower spoke', 'eye', ['D', 0.354, -0.163, -0.016], 'wheel spoke'], ['left spoke', 'eye', ['D', 0.402, -0.097, -0.037], 'wheel spoke'], ['right spoke', 'eye', ['D', 0.278, -0.097, -0.037], 'wheel spoke'],
+  ['face of the revs', 'eye', ['D', 0.41, -0.064, -0.023], '', 'x1000 rpm'], ['face of the speed', 'eye', ['D', 0.27, -0.034, -0.018], '', 'km/h'],
+  ['oil dial', 'eye', ['D', 0.552, -0.009, -0.053], '', 'OIL'], ['water dial', 'eye', ['D', 0.128, -0.009, -0.053], '', 'WATER'],
+  ['screen, its page', [0, 0, 1], ['D', 0.022, -0.146, -0.013], '', [0, 0, 248, 116]], ['screen, its middle', [0, 0, 1], ['D', 0.032, -0.183, -0.015], '', 'ANGLE'],
+  ['left knob of the screen', [0, 0, 1], ['D', 0.079, -0.159, -0.016], 'metal'], ['right knob of the screen', [0, 0, 1], ['D', -0.075, -0.159, -0.044], 'metal'],
+  ...['TEMP', 'FAN', 'AIR'].flatMap((name, k) => [[`scale ${name}`, [0, 0, 1], ['D', 0.0665 - k * 0.0625, -0.25, -0.0125 - k * 0.0114], '', name], [`knob ${name}`, [0, 0, 1], ['D', 0.0665 - k * 0.0625, -0.229, -0.027 - k * 0.0114], 'metal']]),
+  ['starter', [0, 0, 1], ['D', 0.079, -0.281, -0.024], '', 'START'], ...['PUMP', 'FAN', 'LINE'].map((name, k) => [`switch ${name}`, [0, 0, 1], ['D', 0.04 - k * 0.0346, -0.268, -0.023 - k * 0.0062], '', name]), ['guard of the last switch', [0, 0, 1], ['D', -0.064, -0.277, -0.057], 'accent'],
+  ...[1, -1].flatMap((s) => [
+    [`middle vent ${s}`, [0, 0, 1], ['D', 0.001 + s * 0.05, -0.096, -0.014 + s * 0.009], 'metal'], [`outer vent ${s}`, [0, 0, 1], ['D', s * 0.664, -0.094, -0.02], 'metal'],
+    [`stalk ${s}`, [0, 1, 0], ['D', 0.34 + s * 0.135, -0.118, -0.0125], 'dark'],
+    [`door pull ${s}`, [s, 0, 0], ['C', s * 0.703, 0.147, 0.36], 'metal'], [`door opener ${s}`, [s, 0, 0], ['C', s * 0.725, 0.155, 0.53], 'metal'], [`blade on the door ${s}`, [s, 0, 0], ['C', s * 0.739, 0.091, 0.1], 'metal'],
+    [`door pocket ${s}`, [s, 0, 0], ['F', s * 0.699, 0.096, -0.643], 'dash'], [`speaker ${s}`, [s, 0, 0], ['F', s * 0.7194, 0.101, -0.065], 'dark'], [`ring of the speaker ${s}`, [s, 0, 0], ['F', s * 0.72, 0.175, -0.065], 'metal'],
+  ]),
+  ['switch of the lamps', [0, 0, 1], ['D', 0.532, -0.088, -0.01], 'dark'], ['print around it', [0, 0, 1], ['D', 0.551, -0.088, 0.002], '', [322, 172, 84, 84]],
+  ['glove lid', [0, 0, 1], ['D', -0.5, -0.166, -0.019], 'dash'], ['its seam', [0, 0, 1], ['D', -0.5, -0.191, -0.017], 'seam'], ['its pull', [0, 0, 1], ['D', -0.25, -0.147, -0.022], 'metal'], ['plate above it', [0, 0, 1], ['D', -0.4, -0.088, 0.004], 'metal'],
+  ['arm rest', [0, -1, 0], ['C', 0, 0.053, 0.05], 'dash'], ['its seam', [0, -1, 0], ['C', 0.066, 0.051, 0.05], 'seam'], ['front cup', [0, -1, 0], ['C', 0.005, -0.037, 0.386], 'black'], ['rear cup', [0, -1, 0], ['C', 0.005, -0.037, 0.312], 'black'],
+  ['plate of the console', [0, -1, 0], ['C', 0.05, 0, 0.34], 'metal'], ['left key', [0, -1, 0], ['C', 0.048, 0.006, 0.498], '', [458, 172, 48, 48]], ['right key', [0, -1, 0], ['C', 0.005, 0.006, 0.498], '', [410, 172, 48, 48]],
+  ['gear lever', [0, -1, 0], ['C', -0.045, 0.189, 0.567], 'metal'], ['its boot', [0, 0, 1], ['C', -0.028, 0.05, 0.56], 'suede'], ['frame of the boot', [0, -1, 0], ['C', -0.0785, 0.006, 0.6], 'metal'],
+];
+
+test('every part of the cabin of the Brawler stands in its place, with the right print on it', () => {
+  const { seat, meshes } = cars.brawlerV8, { dashTop, dashRear, floor, seatZ, consoleH, eye } = seat, from = { D: [dashTop, dashRear], C: [floor + consoleH, seatZ], F: [floor, dashRear] };
+  const solid = meshes.filter((m) => !m.isSkinnedMesh && !m.material.transparent), ray = new THREE.Raycaster(), bad = [];
+  for (const [part, way, [edge, x, y, z], mesh, print] of PLACES) {
+    const place = new THREE.Vector3(x, from[edge][0] + y, from[edge][1] + z);
+    if (way === 'eye') ray.set(eye, place.clone().sub(eye).normalize()); else { const d = new THREE.Vector3(...way).normalize(); ray.set(place.clone().addScaledVector(d, -0.05), d); }
+    const hit = ray.intersectObjects(solid, false)[0], off = hit?.point.distanceTo(place);
+    if (!(off < 0.005) || hit.object.name !== mesh) { bad.push(`${part}: ${hit ? `${hit.object.name || 'a print'} ${(off * 1000).toFixed(1)} mm off` : 'nothing'}`); continue; }
+    if (!print) continue;
+    const { image, repeat, offset } = hit.object.material.map, u = (hit.uv.x * repeat.x + offset.x) * image.width, v = (1 - hit.uv.y) * image.height;
+    if (typeof print !== 'string') { const [a, b, w, h] = print; if (u < a || u > a + w || v < b || v > b + h) bad.push(`${part}: shows ${u.toFixed()}, ${v.toFixed()} of the picture`); continue; }
+    const near = image.texts.reduce((p, q) => (Math.hypot(q[1] - u, q[2] - v) < Math.hypot(p[1] - u, p[2] - v) ? q : p))[0];
+    if (near !== print) bad.push(`${part}: shows ${near}`);
+  }
+  assert.equal(bad.length, 0, bad.join('; '));
+});
+
+test('the seats of the Brawler: rolls across the back, posts of the head rest beside the belts', () => {
+  const { model, seat } = cars.brawlerV8, parts = model.cabin.children, from = parts.findIndex((m) => m.name === 'interior'), [cover, cloth, piping] = parts.slice(from, from + 3), ray = new THREE.Raycaster(), p = new THREE.Vector3();
+  model.group.updateMatrixWorld(true);
+  for (const x of [0.35, -0.35]) {
+    // Straight at the middle of the back: how far the cloth stands before a line through its neighbours 35 mm above and below.
+    const dir = new THREE.Vector3(0, -Math.sin(0.31), -Math.cos(0.31)), up = new THREE.Vector3(0, Math.cos(0.31), -Math.sin(0.31)), foot = new THREE.Vector3(x, seat.floor + 0.12, seat.seatZ + 0.015).addScaledVector(dir, -0.4);
+    const far = Array.from({ length: 90 }, (_, i) => { ray.set(p.copy(foot).addScaledVector(up, 0.1 + 0.004 * i), dir); return ray.intersectObject(cloth, false)[0]?.distance ?? NaN; });
+    const crests = far.filter((d, i) => i > 0 && i < 89 && d < far[i - 1] && d <= far[i + 1] && (far[i - 8] - d > 0.002 || far[i + 8] - d > 0.002)).length;
+    assert.ok(crests >= 5, `${crests} rolls on the seat at ${x}`);
+    // Between the top of the back and the head rest: the posts and their sleeves, and the shoulder straps.
+    const reach = (mesh, zone) => { const a = mesh.geometry.attributes.position, d = []; for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i); if (Math.abs(p.x - x) < 0.2 && zone(p)) d.push(Math.abs(p.x - x)); } return d; };
+    const top = seat.floor + 0.12 + 0.58 * Math.cos(0.31), high = (q) => q.y > top - 0.001 && q.y < top + 0.03 && q.z < seat.seatZ - 0.1 && q.z > seat.seatZ - 0.26;
+    const post = reach(cover, high).filter((d) => d < 0.09), strap = reach(piping, high);
+    assert.ok(post.length > 8 && strap.length > 8, `${post.length} points of the posts, ${strap.length} of the straps`);
+    assert.ok(Math.min(...strap) - Math.max(...post) > 0.004, `posts reach ${Math.max(...post).toFixed(3)} m out, the straps begin at ${Math.min(...strap).toFixed(3)}`);
+  }
+});
+
+test('the centre stack reaches the console without a gap', () => {
+  for (const id of ['kaido86', 'brawlerV8']) {
+    const { seat } = cars[id], { what } = look(id, [-1.2, 0.1, -1.4, -0.2], 520, 480), yTop = seat.floor + seat.consoleH;
+    const deep = what.filter((w) => w && Math.abs(w[1][0]) < 0.1 && w[1][1] > yTop && w[1][1] < seat.dashTop - 0.05 && w[1][2] > seat.dashRear + 0.02);
+    assert.equal(deep.length, 0, `${id}: ${deep.length} pixels look past the stack, first ${deep[0]?.[1]}`);
+  }
+});
+
+for (const id of ['kaido86', 'brawlerV8']) test(`fingers fit around the rim of ${id}: 24 mm from its middle to the brow above it, 40 mm to everything else`, () => {
+  const { cockpit, meshes } = cars[id], p = new THREE.Vector3();
   const wheel = meshes.find((m) => { m.geometry.computeBoundingBox(); const { min, max } = m.geometry.boundingBox; return m.parent !== cockpit.group && max.x > 0.18 && min.x < -0.18 && max.z < 0.03; }).parent;
   const turns = (m) => { for (let q = m; q; q = q.parent) if (q === wheel) return true; return false; }, back = wheel.matrixWorld.clone().invert(), least = { brow: [1], rest: [1] };
   for (const m of meshes) if (!m.isSkinnedMesh && !turns(m)) {
