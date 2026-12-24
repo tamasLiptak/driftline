@@ -113,5 +113,5 @@ DRIFTLINE.weather();                           // time, weather, road state, rai
 Fonts: Barlow and Barlow Condensed by The Barlow Project Authors, SIL Open Font License 1.1, see
 [`fonts/LICENSE-barlow.txt`](fonts/LICENSE-barlow.txt) and [`fonts/LICENSE-barlow-condensed.txt`](fonts/LICENSE-barlow-condensed.txt).
 
-Sound: Recordings from OpenGameArt and Freesound under CC0 and CC-BY 3.0 (engine loops, two tire squeals, nitro ignition and hisses, handbrake, shifter,
+Sound: Recordings from OpenGameArt and Freesound under CC0, CC-BY 3.0 and CC-BY 4.0 (engine loops at four speeds for every car, tire squeals and chirps, nitro ignition and hisses, handbrake, shifter,
 thud, fire roar, rain, thunder, puddle splashes), see [`audio/CREDITS.md`](audio/CREDITS.md). Every other sound is synthesized in code.

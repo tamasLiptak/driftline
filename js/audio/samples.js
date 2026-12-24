@@ -3,10 +3,26 @@
 
 /** Recordings by key: file and what is known about them. */
 export const SAMPLES = {
-  /** Four-cylinder exhaust loop, 4 s. Harmonics every 87 Hz: half the firing rate, so about 5220 rpm. */
-  engineFour: { url: 'audio/engine-four.wav', rpm: 5220 },
-  // Straight six at four engine speeds. Seamless between `loop` [start s, end s]: the files carry 20 ms more on both
-  // sides, so resampling on load cannot put a click at the loop points. All start on the same firing phase.
+  // Engines at four speeds. Seamless between `loop` [start s, end s]: the files carry 20 ms more on both sides, so
+  // resampling on load cannot put a click at the loop points. All loops of an engine start on the same firing phase.
+  /** Four-cylinder, idling fast; heard from the engine bay. */
+  fourIdle: { url: 'audio/engine-four-idle.wav', rpm: 1518.1, loop: [0.02, 1.12667] },
+  /** The same engine held at a low speed. */
+  fourLow: { url: 'audio/engine-four-low.wav', rpm: 2438.7, loop: [0.02, 1.88984] },
+  /** A four with a double carburettor, microphone under the bonnet, pulling hard: intake and engine. */
+  fourMid: { url: 'audio/engine-four-mid.wav', rpm: 4334.2, loop: [0.02, 1.15517] },
+  /** The same pull further up. */
+  fourHigh: { url: 'audio/engine-four-high.wav', rpm: 5623.8, loop: [0.02, 1.00154] },
+  /** The same engine with a closed throttle, coasting down. */
+  fourCoast: { url: 'audio/engine-four-coast.wav', rpm: 3774.6, loop: [0.02, 2.69048] },
+  /** Modern cross-plane V8 at idle, close to the mufflers. */
+  v8Idle: { url: 'audio/engine-v8-idle.wav', rpm: 818.9, loop: [0.02, 2.65755] },
+  /** The same V8 pulling just above idle. */
+  v8Low: { url: 'audio/engine-v8-low.wav', rpm: 1507.3, loop: [0.02, 0.97537] },
+  /** A tuned V8 at full load on a dyno, middle speed. */
+  v8Mid: { url: 'audio/engine-v8-mid.wav', rpm: 2789.7, loop: [0.02, 1.00937] },
+  /** The same run further up. */
+  v8High: { url: 'audio/engine-v8-high.wav', rpm: 4391.7, loop: [0.02, 1.08565] },
   /** Idle, heard from the engine bay. */
   sixIdle: { url: 'audio/engine-six-idle.wav', rpm: 757, loop: [0.02, 2.39789] },
   /** Just above idle through an open exhaust. */
@@ -19,6 +35,10 @@ export const SAMPLES = {
   tireSqueal: { url: 'audio/tire-squeal.wav', pitch: 474 },
   /** Second tire squeal, 1 s, squeal pitch about 531 Hz, quieter by RMS than the first (gain evens it out). */
   tireSqueal2: { url: 'audio/tire-squeal-2.wav', pitch: 531, gain: 1.27 },
+  /** Wheels spinning hard on dry tarmac, 1.1 s, higher (its strongest tone is 1.45 times that of the first). */
+  tireSqueal3: { url: 'audio/tire-squeal-3.wav', pitch: 688, gain: 1.03 },
+  /** Tires letting go: six short chirps from corners and a start, `cuts` as below. */
+  tireChirp: { url: 'audio/tire-chirp.wav', cuts: [[0, 0.4], [0.412, 0.5], [0.924, 0.4], [1.336, 0.5], [1.848, 0.4], [2.26, 0.45]] },
   /** Nitro ignition: steam valve "pssht", 0.87 s, almost all energy above 4 kHz. */
   nitroIgnite: { url: 'audio/nitro-ignite.wav' },
   /** Nitrous oxide rushing out of a valve, 0.8 s, almost all energy above 3 kHz. */

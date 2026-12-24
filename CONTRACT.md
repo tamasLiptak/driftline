@@ -261,17 +261,21 @@ export function makeImpulse(kind, sampleRate, random?): [Float32Array, Float32Ar
 ```
 Everything is a safe no-op before `unlock()`.
 
-Engine voice (`js/audio/engine.js`, used by audio.js): `createEngineVoice(ac, dest, noise, spec /* .parts optional */, samples = {}) -> { update(car, dt), stop(), setSamples(samples), pop(intensity), setParts(parts) }`.
+Engine voice (`js/audio/engine.js`, used by audio.js): `createEngineVoice(ac, dest, noise, spec /* .parts optional */, samples = {}, { intake?, valves? }) -> { update(car, dt), stop(), setSamples(samples), pop(intensity), setParts(parts) }`.
 It no longer schedules lift-off pops itself: they come from `js/car/backfire.js` through `audio.pop`. Shifts and the limiter only tick quietly.
 While `car.boosting` the engine is 2-3 dB louder and rougher. Turbo (spool whine, blow-off, flutter on a lift and at an upshift) and cold-air intake are built only when fitted.
-The four-cylinder voice adds the recorded `samples.engineFour` loop (playbackRate = rpm / 5220), faded in from 3500 to 4800 rpm.
-The straight six plays `sixIdle`, `sixLow`, `sixMid` and `sixHigh` (757, 1400, 3550 and 6000 rpm) over its whole range: `sixLayers(rpm)` crossfades
-neighbours at equal power, `sixMix(rpm, load)` sets recordings against synth. All four start together on the same firing phase and are
-pitched by the same engine speed, so they stay in step. If one of them is missing the six stays fully synthesized. The V8 has no recording.
+Three outputs: exhaust into `dest`, intake (honk, roar, turbo) into `intake` (default `dest`), valve gear into `valves` (not built without it; other cars and
+the garage preview leave it out). audio.js balances them per view: the exhaust is dull in the cockpit, the intake steps forward.
+The throttle is heard as level (`coast`), brightness (`bite`, a high shelf over synth and recordings) and intake. All numbers that make a car
+itself are in `PROFILES`: `coast`, `bite`, `answer`, `honk`, `gulp`, `valves`, `shift { cut, blip, kick }`, `limiter { hz, floor }`, `turbo`.
+Every engine plays four recordings `<four|six|v8><Idle|Low|Mid|High>` over its whole range: `engineLayers(name, rpm)` crossfades neighbours
+(`LAYER_FADES`) at equal power, `engineMix(name, rpm, load)` sets recordings against synth. All start together on the same firing phase and are
+pitched by the same engine speed, so they stay in step. `fourCoast` takes over from the others with a closed throttle. If one recording of an
+engine is missing, that engine stays fully synthesized. Filters of the voice run at `k-rate`, which halves its load.
 An entry with `loop: [start, end]` (seconds) is already seamless between these points and is played with `loopStart`/`loopEnd`.
 
 Recordings (`js/audio/samples.js`, files in `audio/`, credits in `audio/CREDITS.md`):
-`loadSamples(ac)` fetches and decodes `SAMPLES` (`engineFour`, `sixIdle`, `sixLow`, `sixMid`, `sixHigh`, `tireSqueal`, `tireSqueal2`, `nitroIgnite`, `nitroGas`, `nitroFlame`, `nitroBang`, `nitroEnd`,
+`loadSamples(ac)` fetches and decodes `SAMPLES` (four per engine as above, `fourCoast`, `tireSqueal`, `tireSqueal2`, `tireSqueal3`, `tireChirp`, `nitroIgnite`, `nitroGas`, `nitroFlame`, `nitroBang`, `nitroEnd`,
 `handbrake`, `shifter`, `thud`, `fireRoar`, `exhaustBang`, `exhaustCrack`, `exhaustCrackle`, `turboBeat`, `rainLight`, `rainHeavy`, `thunder`, `splash1`-`splash3`) once after unlock; a file
 that fails to load is just missing and the synthesized sound plays alone. The engine gets them through
 `createEngineVoice(ac, dest, noise, spec, samples)` and, when loading finishes later, `voice.setSamples(samples)`.
@@ -285,7 +289,9 @@ crossfades of 80-120 ms, per-grain rate and level jitter) over the synthesized r
 (playback rate 0.7-1.3) follows slip, speed and load, a lowpass follows slip and speed. The old narrow-noise
 squeal stays at a quarter level, its tones only play while the recording is missing. Habituation: in a
 steady drift the squeal settles 6 dB lower and darker within about 3 s; a change in slip or slip angle
-(initiation, transition, direction change) brings it back within 0.3 s. Wet, gravel and grass as before.
+(initiation, transition, direction change) brings it back within 0.3 s. Tires letting go on dry tarmac play one of six recorded
+chirps (`tireChirp`, `debug.counts.chirp`), again only after they gripped. Front tires pushed wide scrub and sit higher than sliding rear tires.
+Damp sizzles and keeps 30 % of the squeal, wet hisses wide, a puddle adds a deep wash. Gravel and grass as before.
 
 Weather: `setWeather` mixes `rainLight` and `rainHeavy` by `rainMix(rain)` (equal power), each looped twice at slightly different
 speeds; if one is missing, or until they arrive, three noise bands play. `thunder` plays its recording slower and duller with distance over
@@ -296,7 +302,7 @@ Reverb: one ConvolverNode fed by the loops (0.6) and sfx (1.0) buses through a 1
 into the volume stage. Impulses are generated in code (stereo, 1.0-1.6 s) and swapped on change with a short
 duck. `js/main.js` sets it per track: proving-ground 'open', redline-circuit 'stands', kurogane-pass 'rock'.
 
-Car sounds (2026-12-17): cockpit view (engine lowpass and cabin boom, quieter duller tires, louder mechanics), curb rumble
+Car sounds (2026-12-17): cockpit view (exhaust lowpass and cabin boom at a pitch per engine, `CABIN`, which also tunes the gear change, quieter duller tires, louder mechanics), curb rumble
 (`CURB_STRIPE` = 1.5 m), gear whine (`whinePitch(car)`), handbrake pull and release (rate-limited), shifter clunk on `shift`,
 landing thud, suspension bottoming and soft cockpit bumps. Every sound has a synthesized fallback. Offline tests use the
 pure-JS renderer in `tests/helpers/webaudio.mjs`.

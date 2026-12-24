@@ -5,7 +5,7 @@
 // reverb (impulse generated in code, chosen by setEnvironment) that returns into volume.
 // Other cars of an online room (js/audio/others.js) play through their own bus into volume and the reverb.
 // The garage preview (preview()) has its own engine voice on its own dry bus straight into volume.
-import { createEngineVoice, engineProfile } from './engine.js';
+import { createEngineVoice, createTakes, engineProfile } from './engine.js';
 import { loadSamples, SAMPLES } from './samples.js';
 import { createOthers } from './others.js';
 
@@ -14,7 +14,13 @@ const clamp01 = (v) => clamp(Number.isFinite(v) ? v : 0, 0, 1);
 
 const LOOP_TIMEOUT = 0.35; // s without update() until engine, tires and wind fade out by themselves
 const MIN_GAP = { wall: 0.07, contact: 0.12, land: 0.08, shift: 0.05, click: 0.03 };
-const ROAD = { asphalt: 'dry', curb: 'dry', wet: 'wet', damp: 'wet', puddle: 'wet', gravel: 'gravel', grass: 'grass' };
+const ROAD = { asphalt: 'dry', curb: 'dry', wet: 'wet', damp: 'damp', puddle: 'puddle', gravel: 'gravel', grass: 'grass' };
+/** Tires letting go: a chirp when the dry slide passes `on` coming from below `off`, at most one per `gap` s, above `speed` m/s of slide or drive. */
+const CHIRP = { on: 0.3, off: 0.1, gap: 0.45, level: 0.5 };
+/** Damp tarmac still squeals a little; how much of the dry squeal is left. */
+const DAMP_SQUEAL = 0.3;
+/** Per engine: where the cabin booms (Hz), and the gear change (pitch and level of its thud and clunk). */
+const CABIN = { four: { boom: 150, shift: [1.2, 0.85] }, six: { boom: 125, shift: [1, 1] }, v8: { boom: 95, shift: [0.78, 1.3] } };
 const GRAIN_AHEAD = 0.1;   // s of squeal grains scheduled ahead of the audio clock
 const GRAIN_RATE = [0.7, 1.3]; // playback rate range of the squeal recording (before per-grain jitter)
 
@@ -67,7 +73,7 @@ export function whinePitch(car) {
  */
 export function squealSources(samples = {}, random = Math.random) {
   const base = SAMPLES.tireSqueal.pitch;
-  return ['tireSqueal', 'tireSqueal2'].filter((k) => samples?.[k]?.duration > 0.8).map((key) => {
+  return ['tireSqueal', 'tireSqueal2', 'tireSqueal3'].filter((k) => samples?.[k]?.duration > 0.8).map((key) => {
     const buffer = samples[key], ratio = base / SAMPLES[key].pitch;
     const maxRate = GRAIN_RATE[1] * ratio * 1.04 + 0.04;
     const maxLen = clamp((buffer.duration - 0.2) / maxRate, 0.25, 0.6); // leaves room for varied offsets
@@ -221,7 +227,7 @@ export function makeImpulse(kind, sampleRate, random = seededRandom(7)) {
  * short blip; `top` is the highest rpm (share of the redline), reached at `peak` s and held until `lift` s.
  */
 export const PREVIEW = Object.freeze({
-  length: 1.2, level: 0.6, step: 1 / 60, fadeAt: 1.1, release: 0.04, cut: 0.006,
+  length: 1.2, level: 0.5, step: 1 / 60, fadeAt: 1.1, release: 0.04, cut: 0.006,
   spoolUp: 0.1, whine: 2, top: 0.72, press: 0.08, peak: 0.38, lift: 0.55,
 });
 
@@ -260,6 +266,7 @@ export function createAudio(opts = {}) {
   let engine = null;
   let wander = 0;        // slow random drift of the screech pitch, -1..1
   let samples = {};      // recordings once loaded
+  let nextChirp = null;  // picks the next take of the tire chirp
   let loading = null;    // Promise of loadSamples()
   let envKind = 'open', envTimer = 0;
   let view = 'outside';  // 'outside' | 'cockpit'
@@ -278,9 +285,9 @@ export function createAudio(opts = {}) {
     burn: 0, curbPhase: 0.999, lastGear: null, whineCut: 0,
     hbUp: false, hbPlayed: false, lastPull: -1, lastRelease: -1,
     comp: null, lastBottom: [-1, -1, -1, -1], lastBump: [-1, -1, -1, -1],
-    puddle: false, lastSplash: -1,
+    puddle: false, lastSplash: -1, gripped: true, lastChirp: -9,
   };
-  const counts = { thunder: 0, splash: 0, wipe: 0, handbrake: 0, release: 0, knock: 0, bottom: [0, 0, 0, 0], land: 0, grains: { tireSqueal: 0, tireSqueal2: 0 }, nitro: { start: 0, resume: 0, end: 0, empty: 0 } };
+  const counts = { thunder: 0, splash: 0, wipe: 0, handbrake: 0, release: 0, knock: 0, bottom: [0, 0, 0, 0], land: 0, chirp: 0, grains: { tireSqueal: 0, tireSqueal2: 0, tireSqueal3: 0 }, nitro: { start: 0, resume: 0, end: 0, empty: 0 } };
   const running = () => ac !== null && !paused && (ac === opts.context || ac.state === 'running');
 
   // --- graph -----------------------------------------------------------------------------
@@ -371,7 +378,11 @@ export function createAudio(opts = {}) {
     g.view.boom = filter('peaking', 110, 1.1, g.view.engine);
     g.view.engineLp2 = filter('lowpass', open, -3, g.view.boom);
     g.view.engineLp = filter('lowpass', open, -3, g.view.engineLp2);
-    g.engineIn = g.view.engineLp;                  // the engine voice plays into this
+    g.engineIn = g.view.engineLp;                  // the exhaust of the engine voice plays into this
+    // Intake, turbo and valve gear sit in front of the driver: they stay clear in the cockpit, where the exhaust is dull.
+    g.view.intake = gain(1, loops);
+    g.view.intakeLp = filter('lowpass', open, -3, g.view.intake);
+    g.view.valves = gain(1, loops);
     g.view.tires = gain(1, loops);
     g.view.tiresLp = filter('lowpass', open, -3, g.view.tires);
     g.view.windLp = filter('lowpass', open, -3, loops);
@@ -409,6 +420,7 @@ export function createAudio(opts = {}) {
       return { param: o.frequency, ratio };
     });
     g.hiss = layer([filter('highpass', 1500, 0.5), filter('bandpass', 4300, 0.5)], 1.3);
+    g.wash = layer([filter('lowpass', 620, 0.6)], 0.8, g.tires); // water thrown against the wheel arches
     g.gravel = layer([filter('lowpass', 260, 0.9)], 1.7);
     g.stones = layer([filter('bandpass', 1500, 1.1)], 2.0);
     g.grass = layer([filter('lowpass', 150, 0.8)], 2.2);
@@ -442,10 +454,13 @@ export function createAudio(opts = {}) {
   function viewTargets(kind) {
     const c = kind === 'cockpit';
     return [
-      [g.view.engineLp.frequency, c ? 2200 : g.open, true],
-      [g.view.engineLp2.frequency, c ? 2200 : g.open, true],
-      [g.view.boom.gain, c ? 7 : 0],          // dB, cabin boom
-      [g.view.engine.gain, c ? 1.12 : 1],
+      [g.view.engineLp.frequency, c ? 1700 : g.open, true],
+      [g.view.engineLp2.frequency, c ? 2400 : g.open, true],
+      [g.view.boom.gain, c ? 5 : 0],          // dB, cabin boom
+      [g.view.engine.gain, c ? 0.85 : 1],
+      [g.view.intake.gain, c ? 1.6 : 0.7],
+      [g.view.intakeLp.frequency, c ? 2000 : g.open, true],
+      [g.view.valves.gain, c ? 0.3 : 0.25],
       [g.view.tires.gain, c ? 0.5 : 1],       // -6 dB
       [g.view.tiresLp.frequency, c ? 2600 : g.open, true],
       [g.view.windLp.frequency, c ? 800 : g.open, true],
@@ -603,9 +618,12 @@ export function createAudio(opts = {}) {
     drive.burn = 0;
   }
 
+  const cabin = () => CABIN[engineProfile(wantedSpec).name];
+
   function ensureEngine() {
     if (wantedSpec && !engine && running()) {
-      engine = createEngineVoice(ac, g.engineIn, g.noise, wantedSpec, samples);
+      engine = createEngineVoice(ac, g.engineIn, g.noise, wantedSpec, samples, { intake: g.view.intakeLp, valves: g.view.valves });
+      g.view.boom.frequency.value = cabin().boom;
       engine.setParts?.(parts);
       applyEcho();
     }
@@ -725,9 +743,9 @@ export function createAudio(opts = {}) {
   }
 
   /** Keep the squeal grains coming while the squeal is audible; follow pitch and brightness. */
-  function driveGrains(level, dry, speed01, meanLoad) {
+  function driveGrains(level, dry, speed01, meanLoad, frontShare) {
     const G = g.grains, t = ac.currentTime;
-    const rate = clamp(0.9 + 0.2 * dry + 0.12 * speed01 - 0.08 * (meanLoad - 1) + 0.025 * wander, GRAIN_RATE[0], GRAIN_RATE[1]);
+    const rate = clamp(0.9 + 0.2 * dry + 0.12 * speed01 - 0.08 * (meanLoad - 1) + 0.025 * wander + 0.12 * frontShare, GRAIN_RATE[0], GRAIN_RATE[1]);
     set(G.level.gain, level * 0.85);
     set(G.tone.frequency, (2600 + 4200 * dry + 1800 * speed01) * habit.bright, 0.08);
     for (const v of G.active) v.src.playbackRate.setTargetAtTime(rate * v.jitter, t, 0.06);
@@ -943,11 +961,14 @@ export function createAudio(opts = {}) {
       if (i > 0.35) for (let k = 0; k < 3; k++) burst(0.03, { type: 'bandpass', freq: 2200 + 1800 * rand(), q: 2, level: 0.12 * i, when: 0.02 + 0.05 * rand(), offset: spot() });
     },
     shift(i) {
-      burst(0.035, { type: 'bandpass', freq: 1500, q: 1.2, level: 0.16 * i });
-      tone(150, 0.06, { level: 0.14 * i, to: 80, when: 0.02 });
-      burst(0.03, { type: 'bandpass', freq: 800, q: 1.2, level: 0.14 * i, when: 0.045 });
+      // Light and quick in the four, a heavy clunk with a thud of the driveline in the V8.
+      const [pitch, heavy] = cabin().shift;
+      i *= heavy;
+      burst(0.035, { type: 'bandpass', freq: 1500 * pitch, q: 1.2, level: 0.16 * i });
+      tone(150 * pitch, 0.06 / pitch, { level: 0.16 * i * heavy, to: 80 * pitch, when: 0.02 });
+      burst(0.03, { type: 'bandpass', freq: 800 * pitch, q: 1.2, level: 0.14 * i, when: 0.045 });
       // Gear lever clunk, layered under it: quiet outside, clear in the cockpit (mechanical bus).
-      if (samples.shifter) sample(samples.shifter, { rate: 0.95 + 0.1 * rand(), level: 0.3 * i, when: 0.015, bus: g.mechShot });
+      if (samples.shifter) sample(samples.shifter, { rate: (0.95 + 0.1 * rand()) * pitch, level: 0.3 * i, when: 0.015, bus: g.mechShot });
       else {
         tone(95, 0.08, { level: 0.12 * i, to: 60, when: 0.015, bus: g.mechShot });
         burst(0.05, { freq: 520, to: 200, level: 0.08 * i, when: 0.02, bus: g.mechShot, offset: spot() });
@@ -993,15 +1014,31 @@ export function createAudio(opts = {}) {
   };
 
   // --- tires ---------------------------------------------------------------------------------
-  const mix = { dry: 0, wet: 0, gravel: 0, grass: 0, wetRoll: 0, gravelRoll: 0, grassRoll: 0 };
+  const mix = { dry: 0, damp: 0, wet: 0, puddle: 0, gravel: 0, grass: 0, dampRoll: 0, wetRoll: 0, puddleRoll: 0, gravelRoll: 0, grassRoll: 0 };
 
-  const ROLL = { wet: 'wetRoll', gravel: 'gravelRoll', grass: 'grassRoll' }; // no key built per wheel and frame
+  /** The moment dry tires let go: a short recorded chirp in front of the squeal, no two in a row alike. */
+  function chirp(dry, speed01) {
+    const t = ac.currentTime;
+    if (dry < CHIRP.off) drive.gripped = true;
+    if (!(dry > CHIRP.on) || !drive.gripped) return;
+    drive.gripped = false;
+    if (t - drive.lastChirp < CHIRP.gap || !samples.tireChirp) return;
+    drive.lastChirp = t;
+    counts.chirp++;
+    const [offset, duration] = SAMPLES.tireChirp.cuts[(nextChirp ??= createTakes(SAMPLES.tireChirp.cuts.length))()];
+    sample(samples.tireChirp, { rate: 0.8 + 0.12 * rand() + 0.12 * speed01, offset, duration, level: CHIRP.level * (0.45 + 0.55 * dry), bus: g.tires });
+  }
+
+  const ROLL = { damp: 'dampRoll', wet: 'wetRoll', puddle: 'puddleRoll', gravel: 'gravelRoll', grass: 'grassRoll' }; // no key built per wheel and frame
 
   function updateTires(car, speed01, dt) {
-    mix.dry = mix.wet = mix.gravel = mix.grass = mix.wetRoll = mix.gravelRoll = mix.grassRoll = 0;
+    for (const k in mix) mix[k] = 0;
+    let front = 0, all = 0;
     const share = (car.spec?.mass || 1300) * 9.81 / 4;
     let loadSum = 0;
-    for (const w of car.wheels ?? []) {
+    const wheels = car.wheels ?? [];
+    for (let i = 0; i < wheels.length; i++) {
+      const w = wheels[i];
       if (!w.grounded) continue;
       const load = clamp(Number.isFinite(w.load) ? w.load / share : 1, 0, 2);
       const slide = clamp01((clamp01(w.slip) - 0.12) / 0.88);
@@ -1010,23 +1047,28 @@ export function createAudio(opts = {}) {
       mix[kind] += loud;
       if (kind !== 'dry') mix[ROLL[kind] ?? `${kind}Roll`] += 0.25;
       if (kind === 'dry') loadSum += load * loud;
+      all += loud;
+      if (i < 2) front += loud;
     }
     // Two sliding rear wheels already are a full drift.
     const loud = (v) => Math.min(1, v * 2);
-    const dry = loud(mix.dry);
+    const dry = loud(mix.dry + DAMP_SQUEAL * mix.damp);
+    // Front tires pushed wide scrub and moan higher, spinning or sliding rear tires howl.
+    const frontShare = all > 0.001 ? clamp01(front / all * 1.4 - 0.4) : 0;
     wander = clamp(wander * 0.96 + (Math.random() - 0.5) * 0.22, -1, 1);
     // More slip pushes the pitch up, more load pulls it down.
     const meanLoad = mix.dry > 0.001 ? loadSum / mix.dry : 1;
-    const pitch = 760 + 300 * dry + 130 * speed01 - 110 * (meanLoad - 1) + 45 * wander;
+    const pitch = 760 + 300 * dry + 130 * speed01 - 110 * (meanLoad - 1) + 45 * wander + 180 * frontShare;
     habit.step(dry, car.slipAngle, dt);
     const squeal = dry ** 1.5 * (0.55 + 0.45 * Math.min(1, speed01 * 4)) * habit.level;
     // With the recording the synthesized squeal only adds a little edge; the tones go.
     const synth = g.grains ? 0.25 : 1;
-    set(g.scrub.level, dry * 0.2 * (0.8 + 0.2 * habit.level));
+    set(g.scrub.level, dry * (0.2 + 0.12 * frontShare) * (0.8 + 0.2 * habit.level));
     set(g.squeal.level, squeal * 0.4 * synth);
     set(g.squealHigh.level, squeal * 0.14 * synth * habit.bright);
     set(g.toneLevel.gain, g.grains ? 0 : squeal * 0.1);
-    if (g.grains) driveGrains(squeal, dry, speed01, meanLoad);
+    if (g.grains) driveGrains(squeal * (1 - 0.35 * frontShare), dry, speed01, meanLoad, frontShare);
+    chirp(dry, speed01);
     set(g.squeal.filters[0].frequency, pitch, 0.06);
     set(g.squealHigh.filters[0].frequency, pitch * 2.13, 0.06);
     for (const { param, ratio } of g.tones) set(param, pitch * ratio, 0.06);
@@ -1042,8 +1084,11 @@ export function createAudio(opts = {}) {
     }
     drive.puddle = puddle;
 
-    set(g.hiss.level, loud(mix.wet) * 0.24 + mix.wetRoll * speed01 * 0.09);
-    set(g.hiss.filters[1].frequency, 3300 + 1700 * loud(mix.wet), 0.08);
+    // Damp: a thin film sizzles. Wet: a wide hiss. Standing water: spray and a deep wash against the car.
+    const water = loud(mix.wet + mix.puddle);
+    set(g.hiss.level, loud(mix.damp) * 0.12 + water * 0.27 + (mix.dampRoll * 0.05 + mix.wetRoll * 0.13 + mix.puddleRoll * 0.18) * speed01);
+    set(g.hiss.filters[1].frequency, 5200 - 2300 * Math.min(1, mix.wetRoll + mix.puddleRoll) + 1500 * Math.max(water, loud(mix.damp)), 0.08);
+    set(g.wash.level, water * 0.1 + (mix.wetRoll * 0.1 + mix.puddleRoll * 0.42) * Math.min(1, speed01 * 1.6), 0.04);
     set(g.gravel.level, mix.gravelRoll * Math.min(1, speed01 * 3) * 0.34 + loud(mix.gravel) * 0.3);
     set(g.stones.level, (mix.gravelRoll * Math.min(1, speed01 * 3) * 0.05 + loud(mix.gravel) * 0.1) * (0.75 + 0.25 * wander));
     set(g.grass.level, mix.grassRoll * Math.min(1, speed01 * 3) * 0.36 + loud(mix.grass) * 0.2);

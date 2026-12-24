@@ -15,7 +15,8 @@ Not answered yet (asked 2026-12-24). Ask again when the user has played; remove 
 
 - Kurogane Pass: sounds for the waterfall, the creek and the birds (recordings need the user's yes to download).
 - Photo mode: pause, free camera, background blur, save the picture (user, 2026-12-23: later).
-- Cars: better sound design (engine, exhaust, intake, turbo, tires) for every car (user, 2026-12-23).
+- Car sound (reworked 2026-12-24): the turbo whine is still synthesized, no free recording was found. `audio/engine-four.wav` is
+  not used any more and can go.
 - Next car: a wide modern sports coupe in deep metallic green. Tall twin grille, slim angular lamps with bright daytime
   lines, long bonnet, carbon splitter, skirts and mirrors, black multi-spoke wheels (user, 2026-12-23). The reference picture
   is kept locally in `dev/photos/reference/next-coupe/` (ignored by git). Own name, own badge and own grille shape.

@@ -276,15 +276,15 @@ test('samples missing: every new sound still plays through its synth fallback', 
   assert.equal(nanCount(busy), 0);
 });
 
-test('recordings: all new files load, mono 44.1 kHz, under 1 MB together, and are used', async () => {
+test('recordings: all new files load, mono 44.1 kHz, under 1.3 MB together, and are used', async () => {
   const keys = ['nitroIgnite', 'nitroGas', 'nitroFlame', 'nitroBang', 'nitroEnd', 'handbrake', 'shifter', 'tireSqueal2', 'thud', 'fireRoar',
-    'exhaustBang', 'exhaustCrack', 'exhaustCrackle', 'turboBeat'];
+    'exhaustBang', 'exhaustCrack', 'exhaustCrackle', 'turboBeat', 'tireSqueal3', 'tireChirp'];
   let bytes = 0;
   for (const k of keys) {
     assert.ok(SAMPLES[k]?.url, k);
     bytes += statSync(new URL(`../${SAMPLES[k].url}`, import.meta.url)).size;
   }
-  assert.ok(bytes < 1024 * 1024, `${bytes} bytes`);
+  assert.ok(bytes < 1.3 * 1024 * 1024, `${bytes} bytes`);
   const samples = await realSamples();
   for (const k of keys) {
     assert.ok(samples[k], `${k} decoded`);
@@ -312,7 +312,7 @@ test('recordings: all new files load, mono 44.1 kHz, under 1 MB together, and ar
   assert.equal(nanCount(r.out), 0);
   assert.ok(peak(r.out) <= 0.98, `peak ${peak(r.out)}`);
   const grains = r.audio.debug.counts.grains;
-  assert.ok(grains.tireSqueal > 0 && grains.tireSqueal2 > 0, `grains ${JSON.stringify(grains)}`);
+  assert.ok(grains.tireSqueal > 0 && grains.tireSqueal2 > 0 && grains.tireSqueal3 > 0, `grains ${JSON.stringify(grains)}`);
 });
 
 test('tire grains: both squeal recordings are pitched to the same target', () => {
@@ -725,4 +725,41 @@ test('others: their pops are heard near, less far away, and not without a lift',
   assert.equal(run(10, false).pops, 0);
   assert.ok(run(10, true).pops >= 3);
   assert.ok(run(70, true).pops < run(10, true).pops, 'small ones are lost with the distance');
+});
+
+// ---- Tires by surface, the chirp, the cars side by side (2026-12-24) ----
+const surfaceRun = (surface, slip, front = 0.4) => {
+  const car = makeCar({ rpm: 0.12, speed: 20, slipAngle: 0.5 * slip });
+  car.wheels.forEach((w, i) => { w.surface = surface; w.slip = i > 1 ? slip : slip * front; });
+  return render({ engine: SPEC, car, seconds: 1 }).out;
+};
+
+test('tires: dry squeals, damp a little, wet hisses, standing water washes deep', () => {
+  const [dry, damp, wet] = ['asphalt', 'damp', 'wet'].map((s) => bandPower(surfaceRun(s, 0.9), SR, [[700, 1300], [3000, 9000]], at(0.4)));
+  assert.ok(dry[0] > 4 * damp[0] && damp[0] > 1.3 * wet[0], `squeal ${dry[0]} ${damp[0]} ${wet[0]}`);
+  assert.ok(wet[1] > 2 * damp[1] && damp[1] > dry[1], `hiss ${wet[1]} ${damp[1]} ${dry[1]}`);
+  const [w, p] = ['wet', 'puddle'].map((s) => bandPower(surfaceRun(s, 0), SR, [[250, 700]], at(0.4))[0]);
+  assert.ok(p > 1.5 * w, `wash ${p} against ${w}`);
+});
+
+test('tires: letting go chirps once, again only after gripping, and only on dry tarmac', async () => {
+  const samples = await realSamples();
+  const run = (surface) => {
+    const car = makeCar({ rpm: 0.5, speed: 18 });
+    for (const w of car.wheels) w.surface = surface;
+    return render({ samples, car, seconds: 2.2, script: (t, c) => { const s = (t > 0.3 && t < 1) || t > 1.4 ? 0.8 : 0; c.wheels[2].slip = c.wheels[3].slip = s; } });
+  };
+  const dry = run('asphalt');
+  assert.equal(dry.audio.debug.counts.chirp, 2);
+  assert.ok(peak(dry.out) <= 0.98 && nanCount(dry.out) === 0);
+  assert.equal(run('wet').audio.debug.counts.chirp, 0);
+});
+
+test('cockpit: the intake steps forward against the exhaust', async () => {
+  const samples = await realSamples();
+  for (const engine of Object.values(CAR_SPECS)) {
+    const pull = (view) => render({ samples, engine, view, car: makeCar({ spec: engine, rpm: 0.7, throttle: 1, gear: 0 }), seconds: 1 }).audio.debug.graph.view;
+    const out = pull('outside'), inside = pull('cockpit');
+    assert.ok(inside.intake.gain.value / inside.engine.gain.value > 2 * out.intake.gain.value / out.engine.gain.value, engine.id);
+  }
 });
