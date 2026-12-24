@@ -1,8 +1,10 @@
 // DRIFTLINE audio: the other cars of an online room. The nearest few get an engine voice (js/audio/engine.js) and tire
 // squeal, placed around the listener: level and lowpass by distance, pan by direction, Doppler on the engine speed.
+// Their exhausts pop too: each voice has its own js/car/backfire.js, reading the car as it arrives over the network.
 // Path per car: engine + tires -> lowpass -> level -> pan -> view lowpass (cockpit) -> bus. js/audio/audio.js owns the bus.
 // Spec: docs/superpowers/specs/2026-12-19-online-contact-design.md.
 import { createEngineVoice } from './engine.js';
+import { createBackfire } from '../car/backfire.js';
 
 /** Cars heard at once. */
 export const OTHER_VOICES = 3;
@@ -12,6 +14,8 @@ const NEAR = 7;             // m with full level
 const LEVEL = 0.75;         // against the own engine at NEAR m
 const SOUND_SPEED = 343;
 const GRAIN_AHEAD = 0.1;
+/** Pops quieter than this at the listener are left out. */
+const POP_MIN = 0.03;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clamp01 = (v) => clamp(Number.isFinite(v) ? v : 0, 0, 1);
 
@@ -62,7 +66,9 @@ export function createOthers(ac, { noise, out, samples, squeal }) {
     tires.connect(air);
     const engine = createEngineVoice(ac, air, noise, o.spec, samples());
     if (o.parts) engine.setParts?.(o.parts);
-    const v = { spec: o.spec, parts: o.parts, pan, level, air, tires, engine, sources: null, at: 0, fadeIn: 0.03 };
+    // Another seed per car, so two of the same kind do not pop in step.
+    const backfire = createBackfire(o.spec, 1 + Math.floor(Math.random() * 1e6));
+    const v = { spec: o.spec, parts: o.parts, pan, level, air, tires, engine, backfire, sources: null, at: 0, fadeIn: 0.03 };
     voices.set(o.id, v);
     return v;
   }
@@ -128,6 +134,7 @@ export function createOthers(ac, { noise, out, samples, squeal }) {
         const shift = doppler(((ear.vx - car.vel.x) * dx + (ear.vz - car.vel.z) * dz) / l);
         heard.rpm = car.rpm * shift; heard.throttle = car.throttle; heard.gear = car.gear; heard.boosting = car.boosting;
         v.engine.update(heard, dt);
+        for (const e of v.backfire.update(car, dt)) if (e.intensity * otherLevel(d) > POP_MIN) v.engine.pop(e.intensity, 0, e.first);
         set(v.level.gain, LEVEL * otherLevel(d), 0.06);
         set(v.air.frequency, 1100 + 11000 * Math.exp(-d / 28), 0.08);
         if (v.pan.pan) set(v.pan.pan, otherPan(dx, dz, ear.rx, ear.rz), 0.06);

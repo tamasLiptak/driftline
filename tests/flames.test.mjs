@@ -51,7 +51,7 @@ test('flames: pools stay fixed', () => {
   const f = createFlames(tips(), parent);
   const children = parent.children.length;
   const pools = { ...f.pools };
-  assert.equal(pools.embers, 24);
+  assert.equal(pools.embers, 40);
   assert.equal(pools.bursts, 2);
   const points = drawn(parent).filter((o) => o.isPoints);
   assert.equal(points.length, 1, 'one Points object per car');
@@ -169,5 +169,82 @@ test('flames: setTips makes one flame per new tip and keeps the one light', () =
   assert.equal(drawn(parent).filter((o) => o.isMesh).length, 4, 'four flames burn');
   f.setTips([new THREE.Vector3(0.5, 0.25, -2.2)]);
   assert.equal(f.pools.bursts, 1);
+  f.dispose();
+});
+
+/** Uniforms of the first flame mesh. */
+const uniforms = (parent) => drawn(parent).find((o) => o.isMesh).material.uniforms;
+
+test('flames: a pop is a ball that shoots out, grows, and is burnt out within 60-160 ms; soot follows', () => {
+  for (const [power, first] of [[0.2, false], [0.6, false], [1, false], [1, true]]) {
+    const parent = new THREE.Group(), f = createFlames(tips(), parent), u = uniforms(parent);
+    f.flare(power, first);
+    let lit = 0, before = null, soot = false;
+    for (let i = 0; i < 240; i++) {
+      f.update(0.004, 0);
+      const pop = u.uPop.value[0];
+      if (pop.w > 0) {
+        if (before && pop.z > 0) assert.ok(pop.x >= before.x && pop.y >= before.y, 'moves away and grows');
+        before = pop.clone();
+        if (pop.z >= 1) soot = true;
+      }
+      if (f.light.intensity > 0.004) lit += 4;
+    }
+    assert.ok(lit >= 56 && lit <= 190, `${power} ${first}: lit for ${lit} ms`); // up to 25 ms between the pipes on top
+    assert.ok(soot, 'a puff of soot is left');
+    assert.ok(drawn(parent).every((o) => !o.visible), 'gone after a second');
+    f.dispose();
+  }
+});
+
+test('flames: the first shot is the biggest and lights the most', () => {
+  const peak = (first) => {
+    let size = 0, light = 0;
+    for (let k = 0; k < 8; k++) { // the size varies from pop to pop
+      const parent = new THREE.Group(), f = createFlames(tips(), parent), u = uniforms(parent);
+      for (let i = 0; i < k; i++) f.flare(1);
+      f.reset();
+      f.flare(0.8, first);
+      for (let i = 0; i < 30; i++) { f.update(0.005, 0); size += u.uPop.value[0].z < 1 ? u.uPop.value[0].y : 0; light = Math.max(light, f.light.intensity); }
+      f.dispose();
+    }
+    return { size, light };
+  };
+  const a = peak(false), b = peak(true);
+  assert.ok(b.size > 1.4 * a.size, `${b.size} over ${a.size}`);
+  assert.ok(b.light > 1.2 * a.light);
+});
+
+test('flames: a crackle behind a bang does not restart its ball', () => {
+  const parent = new THREE.Group(), f = createFlames(tips(), parent), u = uniforms(parent);
+  f.flare(1, true);
+  for (let i = 0; i < 8; i++) f.update(0.005, 0);
+  const slot = u.uPop.value.findIndex((p) => p.w > 0), was = u.uPop.value[slot].clone();
+  f.flare(0.3);
+  for (let i = 0; i < 6; i++) f.update(0.005, 0);
+  assert.ok(u.uPop.value[slot].x > was.x, 'the first ball flies on');
+  assert.ok(u.uPop.value.every((p) => p.w > 0), 'the second has its own ball');
+  f.dispose();
+});
+
+test('flames: nitro lights with a burst, a quick re-light does not', () => {
+  const parent = new THREE.Group(), f = createFlames(tips(), parent), u = uniforms(parent);
+  const run = (s, n) => { for (let i = 0; i < Math.round(s * 100); i++) f.update(0.01, n); };
+  run(0.03, 1);
+  assert.ok(u.uPop.value.some((p) => p.w > 0), 'ignition burst');
+  run(1, 1);
+  assert.ok(u.uPop.value.every((p) => !(p.w > 0)), 'then only the jet');
+  assert.ok(u.uJet.value.x > 0.9);
+  run(0.3, 0); run(0.03, 1);
+  assert.ok(u.uPop.value.every((p) => !(p.w > 0)), 'no burst within the re-light gap');
+  f.dispose();
+});
+
+test('flames: no new objects while they burn, broken engine speed is harmless', () => {
+  const parent = new THREE.Group(), f = createFlames(tips(), parent), u = uniforms(parent);
+  const keep = Object.values(u).map((x) => x.value).filter((v) => v && typeof v === 'object');
+  for (let i = 0; i < 100; i++) { f.flare(0.7, i % 40 === 0); f.update(1 / 60, i % 2, [0.8, NaN, undefined][i % 3]); }
+  Object.values(u).map((x) => x.value).filter((v) => v && typeof v === 'object').forEach((v, i) => assert.equal(v, keep[i]));
+  for (const v of [u.uJet.value, u.uBox.value, ...u.uPop.value]) for (const n of v.toArray()) assert.ok(Number.isFinite(n));
   f.dispose();
 });

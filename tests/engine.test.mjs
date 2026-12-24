@@ -368,3 +368,95 @@ test('six voice: no click when revving through all recordings, and the other eng
     assert.ok(peak(diff(renderVoice({ spec, seconds: 1, script: sweep, samples: only }), renderVoice({ spec, seconds: 1, script: sweep }))) < 1e-9, spec.id);
   }
 });
+
+// ---- Pops from recordings, echo, turbo flutter ----
+import { flutterPlan, createTakes } from '../js/audio/engine.js';
+
+test('pops: a take never plays twice in a row, every take gets its turn', () => {
+  const next = createTakes(6, seeded(3)), seen = new Set();
+  let last = -1;
+  for (let i = 0; i < 200; i++) { const k = next(); assert.notEqual(k, last); assert.ok(k >= 0 && k < 6); seen.add(last = k); }
+  assert.equal(seen.size, 6);
+  assert.equal(createTakes(1, seeded(3))(), 0);
+});
+
+test('flutter plan: 8-14 beats from about 30 down to 14 per second, falling; more and faster with boost; a shift gives 3-5', () => {
+  assert.deepEqual(flutterPlan(0.3), [], 'below 0.35 only a hiss');
+  assert.deepEqual(flutterPlan(NaN), []);
+  const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+  const many = (boost, shift) => Array.from({ length: 30 }, (_, k) => flutterPlan(boost, { shift, random: seeded(k + 1) }));
+  for (const boost of [0.36, 0.6, 1]) {
+    for (const plan of many(boost, false)) {
+      assert.ok(plan.length >= 8 && plan.length <= 14, `${plan.length} beats at ${boost}`);
+      const gaps = plan.slice(1).map((b, i) => b.at - plan[i].at);
+      assert.ok(1 / gaps[0] >= 20 && 1 / gaps[0] <= 34, `starts at ${1 / gaps[0]} per second`);
+      assert.ok(1 / gaps.at(-1) >= 12 && 1 / gaps.at(-1) <= 17, `ends at ${1 / gaps.at(-1)} per second`);
+      assert.ok(gaps.at(-1) > 1.3 * gaps[0]);
+      assert.ok(plan.at(-1).level < 0.35 * plan[0].level);
+      for (const b of plan) assert.ok(b.level > 0 && b.level <= 1.2 && b.freq > 200 && b.freq < 2000 && b.length > 0.02);
+    }
+    for (const plan of many(boost, true)) assert.ok(plan.length >= 3 && plan.length <= 5, `${plan.length} beats at a shift`);
+  }
+  const count = (boost) => mean(many(boost, false).map((p) => p.length)), rate = (boost) => mean(many(boost, false).map((p) => 1 / (p[1].at - p[0].at)));
+  assert.ok(count(1) > count(0.4) + 3 && rate(1) > rate(0.4) + 3);
+  assert.notDeepEqual(many(1, false)[0], many(1, false)[1], 'never the same twice');
+});
+
+/** What the turbo adds to the engine: spool up at `throttle`, then `script`. */
+const turboOnly = (script, seconds, samples = {}) => {
+  const run = (turbo) => renderVoice({ script, seconds, samples, random: seeded(5), setup: (v) => v.setParts({ turbo }) });
+  return diff(run(true), run(false));
+};
+/** Swing of the level, 14-34 Hz, against its mean: high for a flutter, low for a steady hiss. */
+function chop(x, from, to) {
+  const W = Math.round(0.004 * SR), env = [];
+  for (let i = Math.round(from * SR); i + W <= to * SR; i += W) env.push(Math.log(rms(x, i, i + W) + 1e-5));
+  const m = env.map((_, i) => { const a = env.slice(Math.max(0, i - 8), i + 9); return a.reduce((s, v) => s + v, 0) / a.length; });
+  return Math.sqrt(env.reduce((s, v, i) => s + (v - m[i]) ** 2, 0) / env.length);
+}
+const spoolThen = (top, after) => (t, car) => { car.gear = 3; car.rpm = 0.85; if (t < 1.5) car.throttle = top; else after(t, car); };
+
+test('turbo: a lift under boost flutters, a light one only hisses, a second lift right after does not add to it', () => {
+  const lift = turboOnly(spoolThen(1, (t, c) => { c.throttle = 0; }), 2.4);
+  const light = turboOnly((t, c) => { c.gear = 3; c.rpm = 0.85; c.throttle = t < 1.2 ? 0 : t < 1.5 ? 1 : 0; }, 2.4); // spool about 0.3
+  assert.equal(nanCount(lift), 0);
+  const a = chop(lift, 1.54, 1.95), b = chop(light, 1.54, 1.7);
+  assert.ok(a > 0.3, `chopped: ${a}`);
+  assert.ok(b < 0.7 * a, `light lift ${b} against ${a}`);
+  const loud = rms(lift, Math.round(1.52 * SR), Math.round(1.8 * SR));
+  assert.ok(rms(light, Math.round(1.52 * SR), Math.round(1.8 * SR)) < 0.5 * loud);
+  const twice = turboOnly(spoolThen(1, (t, c) => { c.throttle = t > 1.55 && t < 1.6 ? 0.25 : 0; }), 2.4);
+  assert.ok(peak(twice) <= 1.15 * peak(lift), `${peak(twice)} over ${peak(lift)}`);
+});
+
+test('turbo: a gear change under boost gives a short flutter; opening the throttle ends a long one', () => {
+  const stay = turboOnly(spoolThen(1, () => {}), 2.2), shift = turboOnly(spoolThen(1, (t, c) => { c.gear = 4; }), 2.2);
+  const d = diff(shift, stay), part = (x, a, b) => rms(x, Math.round(a * SR), Math.round(b * SR));
+  assert.ok(part(d, 1.51, 1.65) > 0.01, `shift ${part(d, 1.51, 1.65)}`);
+  assert.ok(part(d, 1.9, 2.1) < 0.35 * part(d, 1.51, 1.65), 'over soon');
+  const lift = turboOnly(spoolThen(1, (t, c) => { c.throttle = 0; }), 2.4), back = turboOnly(spoolThen(1, (t, c) => { c.throttle = t < 1.65 ? 0 : 1; }), 2.4);
+  assert.ok(part(back, 1.75, 1.9) < 0.5 * part(lift, 1.75, 1.9));
+});
+
+test('pops: recordings vary from pop to pop, a big one gets a thump and an echo, the engine makes room and comes back', async () => {
+  const samples = await recordings();
+  assert.ok(samples.exhaustBang && samples.exhaustCrack && samples.exhaustCrackle && samples.turboBeat, 'the recordings load');
+  for (const key of ['exhaustBang', 'exhaustCrack', 'exhaustCrackle', 'turboBeat']) {
+    for (const [at, len] of SAMPLES[key].cuts) assert.ok(at >= 0 && at + len <= samples[key].duration + 1e-3, `${key} ${at}`);
+  }
+  for (const spec of [FOUR_SPEC, SIX_SPEC, V8_SPEC]) {
+    const run = (echo, times, level = 1) => renderVoice({ spec, samples, seconds: 1.6, random: seeded(4), setup: (v) => { if (echo) v.setEcho(echo); },
+      script: (t, car, v) => { car.rpm = 0.7; for (const at of times) if (Math.abs(t - at) < FRAME / 2) v.pop(level); } });
+    const none = run(null, []), one = run(null, [0.5]), two = run(null, [0.5, 1]);
+    assert.equal(nanCount(two), 0);
+    const d = diff(two, none), at = (t) => Math.round(Math.round(t / FRAME) * FRAME * SR);
+    const a = d.slice(at(0.5), at(0.5) + 2000), b = d.slice(at(1), at(1) + 2000);
+    let ab = 0, aa = 0, bb = 0;
+    for (let i = 0; i < a.length; i++) { ab += a[i] * b[i]; aa += a[i] ** 2; bb += b[i] ** 2; }
+    assert.ok(Math.abs(ab) < 0.8 * Math.sqrt(aa * bb), 'the second pop is another one');
+    const echo = run([[0.2, 0.5, 2500]], [0.5]);
+    assert.ok(rms(diff(echo, one), at(0.7), at(0.7) + 2000) > 0.005, 'echo');
+    assert.ok(peak(diff(echo, one).slice(0, at(0.69))) < 1e-6, 'not before its time');
+    assert.ok(rms(d, at(1.45), at(1.6)) < 0.05 * rms(d, at(0.5), at(0.5) + 2000), 'the engine is back');
+  }
+});

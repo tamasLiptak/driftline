@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { createCar } from '../physics/car.js';
 import { createCarView } from '../car/carView.js';
 import { tierOf } from '../world/quality.js';
+import { DESIGNS } from '../car/designs.js';
+import { closingAt, createEngineBay, openingAt } from '../car/engineBay.js';
 import { createHall } from './hall.js';
 
 const SPIN = 0.24;            // rad/s of the turntable
@@ -18,10 +20,58 @@ const HALL_GRADE = Object.freeze({
   bloom: { strength: 0.22, radius: 0.45, threshold: 1.8 },
 });
 
+// --- Bonnet ----------------------------------------------------------------------------------------
+
+/**
+ * The bonnet of the car on show: builds the engine bay in small pieces, waits for its programs, lifts the lid, and on the way
+ * out shuts it and frees everything. Knows no renderer, so the tests can drive it.
+ * @param {{ create(entry: object, build: object): object, prepare(bay: object): Promise<void>, still?: () => boolean }} hooks
+ *   create: the bay of a car (createEngineBay()); prepare: make its materials ready to draw; still: true to skip the motion
+ */
+export function createBonnet({ create, prepare, still = () => false }) {
+  let bay = null, owner = null, compiled = false, rising = false, from = 0, time = 0, way = 0;
+  const drop = () => { bay?.dispose(); bay = owner = null; way = 0; };
+  return {
+    get way() { return way; },
+    get bay() { return bay; },
+    /** Another build on the car on show: the engine follows at once. */
+    setLook(entry, build) {
+      if (entry !== owner || !bay) return;
+      bay.setParts(build);
+      prepare(bay);
+    },
+    /** Once per frame. `entry`: the car whose bonnet should be up, or null. */
+    update(dt, entry) {
+      if (!bay && entry) {
+        bay = create(entry, entry.build); owner = entry;
+        compiled = false; rising = false; from = way = 0; time = Infinity;
+      }
+      if (!bay) return;
+      const want = entry === owner;
+      if (!bay.available) { if (!want) drop(); return; }
+      if (want && !compiled) {
+        if (!bay.step(8)) return;
+        compiled = true; time = -1; // the lid waits for the programs
+        const mine = bay;
+        prepare(bay).then(() => { if (bay === mine) time = Infinity; });
+        return;
+      }
+      if (time < 0) { if (!want) drop(); return; }
+      bay.step(8); // another engine, if one was chosen
+      if (want !== rising) { rising = want; from = way; time = 0; } else time += dt;
+      if (still()) time = Infinity;
+      way = rising ? from + (1 - from) * openingAt(time) : from * closingAt(time);
+      if (!rising && way <= 0) drop(); else bay.setOpen(way);
+    },
+    /** Shut and free at once: the page is left or a race starts. */
+    drop,
+  };
+}
+
 // --- Garage camera: pure math, exported for the tests ---------------------------------------------
 
 /** Parts the camera can show; anything else means 'overview'. */
-export const FOCUS_PARTS = Object.freeze(['overview', 'paint', 'wheel', 'suspension', 'engine', 'rear', 'front', 'exhaust']);
+export const FOCUS_PARTS = Object.freeze(['overview', 'paint', 'wheel', 'suspension', 'engine', 'bonnet', 'rear', 'front', 'exhaust']);
 export const FOCUS_TIME = 0.6;  // s for the ease between views
 const FOV = 28;                 // vertical, degrees
 const DEG = Math.PI / 180;
@@ -77,7 +127,8 @@ export function focusView(part, d, aspect, out) {
   switch (part) {
     case 'wheel':      tx = side; ty = r; tz = af; az = 64; el = 7; dist = 8.4 * r; break;              // front rim, spokes at an angle
     case 'suspension': tx = side; ty = 1.45 * r; tz = af; az = 95; el = -2; dist = 10 * r; break;       // low, side-on: tire to arch, sill
-    case 'engine':     ty = 0.45 * H; tz = mid + 0.3 * L; az = 30; el = 27; dist = 1.2 * L; break;       // nose and bonnet from above
+    case 'engine':     ty = 0.6 * H; tz = mid + 0.29 * L; az = 26; el = 36; dist = 0.9 * L; break;       // into the engine bay from above the nose
+    case 'bonnet':     ty = 0.45 * H; tz = mid + 0.3 * L; az = 30; el = 27; dist = 1.2 * L; break;       // shut, from above the nose
     case 'rear':       ty = 0.45 * H; tz = mid - 0.12 * L; az = 148; el = 13; dist = 1.7 * L; break;    // rear three-quarter
     case 'front':      ty = 0.24 * H; tz = mid + 0.42 * L; az = 32; el = 5; dist = 1.0 * L; break;      // nose low: lip and splitter
     case 'exhaust':    ty = 0.22 * H; tz = mid - 0.42 * L; az = 150; el = 7; dist = 1.15 * L; break;     // tail low: pipes and diffuser
@@ -120,7 +171,7 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
     if (shown.has(id)) return shown.get(id);
     const spec = specs[id];
     const holder = new THREE.Group();
-    const carView = createCarView(holder, spec, build ? { build } : { color: colors[id] });
+    const carView = createCarView(holder, spec, { ...(build ? { build } : { color: colors[id] }), driver: false });
     carView.setView('chase');
     carView.setHeadlights(false);
     // Its lamps stay dark here. Out of the scene they cost nothing, and two cars at once do not change the light count
@@ -133,7 +184,7 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
     hall.reflectIn(holder);
     // Shadow on the floor: the footprint, around the middle of the body (the holder sits at the center of mass).
     const shade = { x: 0, z: 0, yaw: 0, width: spec.width, length: spec.length }, middle = spec.axleFront - spec.wheelbase / 2;
-    const entry = { id, holder, view: carView, state, shade, middle };
+    const entry = { id, holder, view: carView, state, shade, middle, build };
     shown.set(id, entry);
     hall.warm(scene);
     return entry;
@@ -141,9 +192,13 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
 
   /** Apply a build to a car on the table, at once. */
   function applyLook(entry, build) {
-    if (!build || !entry.view.setLook(build)) return;
-    entry.view.update(entry.state, 0);
-    hall.reflectIn(entry.holder);
+    if (!build) return;
+    entry.build = build;
+    if (entry.view.setLook(build)) {
+      entry.view.update(entry.state, 0);
+      hall.reflectIn(entry.holder);
+    }
+    bonnet.setLook(entry, build); // turbo and intake do not show on the car itself
   }
 
   let currentId = null, leaving = null, slide = 1, slideDir = 1, yaw = -0.6, spinVel = 0;
@@ -159,6 +214,27 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
   const camNow = new THREE.Vector3(), tgtNow = new THREE.Vector3();
   const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+
+  const blank = new THREE.WebGLRenderTarget(4, 4);
+  const bonnet = createBonnet({
+    create(entry, build) {
+      // The painted cabin wears the same material; the body is the bigger one.
+      let skin = null;
+      entry.holder.traverse((o) => { if (o.material?.name === 'carPaint' && !(skin?.geometry.index.count > o.geometry.index.count)) skin = o; });
+      return createEngineBay({ group: skin.parent, paint: skin.material, design: DESIGNS[entry.id], id: entry.id }, specs[entry.id], build);
+    },
+    prepare(bay) {
+      hall.reflectIn(bay.group);
+      // Built for drawing into a target, as the post effects do; without them also for the canvas.
+      const compile = () => renderer.compileAsync(bay.group, camera, scene), to = renderer.getRenderTarget();
+      renderer.setRenderTarget(blank);
+      const work = [compile()];
+      renderer.setRenderTarget(to);
+      if (!post) work.push(compile());
+      return Promise.all(work);
+    },
+    still: () => !!reducedMotion?.matches,
+  });
 
   /** The wanted view for the current part and car, into `goal`. */
   function viewGoal(aspect) {
@@ -235,7 +311,7 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
     },
 
     /**
-     * Show one part up close: 'paint' | 'wheel' | 'suspension' | 'engine' | 'rear'. The table stops and turns,
+     * Show one part up close: one of FOCUS_PARTS; 'engine' also opens the bonnet (createBonnet()). The table stops and turns,
      * the camera eases there in FOCUS_TIME (a cut with prefers-reduced-motion). 'overview' (and anything
      * unknown) goes back to the turning table. The same part again changes nothing.
      */
@@ -297,15 +373,18 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
         place(1, leaving, -e * SLIDE_WAY * slideDir);
         if (slide >= 1) { leaving.holder.visible = false; leaving = null; hall.place(1, null); }
       }
+      bonnet.update(dt, focusPart === 'engine' ? cur : null);
       hall.mirror(scene, camera, MIRROR[tierOf(post?.tier)]);
       if (post) post.render(scene, camera, { grade: HALL_GRADE });
       else renderer.render(scene, camera);
     },
 
-    /** Stop reacting to drags; call when the car screen closes. */
-    pause() { active = false; dragX = null; },
+    /** Stop reacting to drags; the bonnet is shut and freed; call when the car screen closes. */
+    pause() { active = false; dragX = null; bonnet.drop(); },
 
     dispose() {
+      bonnet.drop();
+      blank.dispose();
       canvas.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);

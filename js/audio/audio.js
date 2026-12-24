@@ -159,6 +159,19 @@ export const ENVIRONMENTS = {
 };
 
 /**
+ * What throws a loud exhaust pop back as an echo of its own, [delay s, level, lowpass Hz] each: a rock wall close and bright,
+ * the forest late and dull, open land hardly. The reverb above alone smears a bang instead of answering it.
+ */
+export const ECHOES = {
+  open:   [[0.24, 0.07, 700]],
+  forest: [[0.115, 0.13, 1100], [0.19, 0.09, 750]],
+  rock:   [[0.068, 0.3, 3000], [0.145, 0.16, 1900], [0.26, 0.08, 1100]],
+  stands: [[0.112, 0.26, 2200], [0.224, 0.1, 1300]],
+};
+/** Share of the echo that gets into the cockpit. */
+const ECHO_INSIDE = 0.4;
+
+/**
  * Stereo impulse response for an environment: decaying noise whose highs fade faster than its
  * lows, plus discrete reflections. Normalized to unit energy, so `wet` is the reverb-to-dry ratio.
  * @returns {[Float32Array, Float32Array]}
@@ -594,7 +607,14 @@ export function createAudio(opts = {}) {
     if (wantedSpec && !engine && running()) {
       engine = createEngineVoice(ac, g.engineIn, g.noise, wantedSpec, samples);
       engine.setParts?.(parts);
+      applyEcho();
     }
+  }
+
+  /** Echo of the own exhaust pops for the surroundings and the view. */
+  function applyEcho() {
+    const inside = view === 'cockpit' ? ECHO_INSIDE : 1;
+    engine?.setEcho?.(ECHOES[envKind].map(([delay, level, dull]) => [delay, level * inside, dull]));
   }
 
   // --- garage preview ----------------------------------------------------------------------------
@@ -628,7 +648,7 @@ export function createAudio(opts = {}) {
     bus.gain.setValueAtTime(PREVIEW.level, t0);
     bus.gain.setTargetAtTime(0, t0 + PREVIEW.fadeAt, PREVIEW.release);
     const voice = createEngineVoice(ac, bus, g.noise, spec, samples, { spoolUp: PREVIEW.spoolUp, whine: PREVIEW.whine });
-    voice.setParts({ turbo: !!want?.turbo, intake: want?.intake === 'cold-air' ? 'cold-air' : 'stock', flutter: !!want?.flutter });
+    voice.setParts({ turbo: !!want?.turbo, intake: want?.intake === 'cold-air' ? 'cold-air' : 'stock' });
     // Engine state the voice reads; gear stays put (neutral), so no shift cut.
     const idle01 = engineProfile(spec).idle / (spec?.redline || 7000);
     const car = { rpm: idle01, throttle: 0, gear: 0, boosting: 0 };
@@ -1128,6 +1148,7 @@ export function createAudio(opts = {}) {
     setEnvironment(kind) {
       envKind = Object.hasOwn(ENVIRONMENTS, kind) ? kind : 'open';
       applyEnvironment();
+      applyEcho();
     },
 
     /** Resolves with the recordings that loaded ({} before unlock() or when none did). */
@@ -1250,15 +1271,16 @@ export function createAudio(opts = {}) {
       if (next === view) return;
       view = next;
       if (g) applyView(false);
+      applyEcho();
     },
 
     /**
      * Engine parts, prepared for car customization (off by default): { turbo?: boolean,
-     * intake?: 'stock' | 'cold-air', flutter?: boolean }. Missing keys stay. Kept for later engines too.
+     * intake?: 'stock' | 'cold-air' }. Missing keys stay. Kept for later engines too.
      */
     setParts(next) {
       if (!next || typeof next !== 'object') return;
-      for (const k of ['turbo', 'intake', 'flutter']) if (k in next) parts[k] = next[k];
+      for (const k of ['turbo', 'intake']) if (k in next) parts[k] = next[k];
       engine?.setParts?.(parts);
     },
 

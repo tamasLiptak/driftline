@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { roundBox } from './shell.js';
 import { proSweep } from './solids.js';
-import { doorSkin, footWalls, gearBoot, ownParts, pedals, smooth, speaker, vent } from './cockpitParts.js';
+import { doorSkin, footWalls, gearBoot, nitroButtons, ownParts, pedals, smooth, speaker, vent, withStick } from './cockpitParts.js';
 
 const ORANGE = '#ff8a2a';
 
@@ -125,12 +125,12 @@ export function muscleCabin({ B, seat, gauge, faceH, wide, uv, seam, surface, gl
   B.panel.add(uv(roundBox(0.142, 0.008, 0.175, 0.0035, 2).translate(0, g0.y, g0.z + 0.004)));
   B.metal.add(frameTube(0.104, 0.12, 0.028, 0.0036).rotateX(Math.PI / 2).translate(g0.x, g0.y + 0.0045, g0.z));
   gearBoot(B, uv, new THREE.Vector3(g0.x, g0.y + 0.003, g0.z), { width: 0.036, height: 0.088 });
-  B.metal.add(new THREE.CylinderGeometry(0.0075, 0.009, 0.075, 16).rotateX(-0.2).translate(g0.x, g0.y + 0.125, g0.z - 0.024));
-  B.metal.add(proSweep(13, 20, (i, j) => { // T-handle: a bar that swells in the middle
+  B.metal.add(withStick(new THREE.CylinderGeometry(0.0075, 0.009, 0.075, 16).rotateX(-0.2).translate(g0.x, g0.y + 0.125, g0.z - 0.024)));
+  B.metal.add(withStick(proSweep(13, 20, (i, j) => { // T-handle: a bar that swells in the middle
     const t = i / 12 * 2 - 1, r = 0.0135 * Math.sqrt(Math.max(0.02, 1 - Math.abs(t) ** 9)) * (1 + 0.22 * (1 - t * t)), a = j / 20 * Math.PI * 2;
     return [g0.x + t * 0.042, g0.y + 0.17 + Math.sin(a) * r, g0.z - 0.033 + Math.cos(a) * r * 1.15];
-  }));
-  B.accent.add(new THREE.CylinderGeometry(0.006, 0.006, 0.004, 20).rotateZ(Math.PI / 2).translate(g0.x + 0.042, g0.y + 0.17, g0.z - 0.033));
+  })));
+  B.accent.add(withStick(new THREE.CylinderGeometry(0.006, 0.006, 0.004, 20).rotateZ(Math.PI / 2).translate(g0.x + 0.042, g0.y + 0.17, g0.z - 0.033)));
   for (const k of [0, 1]) {
     const z = seatZ + 0.425 - k * 0.095;
     B.dark.add(new THREE.CylinderGeometry(0.036, 0.034, 0.003, 36).translate(-0.04, yTop + 0.0015, z));
@@ -161,7 +161,7 @@ export function muscleCabin({ B, seat, gauge, faceH, wide, uv, seam, surface, gl
     B.metal.add(new THREE.TorusGeometry(0.0755, 0.0036, 8, 48).rotateY(Math.PI / 2).translate(sx - s * 0.002, y(0.25), sz));
   }
   footWalls(B, uv, { top: T - 0.11, floor, side, z: zF + 0.17 });
-  return { ...own, update() {} };
+  return { ...own, stick: { foot: g0, knob: new THREE.Vector3(g0.x, g0.y + 0.17, g0.z - 0.033), pose: 'tee' }, update() {} };
 }
 
 /** Steering wheel in mount space (as gtWheel): thick rim, a round-cornered pad in a metal ring, a forked metal lower spoke. */
@@ -179,6 +179,7 @@ export function muscleWheel(W, { rim, tube, dish }) {
     W.spoke.add(proSweep(8, 4, (i, j) => { const t = 0.36 + 0.42 * i / 7, e = 3 * t * t - 2 * t ** 3, q = [[-0.023, -0.0078], [0.023, -0.0078], [0.023, -0.0102], [-0.023, -0.0102]][j]; return new THREE.Vector3(r0 + L * t, q[0] * (1 - 0.3 * t), zPad * (1 - e) + q[1]).applyAxisAngle(axis, a).toArray(); }));
     for (const k of [-1, 1]) W.dark.add(proSweep(5, 4, (i, j) => { const t = 0.42 + 0.3 * i / 4, e = 3 * t * t - 2 * t ** 3, q = [[-0.0055, -0.01], [0.0055, -0.01], [0.0055, -0.0122], [-0.0055, -0.0122]][j]; return new THREE.Vector3(r0 + L * t, q[0] + k * 0.0078, zPad * (1 - e) + q[1]).applyAxisAngle(axis, a).toArray(); }));
   }
+  nitroButtons(W, { arm: 'dark', foot: [0.112, 0.018, 0.008], wide: 0.022, neck: 0.013, thick: 0.009, trim: 'spoke' });
   for (const s of [1, -1]) arm(W.spoke, -Math.PI / 2, 0.0085, 0.0125, s * 0.0255, 0.05);
   // Pad: a wide rounded shape, domed, with a metal ring laid into its edge.
   const edge = (a) => { const q = Math.cos(a), s = Math.sin(a); return 1 / (Math.abs(q / 0.068) ** 3.2 + Math.abs(s / (s > 0 ? 0.044 : 0.055)) ** 3.2) ** (1 / 3.2); };

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { roundBox } from './shell.js';
 import { proSweep } from './solids.js';
-import { doorSkin, footWalls, gearBoot, ownParts, pedals, smooth, speaker, vent } from './cockpitParts.js';
+import { doorSkin, footWalls, gearBoot, nitroButtons, ownParts, pedals, smooth, speaker, vent, withStick } from './cockpitParts.js';
 
 /** Radio with slider heater controls below it. Colour left, lit parts right. */
 function stackPicture() {
@@ -114,11 +114,12 @@ export function retroCabin({ B, seat, gauge, faceW, faceH, wide, uv, seam, surfa
   B.dash.add(uv(proSweep(12, ring.length, (i, j) => { const t = i / 11; return [ring[j][0] * (1 - 0.1 * t), yTop + ring[j][1] - 0.03 * smooth(0.45, 0.62, t), z0 + (z1 - z0) * t]; })));
   const g0 = new THREE.Vector3(-0.034, yTop + 0.002, seatZ + 0.6);
   B.panel.add(uv(roundBox(0.118, 0.008, 0.16, 0.003, 1).translate(g0.x, g0.y, g0.z)));
-  for (let k = 0; k < 4; k++) { const r = 0.047 - k * 0.0085; B.dark.add(roundBox(r * 2, 0.013, r * 2, 0.006, 2).translate(g0.x, g0.y + 0.009 + k * 0.011, g0.z - k * 0.003)); } // bellows
-  gearBoot(B, uv, new THREE.Vector3(g0.x, g0.y + 0.044, g0.z - 0.01), { bucket: 'dark', width: 0.01, height: 0.04, pleats: 4 });
-  B.metal.add(new THREE.CylinderGeometry(0.0055, 0.0065, 0.15, 12).rotateX(-0.2).translate(g0.x, g0.y + 0.135, g0.z - 0.03));
-  B.dark.add(new THREE.LatheGeometry([[0.0001, 0.044], [0.013, 0.043], [0.0215, 0.035], [0.0245, 0.023], [0.0215, 0.01], [0.012, 0.001], [0.008, 0]].reverse().map(([r, y]) => new THREE.Vector2(r, y)), 28).rotateX(-0.2).translate(g0.x, g0.y + 0.203, g0.z - 0.044));
-  B.mirror.add(new THREE.CylinderGeometry(0.0115, 0.0115, 0.002, 24).rotateX(-0.2).translate(g0.x, g0.y + 0.2465, g0.z - 0.053));
+  const follow = (y) => smooth(0.004, 0.08, y - g0.y); // from the plate to the top of the boot
+  for (let k = 0; k < 4; k++) { const r = 0.047 - k * 0.0085; B.dark.add(withStick(roundBox(r * 2, 0.013, r * 2, 0.006, 2).translate(g0.x, g0.y + 0.009 + k * 0.011, g0.z - k * 0.003), follow)); } // bellows
+  gearBoot(B, uv, new THREE.Vector3(g0.x, g0.y + 0.044, g0.z - 0.01), { bucket: 'dark', width: 0.01, height: 0.04, pleats: 4, share: (t) => follow(g0.y + 0.044 + 0.04 * t) });
+  B.metal.add(withStick(new THREE.CylinderGeometry(0.0055, 0.0065, 0.15, 12).rotateX(-0.2).translate(g0.x, g0.y + 0.135, g0.z - 0.03)));
+  B.dark.add(withStick(new THREE.LatheGeometry([[0.0001, 0.044], [0.013, 0.043], [0.0215, 0.035], [0.0245, 0.023], [0.0215, 0.01], [0.012, 0.001], [0.008, 0]].reverse().map(([r, y]) => new THREE.Vector2(r, y)), 28).rotateX(-0.2).translate(g0.x, g0.y + 0.203, g0.z - 0.044)));
+  B.mirror.add(withStick(new THREE.CylinderGeometry(0.0115, 0.0115, 0.002, 24).rotateX(-0.2).translate(g0.x, g0.y + 0.2465, g0.z - 0.053)));
   B.dark.add(uv(roundBox(0.062, 0.03, 0.15, 0.008, 2).translate(pivot.x - 0.012, pivot.y - 0.004, pivot.z)));
   B.dark.add(roundBox(0.1, 0.012, 0.13, 0.004, 1).translate(0, yTop - 0.027, seatZ + 0.16));
   B.metal.add(roundBox(0.09, 0.003, 0.12, 0.001, 1).translate(0, yTop - 0.0215, seatZ + 0.16));
@@ -148,7 +149,7 @@ export function retroCabin({ B, seat, gauge, faceW, faceH, wide, uv, seam, surfa
     speaker(B, s, x(0.24, zF - 0.17, 0.004), y(0.26), zF - 0.17, 0.062);
   }
   footWalls(B, uv, { top: T - 0.11, floor, side, z: zF + 0.17 });
-  return { ...own, update() {} };
+  return { ...own, stick: { foot: g0, knob: new THREE.Vector3(g0.x, g0.y + 0.226, g0.z - 0.0487), pose: 'knob' }, update() {} };
 }
 
 /** Steering wheel in mount space (as gtWheel): thin round rim, three flat spokes and a big angular pad. */
@@ -162,6 +163,7 @@ export function retroWheel(W, { rim, tube, dish }) {
     const slot = [[-0.45, -0.0078], [0.45, -0.0078], [0.45, -0.0095], [-0.45, -0.0095]];
     W.spoke.add(proSweep(6, 4, (i, j) => at(0.5 + 0.34 * i / 5, ...slot[j])));
   }
+  nitroButtons(W, { arm: 'dark', foot: [0.112, 0, 0.006], wide: 0.021, neck: 0.0115, thick: 0.007, square: 1 });
   // Pad: six corners, wide at the top, with a bevel all round.
   const P = [[0.05, 0.042], [0.075, 0.012], [0.04, -0.056], [-0.04, -0.056], [-0.075, 0.012], [-0.05, 0.042]], M = P.length;
   const point = (j, k, depth) => { const q = P[j % M], l = Math.hypot(...q); return [q[0] * (1 - k / l), q[1] * (1 - k / l), depth]; };

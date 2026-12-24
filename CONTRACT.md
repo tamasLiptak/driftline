@@ -142,29 +142,46 @@ The clock starts when the car first crosses the start line.
 ## View: `js/car/carView.js`, `js/world/world.js`, `js/fx/*.js`
 
 ```js
-export function createCarView(scene, spec, opts?: { color?: string }): {
-  group, eye: {x,y,z} /* driver's eye, car space */, update(car, dt), setVisible(v),
-  setView(mode) /* fits cabin, lining, arms and gauges to the camera */, setHoodView(on) /* old name */, dispose(),
+export function createCarView(scene, spec, opts?: { color?: string, driver?: boolean /* default true; false: empty car, garage and car photos */ }): {
+  group, eye: {x,y,z} /* driver's eye, car space */, update(car, dt), setVisible(v), cockpit, figure /* driver from outside, or null */,
+  setView(mode) /* fits cabin, lining, arms and gauges to the camera; the driver is seen in every view but 'cockpit' and 'hood' */, setHoodView(on) /* old name */, dispose(),
   flare(intensity 0..1) /* one pop flame on every tip */, resetFx() /* clears flames and embers */,
   compile(renderer, camera) /* flame shaders up front; main.js calls it once per new view */ };
-// js/car/flames.js: layered nitro (blue, shock diamonds) and pop (orange) flames, 24 embers per car, one PointLight per car
+// js/car/flames.js: ray-marched nitro jet (blue, shock diamonds) and pop fireballs (orange), 40 embers per car, one PointLight per car
 // that always exists (intensity 0 when idle, so the light count never changes). Hidden in the cockpit view.
-export function createFlames(tips, parent, { light = true } = {}): { update(dt, nitroPower), flare(intensity), reset(),
+export function createFlames(tips, parent, { light = true } = {}): { update(dt, nitroPower, rpm = 0.75 /* 0..1, flicker */), flare(intensity, first), reset(),
   compile(renderer, camera), dispose(), light, pools, setHidden(on), setTips(tips) };
 // setTips: new pipe positions (garage exhaust): one flame per tip, old flame materials disposed, the one light moves
 // between the pipes. pools.bursts = the number of tips.
 export function flameLook(kind: 'nitro'|'pop', t): { length, width, glow, core, edge };
-// js/car/backfire.js: exhaust pops after a throttle lift; one event drives the flame and the bang.
-export function createBackfire(spec, seed = 1): { update(car, dt): Array<{ kind: 'pop', intensity }>, reset() };
+// js/car/backfire.js: exhaust pops after a throttle lift, at the limiter and at a hard upshift; one event drives the flame and the bang.
+export function createBackfire(spec, seed = 1): { update(car, dt): Array<{ kind: 'pop', intensity, first, cause: 'lift'|'limiter'|'shift' }>, reset() };
+// js/car/mirrors.js: one wide picture of what is behind the car, shared by the rear-view and both door mirrors of the cockpit view.
+// tierSettings().mirror = { width, every } or null (Low, Medium): the glass then shows a still road, hills and sky in the scene's colours.
+export function createMirrors(renderer, settings): { texture, crop(name, aspect?), update(scene, car, dt), dispose() } | null;
+export function showMirrors(group, mirrors | null): void;   // main.js: on a view change and after a world is loaded
+// scene.userData.smoke.userData.seenFrom(camera) (js/fx/smoke.js) gives the smoke for the camera that looks back.
+// js/car/wear.js: what a run does to a car's looks, every value 0..1, pure numbers. The views pass brakes to the wheels and dust, soil and
+// wet to the paint (carView.js: view.road = world.look, resetFx() cleans; remote.js: update(net, camera, dt, look)). Other cars of one
+// look share a paint and so its dirt; brake heat is per wheel.
+export function createWear(): { update(car, dt, road?: { wet, rain }), reset(), brakes: Float32Array(4), dust, soil, wet };
 // js/fx/nitro.js: nitro envelope (distortion amount) and moments for the nitro sounds. A gap under REIGNITE_GAP (0.6 s)
 // resumes without a new kick; running dry while the key is held is 'empty'.
 export function createNitro(): { update(firing, held, bar, dt): { amount 0..1, moment: null|'start'|'resume'|'end'|'empty' }, reset() };
-// js/car/carPaint.js: createCarPaint({ map, relief }) → MeshPhysicalMaterial with metal flakes and panel relief;
-// userData.setColor(hex), userData.open(box | null) leaves out the skin under the glass (box in body space: seat.open).
+// js/car/carPaint.js: createCarPaint({ map, gaps, design }) → MeshPhysicalMaterial: finishes, panel gaps, carbon bonnet and dirt in one
+// program, all by uniforms. userData: setColor(hex), setFinish('gloss'|'matte'|'pearl'), setDirt(dust, soil, wet) each 0..1 (0 = clean),
+// open(box | null) leaves out the skin under the glass (box in body space: seat.open, its front corners cut off at the pillars: slant), setBonnet(open) leaves out the bonnet (garage),
+// setCarbonBonnet(on), dirt = { uDirt, uDirtCar } for other parts. createCarbon(dirt?) → bare carbon for wings and lips.
+// applyDirt(material, uniforms), before its first compile: parts in body space take paint.userData.dirt, wheels
+// { ...dirtUniforms(), uDirt: paint.userData.dirt.uDirt } (evenly dirty); setDirt of the paint then drives them all.
+// js/car/paint.js: gapLines(body, id) → { on: 'flank'|'top', pts, bonnet }[] in metres; gapField(body, id) → DataTexture in the layout of
+// the paint map: red = mm to the nearest gap (128 = on it, 127 steps = GAP_RANGE), green = inside the bonnet, blue = the distance
+// without a sign. One per car id, shared by all its models: nobody disposes it.
 // js/car/cockpitGt.js, cockpitRetro.js, cockpitMuscle.js: the cabins of the Raijin, the Kaido and the Brawler, chosen by
 // STYLE[id].cabin ('gt' | 'retro' | 'muscle') in cockpit.js; shared parts in cockpitParts.js, seats in seats.js (LOOKS).
 // gtCabin(), retroCabin() and muscleCabin() return { group, update(car), geos, mats, textures };
-// the owner disposes the last three. Remote cars get the seats but no dash, and their skin stays closed.
+// the owner disposes the last three. Remote cars get the seats, a driver with a steering wheel and
+// the lining of the body for door cards, but no dash; their skin is open under the glass, as the player's.
 // js/car/stance.js: pure data. The view lowers the body by drop, pushes each wheel out by spacer and tilts it by
 // camber (front, rear). A bump stop lifts body and eye when a tire would rise more than 12 mm into its arch.
 export const STANCE: { [carId]: { drop: number /* m */, spacer: [front, rear] /* m per side */, camber: [front, rear] /* rad */ } };
@@ -216,7 +233,7 @@ export function createAudio(opts?: { context?: BaseAudioContext /* offline tests
   pop(intensity 0..1),              // one exhaust pop (from js/car/backfire.js); no-op before unlock or without an engine
   nitro(moment: 'start'|'resume'|'end'|'empty'),          // nitro sounds (from js/fx/nitro.js); the burn loop follows car.boosting
   setView(kind: 'outside'|'cockpit'),                     // interior sound, 150 ms crossfade; remembered before unlock()
-  setParts({ turbo?: boolean, intake?: 'stock'|'cold-air', flutter?: boolean }),  // prepared engine parts, off by default
+  setParts({ turbo?: boolean, intake?: 'stock'|'cold-air' }),  // prepared engine parts, off by default
   loaded(): Promise<{[key]: AudioBuffer}>,                 // the recordings that loaded ({} before unlock() or if none did)
   debug: { graph, habit, env, counts } };                  // debug and offline tests only
 
@@ -230,7 +247,7 @@ Everything is a safe no-op before `unlock()`.
 
 Engine voice (`js/audio/engine.js`, used by audio.js): `createEngineVoice(ac, dest, noise, spec /* .parts optional */, samples = {}) -> { update(car, dt), stop(), setSamples(samples), pop(intensity), setParts(parts) }`.
 It no longer schedules lift-off pops itself: they come from `js/car/backfire.js` through `audio.pop`. Shifts and the limiter only tick quietly.
-While `car.boosting` the engine is 2-3 dB louder and rougher. Turbo (spool whine, blow-off, optional flutter) and cold-air intake are built only when fitted.
+While `car.boosting` the engine is 2-3 dB louder and rougher. Turbo (spool whine, blow-off, flutter on a lift and at an upshift) and cold-air intake are built only when fitted.
 The four-cylinder voice adds the recorded `samples.engineFour` loop (playbackRate = rpm / 5220), faded in from 3500 to 4800 rpm.
 The straight six plays `sixIdle`, `sixLow`, `sixMid` and `sixHigh` (757, 1400, 3550 and 6000 rpm) over its whole range: `sixLayers(rpm)` crossfades
 neighbours at equal power, `sixMix(rpm, load)` sets recordings against synth. All four start together on the same firing phase and are
@@ -239,7 +256,7 @@ An entry with `loop: [start, end]` (seconds) is already seamless between these p
 
 Recordings (`js/audio/samples.js`, files in `audio/`, credits in `audio/CREDITS.md`):
 `loadSamples(ac)` fetches and decodes `SAMPLES` (`engineFour`, `sixIdle`, `sixLow`, `sixMid`, `sixHigh`, `tireSqueal`, `tireSqueal2`, `nitroIgnite`, `nitroGas`, `nitroFlame`, `nitroBang`, `nitroEnd`,
-`handbrake`, `shifter`, `thud`, `fireRoar`, `rainLight`, `rainHeavy`, `thunder`, `splash1`-`splash3`) once after unlock; a file
+`handbrake`, `shifter`, `thud`, `fireRoar`, `exhaustBang`, `exhaustCrack`, `exhaustCrackle`, `turboBeat`, `rainLight`, `rainHeavy`, `thunder`, `splash1`-`splash3`) once after unlock; a file
 that fails to load is just missing and the synthesized sound plays alone. The engine gets them through
 `createEngineVoice(ac, dest, noise, spec, samples)` and, when loading finishes later, `voice.setSamples(samples)`.
 
@@ -346,15 +363,70 @@ view.setBeamShadow(px: number): void     // shadow map of the headlights, 0 = no
 view.beam: { position, direction, right: Vector3, color: Color, power: number }    // world space, power 0 when off
 view.update(car, dt)                     // unchanged; hands now follow js/car/steeringHands.js
 
+/** Driver's arms: js/car/arm.js (glove and jacket sleeve, two draw calls per arm; plain arms of hands.js if a file is missing) */
+export async function loadArms(read?): Promise<boolean>   // once, behind the loading screen; main.js waits at most 4 s
+export function createArm(side, carId, light, shade): { mesh, rig, pose(shoulder, frame, open, grasp?), dispose() }
+//   grasp: { pose: 'rim'|'lever'|'knob'|'button'|'relaxed', amount: 0..1, turn?: rad the hand is tipped on the rim (mixes in 'rimTop') }
+// models/glove.bin, models/sleeve.bin (js/car/skinFile.js encodeSkin/decodeSkin) and textures/glove-*.webp, sleeve-*.webp are made by
+// node dev/hands/glove.mjs and node dev/hands/sleeve.mjs; dev/hands.html shows the glove. The LEFT hand is stored, the right one is mirrored.
+
 /** Steering hands: js/car/steeringHands.js (pure, no three.js) */
 export const WHEEL_RATIO = 7.5;          // wheel angle = steerAngle * 7.5
+export const LEVER_AT = 0.5;             // right.lever from here on: closed hand at the grip, the handbrake turns with it
 export function createSteeringHands(): {
-  update(wheel /* rad, + = clockwise as seen by the driver */, handbrake /* 0..1 pull */, dt): void,
-  left:  HandState, right: HandState
-}
+  update(wheel /* rad, + = clockwise as seen by the driver */, handbrake /* 0..1 pull */, dt,
+    more? /* { gear: -1|1.., boost: 0..1, calm: 0..1 (driverMotion) }, all optional; pass one reused object */): void,
+  reset(wheel = 0, gear?): void,         // new run: both hands on the rim, the stick in its gate, nothing goes on moving; no gear: the next update places the stick
+  left:  HandState, right: HandState,
+  stick: { x: -1..1, y: -1..1 }          // gear lever: x across the gates (-1 = 1 and 2, 0 = 3 and 4, 1 = 5 and R; + = passenger),
+}                                        // y along them (1 = forward: 1, 3, 5; -1 = back: 2, 4, R); 0, 0 = neutral or no gear known
 /** HandState */
-{ grip /* rad on the rim, 0 = 12 o'clock, + = clockwise, in WORLD wheel space */,
-  attached: boolean, open: 0..1 /* fingers */, moving: 0..1 /* regrip progress, 0 = idle */, onLever: boolean }
+{ grip /* rad on the rim, 0 = 12 o'clock, + = clockwise, in WORLD wheel space */, offset /* grip - wheel */,
+  attached: boolean, open: 0..1 /* fingers; 0.6 in the air, 0.5 loose round the spinning rim */,
+  moving: 0..1 /* regrip progress, 0 = idle */, lift: 0..1 /* off the rim */, onLever: boolean,
+  mode: 'held'|'move'|'free'|'lever'|'shift',   // free: the rim runs through the loose hand, which stays at it (lift 0)
+  lever: 0..1, knob: 0..1,                      // right hand only: 0 = on the wheel, 1 = lever pulled / hand on the knob
+  button: 0..1 /* this thumb presses the nitro button on its upper spoke */,
+  rest: 0..1 /* phase of one idle finger play, flat at both ends; wraps 1 -> 0 */ }
+// Order: handbrake, steering, gear change, nitro, idle. Gear change: 0.24 s to the knob, stick 0.10 s (+ 0.04 s per gate across), wait 0.35 s
+// (0.6 s after a downshift), 0.26 s back. The stick always arrives; it moves alone when |wheel| > 1 rad, the wheel is fast, the left hand does not
+// hold or the handbrake is pulled. Nitro: one thumb, left one first, only within 0.2 rad of its home place on the wheel and |wheel| < 0.6 rad.
+// Fingers first: a hand leaves rim, knob or handbrake with open fingers and closes them when it is there: open >= 0.5 whenever lift > 0.05,
+// >= 0.45 for knob 0.02..0.97 and lever 0.02..0.43. Regrip 0.14..0.19 s. Handbrake: the hand has closed on it after 0.24 s, then 0.12 s of pull;
+// 0.12 s and 0.24 s back. The way (lever 0..0.5) and the pull (0.5..1) are two moves, each with a soft start and end. A tap ends in a full pull
+// if the hand was half way there, else the hand turns round. Only the picture: the car brakes at once.
+// Place, speed and acceleration of knob and lever have no step; the frame rate does not change the path (steps of at most 1/240 s).
+
+/** Driver's body: js/car/driverMotion.js (pure, no three.js) */
+export function createDriverMotion(): {
+  update(car /* CarState or a drawn copy (applyFrame); missing fields = 0 */, dt /* 0 freezes */): void, reset(): void,
+  sway: { x, y, z },            // m, shoulders in body space (+x left, +y up, +z forward): |x| < 0.03, |y| < 0.015, z -0.01..0.025
+  elbow: { left, right },       // rad, + = away from the body, |v| < 0.2
+  hand: { x, y, z },            // m, shake of the rim and the hands on it, length < 0.003
+  tight: 0..1,                  // how firmly the hands grip
+  calm: 0..1                    // 1 = straight or standing with nothing to do
+}
+// Forces come from the change of car.vel between frames, along car.left/up/forward. A jump of car.pos (start), a car that stands from one frame to the next
+// (put back on the road) or a frame over 0.25 s pushes nothing. reset(): the driver sits still at once.
+
+/** Controls of a car: js/car/controls.js. One state of what the driver does; the cockpit makes it, the driver seen from outside shares it. */
+export function createControls(spec): { hands /* createSteeringHands */, motion /* createDriverMotion */, turn /* rad, drawn wheel */, brake /* rad about x, the drawn lever: 0.25 at rest, -0.38 pulled */,
+  update(car, dt), reset() };
+export function stickOf(carId, seat): { knob, pivot, pose }   // gear lever of a car without a cockpit (at most 4 mm beside the drawn one)
+export function stickAt({ foot, knob, pose }), leanStick(stick, at, out), brakePivot(seat), brakeGrip();   // TILT, BRAKE_LEN
+// cockpit.controls: these of the own car. cockpit.update(car, dt) always turns the wheel, levers and shake; arms, dials and trim only in the cockpit view.
+// js/car/driverHands.js: options makeArm (default createArm) and shoulders ([left, right] at rest), so that it also moves the limbs of the figure.
+
+/** Driver seen from outside: js/car/driverFigure.js */
+export function createDriverFigure(carId, seat, spec, { wheel = false /* a plain steering wheel, for cars without a cockpit */, controls /* default: its own */ } = {}):
+  { mesh /* one skinned mesh, body space */, bones, update(car, dt), setVisible(on), reset(), dispose() };
+// mesh.visible = false: update() does nothing. In the first frame after that he sits as if he had moved all the time (shared controls), or starts
+// afresh (his own). Shared controls are updated by their owner BEFORE the figure. seat: an object of its own per car ({ ...model.seat }): the light
+// in the cabin follows it. Shape: js/car/driverShape.js createDriverMesh(); geometry and pictures are shared per car id and stay, skeleton and
+// material are per car, one program ('driver'), built in warmUp(). No shadow. Not in the garage, the ghost car, or the photos (dev/photos.mjs --driver).
+/** Where he looks: js/car/driverLook.js (pure, no three.js) */
+export function createDriverLook(): { update(car, dt /* 0 freezes */), reset(), yaw /* rad, + = left, |yaw| < 1.2 */, pitch /* + = down */, roll /* + = to the right */ };
+// Toward the way the car travels, ahead of it when a slide builds up, a little to where the front wheels point; over the shoulder in reverse; ahead at a standstill.
 
 /** Menu: js/ui/menu.js */
 export function createMenu(root, {
@@ -491,14 +563,16 @@ Spec `docs/superpowers/specs/2026-12-17-garage-design.md`, plan `docs/superpower
 ```js
 // Build = { paint: 0..11, livery: boolean, wheel: 'stock'|'six'|'split'|'mesh'|'dish', wheelColor: 0..2,
 //           wing, front, bonnet, exhaust: body part ids per car (BODY_PARTS), 'stock' first = today's car,
+//           finish: 'gloss'|'matte'|'pearl', carbonWing, carbonFront, carbonBonnet: boolean (look only),
 //           turbo: boolean, intake: 'stock'|'cold-air', suspension: 'stock'|'coilover', tires: 'street'|'grip'|'drift' }
 CAR_IDS, PAINTS /* 13 {id,name,hex} */, DEFAULT_PAINT /* per car */, WHEELS, WHEEL_NAMES, WHEEL_COLORS /* 3 */,
-INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BUILD_KEYS, PERFORMANCE_KEYS
+FINISHES, FINISH_NAMES, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BUILD_KEYS, PERFORMANCE_KEYS
 BODY_SLOTS /* wing, front, bonnet, exhaust */, BODY_PARTS /* slot -> carId -> ids */, BODY_NAMES /* slot -> id -> label */
 bodyParts(slot, carId) -> string[]           // three per car and slot, 'stock' first
 bodyOf(build) -> { wing, front, bonnet, exhaust } // 'stock' where missing; body parts are look only: not in
                                              // PERFORMANCE_KEYS, no effect on physics, sound or record class
-defaultBuild(carId) -> Build                 // today's look and parts
+finishOf(build) -> { finish, carbonWing, carbonFront, carbonBonnet } // gloss and no carbon where missing
+defaultBuild(carId) -> Build                 // today's look and parts, livery off
 cleanBuild(carId, raw) -> Build              // field by field, never throws
 isStock(build) -> boolean                    // no performance part (the look does not count)
 recordClass(build) -> 'stock'|'tuned'
@@ -521,17 +595,27 @@ within each checked build (stock, full grip, full drift, drift tires), arcade, e
 
 ```js
 createCarView(scene, spec, { build?, color? })  // build wins
-carView.setLook(build, carSpec?) -> boolean     // paint, livery, wheels, coilover drop; carSpec = the spec the car drives
+carView.setLook(build, carSpec?) -> boolean     // paint, finish, carbon, livery, wheels, coilover drop; carSpec = the spec the car drives
                                                 // with (its restHeight places the body); false when nothing changed
 carView.look, carView.wheels
 COILOVER_DROP = 0.015                           // carView.js: extra body drop with the coilover
 createWheels(design, id, { wheel, wheelColor }) // wheels.js; wheelSet.setLook(look) -> boolean, swaps geometry in place
 WHEEL_PRESETS, wheelStyle(id, look), rimGeometry(design, style)
 paintTexture(body, id, color, livery = true), repaintTexture(tex, body, id, color, livery), paintLayers(id, livery)
-buildModel(spec, color, livery = true, parts?)  // model.setPaint(hex, livery) -> boolean; model.sticker (hidden with livery off)
+buildModel(spec, color, livery = false, parts?) // model.setPaint(hex, livery, finish?) -> boolean; model.carbon (mesh, hidden when empty); model.sticker (hidden with livery off)
                                                 // parts = a build (bodyOf); stock parts build the same mesh as no parts
 model.setParts(build) -> boolean                // rebuilds the geometry of every bucket into the same meshes and materials;
                                                 // false when the body parts did not change. model.parts, model.tips (pipe ends)
+// Shape of a car: DESIGNS[id] (js/car/designs.js), built by js/car/shell.js. Optional fields for a sculpted body; without them the
+// result is bit-identical to before:
+//   stations: [{ z, side }]                       flank profiles along the car, blended between
+//   creases: [{ on: 'flank'|'top', line: [[z, y or x]], depth, sharp, name?, width?, fade? }]   folds in the skin
+//   archLip: { width, turn, lift? }               the edge of a wheel opening, turned inward
+//   cabin.openings { screen, rear, side }, cabin.post, cabin.ditch   windows cut into one closed shell: buildGlasshouse(body, cabin)
+//                                                 (js/car/glasshouse.js), same result as buildCabin plus height
+// Outside parts of a car: BUILD[id] in js/car/model.js, the Raijin's in js/car/bodyRaijin.js, shared builders in js/car/bodyParts.js.
+// The glass of the door mirrors is a mesh named mirrorGlass, uv 0..1 per glass, upright.
+// What lies in the bonnet besides paint (louvre wells, washer jets) is a mesh named bonnetParts; empty and hidden on cars without it.
 // carView.setLook also swaps body parts and moves the flames (flames.setTips); ghostView.setLook swaps them too.
 createShowroom(renderer, specs, { colors?, post })
 showroom.show(carId, dir = 1, build?), showroom.setLook(build)
@@ -591,7 +675,9 @@ createMenu(root, { ...,
   garage: { ..., focus?(part) } })                  // the garage zooms the turntable camera to the part being changed
 // The garage is also a title tile; back returns to where it came from. A "Car" row switches the car in the garage.
 // Q/E (and the bumpers) switch the mode on the tracks screen and the tile in the garage.
-showroom.focus(part)   // 'overview' | 'paint' | 'wheel' | 'suspension' | 'engine' | 'rear' | 'front' | 'exhaust': the table stops and turns,
+showroom.focus(part)   // 'overview' | 'paint' | 'wheel' | 'suspension' | 'engine' | 'bonnet' | 'rear' | 'front' | 'exhaust': the table stops and turns,
+                       // 'engine' opens the bonnet on the engine (js/car/engineBay.js, engines in js/car/engines/<car>.js); any other part or car and
+                       // pause() shuts and frees it. A car without an engine file keeps its bonnet shut.
                        // the camera eases there in 0.6 s (cut with reduced motion); 'overview' spins again
 showroom.focused       // the current part
 save.get().volume      // 0..1, default 0.8; main.js applies it with audio.setVolume
@@ -672,7 +758,7 @@ createNetClient({ url }) -> { connect(), create(o), join(o), sendState(frame, dr
   on(type, fn) -> off, id, code, track, host, players: Map, frameAt(id, out) -> bool, drifting(id), connected, serverNow() }
 // create/join reject after REQUEST_TIMEOUT (10 s) with code 'closed'; drifting(id) is false once its newest state is DRIFT_STALE (500 ms) old
 // js/net/remote.js
-// one shared model per car and look (paint, livery, wheels, the four body parts); a look change builds the new one, frees the old
+// one shared model per car and look (paint, finish, carbon, livery, wheels, the four body parts); a look change builds the new one, frees the old
 createRemoteCars(scene, overlay) -> { sync(players, selfId), update(net, camera, dt), dispose(), count }
 // js/game/tandem.js
 createTandem(track) -> { reset(), update(car, drift, others, dt) -> points, active, partner, gap }
@@ -849,6 +935,9 @@ Spec `docs/superpowers/specs/2026-12-23-graphics-look-design.md`. Where it diffe
 //   world.lamps = [{ x, y, z, street?, power? }] (lit ones only), world.flashLevel 0..1.5, view.spotLight = the light of the headlights.
 // js/menu/hall.js: createHall(renderer) -> { step() (once per frame; draw only after it returned true), group, environment, lamps, turn(yaw), place(slot, footprint|null), mirror(scene, camera, { scale,
 //   taps }), reflectIn(root), warm(scene), dispose }; hallPlan() (pure): what stands where. Its light is baked when the garage first opens.
+// js/net/remote.js: every record has figure (js/car/driverFigure.js), hidden and at rest beyond DRIVER_DISTANCE = 90 m, back within DRIVER_BACK = 85 m
+// (the other small parts: DETAIL_DISTANCE = 25 m; chrome, mirrors, small lamps: FAR_DISTANCE = 50 m; cabin shell, lining and underbody, which close
+// the view through the open skin under the glass: SHUT_DISTANCE = 160 m). Cars of one look share the light in the cabin: that of the car nearest to the camera.
 // js/net/remote.js: remotes.setHeadlights(on): glow of the head lamps. Their body shell throws a shadow in the own headlights.
 // js/menu/attract.js: on a road narrower than 13 m the title camera stays between the rails.
 ```

@@ -21,6 +21,13 @@ export const PAINTS = Object.freeze([
   { id: 'night-blue', name: 'Night Blue', hex: '#0f1f57' }, // builds store the index: new colours go at the end
 ]);
 
+/** How the paint is laid on. Uniforms of one shader (js/car/carPaint.js): changing it compiles nothing. */
+export const FINISHES = Object.freeze(['gloss', 'matte', 'pearl']);
+export const FINISH_NAMES = Object.freeze({ gloss: 'Gloss', matte: 'Matte', pearl: 'Pearl' });
+
+/** Parts that can be bare carbon instead of paint or black trim, one by one. */
+export const CARBON_KEYS = Object.freeze(['carbonWing', 'carbonFront', 'carbonBonnet']);
+
 /** Each car's own default paint (today's colour). */
 export const DEFAULT_PAINT = Object.freeze({ kaido86: 0, brawlerV8: 1, raijinGt: 12 });
 
@@ -70,16 +77,18 @@ export const PART_NAMES = Object.freeze({
 });
 
 /**
- * @typedef {{ paint: number, livery: boolean, wheel: string, wheelColor: number,
- *   wing: string, front: string, bonnet: string, exhaust: string, turbo: boolean,
+ * @typedef {{ paint: number, finish: 'gloss'|'matte'|'pearl', livery: boolean, wheel: string, wheelColor: number,
+ *   wing: string, front: string, bonnet: string, exhaust: string,
+ *   carbonWing: boolean, carbonFront: boolean, carbonBonnet: boolean, turbo: boolean,
  *   intake: 'stock'|'cold-air', suspension: 'stock'|'coilover', tires: 'street'|'grip'|'drift' }} Build
  */
 
-/** Today's look and performance of a car. @returns {Build} */
+/** Factory look and performance of a car: clean paint without stickers, stock parts. @returns {Build} */
 export function defaultBuild(carId) {
   return {
-    paint: DEFAULT_PAINT[carId] ?? 0, livery: true, wheel: 'stock', wheelColor: 0,
+    paint: DEFAULT_PAINT[carId] ?? 0, finish: 'gloss', livery: false, wheel: 'stock', wheelColor: 0,
     wing: 'stock', front: 'stock', bonnet: 'stock', exhaust: 'stock',
+    carbonWing: false, carbonFront: false, carbonBonnet: false,
     turbo: false, intake: 'stock', suspension: 'stock', tires: 'street',
   };
 }
@@ -89,6 +98,7 @@ const index = (v, n) => Number.isInteger(v) && v >= 0 && v < n;
 /** Per field: is this value acceptable on this car? */
 const VALID = {
   paint: (v) => index(v, PAINTS.length),
+  finish: (v) => FINISHES.includes(v),
   livery: (v) => typeof v === 'boolean',
   wheel: (v) => WHEELS.includes(v),
   wheelColor: (v) => index(v, WHEEL_COLORS.length),
@@ -96,6 +106,9 @@ const VALID = {
   front: (v, id) => bodyParts('front', id).includes(v),
   bonnet: (v, id) => bodyParts('bonnet', id).includes(v),
   exhaust: (v, id) => bodyParts('exhaust', id).includes(v),
+  carbonWing: (v) => typeof v === 'boolean',
+  carbonFront: (v) => typeof v === 'boolean',
+  carbonBonnet: (v) => typeof v === 'boolean',
   turbo: (v) => typeof v === 'boolean',
   intake: (v) => INTAKES.includes(v),
   suspension: (v) => SUSPENSIONS.includes(v),
@@ -131,6 +144,11 @@ export const recordClass = (build) => (isStock(build) ? 'stock' : 'tuned');
 /** The body parts of a build, stock for anything missing. @returns {{ wing, front, bonnet, exhaust }} */
 export function bodyOf(build) {
   return Object.fromEntries(BODY_SLOTS.map((k) => [k, typeof build?.[k] === 'string' ? build[k] : 'stock']));
+}
+
+/** Finish and carbon parts of a build, gloss without carbon for anything missing. @returns {{ finish, carbonWing, carbonFront, carbonBonnet }} */
+export function finishOf(build) {
+  return { finish: FINISHES.includes(build?.finish) ? build.finish : 'gloss', ...Object.fromEntries(CARBON_KEYS.map((k) => [k, build?.[k] === true])) };
 }
 
 /** Engine parts for js/audio/audio.js setParts() / startEngine(). */

@@ -10,7 +10,9 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { Body } = await import('../js/car/shell.js');
+const THREE = await import('three');
+const { Body, Bucket } = await import('../js/car/shell.js');
+const { openTop } = await import('../js/car/bodyParts.js');
 const { DESIGNS } = await import('../js/car/designs.js');
 
 const CUT_CARS = Object.keys(DESIGNS).filter((id) => DESIGNS[id].cuts?.length);
@@ -32,19 +34,35 @@ function openEdges(parts) {
 test('the Raijin has its lamps, air intakes, number plate and diffuser in real openings', () => {
   assert.ok(CUT_CARS.includes('raijinGt'));
   assert.deepEqual(DESIGNS.raijinGt.cuts.map((c) => c.name), 
-    ['head', 'grille', 'mouth', 'sideIntake', 'duct', 'tailOuter', 'tailInner', 'plate', 'valance']);
+    ['head', 'grille', 'mouth', 'sideIntake', 'duct', 'tailOuter', 'tailInner', 'plate', 'valance', 'outlet', 'handle']);
 });
+
+/** Connected lines that open edges form, and the most edges that meet in one point: 2 on a clean edge, more where a crack begins. */
+function outlines(edges) {
+  const up = new Map(), count = new Map(), top = (k) => { while (up.has(k)) k = up.get(k); return k; };
+  for (const e of edges) {
+    const [a, b] = e.map((p) => p.join());
+    for (const k of [a, b]) count.set(k, (count.get(k) ?? 0) + 1);
+    if (top(a) !== top(b)) up.set(top(a), top(b));
+  }
+  return { lines: new Set([...count.keys()].map(top)).size, meet: Math.max(...count.values()) };
+}
 
 test('the skin around each opening has no crack: the only new open edges are the opening itself', () => {
   for (const id of CUT_CARS) {
     const body = new Body(DESIGNS[id]), plain = new Body({ ...DESIGNS[id], cuts: [] });
     // The left half is open along the centre line anyway, where the mirrored half continues it.
-    const aside = (b) => openEdges(b.skin()).filter((e) => !e.every((p) => Math.abs(p[0]) < 1e-4)).length;
+    const edges = (b) => openEdges(b.skin()).filter((e) => !e.every((p) => Math.abs(p[0]) < 1e-4)), got = edges(body), was = edges(plain);
+    // Every opening adds one line of its own; a crack would be one more, or hang on an old one.
+    assert.equal(outlines(got).lines - outlines(was).lines, body.cuts.length, `${id}: open lines`);
+    assert.equal(outlines(got).meet, 2, `${id}: open edges branch`);
     // An opening across the centre line is an open line from one end of the centre line to the other.
     const rims = body.cuts.reduce((n, loop) => n + loop.length - (loop.centre ? 1 : 0), 0);
-    // Each extra column splits one edge of the sill.
-    const extra = body.columns().length - plain.columns().length;
-    assert.equal(aside(body) - aside(plain), rims + extra, `${id}: open edges`);
+    // Each extra column splits one edge of the sill, but not where a wheel opening is cut out of the sill: so the edges down there are
+    // counted for themselves.
+    const above = (list) => list.filter((e) => !e.every((p) => Math.abs(p[1] - body.d.sill) < 1e-4)).length, extra = body.columns().length - plain.columns().length;
+    if (body.shaped) assert.equal(above(got) - above(was), rims, `${id}: open edges above the sill`);
+    else assert.equal(got.length - was.length, rims + extra, `${id}: open edges`);
   }
 });
 
@@ -85,7 +103,6 @@ test('an opening that reaches into the shoulder is refused with a clear message'
 });
 
 // ---- the light of the headlamps (js/car/beam.js)
-const THREE = await import('three');
 const { lampColor, beamPattern, beamTexture, createBeam, BEAM } = await import('../js/car/beam.js');
 const { castPart } = await import('../js/world/sunShadow.js'); // both patch the same shader chunk
 
@@ -155,4 +172,25 @@ test('which moving shadow a mesh is drawn into: headlights only, all but headlig
   assert.deepEqual([beam, sun, lamp].map((c) => drawn({ sun: false }, c)), [Infinity, 0, 0], 'other cars and trees in the headlights');
   assert.deepEqual([beam, sun, lamp].map((c) => drawn({ beam: false }, c)), [0, Infinity, Infinity], 'the own car: no shadow in its own headlights');
   assert.deepEqual([beam, sun, lamp].map((c) => drawn({ count: 12 }, c)), [12, 12, 12]);
+});
+
+test('the tail of the Raijin from top to bottom: lip, panel of the lamps set in, shelf, step, upright face, tuck', () => {
+  const body = new Body(DESIGNS.raijinGt), p = new THREE.Vector3();
+  /** How far the skin stands to the rear at the height y, mm, beside the middle. */
+  const out = (y) => -1000 * body.wall(body.outline.length - 0.3, y, 0, p).z;
+  assert.ok(out(0.95) - out(0.91) > 12, 'the boot ends in a lip over the lamps');
+  assert.ok(out(0.702) - out(0.76) > 8, 'the lower edge of the boot stands out');
+  assert.ok(out(0.65) - out(0.68) > 35, 'the bumper has a shelf under the lamps');
+  assert.ok(out(0.596) - out(0.57) > 8, 'a step across the bumper');
+  assert.ok(out(0.35) - out(0.21) > 70, 'the lower part tucks in');
+});
+
+test('openTop: a hole on both sides, exactly inside its outline, and the rest of the skin stays as it was', () => {
+  const b = new Bucket(), g = new THREE.PlaneGeometry(2, 2, 7, 5).rotateX(-Math.PI / 2), ring = [[0.4, 0.1], [0.6, 0.12], [0.62, 0.4], [0.38, 0.42]];
+  b.add(g);
+  const area = () => { let s = 0; for (let t = 0; t < b.i.length; t += 3) { const [x, z] = [0, 2].map((c) => [0, 1, 2].map((k) => b.p[b.i[t + k] * 3 + c])), a = (z[1] - z[0]) * (x[2] - x[0]) - (x[1] - x[0]) * (z[2] - z[0]); assert.ok(a > -1e-9, 'faces still look up'); s += a / 2; } return s; };
+  const hole = Math.abs(ring.reduce((s, [x, z], i) => { const [u, v] = ring[(i + 1) % 4]; return s + x * v - u * z; }, 0) / 2);
+  assert.ok(Math.abs(area() - 4) < 1e-6);
+  openTop(b, ring);
+  assert.ok(Math.abs(area() - (4 - 2 * hole)) < 1e-6);
 });

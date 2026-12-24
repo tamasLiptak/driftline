@@ -4,6 +4,12 @@
 /** Smooth bump: 1 inside `a`, 0 outside `b`. */
 const bump = (v, a, b) => { const t = Math.min(1, Math.max(0, (b - v) / (b - a))); return t * t * (3 - 2 * t); };
 
+/** Line around a wheel opening at radius r, for a crease of the flank: [[z, y], ...] over the upper part of the wheel. */
+const archLine = (z, y, r) => Array.from({ length: 13 }, (_, k) => { const a = Math.PI * (0.18 + 0.64 * k / 12); return [z - r * Math.cos(a), y + r * Math.sin(a)]; });
+
+const RAIJIN_FENDER = [[0.18, 0.05], [0.26, 0.02], [0.45, 0.008], [0.62, 0], [0.76, 0], [0.81, 0.006], [0.9, 0.032], [0.98, 0.062]];
+const RAIJIN_DOOR = [[0.18, 0.045], [0.26, 0.026], [0.36, 0.024], [0.5, 0.027], [0.64, 0.017], [0.77, 0.004], [0.82, 0.009], [0.9, 0.032], [0.98, 0.062]];
+
 export const DESIGNS = {
   /** Small boxy hatch coupe: flat bonnet, upright glass, black lower body. */
   kaido86: {
@@ -66,40 +72,62 @@ export const DESIGNS = {
     },
   },
 
-  /** Late-nineties notchback coupe: square shoulders, short overhangs, boxy blistered fenders, upright tail with round lamps. */
+  /** Late-nineties notchback coupe: square shoulders, short overhangs, box flares, high short boot, upright tail with round lamps. */
   raijinGt: {
     size: { length: 4.55, width: 1.78, height: 1.36, wheelbase: 2.66, trackWidth: 1.51, wheelRadius: 0.32 },
-    halfWidth: 0.89, axle: 1.33, wheelY: 0.32, arch: 0.385, sill: 0.195, tireWidth: 0.235,
-    outline: [[0, 2.215], [0.42, 2.205], [0.66, 2.165], [0.79, 2.07], [0.848, 1.88], [0.866, 1.45], [0.872, 0.6], [0.874, -0.2], [0.88, -1.2], [0.872, -1.8], [0.845, -2.12], [0.745, -2.275], [0.44, -2.325], [0, -2.335]],
-    topY: [[-2.335, 0.955], [-2.15, 0.984], [-1.7, 0.984], [-1.0, 0.958], [0, 0.93], [0.6, 0.926], [0.82, 0.918], [1.5, 0.858], [2.0, 0.782], [2.215, 0.742]],
-    crown: 0.022, shoulder: [0.032, 0.024, 0.022],
-    // Raised centre of the bonnet with a crisp edge, a crease over each front wheel, and a slight dish in the boot lid.
-    relief: (x, z) => 0.016 * bump(x, 0.33, 0.39) * bump(Math.abs(z - 1.46), 0.5, 0.74) + 0.007 * bump(Math.abs(x - 0.655), 0.004, 0.05) * bump(Math.abs(z - 1.4), 0.4, 0.75) - 0.008 * bump(x, 0.5, 0.62) * bump(Math.abs(z + 2.02), 0.1, 0.22),
-    // Flank from the sill up: tucked under, a lower crease, a hollow door, the waist crease, then leaning in.
-    side: [[0.18, 0.052], [0.25, 0.02], [0.32, 0.013], [0.455, 0.021], [0.475, 0.012], [0.6, 0.007], [0.665, 0], [0.695, 0], [0.72, 0.012], [0.82, 0.02], [0.98, 0.048]],
-    front: [[0.18, 0.075], [0.21, 0.03], [0.25, 0.006], [0.5, 0], [0.53, 0.008], [0.548, 0.028], [0.565, 0.034], [0.69, 0.05], [0.75, 0.066]],
-    rear: [[0.18, 0.12], [0.24, 0.03], [0.29, 0.004], [0.42, 0], [0.6, 0], [0.635, 0.01], [0.662, 0.038], [0.69, 0.042], [0.88, 0.052], [0.97, 0.066]],
-    flare: [0.06, 0.072], flareWidth: 0.12, fineCorners: true,
+    halfWidth: 0.89, axle: 1.33, wheelY: 0.32, arch: 0.367, sill: 0.19, tireWidth: 0.235,
+    outline: [[0, 2.215], [0.42, 2.205], [0.66, 2.165], [0.79, 2.07], [0.848, 1.88], [0.866, 1.45], [0.872, 0.6], [0.874, -0.2], [0.88, -1.2], [0.872, -1.8], [0.848, -2.12], [0.755, -2.275], [0.44, -2.325], [0, -2.335]],
+    topY: [[-2.335, 1.002], [-2.26, 0.988], [-1.9, 0.98], [-1.5, 0.974], [-1.0, 0.958], [-0.3, 0.938], [0.3, 0.928], [0.6, 0.924], [0.82, 0.913], [1.33, 0.862], [1.8, 0.8], [2.1, 0.75], [2.215, 0.724]],
+    crown: 0.022, shoulder: [0.036, 0.02, 0.014],
+    // The rear fender runs up into the pillar behind the side windows and lies down again on the way to the tail.
+    relief: (x, z) => 0.034 * bump(x, 0.79, 0.875) * bump(-x, -0.77, -0.62) * bump(-z, -1.12, -0.82) * bump(z, -1.4, -2.0) * bump(-z, 1.35, 2.1),
+    // Flank at the wheels and at the door, from the sill up: tucked under, a full fender or a hollow door, the waist, then leaning in.
+    stations: [{ z: -1.4, side: RAIJIN_FENDER }, { z: 0.0, side: RAIJIN_DOOR }, { z: 1.45, side: RAIJIN_FENDER }],
+    front: [[0.18, 0.075], [0.21, 0.03], [0.25, 0.006], [0.5, 0], [0.54, 0.002], [0.565, 0.018], [0.6, 0.026], [0.69, 0.044], [0.75, 0.06]],
+    // Tail from below: the tuck with the diffuser, an upright bumper, its shelf, the panel of the lamps 5 cm further in, the lip of the boot.
+    rear: [[0.18, 0.125], [0.23, 0.088], [0.29, 0.046], [0.345, 0.012], [0.37, 0.007], [0.52, 0.006], [0.6, 0], [0.655, 0.002], [0.668, 0.022], [0.682, 0.043], [0.7, 0.0455], [0.92, 0.0565], [0.945, 0.05], [0.97, 0.036]],
+    creases: [
+      { name: 'waist', on: 'flank', line: [[-2.2, 0.812], [-1.2, 0.806], [0, 0.79], [1.33, 0.772], [2.0, 0.727]], depth: 0.007, sharp: 1, width: [0.05, 0.09], fade: [0.2, 0.2] },
+      { name: 'door', on: 'flank', line: [[-0.88, 0.47], [0.88, 0.35]], depth: 0.011, sharp: 1, width: [0.07, 0.12], fade: 0.22 },
+      { name: 'front fender', on: 'flank', line: archLine(1.33, 0.32, 0.412), depth: 0.011, sharp: 0.9, width: [0.05, 0.02], fade: 0.14 },
+      { name: 'rear fender', on: 'flank', line: archLine(-1.33, 0.32, 0.418), depth: 0.012, sharp: 0.9, width: [0.05, 0.02], fade: 0.14 },
+      { name: 'front brow', on: 'flank', line: [[1.84, 0.4], [2.2, 0.408]], depth: 0.012, sharp: 1, width: [0.1, 0.03], fade: 0.1 },
+      { name: 'front bumper', on: 'flank', line: [[1.75, 0.553], [2.3, 0.556]], depth: 0.01, sharp: 1, width: [0.14, 0.007], fade: 0.05 },
+      { name: 'rear tuck', on: 'flank', line: [[-2.4, 0.352], [-2.1, 0.348], [-1.76, 0.335]], depth: 0.011, sharp: 1, width: [0.07, 0.09], fade: 0.12 },
+      { name: 'rear step', on: 'flank', line: [[-2.4, 0.592], [-2.1, 0.588], [-1.76, 0.574]], depth: 0.013, sharp: 1, width: [0.008, 0.13], fade: 0.12 },
+      { name: 'rear bumper', on: 'flank', line: [[-2.4, 0.662], [-2.1, 0.657], [-1.69, 0.64]], depth: 0.014, sharp: 1, width: [0.13, 0.008], fade: 0.16 },
+      { name: 'boot edge', on: 'flank', line: [[-2.4, 0.702], [-2.2, 0.702]], depth: 0.01, sharp: 1, width: [0.008, 0.035], fade: 0.1 },
+      { name: 'boot lip', on: 'flank', line: [[-2.4, 0.95], [-2.2, 0.945]], depth: 0.014, sharp: 1, width: [0.024, 0.06], fade: 0.12 },
+      { name: 'bonnet', on: 'top', line: [[0.66, 0.47], [2.16, 0.37]], depth: 0.012, sharp: 1, width: [0.26, 0.05], fade: [0.12, 0.35] },
+    ],
+    archLip: { width: 0.012, turn: 0.022 },
+    flare: [0.046, 0.058], flareWidth: 0.11,
     // Cabin floor and height of the console above it: this car is open under the glass.
     floor: 0.46, consoleH: 0.235,
     // Openings in the skin, [s, y]: s runs along the outline from the middle of the nose, or of the tail with `rear`.
     cuts: [
-      { name: 'head', round: 0.028, pts: [[0.425, 0.588], [0.86, 0.574], [0.985, 0.606], [0.955, 0.699], [0.8, 0.7], [0.45, 0.694]] },
-      { name: 'grille', centre: true, round: 0.024, pts: [[0, 0.586], [0.348, 0.588], [0.366, 0.685], [0, 0.69]] },
-      { name: 'mouth', centre: true, round: 0.03, pts: [[0, 0.25], [0.33, 0.25], [0.385, 0.458], [0, 0.462]] },
-      { name: 'sideIntake', round: 0.02, pts: [[0.445, 0.25], [0.83, 0.262], [0.8, 0.345], [0.47, 0.352]] },
-      { name: 'duct', round: 0.016, pts: [[1.035, 0.262], [1.135, 0.262], [1.148, 0.43], [1.098, 0.43]] },
-      { name: 'tailOuter', rear: true, c: [0.655, 0.813], r: 0.097 },
-      { name: 'tailInner', rear: true, c: [0.462, 0.806], r: 0.077 },
-      { name: 'plate', rear: true, centre: true, round: 0.022, pts: [[0, 0.428], [0.235, 0.428], [0.222, 0.59], [0, 0.59]] },
-      { name: 'valance', rear: true, centre: true, round: 0.02, pts: [[0, 0.212], [0.36, 0.212], [0.3, 0.328], [0, 0.328]] },
+      { name: 'head', round: 0.02, pts: [[0.415, 0.588], [0.88, 0.574], [1.0, 0.6], [0.95, 0.69], [0.8, 0.686], [0.425, 0.668]] },
+      { name: 'grille', centre: true, round: 0.02, pts: [[0, 0.59], [0.34, 0.592], [0.355, 0.668], [0, 0.67]] },
+      { name: 'mouth', centre: true, round: 0.022, pts: [[0, 0.262], [0.4, 0.262], [0.452, 0.315], [0.44, 0.44], [0.4, 0.478], [0, 0.48]] },
+      { name: 'sideIntake', round: 0.018, pts: [[0.555, 0.275], [0.85, 0.28], [0.825, 0.368], [0.575, 0.378]] },
+      { name: 'duct', round: 0.016, pts: [[1.035, 0.262], [1.13, 0.262], [1.145, 0.44], [1.09, 0.44]] },
+      { name: 'tailOuter', rear: true, c: [0.665, 0.826], r: 0.103 },
+      { name: 'tailInner', rear: true, c: [0.455, 0.814], r: 0.083 },
+      { name: 'plate', rear: true, centre: true, round: 0.018, pts: [[0, 0.405], [0.215, 0.405], [0.25, 0.44], [0.25, 0.572], [0, 0.572]] },
+      { name: 'valance', rear: true, centre: true, round: 0.03, pts: [[0, 0.205], [0.625, 0.205], [0.585, 0.318], [0, 0.326]] },
+      { name: 'outlet', rear: true, round: 0.014, pts: [[1.085, 0.37], [1.18, 0.37], [1.2, 0.548], [1.135, 0.548]] },
+      { name: 'handle', round: 0.014, pts: [[2.95, 0.732], [3.11, 0.732], [3.11, 0.77], [2.95, 0.77]] },
     ],
     cabin: {
-      base: { front: 0.74, a: [0.735, 0.49], c: [0.735, -1.52], rear: -1.83, bow: 0.022 },
-      top: { front: 0.1, a: [0.56, -0.01], c: [0.548, -0.94], rear: -1.08, bow: 0.018 },
-      round: 0.075, fillet: 0.05, bulge: 0.014,
-      roof: [[-1.16, 1.302], [-0.8, 1.343], [-0.38, 1.358], [-0.05, 1.344], [0.12, 1.31]], roofCrown: 0.022,
-      cut: { front: 0.915, a: 0.035, b: [0.455, 0.49], bMaterial: 'trim', c: 0.765, rear: 0.12 },
+      base: { front: 0.82, a: [0.77, 0.66], c: [0.785, -1.5], rear: -1.83, bow: 0.016 },
+      top: { front: 0.1, a: [0.575, -0.01], c: [0.57, -0.96], rear: -1.1, bow: 0.012 },
+      round: 0.085, fillet: 0.055, bulge: 0.016,
+      roof: [[-1.2, 1.296], [-0.8, 1.34], [-0.38, 1.356], [-0.05, 1.343], [0.12, 1.312]], roofCrown: 0.024,
+      openings: {
+        screen: { gap: 0.03, lo: 0.045, hi: 0.975, round: 0.045 }, rear: { gap: 0.05, lo: 0.05, hi: 0.965, round: 0.07 },
+        side: [[0.545, 0.93, 0.045], [-0.92, 0.955, 0.05], [-1.09, 1.03, 0.035], [-0.9, 1.246, 0.05], [-0.45, 1.272, 0.2], [-0.08, 1.25, 0.055]],
+      },
+      post: { z: [-0.56, -0.48], w: 0.075 }, ditch: 0.5,
     },
   },
 };

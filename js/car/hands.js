@@ -4,7 +4,7 @@
 // are one continuous tube each whose skin weights blend across the joints, so they bend like a glove, not like
 // links of a chain; the palm is a soft rounded shape.
 import * as THREE from 'three';
-import { interiorTextures } from './interiorTextures.js';
+import { cabinSurface } from './interiorTextures.js';
 
 const UPPER = 0.29, FORE = 0.27;             // m, shoulder to elbow, elbow to wrist
 const BAR = 0.0275;                          // m, finger axis around the bar: rim tube radius plus a finger
@@ -147,10 +147,10 @@ function closedCurl(lengths) {
 }
 
 /**
- * One arm. side: +1 = left arm (car +x), -1 = right arm.
+ * One arm. side: +1 = left arm (car +x), -1 = right arm; light: cabinLight of the car; shade: body heights that are dark and open.
  * @returns {{mesh: THREE.SkinnedMesh, rig: THREE.Group, pose(shoulder, frame, open): void, dispose(): void}}
  */
-export function createArm(side, carId) {
+export function createArm(side, carId, light, shade) {
   const look = LOOK[carId] ?? LOOK.kaido86;
   const mirror = side < 0, mx = mirror ? -1 : 1;
   const rig = new THREE.Group();
@@ -214,11 +214,10 @@ export function createArm(side, carId) {
   const dirOpen = [0, 1, 2].map((k) => openPts[k + 1].clone().sub(openPts[k]).normalize());
 
   const geo = skin.build();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0, map: interiorTextures().cloth });
+  const mat = cabinSurface(light, 'suede', { vertexColors: true, shade, per: 1, tile: [0.5, 0.5], relief: 2.4, rough: 0.8, edge: 1.4 });
   const mesh = new THREE.SkinnedMesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.castShadow = false;
-  mesh.receiveShadow = true;
   mesh.bind(new THREE.Skeleton(bones, rest.map((m) => m.clone().invert())), new THREE.Matrix4());
   rig.add(mesh);
 

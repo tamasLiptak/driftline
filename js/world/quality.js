@@ -9,15 +9,17 @@ const freeze = (o) => { for (const v of Object.values(o)) if (v && typeof v === 
  * shadow: moving sun shadow map around the car (px, half its width in m).  farShadow: px of the still sun shadow of the
  * whole pass (js/world/sunShadow.js).  beamShadow: px of the headlight shadow map, 0 = none.
  * carCube: surroundings in the paint (js/car/carCube.js): px per face, faces drawn per refresh, frames between refreshes.
+ * mirror: the picture in the mirrors of the cockpit view (js/car/mirrors.js): its width in px, frames between two pictures; null = a still
+ * picture of road and sky.
  * air: light in the air (js/fx/air.js): share of the screen size, steps per ray.  smoke: soft smoke in its own pass
  * (js/fx/smokePass.js) at this share of the screen size; null = in the scene draw.  blurTaps: motion blur samples.
  * lens: glare and ghosts.  ao: contact shadow at this share of the screen size, 0 = none.  ssrSteps: mirror steps on wet ground, 0 = none.
  */
 const TABLE = freeze({
-  low: { shadow: { size: 1024, range: 34 }, farShadow: 1024, beamShadow: 0, carCube: null, air: null, smoke: null, blurTaps: 0, lens: false, ao: 0, ssrSteps: 0 },
-  medium: { shadow: { size: 2048, range: 34 }, farShadow: 2048, beamShadow: 0, carCube: { size: 64, faces: 1, every: 3 }, air: null, smoke: { scale: 0.5 }, blurTaps: 6, lens: true, ao: 0, ssrSteps: 0 },
-  high: { shadow: { size: 4096, range: 46 }, farShadow: 4096, beamShadow: 1024, carCube: { size: 128, faces: 1, every: 1 }, air: { scale: 0.5, steps: 20 }, smoke: { scale: 0.5 }, blurTaps: 10, lens: true, ao: 0.5, ssrSteps: 28 },
-  ultra: { shadow: { size: 4096, range: 46 }, farShadow: 4096, beamShadow: 2048, carCube: { size: 256, faces: 2, every: 1 }, air: { scale: 0.5, steps: 24 }, smoke: { scale: 0.5 }, blurTaps: 16, lens: true, ao: 0.75, ssrSteps: 44 },
+  low: { shadow: { size: 1024, range: 34 }, farShadow: 1024, beamShadow: 0, carCube: null, mirror: null, air: null, smoke: null, blurTaps: 0, lens: false, ao: 0, ssrSteps: 0 },
+  medium: { shadow: { size: 2048, range: 34 }, farShadow: 2048, beamShadow: 0, carCube: { size: 64, faces: 1, every: 3 }, mirror: null, air: null, smoke: { scale: 0.5 }, blurTaps: 6, lens: true, ao: 0, ssrSteps: 0 },
+  high: { shadow: { size: 4096, range: 46 }, farShadow: 4096, beamShadow: 1024, carCube: { size: 128, faces: 1, every: 1 }, mirror: { width: 768, every: 2 }, air: { scale: 0.5, steps: 20 }, smoke: { scale: 0.5 }, blurTaps: 10, lens: true, ao: 0.5, ssrSteps: 28 },
+  ultra: { shadow: { size: 4096, range: 46 }, farShadow: 4096, beamShadow: 2048, carCube: { size: 256, faces: 2, every: 1 }, mirror: { width: 1024, every: 2 }, air: { scale: 0.5, steps: 24 }, smoke: { scale: 0.5 }, blurTaps: 16, lens: true, ao: 0.75, ssrSteps: 44 },
 });
 
 /** The tier itself, or Medium for anything unknown. @returns {'low'|'medium'|'high'|'ultra'} */

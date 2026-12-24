@@ -1,6 +1,6 @@
-// Paint atlas (colour, stripes, panel gaps) and the small textures for lamps, grilles and plates.
+// Paint atlas (colour, stripes, soft shading), the distance map of the panel gaps and the small textures for lamps, grilles and plates.
 import * as THREE from 'three';
-import { ATLAS } from './shell.js';
+import { ATLAS, profile } from './shell.js';
 
 function canvasTexture(w, h, draw) {
   const c = document.createElement('canvas');
@@ -25,7 +25,7 @@ export function paintLayers(id, livery = true) {
   return { gaps: true, vents: true, twoTone: kaido, pinstripe: on && kaido, stickers: on, flank: on && !kaido };
 }
 
-/** Full-colour paint map for one car. Flank on top (arc length × height), plan view below (z × |x|). */
+/** Full-colour paint map for one car. Flank on top (arc length × height), plan view below (z × |x|). The gaps themselves are drawn by the paint shader. */
 export function paintTexture(body, id, color, livery = true) {
   return canvasTexture(ATLAS.w, ATLAS.h, (g) => drawPaint(g, body, id, color, livery));
 }
@@ -54,18 +54,20 @@ function drawPaint(g, body, id, color, livery) {
     };
     const poly = (pts, style) => { g.fillStyle = style; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); };
 
-    /** Gaps with their baked shade: along the gaps, under the waist crease at height `waist`, around the arches and the openings. */
-    const bake = (gaps, waist) => {
-      for (const { pts, r, closed } of gaps) soft(g, (c) => corner(c, pts, r, closed), 22, 0.2);
-      soft(g, (c) => { c.moveTo(0, py(waist)); c.lineTo(ATLAS.w, py(waist)); }, 26, 0.12);
-      for (const z of [d.axle, -d.axle]) soft(g, (c) => c.ellipse(side(z), py(d.wheelY), (side(z - arch) - side(z + arch)) / 2, arch * (py(0) - py(1)), 0, Math.PI, Math.PI * 2), 46, 0.3);
-      for (const loop of body.cuts) soft(g, (c) => corner(c, loop.map(([a, b]) => [px(a), py(b)]), 0, !loop.centre), 26, 0.26);
-      for (const { pts, r, closed, width } of gaps) {
-        g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,0.28)';
-        g.save(); g.translate(1.6, 2); g.beginPath(); corner(g, pts, r, closed); g.stroke(); g.restore();
-        g.lineWidth = width; g.strokeStyle = 'rgba(4,4,6,0.95)'; g.beginPath(); corner(g, pts, r, closed); g.stroke();
-      }
+    /**
+     * Soft baked shade: along the gaps, under the waist crease at height `waist`, around the arches and the openings. `k` below 1 is
+     * for a skin that has its creases and lips in the surface: there the light does most of it, and a wide shade reads as dirt.
+     */
+    const bake = (waist, k = 1) => {
+      for (const { on, pts } of gapLines(body, id)) soft(g, (c) => trace(c, pts.map(([a, b]) => (on === 'top' ? [tx(a), ty(b)] : [px(a), py(b)]))), 22 * k, 0.16 * k);
+      if (waist) soft(g, (c) => { c.moveTo(0, py(waist)); c.lineTo(ATLAS.w, py(waist)); }, 26, 0.12);
+      for (const z of [d.axle, -d.axle]) soft(g, (c) => c.ellipse(side(z), py(d.wheelY), (side(z - arch) - side(z + arch)) / 2, arch * (py(0) - py(1)), 0, Math.PI, Math.PI * 2), 46 * k, 0.26 * k);
+      for (const loop of body.cuts) soft(g, (c) => trace(c, loop.map(([a, b]) => [px(a), py(b)]), !loop.centre), 26 * k, 0.24 * k);
     };
+
+    /** Black lower part of the rear bumper, up to height y: what the plain car wears instead of a livery. */
+    const valance = (y, style) => poly([[side(-d.axle - arch), py(y - 0.05)], [side(-d.axle - arch - 0.12), py(y)],
+      [ATLAS.w, py(y)], [ATLAS.w, ATLAS.split], [side(-d.axle - arch), ATLAS.split]], style);
 
     if (id === 'kaido86') {
       const black = '#101113';
@@ -80,7 +82,7 @@ function drawPaint(g, body, id, color, livery) {
         g.fillStyle = '#b3261e';
         g.fillRect(side(d.axle - arch - 0.07), py(0.586), side(-d.axle + arch + 0.07) - side(d.axle - arch - 0.07), 5);
       }
-      bake(GAPS.kaido86({ px, py, tx, ty, side, d, arch }), 0.67);
+      bake(0.67);
       // Stickers (invented names), each on its own backing so they read on any paint colour.
       if (layer.stickers) {
       let [x, y, w, h] = ATLAS_DECALS.banner;
@@ -122,11 +124,11 @@ function drawPaint(g, body, id, color, livery) {
         }
         const top = (x, z0, z1, c, x1) => { g.fillStyle = c; g.fillRect(tx(z0), ty(x), tx(z1) - tx(z0), ty(x1) - ty(x)); };
         top(0, 2.03, 0.86, carbon, 0.3); top(0.312, 2.03, 0.86, ice, 0.322); top(0.331, 2.03, 0.86, cyan, 0.336);
-      }
-      bake(GAPS.raijinGt({ px, py, tx, ty, side, d, arch }), 0.655);
-      // Cowl under the windscreen wipers.
-      g.fillStyle = black;
-      g.fillRect(tx(0.86), ty(0), tx(0.7) - tx(0.86), ty(0.71) - ty(0));
+      } else valance(0.25, black);
+      bake(null, 0.5);
+      // Cowl under the windscreen wipers, along the foot of the screen.
+      const foot = Array.from({ length: 15 }, (_, k) => k / 14 * 0.7);
+      poly([...foot.map((x) => [tx(cowlEdge(d, x)), ty(x)]), ...foot.reverse().map((x) => [tx(cowlEdge(d, x) - 0.16), ty(x)])], black);
       if (layer.stickers) {
         let [x, y, w, h] = ATLAS_DECALS.banner;
         g.fillStyle = black; g.fillRect(x, y, w, h);
@@ -153,8 +155,8 @@ function drawPaint(g, body, id, color, livery) {
         poly([...run(0), [ATLAS.w, ATLAS.split], [0, ATLAS.split]], black);
         poly([...run(0.035), ...run(0.075).reverse()], white);
         line(run(0.1), 4, black);
-      }
-      bake(GAPS.brawlerV8({ px, py, tx, ty, side, d, arch }), 0.71);
+      } else valance(0.42, black);
+      bake(0.71);
       // Plan view: black glasshouse and white pinstripes along the bonnet.
       if (layer.flank) {
         g.fillStyle = black;
@@ -163,28 +165,19 @@ function drawPaint(g, body, id, color, livery) {
         g.fillRect(tx(2.15), ty(0.25), tx(0.82) - tx(2.15), ty(0.27) - ty(0.25));
       }
     }
-    // Road grime and shade toward the sills.
+    // Shade toward the sills. Dirt is a matter of the shader (setDirt).
     const shade = g.createLinearGradient(0, py(0.42), 0, ATLAS.split);
     shade.addColorStop(0, 'rgba(10,10,10,0)');
-    shade.addColorStop(1, 'rgba(10,10,10,0.45)');
+    shade.addColorStop(1, 'rgba(10,10,10,0.3)');
     g.fillStyle = shade;
     g.fillRect(0, py(0.42), ATLAS.w, ATLAS.split - py(0.42));
   }
 }
 
-/** Path through pts with corners rounded by r px; `closed` joins the ends. */
-function corner(g, pts, r = 0, closed = false) {
-  const n = pts.length, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  if (!r) { pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); if (closed) g.closePath(); return; }
-  if (closed) {
-    g.moveTo(...mid(pts[n - 1], pts[0]));
-    for (let i = 0; i < n; i++) g.arcTo(...pts[i], ...mid(pts[i], pts[(i + 1) % n]), r);
-    g.closePath();
-    return;
-  }
-  g.moveTo(...pts[0]);
-  for (let i = 1; i < n - 1; i++) g.arcTo(...pts[i], ...mid(pts[i], pts[i + 1]), r);
-  g.lineTo(...pts[n - 1]);
+/** Path through pts; `closed` joins the ends. */
+function trace(g, pts, closed = false) {
+  pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+  if (closed) g.closePath();
 }
 
 /** Soft dark band around a path, `width` px in all, at most `alpha` dark in the middle (canvas blur is missing in Safari). */
@@ -194,68 +187,182 @@ function soft(g, path, width, alpha, rgb = '0,0,0') {
   for (let k = 1; k <= N; k++) { g.lineWidth = width * k / N; g.beginPath(); path(g); g.stroke(); }
 }
 
+/** Front edge of the black panel between bonnet and windscreen at distance x from the middle: it follows the foot of the screen. */
+function cowlEdge(d, x) {
+  const { front, a } = d.cabin.base;
+  return front + (a[1] - front) * (x / a[0]) ** 2 + 0.1 * (1 - 0.35 * Math.min(1, x / (a[0] - 0.02)) ** 4);
+}
+
 /**
- * Panel gaps per car in atlas pixels. Used by the colour map and by the relief map, so shade and edge always lie on
- * each other.
+ * Panel gaps per car in metres, for the left half: `on: 'flank'` are [s, y] points (s along the outline from the nose),
+ * `on: 'top'` [z, x] points in the plan view. `r` rounds the corners, `closed` joins the ends. `bonnet` marks the
+ * bonnet's own line, from the middle of the nose back to the cowl: together with the edge of the cowl it is the loop that
+ * js/car/carPaint.js can open or turn into carbon. Keep that line on the top of the skin, behind the rounded nose edge.
  */
 const GAPS = {
   /** Doors, bumpers, bonnet, hatch and fuel flap. */
-  kaido86({ px, py, tx, ty, side, d, arch }) {
-    const end = ATLAS.w, f = (z, y) => [side(z), py(y)];
+  kaido86({ end, f, d, arch }) {
     return [
-      { pts: [f(0.6, 0.93), f(0.67, 0.8), f(0.7, 0.66), f(0.69, 0.42), f(0.655, 0.272), f(-0.4, 0.272), f(-0.52, 0.4), f(-0.545, 0.64), f(-0.52, 0.94)], r: 42, width: 2.7 },
-      { pts: [[px(0), py(0.508)], f(d.axle + arch, 0.508)], r: 0, width: 2.6 },
-      { pts: [[px(0.99), py(0.545)], [px(0.99), py(0.71)], [px(0.96), py(0.73)]], r: 10, width: 2.3 },
-      { pts: [[end, py(0.54)], f(-d.axle - arch, 0.54)], r: 0, width: 2.6 },
-      { pts: [[end - px(0.97), py(0.92)], [end - px(0.97), py(0.77)], [end - px(0.95), py(0.757)], [end, py(0.757)]], r: 10, width: 2.6 },
-      { pts: [f(-1.3, 0.735), f(-1.3, 0.83), f(-1.42, 0.83), f(-1.42, 0.735)], r: 10, closed: true, width: 2 },
-      { pts: [[tx(2.0), ty(0)], [tx(1.99), ty(0.56)], [tx(1.92), ty(0.66)], [tx(0.87), ty(0.725)], [tx(0.8), ty(0.7)]], r: 26, width: 2.6 },
+      { on: 'flank', pts: [f(0.6, 0.93), f(0.67, 0.8), f(0.7, 0.66), f(0.69, 0.42), f(0.655, 0.272),
+        f(-0.4, 0.272), f(-0.52, 0.4), f(-0.545, 0.64), f(-0.52, 0.94)], r: 0.09 },
+      { on: 'flank', pts: [[0, 0.508], f(d.axle + arch, 0.508)] },
+      { on: 'flank', pts: [[0.99, 0.545], [0.99, 0.71], [0.96, 0.73]], r: 0.02 },
+      { on: 'flank', pts: [[end, 0.54], f(-d.axle - arch, 0.54)] },
+      { on: 'flank', pts: [[end - 0.97, 0.92], [end - 0.97, 0.77], [end - 0.95, 0.757], [end, 0.757]], r: 0.02 },
+      { on: 'flank', pts: [f(-1.3, 0.735), f(-1.3, 0.83), f(-1.42, 0.83), f(-1.42, 0.735)], r: 0.02, closed: true },
+      { on: 'top', bonnet: true, pts: [[1.915, 0], [1.905, 0.5], [1.84, 0.665], [0.87, 0.725], [0.76, 0.71], [0.66, 0.655]], r: 0.06 },
     ];
   },
   /** Long doors, bolt-on fenders, bumpers, bonnet and boot lid. */
-  brawlerV8({ px, py, tx, ty, side, d, arch }) {
-    const end = ATLAS.w, f = (z, y) => [side(z), py(y)], r = arch + 0.13, M = 32;
-    const fender = (z) => ({ pts: Array.from({ length: M + 1 }, (_, k) => { const a = -0.3 + k / M * (Math.PI + 0.6); return f(z + Math.cos(a) * r, d.wheelY + Math.sin(a) * r); }), r: 0, width: 2.4 });
+  brawlerV8({ end, f, d, arch }) {
+    const r = arch + 0.13, M = 32;
+    const fender = (z) => ({ on: 'flank', pts: Array.from({ length: M + 1 }, (_, k) => {
+      const a = -0.3 + k / M * (Math.PI + 0.6);
+      return f(z + Math.cos(a) * r, d.wheelY + Math.sin(a) * r);
+    }) });
     return [
-      { pts: [f(0.5, 0.96), f(0.58, 0.82), f(0.615, 0.68), f(0.6, 0.42), f(0.555, 0.29), f(-0.6, 0.29), f(-0.73, 0.42), f(-0.76, 0.68), f(-0.73, 0.98)], r: 46, width: 2.7 },
-      { pts: [[px(0), py(0.522)], [px(0.99), py(0.522)], f(d.axle + r, 0.522)], r: 0, width: 2.6 },
-      { pts: [[px(0.985), py(0.53)], [px(0.985), py(0.72)], [px(0.95), py(0.76)]], r: 12, width: 2.4 },
-      { pts: [[end, py(0.69)], [end - px(0.99), py(0.69)], f(-d.axle - r, 0.66)], r: 20, width: 2.6 },
-      { pts: [[end - px(0.975), py(0.99)], [end - px(0.97), py(0.78)], [end - px(0.99), py(0.7)]], r: 12, width: 2.4 },
-      { pts: [[tx(2.24), ty(0)], [tx(2.22), ty(0.56)], [tx(2.12), ty(0.71)], [tx(0.78), ty(0.8)], [tx(0.7), ty(0.77)]], r: 26, width: 2.7 },
-      { pts: [[tx(-2.17), ty(0)], [tx(-2.15), ty(0.7)], [tx(-2.25), ty(0.735)], [tx(-2.42), ty(0.66)]], r: 18, width: 2.6 },
+      { on: 'flank', pts: [f(0.5, 0.96), f(0.58, 0.82), f(0.615, 0.68), f(0.6, 0.42), f(0.555, 0.29),
+        f(-0.6, 0.29), f(-0.73, 0.42), f(-0.76, 0.68), f(-0.73, 0.98)], r: 0.1 },
+      { on: 'flank', pts: [[0, 0.522], [0.99, 0.522], f(d.axle + r, 0.522)] },
+      { on: 'flank', pts: [[0.985, 0.53], [0.985, 0.72], [0.95, 0.76]], r: 0.025 },
+      { on: 'flank', pts: [[end, 0.69], [end - 0.99, 0.69], f(-d.axle - r, 0.66)], r: 0.04 },
+      { on: 'flank', pts: [[end - 0.975, 0.99], [end - 0.97, 0.78], [end - 0.99, 0.7]], r: 0.025 },
+      { on: 'top', bonnet: true, pts: [[2.24, 0], [2.22, 0.56], [2.12, 0.71], [0.78, 0.8], [0.58, 0.79], [0.45, 0.72]], r: 0.06 },
+      { on: 'top', pts: [[-2.17, 0], [-2.15, 0.7], [-2.25, 0.735], [-2.42, 0.66]], r: 0.04 },
       fender(d.axle), fender(-d.axle),
     ];
   },
   /** Long doors, wings, bumpers, sills, bonnet, boot lid and fuel flap. */
-  raijinGt({ px, py, tx, ty, side, d, arch }) {
-    const end = ATLAS.w, f = (z, y) => [side(z), py(y)];
+  raijinGt({ end, f, d, arch, body }) {
+    // The gaps of the bumpers follow the steps that are pressed into the skin there, at the foot of each step.
+    const step = (name, s0, s1, off) => { const y = profile(d.creases.find((c) => c.name === name).line), o = {}; return Array.from({ length: 25 }, (_, k) => { const s = s0 + (s1 - s0) * k / 24; return [s, y(body.outline.at(s, o).z) + off]; }); };
     return [
-      { pts: [f(0.62, 0.95), f(0.7, 0.8), f(0.735, 0.66), f(0.72, 0.4), f(0.665, 0.285), f(-0.44, 0.285), f(-0.575, 0.42), f(-0.6, 0.66), f(-0.575, 0.97)], r: 46, width: 2.7 },
-      { pts: [[px(0.99), py(0.556)], f(d.axle + arch + 0.02, 0.548)], r: 0, width: 2.7 },
-      { pts: [[px(0), py(0.549)], [px(1.0), py(0.556)]], r: 0, width: 2.4 },
-      { pts: [f(-d.axle - arch - 0.015, 0.585), f(-1.95, 0.66), [end - px(0.3), py(0.676)], [end, py(0.676)]], r: 40, width: 2.7 },
-      { pts: [[end - px(0.5), py(0.99)], [end - px(0.5), py(0.915)], [end - px(0.352), py(0.87)], [end - px(0.345), py(0.69)], [end, py(0.686)]], r: 16, width: 2.6 },
-      { pts: [f(-1.2, 0.765), f(-1.2, 0.885), f(-1.335, 0.885), f(-1.335, 0.765)], r: 10, closed: true, width: 2 },
-      { pts: [[tx(2.15), ty(0)], [tx(2.14), ty(0.5)], [tx(2.06), ty(0.685)], [tx(0.84), ty(0.765)], [tx(0.75), ty(0.74)]], r: 26, width: 2.6 },
-      { pts: [[tx(-1.87), ty(0)], [tx(-1.86), ty(0.68)], [tx(-1.98), ty(0.715)], [tx(-2.3), ty(0.63)]], r: 18, width: 2.6 },
+      { on: 'flank', pts: [f(0.62, 0.95), f(0.7, 0.8), f(0.735, 0.66), f(0.72, 0.4), f(0.665, 0.285),
+        f(-0.44, 0.285), f(-0.575, 0.42), f(-0.6, 0.66), f(-0.575, 0.97)], r: 0.1 },
+      { on: 'flank', pts: step('front bumper', 0, body.outline.sAtZ(1.6), 0.006) },
+      { on: 'flank', pts: step('rear bumper', body.outline.sAtZ(-1.5), end, 0.006) },
+      { on: 'flank', pts: [[end - 0.5, 0.99], [end - 0.5, 0.925], [end - 0.35, 0.885], [end - 0.345, 0.686]], r: 0.035 },
+      { on: 'flank', pts: [f(-1.4, 0.775), f(-1.4, 0.895), f(-1.53, 0.895), f(-1.53, 0.775)], r: 0.025, closed: true },
+      { on: 'top', bonnet: true, pts: [[2.1, 0], [2.09, 0.5], [2.01, 0.67], [0.86, 0.775], [0.74, 0.765], [0.66, 0.72]], r: 0.06 },
+      { on: 'top', pts: [[-1.875, 0], [-1.865, 0.64], [-1.98, 0.675], [-2.16, 0.6], [-2.25, 0.505], [-2.335, 0.5]], r: 0.05 },
     ];
   },
 };
 
-/** Height map of the panel gaps for `id` (grey, gaps dark), or null when the car has none. */
-export function reliefTexture(body, id) {
-  if (!GAPS[id]) return null;
-  const t = canvasTexture(ATLAS.w, ATLAS.h, (g) => {
-    const d = body.d, L = body.outline.length, arch = d.arch;
-    const px = (s) => s / L * ATLAS.w, py = (y) => (ATLAS.yMax - y) / (ATLAS.yMax - ATLAS.yMin) * ATLAS.split;
-    const tx = (z) => (body.zMax - z) / (body.zMax - body.zMin) * ATLAS.w, ty = (x) => ATLAS.split + 2 + x / ATLAS.xMax * (ATLAS.h - ATLAS.split - 4);
-    const side = (z) => px(body.outline.sAtZ(z)), gaps = GAPS[id]({ px, py, tx, ty, side, d, arch });
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, ATLAS.w, ATLAS.h); g.lineJoin = g.lineCap = 'round';
-    for (const { pts, r, closed } of gaps) soft(g, (c) => corner(c, pts, r, closed), 13, 0.75);
-  });
-  t.colorSpace = THREE.NoColorSpace;
-  return t;
+/** Points of a line with its corners rounded by about r metres; a closed line ends where it starts. */
+function rounded(pts, r, closed) {
+  if (!r) return closed ? [...pts, pts[0]] : pts;
+  const n = pts.length, out = [];
+  const toward = (a, b) => {
+    const t = Math.min(0.48, r / Math.hypot(b[0] - a[0], b[1] - a[1]));
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    if (!closed && (i === 0 || i === n - 1)) { out.push(p); continue; }
+    const a = toward(p, pts[(i + n - 1) % n]), b = toward(p, pts[(i + 1) % n]);
+    for (let k = 0; k <= 8; k++) {
+      const t = k / 8, u = 1 - t, at = (c) => u * u * a[c] + 2 * u * t * p[c] + t * t * b[c];
+      out.push([at(0), at(1)]);
+    }
+  }
+  if (closed) out.push(out[0]);
+  return out;
+}
+
+/** Gap lines of car `id` on this body as polylines in metres: { on, pts, bonnet }. Empty for a car without an entry in GAPS. */
+export function gapLines(body, id) {
+  const d = body.d, end = body.outline.length;
+  const lines = GAPS[id]?.({ end, d, body, arch: d.arch, f: (z, y) => [body.outline.sAtZ(z), y] }) ?? [];
+  return lines.map((g) => ({ on: g.on, bonnet: !!g.bonnet, pts: rounded(g.pts, g.r, g.closed) }));
+}
+
+/** mm: how far from a line the gap map knows the distance. */
+export const GAP_RANGE = 24;
+const LOOP_RANGE = 12;           // mm over which the inside of the bonnet turns from 0 to 1, half on each side of its edge
+const GAP_W = ATLAS.w / 2, GAP_H = ATLAS.h / 2; // distances are straight ramps: half the size of the paint map is exact enough
+const TOP_ROW = 276;             // first row of the plan view; the rows above the middle line (x < 0) keep blurred levels clean
+const fields = new Map();
+
+/**
+ * Where the panel gaps are, as distances (same layout as the paint map, half its size), read by js/car/carPaint.js.
+ * Red: mm to the nearest line, 128 on the line, 127 steps for GAP_RANGE, below 128 on its other side. With a sign the
+ * value runs straight through the line, so its edge stays sharp between two texels. Where the sides of two lines meet, the
+ * sign jumps; blue tells that apart: the distance without a sign, 1 on a line and 0 from GAP_RANGE on.
+ * Green: 1 inside the bonnet, 0 outside. One texture per car, for every model of it: owners must not dispose it.
+ * @returns {THREE.DataTexture}
+ */
+export function gapField(body, id) {
+  const known = fields.get(id);
+  if (known?.design === body.d) return known.texture;
+  const n = GAP_W * GAP_H, L = body.outline.length, span = body.zMax - body.zMin, far = GAP_RANGE * GAP_RANGE;
+  const near = new Float32Array(n).fill(far), sign = new Int8Array(n), out = new Uint8Array(n * 4);
+  new Uint32Array(out.buffer).fill(0xff0000ff); // far from every line, outside the bonnet
+  // Texel (i, j) in mm: flank [s, y], plan view [z, |x|]. Rows count from the top as on the paint canvas.
+  const plan = ATLAS.h - ATLAS.split - 4, grid = {
+    flank: { ku: L * 1000 / GAP_W, u0: 0, kv: -(ATLAS.yMax - ATLAS.yMin) * 2000 / ATLAS.split, v0: ATLAS.yMax * 1000, r0: 0, r1: TOP_ROW },
+    top: { ku: -span * 1000 / GAP_W, u0: body.zMax * 1000, kv: ATLAS.xMax * 2000 / plan, v0: -(ATLAS.split + 2) / plan * ATLAS.xMax * 1000, r0: TOP_ROW, r1: GAP_H },
+  };
+  /** Lower the squared distances in `dist` around a polyline, up to `range` mm. */
+  const stamp = (on, pts, range, dist, side) => {
+    const { ku, u0, kv, v0, r0, r1 } = grid[on], top = on === 'top', most = range * range;
+    for (let k = 1; k < pts.length; k++) {
+      const ax = pts[k - 1][0] * 1000, ay = pts[k - 1][1] * 1000, bx = pts[k][0] * 1000 - ax, by = pts[k][1] * 1000 - ay, l2 = bx * bx + by * by;
+      if (!l2) continue;
+      const i0 = (Math.min(ax, ax + bx) - range - u0) / ku, i1 = (Math.max(ax, ax + bx) + range - u0) / ku;
+      const j0 = (Math.min(ay, ay + by) - range - v0) / kv, j1 = (Math.max(ay, ay + by) + range - v0) / kv;
+      const iA = Math.max(0, Math.floor(Math.min(i0, i1))), iB = Math.min(GAP_W, Math.ceil(Math.max(i0, i1))), jB = Math.min(r1, Math.ceil(Math.max(j0, j1)));
+      let jA = Math.max(r0, Math.floor(Math.min(j0, j1)));
+      if (top && jA < TOP_ROW + 12) jA = TOP_ROW;  // the mirrored rows see the lines at |x|
+      for (let j = jA; j < jB; j++) {
+        const y = (j + 0.5) * kv + v0, py = (top && y < 0 ? -y : y) - ay;
+        for (let i = iA, at = j * GAP_W + iA; i < iB; i++, at++) {
+          const px = (i + 0.5) * ku + u0 - ax, off = bx * py - by * px;
+          if (off * off > most * l2) continue;             // a slanted line fills little of its box
+          let t = (px * bx + py * by) / l2;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const ex = px - bx * t, ey = py - by * t, q = ex * ex + ey * ey;
+          if (q < dist[at]) { dist[at] = q; if (side) side[at] = off < 0 ? -1 : 1; }
+        }
+      }
+    }
+  };
+  const lines = gapLines(body, id), byteOf = (at) => ((GAP_H - 1 - (at / GAP_W | 0)) * GAP_W + at % GAP_W) * 4; // the first row of a texture is the lowest one
+  for (const { on, pts } of lines) stamp(on, pts, GAP_RANGE, near, sign);
+  for (let at = 0; at < n; at++) {
+    if (near[at] >= far) continue;
+    const mm = Math.sqrt(near[at]), to = byteOf(at);
+    out[to] = Math.round(128 + sign[at] * mm * 127 / GAP_RANGE); out[to + 2] = Math.round(255 * (1 - mm / GAP_RANGE));
+  }
+
+  const bonnet = lines.find((g) => g.bonnet);
+  if (bonnet) {
+    // Closed under the edge of the cowl.
+    const loop = [...bonnet.pts], from = loop[loop.length - 1][1], { ku, u0, kv, v0 } = grid.top, most = LOOP_RANGE * LOOP_RANGE;
+    for (let k = 1; k <= 12; k++) { const x = from * (1 - k / 12); loop.push([cowlEdge(body.d, x) - 0.1, x]); }
+    const edge = near.fill(most);
+    stamp('top', loop, LOOP_RANGE, edge, null);
+    for (let j = TOP_ROW; j < GAP_H; j++) {
+      // Even-odd filling along the row; the middle line closes the loop.
+      const x = Math.abs((j + 0.5) * kv + v0) / 1000, cross = [];
+      for (let k = 1; k < loop.length; k++) {
+        const [z0, x0] = loop[k - 1], [z1, x1] = loop[k];
+        if (x0 > x !== x1 > x) cross.push(((z0 + (z1 - z0) * (x - x0) / (x1 - x0)) * 1000 - u0) / ku - 0.5);
+      }
+      cross.sort((p, q) => p - q);
+      let c = 0;
+      for (let i = 0; i < GAP_W; i++) {
+        while (c < cross.length && cross[c] <= i) c++;
+        const at = j * GAP_W + i, inside = c % 2 === 1;
+        if (inside || edge[at] < most) out[byteOf(at) + 1] = Math.round(127.5 + (inside ? 127.5 : -127.5) * Math.sqrt(edge[at]) / LOOP_RANGE);
+      }
+    }
+  }
+  const texture = new THREE.DataTexture(out, GAP_W, GAP_H);
+  texture.minFilter = THREE.LinearMipmapLinearFilter; texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true; texture.anisotropy = 8; texture.needsUpdate = true;
+  fields.set(id, { design: body.d, texture });
+  return texture;
 }
 
 const round = (g, x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
@@ -388,6 +495,12 @@ export const ART = {
   lampHeadGlow: () => lampPicture('#000',
     (disc, rays) => { disc(1.02, [[0, '#ffffff'], [0.4, '#9a9a9a'], [1, '#4c4c4c']]); rays(18, 0.2, 1, 3, 'rgba(0,0,0,0.45)'); },
     (disc) => disc(1.02, [[0, '#ffffff'], [0.7, '#f0f0f0'], [0.9, '#6a6a6a'], [1, '#1c1c1c']]), true),
+  /** Metal of the Raijin's chrome parts: plain at the left, then the colours of heat towards the edge of an exhaust tip. */
+  chromeHeat: () => canvasTexture(256, 4, (g, w, h) => {
+    const k = g.createLinearGradient(0, 0, w, 0);
+    for (const [at, c] of [[0, '#ffffff'], [0.1, '#ffffff'], [0.3, '#f3dfb4'], [0.45, '#d9a869'], [0.58, '#a4688c'], [0.72, '#5a6ec4'], [0.86, '#6fa3d6'], [1, '#b9c6cf']]) k.addColorStop(at, c);
+    g.fillStyle = k; g.fillRect(0, 0, w, h);
+  }),
   raijinTail: () => lampPicture('#4a0405',
     (disc, rays) => { disc(1.02, [[0, '#2a0203'], [0.5, '#4a0405'], [0.62, '#a30d10'], [0.85, '#b91216'], [1, '#6d0608']]); rays(60, 0.55, 0.97, 1.6, 'rgba(40,0,0,0.35)'); },
     (disc, rays) => { disc(1.02, [[0, '#d8322a'], [0.5, '#b5171a'], [1, '#5c0507']]); rays(24, 0.3, 0.95, 1.6, 'rgba(40,0,0,0.3)'); }),

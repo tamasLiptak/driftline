@@ -2,7 +2,8 @@
 
 A 3D drift racing game for the browser. Race the clock: clean drifts charge a boost, a wall
 hit loses what the current drift has earned. All shapes are generated in code and there is no
-build step. The only asset files are CC0 photo textures in `textures/`, recorded sounds in `audio/` and the UI fonts in `fonts/`.
+build step. The only asset files are CC0 photo textures in `textures/`, recorded sounds in `audio/`, the UI fonts in
+`fonts/` and the driver's gloves and sleeves in `models/`, which our own scripts in `dev/hands/` compute.
 
 **Status:** phase 3. Three cars (a lowered street-drift Kaido 86, a pro-drift widebody Brawler V8 and a boxy straight-six coupe, the Raijin GT), one long mountain pass (two older circuits are archived), a cockpit view with hand-over-hand steering, and a full
 menu: title screen, track choice, car turntable, garage, pause and result. In the garage (G or pad Y on the car

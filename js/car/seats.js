@@ -7,10 +7,10 @@ import { metricUv } from './interiorTextures.js';
 
 /**
  * Cross-section of a padded shell, half width `w`: flat underside, full side bolsters of height `b`, a hollow centre of
- * height `c`. Returns [across, up] pairs.
+ * height `c`, a sunk seam where the bolster is sewn on. Returns [across, up] pairs.
  */
 function padded(w, b, c) {
-  const half = [[w * 0.9, 0], [w, b * 0.18], [w * 1.01, b * 0.55], [w * 0.97, b * 0.86], [w * 0.87, b], [w * 0.76, b * 0.95], [w * 0.64, (b + c) / 2 + 0.004], [w * 0.52, c + 0.003], [w * 0.28, c]];
+  const half = [[w * 0.9, 0], [w, b * 0.18], [w * 1.01, b * 0.55], [w * 0.97, b * 0.86], [w * 0.87, b], [w * 0.8, b * 0.985], [w * 0.782, b * 0.985 - 0.006], [w * 0.765, b * 0.955], [w * 0.64, (b + c) / 2 + 0.004], [w * 0.52, c + 0.003], [w * 0.28, c]];
   return [...half, ...half.map(([x, y]) => [-x, y]).reverse()];
 }
 const ease = (t) => t * t * (3 - 2 * t);
@@ -49,7 +49,7 @@ function sportSeat(out, x, floor, z, look = 'sport', hoop = null) {
   const root = [floor + 0.12, z + 0.015];
   const back = (t, a, h) => { const l = L * t, c = Math.cos(lean), s = Math.sin(lean); return [x + a, root[0] + l * c + (h - 0.1) * s, root[1] - l * s + (h - 0.1) * c]; };
   const shell = (frame, width, bolster, centre) => {
-    const g = loftRings(N, 18, (i, j) => {
+    const g = loftRings(N, 22, (i, j) => {
       const t = i / (N - 1), e = Math.sqrt(Math.max(0, 1 - (Math.max(0, Math.abs(t - 0.5) - 0.42) / 0.085) ** 2)); // rounded ends
       const [a, h] = padded(along(width, t), along(bolster, t), along(centre, t))[j];
       return frame(t, a * (0.9 + 0.1 * e), h * (0.45 + 0.55 * e));
@@ -67,7 +67,7 @@ function sportSeat(out, x, floor, z, look = 'sport', hoop = null) {
     out.seatCloth.add(uv(g));
     for (const u of [0, 1]) {
       const pts = Array.from({ length: 14 }, (_, i) => new THREE.Vector3(...at(u, i / 13, 0.002)));
-      out.seatAccent.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.0026, 5));
+      out.seatAccent.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.0017, 5));
     }
   };
   panel(cushion, cW, cC, 0.14, 0.9, nc);

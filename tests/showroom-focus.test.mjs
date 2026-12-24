@@ -13,7 +13,7 @@ registerHooks({
   },
 });
 
-const { wrapAngle, nearestAngle, easeInOut, focusView, overviewView, FOCUS_PARTS, FOCUS_TIME } = await import('../js/menu/showroom.js');
+const { createBonnet, createShowroom, wrapAngle, nearestAngle, easeInOut, focusView, overviewView, FOCUS_PARTS, FOCUS_TIME } = await import('../js/menu/showroom.js');
 const { CAR_SPECS } = await import('../js/physics/specs.js');
 
 const view = () => ({ yaw: 0, cx: 0, cy: 0, cz: 0, tx: 0, ty: 0, tz: 0 });
@@ -117,4 +117,91 @@ test('the bigger car gets the farther views', () => {
 
 test('unknown part falls back to the whole-car view', () => {
   assert.deepEqual(focusView('nope', CAR_SPECS.kaido86, 16 / 9, view()), focusView('paint', CAR_SPECS.kaido86, 16 / 9, view()));
+});
+
+/** A bay that needs three step() calls, and programs that are ready when `go` is called. */
+function stage({ available = true, still = false } = {}) {
+  const log = [], hands = { still, go: null };
+  const bonnet = createBonnet({
+    create(entry, build) {
+      let left = 3;
+      log.push(`create ${entry.id}`);
+      return { available, build, step() { return left > 0 ? --left === 0 : true; }, setParts(b) { log.push(`parts ${b.turbo}`); }, setOpen(t) { this.open = t; }, dispose() { log.push(`dispose ${entry.id}`); } };
+    },
+    prepare: () => new Promise((done) => { hands.go = done; }),
+    still: () => hands.still,
+  });
+  const run = (s, entry) => { for (let i = 0; i < Math.round(s * 60); i++) bonnet.update(1 / 60, entry); };
+  const ready = async () => { hands.go(); await new Promise((r) => setTimeout(r)); };
+  return { log, bonnet, run, ready, hands };
+}
+const CAR = { id: 'a', build: { turbo: false } }, OTHER = { id: 'b', build: { turbo: false } };
+
+test('bonnet: built first, waits for its programs, then opens; leaving the engine shuts and frees it', async () => {
+  const { log, bonnet, run, ready } = stage();
+  run(1, null);
+  assert.deepEqual(log, []);
+  run(1, CAR);
+  assert.equal(bonnet.way, 0, 'shut until the programs are there');
+  await ready();
+  run(0.4, CAR);
+  assert.ok(bonnet.way > 0.2 && bonnet.way < 0.95, `half way ${bonnet.way}`);
+  run(0.8, CAR);
+  assert.equal(bonnet.way, 1);
+  bonnet.setLook(CAR, { turbo: true });
+  bonnet.setLook(OTHER, { turbo: true });
+  run(0.3, null);
+  assert.ok(bonnet.way > 0.1 && bonnet.way < 1);
+  run(0.6, null);
+  assert.deepEqual([bonnet.way, bonnet.bay], [0, null]);
+  assert.deepEqual(log, ['create a', 'parts true', 'dispose a']);
+});
+
+test('bonnet: turning back half way goes on from there without a jump', async () => {
+  const { bonnet, run, ready } = stage();
+  run(0.2, CAR); await ready();
+  let last = 0;
+  for (const [s, car] of [[0.5, CAR], [0.3, null], [0.4, CAR], [0.2, null], [1, CAR]]) for (let i = 0; i < s * 60; i++) {
+    bonnet.update(1 / 60, car);
+    assert.ok(Math.abs(bonnet.way - last) < 0.09, `${last} to ${bonnet.way}`);
+    last = bonnet.way;
+  }
+  assert.equal(last, 1);
+});
+
+test('nobody sits in the car on the turntable', () => {
+  // A stand-in for the graphics card and the page: only the scene is looked at, when its programs are asked for.
+  const all = new Proxy(function () {}, { get: (t, k) => (k === 'measureText' ? () => ({ width: 10 }) : k === Symbol.toPrimitive ? () => 0 : all), set: () => true, apply: () => all });
+  const names = new Set(), note = (root) => root.traverse((o) => names.add(o.name)), { document, window } = globalThis;
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => all }) };
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  try {
+    createShowroom(new Proxy({ compile: note }, { get: (t, k) => t[k] ?? all, set: () => true }), CAR_SPECS).show('kaido86');
+  } finally { Object.assign(globalThis, { document, window }); }
+  assert.ok(names.has('interior'), 'the car is in the scene');
+  assert.ok(!names.has('driver'));
+});
+
+test('bonnet: another car shuts this one first; a race or leaving the page frees at once', async () => {
+  const { log, bonnet, run, ready } = stage();
+  run(0.2, CAR); await ready(); run(1, CAR);
+  run(0.7, OTHER);
+  assert.deepEqual(log, ['create a', 'dispose a', 'create b']);
+  bonnet.drop();
+  assert.equal(bonnet.bay, null);
+  assert.equal(log.at(-1), 'dispose b');
+  // Left while the programs were still being built: the late answer changes nothing.
+  run(0.2, CAR); run(0.1, null); await ready(); run(0.1, null);
+  assert.equal(bonnet.bay, null);
+});
+
+test('bonnet: a car without an engine stays shut, reduced motion cuts', async () => {
+  const none = stage({ available: false });
+  none.run(2, CAR);
+  assert.equal(none.bonnet.way, 0);
+  none.run(0.1, null);
+  assert.deepEqual(none.log, ['create a', 'dispose a']);
+  const cut = stage({ still: true });
+  cut.run(0.2, CAR); await cut.ready(); cut.run(0.04, CAR);
+  assert.equal(cut.bonnet.way, 1);
 });

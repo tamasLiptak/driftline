@@ -36,9 +36,22 @@ function shell(k, cut, depth, lit = null) {
   const shade = (g, rows) => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const t = uv.getY(i) * (rows.length - 1), a = Math.min(rows.length - 2, Math.floor(t)); uv.setXY(i, rows[a] + (rows[a + 1] - rows[a]) * (t - a), STRIP); } return g; };
   const wall = body.loft(cut, [[1, 0.0005], [0.975, -depth * 0.22], [0.95, -depth * 0.25], [0.9, -depth]]);
   const back = body.loft(cut, [[0.9, -depth], [0.5, -depth], [0.02, -depth]]);
-  if (lit) out[lit].add(shade(wall, [0.1, 0.95, 0.85, 0.3]), true).add(shade(back, [0.3, 0.16, 0.12]), true);
+  if (lit) out[lit].add(shade(wall, [0.05, 0.42, 0.3, 0.12]), true).add(shade(back, [0.12, 0.08, 0.05]), true);
   else out.dark.add(wall, true).add(back, true);
   out.trim.add(body.loft(cut, [[1, 0.0012, 0.0045], [1, 0.0012]]), true);
+}
+
+/**
+ * Small flat lamp on the skin over the four corners `c` ([s, y], as for Body.patch): a rounded rubber frame and a lens that
+ * swells out of it. Several `buckets` share the frame, side by side in s.
+ */
+export function marker(k, buckets, c, rear = false) {
+  const { body, out } = k, cut = { pts: c, round: 0.007, rear }, n = buckets.length, [a, b] = [c[0][0], c[1][0]];
+  out.trim.add(body.loft(cut, [[1, -0.001, 0.0065], [1, 0.0032, 0.0055], [1, 0.0042, 0.0025], [1, 0.0005, 0]]), true);
+  buckets.forEach((bucket, i) => {
+    const s0 = a + (b - a) * i / n + (i ? 0.0015 : 0.001), s1 = a + (b - a) * (i + 1) / n - (i < n - 1 ? 0.0015 : 0.001), y0 = c[0][1] + 0.001, y1 = c[2][1] - 0.001;
+    out[bucket].add(body.loft({ pts: [[s0, y0], [s1, y0], [s1, y1], [s0, y1]], round: 0.006, rear }, [[1, 0], [1, 0.0035, -0.0004], [1, 0.0056, -0.0022], [1, 0.0062, -0.005], [0.02, 0.0064]]), true);
+  });
 }
 
 /**
@@ -89,18 +102,27 @@ export function roundLamp(k, s, y, r, { set = 0.02, projector = false } = {}) {
   out.lens.add(put(turned(dome(r * 0.95, 0.003, r * 0.2, 6), 'left', r, 44)), true);
 }
 
-/** Round tail lamp: chrome ring, red outer lens with a raised lip, dark groove, bright core lens. */
-export function tailLamp(k, cut, depth = 0.03) {
-  const { body, out } = k, [s, y] = cut.c, r = cut.r * 0.985, at = new THREE.Vector3(), n = new THREE.Vector3();
-  shell(k, cut, depth);
+/**
+ * Round tail lamp: chrome ring, red outer lens with a raised lip, dark groove, bright core lens, thin clear cover. With `dish` the
+ * lamp sits that deep (m) at the end of a painted slope.
+ */
+export function tailLamp(k, cut, depth = 0.03, dish = 0) {
+  const { body, out } = k, [s, y] = cut.c, r = cut.r * 0.985 - dish, at = new THREE.Vector3(), n = new THREE.Vector3();
+  if (dish) {
+    const slope = body.loft(cut, [[1, 0], [1, -0.0015, -0.0015], [1, -dish + 0.001, -dish + 0.0015], [1, -dish - 0.001, -dish]], { flat: true }), uv = slope.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, ...body.uvWall(uv.getX(i), uv.getY(i)));
+    out.paint.add(slope, true);
+    out.dark.add(body.loft(cut, [[1, -dish - 0.001, -dish], [1, -depth, -dish]]), true).add(body.loft(cut, [[1, -depth, -dish], [0.02, -depth]]), true);
+  } else shell(k, cut, depth);
   const L = body.outline.length;
-  body.wall(L - s, y, 0, at); body.wallNormal(L - s, y, n);
+  body.wall(L - s, y, -dish, at); body.wallNormal(L - s, y, n);
   // The part faces +z in its own space; n points backwards, so the turn is about half a circle.
   const yaw = Math.atan2(n.x, n.z), pitch = Math.asin(n.y), put = (g) => place(g, at, yaw, pitch);
   out.chrome.add(put(turned([[r, -0.012], [r, 0.003], [r * 0.97, 0.005], [r * 0.935, 0.002], [r * 0.92, -0.01]], 'left', r, 40)), true);
   const rim = r * 0.925, groove = r * 0.5;
   out.tail.add(put(turned([[rim, -0.009], [rim * 0.97, -0.002], [rim * 0.9, 0.0025], [rim * 0.78, 0.004], [rim * 0.66, 0.002], [groove * 1.03, -0.005], [groove, -0.013]], 'left', r, 40)), true);
   out.tail.add(put(turned(dome(groove * 0.88, -0.013, 0.0165), 'right', groove * 0.88, 32)), true);
+  if (dish) out.lens.add(put(turned(dome(rim, 0.0025, 0.007, 5), 'left', r, 40)), true);
 }
 
 /**

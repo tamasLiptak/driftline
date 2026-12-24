@@ -1,12 +1,18 @@
-// The driver's place: a dished steering wheel that turns with the front wheels, two arms that steer hand over hand
-// (js/car/steeringHands.js), round gauges, the cabin trim and the hydraulic handbrake. Everything sits in body
+// The driver's place: a dished steering wheel that turns with the front wheels, two arms that steer hand over hand, change
+// gear and pull the handbrake (js/car/driverHands.js), round gauges, the cabin trim and the hydraulic handbrake. Everything sits in body
 // space (y = 0 ground, z = 0 midway between the axles, +x left, +z forward). The wheel is always drawn, so it also
 // turns when seen through the glass; arms and gauges only from the seat.
 import * as THREE from 'three';
-import { roundBox, Bucket } from './shell.js';
-import { createSteeringHands, createWheelMotion, WHEEL_RATIO } from './steeringHands.js';
-import { createArm } from './hands.js';
-import { interiorTextures, metricUv } from './interiorTextures.js';
+import { roundBox } from './shell.js';
+import { createMirrorGlass, fitGlass, mirrorCrop } from './mirrors.js';
+import { proSweep } from './solids.js';
+import { BRAKE_LEN, brakeGrip, brakePivot, createControls, leanStick, stickAt, TILT } from './controls.js';
+import { createDriverHands } from './driverHands.js';
+import { UV, STITCH, cabinPicture, cabinSurface, metricUv } from './interiorTextures.js';
+import { cabinLight } from './cabinMaterial.js';
+import { DESIGNS } from './designs.js';
+import { bakeShade } from './cabinShade.js';
+import { line, NITRO_AT, seamLine, visorPlace } from './cockpitParts.js';
 import { gtCabin, gtWheel } from './cockpitGt.js';
 import { retroCabin, retroWheel } from './cockpitRetro.js';
 import { muscleCabin, muscleWheel, twinHood } from './cockpitMuscle.js';
@@ -14,44 +20,37 @@ import { muscleCabin, muscleWheel, twinHood } from './cockpitMuscle.js';
 const RIM = 0.17;            // m, rim radius (to the tube centre)
 const TUBE = 0.0175;         // m, rim tube radius
 const DISH = 0.055;          // m, how far the hub sits in front of the rim
-const TILT = -0.38;          // rad, top of the wheel leans toward the driver
-const LIFT = 0.07;           // m, a hand off the rim travels this far in front of it
-const LIFT_OUT = 0.025;      // m, and this far outside it
-const GRIP_SHIFT = 0.2;      // rad, hands sit this much above their grip angle: just over the spokes at 9 and 3
-const BLEND = 0.08;          // s, a hand turns into its new pose when it changes state (grabs, lets go, lever)
-const SPRING = 38;           // 1/s, and moves into its new place like a critically damped spring
-const GAUGE_W = 512, GAUGE_H = 256, FACE_W = 0.27; // canvas pixels and face width in m
-const BRAKE_LEN = 0.24;              // m, hydraulic drift handbrake lever on the console
-const BRAKE_REST = 0.25, BRAKE_PULLED = -0.38; // rad about x: + leans the top forward
-const FILL = 2.6;            // cd, cabin fill light seen from the seat
+const GAUGE_W = 512, GAUGE_H = 256, FACE_W = 0.27; // layout units (two canvas pixels each) and face width in m
+const RIM_DEEP = 0.0105;     // m, the dials lie this far behind their rings
 
-/** Per car: colours, and `cabin`, the builder of its dash, doors and steering wheel (CABINS; none = the plain one). */
+/**
+ * Per car: colours, `cabin`, the builder of its dash, doors and steering wheel (CABINS), `rim`, the surface of the wheel,
+ * and `glow`, the light of its dials at night.
+ */
 const STYLE = {
-  kaido86: { accent: '#b3261e', thread: 'grey', dash: '#24262a', panel: '#3b4048', cloth: '#59636f', spoke: '#4a4e54', carbon: false, cabin: 'retro' },
-  brawlerV8: { accent: '#d06a1c', thread: 'orange', dash: '#1d1e21', panel: '#2a2b2f', cloth: '#303238', spoke: '#a3a8ae', carbon: false, cabin: 'muscle' },
-  raijinGt: { accent: '#2a5db4', thread: 'blue', dash: '#24262a', panel: '#1d1f23', cloth: '#3a3f49', spoke: '#8d9399', carbon: true, cabin: 'gt' },
+  kaido86: { accent: '#b3261e', thread: '#8d9096', dash: '#24262a', panel: '#33373e', cloth: '#59636f', suede: '#2b2d31', carpet: '#2a2c30', spoke: '#4a4e54', rim: 'leather', glow: '#ff9a4a', cabin: 'retro' },
+  brawlerV8: { accent: '#d06a1c', thread: '#e2701c', dash: '#1d1e21', panel: '#26272b', cloth: '#303238', suede: '#25262a', carpet: '#222327', spoke: '#a3a8ae', rim: 'leather', glow: '#ff8a3a', cabin: 'muscle' },
+  raijinGt: { accent: '#2a5db4', thread: '#3a68ae', dash: '#2c2f35', panel: '#292b30', cloth: '#3a3f49', suede: '#43464e', carpet: '#2c3038', spoke: '#858c96', rim: 'suede', glow: '#86b4ff', cabin: 'gt' },
 };
 const CABINS = { gt: [gtCabin, gtWheel], retro: [retroCabin, retroWheel], muscle: [muscleCabin, muscleWheel] };
 
 /**
  * @param {object} seat cabin measurements from buildModel (eye, wheel, header, dashTop, dashRear, outline, floor, side, seatZ)
  * @param {{id: string, redline: number, maxSteer: number}} spec CarSpec
- * @returns {{group: THREE.Group, hands: object, update(car, dt: number): void, setActive(on: boolean): void, dispose(): void}}
+ * @returns {{group: THREE.Group, controls: object, hands: object, motion: object, update(car, dt: number): void, setActive(on: boolean): void, dispose(): void}}
  */
 export function createCockpit(seat, spec) {
   const style = STYLE[spec.id] ?? STYLE.kaido86;
-  const tex = interiorTextures();
+  const light = cabinLight(seat);
+  light.uniforms.uGlowColor.value.set(style.glow);
   const group = new THREE.Group();
+  light.bind(group);
   const geos = [], mats = [], own = [];
   const keep = (g) => { geos.push(g); return g; };
   const mat = (C, o) => { const m = new C(o); mats.push(m); return m; };
-  const S = THREE.MeshStandardMaterial;
-
-  const leather = mat(S, { color: '#2a2b2e', map: tex.rim[style.thread], bumpMap: tex.bump, bumpScale: 0.6, roughness: 0.62 });
-  const spokeMat = mat(S, { color: style.spoke, metalness: 0.75, roughness: 0.38 });
-  const dark = mat(S, { color: '#111214', map: tex.leather, roughness: 0.7 });
-  const marker = mat(S, { color: style.accent, roughness: 0.5 });
-  const chrome = mat(S, { color: '#c4c8cc', metalness: 1, roughness: 0.16 });
+  const surface = (kind, o) => { const m = cabinSurface(light, kind, o); mats.push(m); return m; };
+  // Parts that move carry no baked shade: they get darker toward the floor, and stay a little below the light at the glass.
+  const shade = [seat.floor + 0.02, seat.dashTop + 0.32];
 
   // --- steering wheel: mount (position, tilt) → spin (steering angle) → parts in the rim plane ---
   // Mount space: +x left, +y up along the rim plane, +z forward (away from the driver).
@@ -60,216 +59,93 @@ export function createCockpit(seat, spec) {
   mount.rotation.x = TILT;
   const spin = new THREE.Group();
   mount.add(spin);
-  const W = { rim: new Bucket(), spoke: new Bucket(), dark: new Bucket(), marker: new Bucket() };
-  if (style.cabin) CABINS[style.cabin][1](W, { rim: RIM, tube: TUBE, dish: DISH });
-  else {
-  W.rim.add(new THREE.TorusGeometry(RIM, TUBE, 24, 96));
-  // Three drilled spokes (9, 3 and 6 o'clock), dished: the hub sits DISH in front of the rim.
-  const r0 = 0.04, r1 = RIM - TUBE * 0.6, len = Math.hypot(r1 - r0, DISH), tilt = Math.atan2(DISH, r1 - r0);
-  for (const a of [0, Math.PI, -Math.PI / 2]) {
-    const place = (g) => g.rotateY(tilt).translate(r0, 0, DISH).rotateZ(a);
-    W.spoke.add(place(roundBox(len, a === -Math.PI / 2 ? 0.036 : 0.042, 0.007, 0.0035, 2).translate(len / 2, 0, 0)));
-    for (const f of [0.3, 0.52, 0.74]) {
-      W.dark.add(place(new THREE.CircleGeometry(0.0085 - f * 0.004, 14).rotateY(Math.PI).translate(len * f, 0, -0.0037)));
-      W.dark.add(place(new THREE.CircleGeometry(0.0085 - f * 0.004, 14).translate(len * f, 0, 0.0037)));
-    }
-    // Where the spoke meets the rim: a small leather-wrapped clamp.
-    W.rim.add(new THREE.CylinderGeometry(TUBE * 1.18, TUBE * 1.18, 0.03, 16).rotateZ(Math.PI / 2).translate(RIM - 0.006, 0, 0).rotateZ(a));
-  }
-  // Hub with a horn button and a ring.
-  W.spoke.add(new THREE.CylinderGeometry(0.048, 0.052, 0.03, 28).rotateX(Math.PI / 2).translate(0, 0, DISH + 0.012));
-  W.dark.add(new THREE.CylinderGeometry(0.04, 0.042, 0.014, 28).rotateX(Math.PI / 2).translate(0, 0, DISH - 0.009));
-  W.marker.add(new THREE.TorusGeometry(0.03, 0.0022, 6, 32).translate(0, 0, DISH - 0.0165));
-  }
-  // Top-centre marker band.
-  if (!style.cabin) W.marker.add(new THREE.TorusGeometry(RIM, TUBE * 1.06, 16, 6, 0.12).rotateZ(Math.PI / 2 - 0.06));
-  const wheelMats = { rim: leather, spoke: spokeMat, dark, marker };
-  for (const [name, b] of Object.entries(W)) {
-    const mesh = new THREE.Mesh(keep(b.build()), wheelMats[name]);
-    mesh.receiveShadow = true;
-    spin.add(mesh);
-  }
-  // Column and quick release into the dash.
-  const column = new Bucket();
-  column.add(new THREE.CylinderGeometry(0.024, 0.03, 0.1, 18).rotateX(Math.PI / 2).translate(0, 0, DISH + 0.07));
-  column.add(new THREE.CylinderGeometry(0.034, 0.034, 0.03, 20).rotateX(Math.PI / 2).translate(0, 0, DISH + 0.04));
-  mount.add(new THREE.Mesh(keep(column.build()), dark));
+  const W = { rim: new Parts(), spoke: new Parts(), dark: new Parts(), marker: new Parts(), seam: new Parts(), button: new Parts() };
+  CABINS[style.cabin][1](W, { rim: RIM, tube: TUBE, dish: DISH });
+  // The rim's uv run once around it and once around the tube.
+  const wheelMats = {
+    rim: surface(style.rim, { shade, color: style.rim === 'suede' ? '#1b1c20' : '#232428', per: 1, tile: [3.6, 0.4] }), spoke: surface('metal', { shade, color: style.spoke }), dark: surface('gloss', { shade, color: '#141518' }),
+    marker: surface('paint', { shade, color: style.accent }), seam: surface('stitch', { shade, color: '#202125', thread: style.thread }),
+    button: surface('metal', { shade, color: '#c0161c', rough: 0.3 }),
+  };
+  wheelMats.button.emissive.set('#ff1208').multiplyScalar(0.035); // lit from behind like the switches: seen at night, lost in daylight
+  for (const [name, b] of Object.entries(W)) if (b.size) spin.add(new THREE.Mesh(keep(b.build()), wheelMats[name]));
   group.add(mount);
+  mount.updateMatrix();
 
   // --- gauge cluster: three round dials behind glass, drawn on one canvas ---
   const dial = createDials(spec, style);
   own.push(dial);
-  const glassMat = mat(S, { color: '#0b0d10', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.6, depthWrite: false });
+  const glassMat = mat(THREE.MeshStandardMaterial, { color: '#0b0d10', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.6, depthWrite: false });
   const gauge = new THREE.Group();
   gauge.position.set(seat.wheel.x, seat.dashTop - (style.cabin === 'muscle' ? 0.043 : 0.03), seat.dashRear - 0.02);
   gauge.rotation.x = -0.24;
   const faceH = FACE_W * GAUGE_H / GAUGE_W;
   gauge.add(dial.group);
-  const glass = new Bucket(), bezel = new Bucket();
-  for (const d of dial.layout) {
-    // Canvas x runs to the driver's right (−x), canvas y down.
-    const x = (0.5 - d.x / GAUGE_W) * FACE_W, y = (0.5 - d.y / GAUGE_H) * faceH, r = d.r / GAUGE_W * FACE_W;
-    bezel.add(new THREE.TorusGeometry(r + 0.003, 0.0032, 8, 40).translate(x, y, -0.004));
-    bezel.add(new THREE.CylinderGeometry(r + 0.006, r + 0.006, 0.012, 40, 1, true).rotateX(Math.PI / 2).translate(x, y, 0.002));
-    glass.add(new THREE.CircleGeometry(r + 0.002, 36).rotateY(Math.PI).translate(x, y, -0.007));
-  }
-  gauge.add(new THREE.Mesh(keep(bezel.build()), style.cabin === 'retro' ? dark : chrome));
+  const glass = new Parts();
+  for (const d of dial.layout) glass.add(new THREE.CircleGeometry(d.r / GAUGE_W * FACE_W + 0.002, 36).rotateY(Math.PI).translate((0.5 - d.x / GAUGE_W) * FACE_W, (0.5 - d.y / GAUGE_H) * faceH, -RIM_DEEP - 0.0005));
   const glassMesh = new THREE.Mesh(keep(glass.build()), glassMat);
   glassMesh.renderOrder = 6;
   gauge.add(glassMesh);
   group.add(gauge);
   gauge.updateMatrix();
-  const trim = buildCabinTrim(seat, spec, style, tex, gauge, mats, geos);
+  light.uniforms.uDials.value.set(gauge.position.x, gauge.position.y, gauge.position.z - 0.03, 0.3);
+  const trim = buildCabinTrim(seat, style, light, { openings: DESIGNS[spec.id]?.cabin.openings, gauge, mount, layout: dial.layout, surface, keep });
   group.add(trim.group);
-  if (trim.own) own.push({ dispose() { for (const x of [...trim.own.geos, ...trim.own.mats, ...trim.own.textures]) x.dispose(); } });
-  // Daylight bouncing around the cabin: a soft light over the driver's shoulder, on only from the seat (it is
-  // always in the scene, so switching views does not rebuild shaders).
-  const fill = new THREE.PointLight('#fff3e2', 0, 1.9, 1.6);
-  fill.position.set(seat.eye.x - 0.12, seat.eye.y + 0.12, seat.eye.z - 0.25);
-  group.add(fill);
+  own.push({ dispose() { for (const x of [...trim.own.geos, ...trim.own.mats, ...trim.own.textures]) x.dispose(); } });
+  // Dark band along the top of the windscreen, printed on the glass.
+  const band = new THREE.Mesh(keep(trim.band), mat(THREE.MeshBasicMaterial, { map: bandTexture(), color: '#020304', transparent: true, depthWrite: false, toneMapped: false }));
+  band.renderOrder = 6;
+  group.add(band);
 
   // --- handbrake: pivots on the console beside the driver, the right hand reaches over and pulls it back ---
+  const controls = createControls(spec), { hands, motion } = controls; // what the driver does; the driver seen from outside reads it, too
   const brake = new THREE.Group();
   brake.position.copy(brakePivot(seat));
-  brake.rotation.x = BRAKE_REST;
-  const lever = new Bucket(), grip = new Bucket();
-  lever.add(new THREE.CylinderGeometry(0.011, 0.014, BRAKE_LEN, 12).translate(0, BRAKE_LEN / 2, 0));
-  lever.add(new THREE.CylinderGeometry(0.022, 0.022, 0.03, 16).rotateZ(Math.PI / 2));
-  grip.add(new THREE.CylinderGeometry(0.019, 0.019, 0.1, 16).translate(0, BRAKE_LEN - 0.03, 0));
-  grip.add(new THREE.SphereGeometry(0.021, 14, 10).translate(0, BRAKE_LEN + 0.02, 0));
-  if (style.cabin) for (const y of [-0.076, 0.012]) lever.add(new THREE.CylinderGeometry(0.0205, 0.0205, 0.006, 20).translate(0, BRAKE_LEN + y, 0)); // metal rings on a leather grip
-  brake.add(new THREE.Mesh(keep(lever.build()), chrome), new THREE.Mesh(keep(grip.build()), style.cabin !== 'retro' ? leather : marker));
+  brake.rotation.x = controls.brake;
+  const lever = new Parts(), grip = new Parts();
+  brakeLever(lever, grip);
+  brake.add(new THREE.Mesh(keep(lever.build()), surface('metal', { color: '#6d7278', shade })), new THREE.Mesh(keep(grip.build()), surface(style.rim, { color: '#1d1e22', shade, per: 1, tile: [0.4, 0.35] })));
   group.add(brake);
-  const brakeGrip = new THREE.Vector3(0, BRAKE_LEN - 0.03, 0); // the hand closes around the grip here, lever space
 
-  // --- arms ---
-  const hands = createSteeringHands();
-  const wheelMotion = createWheelMotion(); // the drawn wheel has mass: assist jumps become quick turns
-  let wheelReady = false;
-  const arms = [1, -1].map((side) => {
-    const arm = createArm(side, spec.id);
-    own.push(arm);
-    group.add(arm.rig);
-    return {
-      side, arm, state: side > 0 ? hands.left : hands.right,
-      shoulder: new THREE.Vector3(seat.eye.x + side * 0.2, seat.eye.y - 0.34, seat.eye.z - 0.02),
-      frame: { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
-      drawn: { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
-      mode: '', blend: 0, lastGrip: 0, dPos: new THREE.Vector3(), dVel: new THREE.Vector3(), vel: new THREE.Vector3(), dRot: new THREE.Quaternion(),
-    };
-  });
-  const P = new THREE.Vector3(), T = new THREE.Vector3(), R = new THREE.Vector3(), N = new THREE.Vector3(), Z = new THREE.Vector3();
-  const V = new THREE.Vector3(), X = new THREE.Vector3(), Yv = new THREE.Vector3(), basis = new THREE.Matrix4(), q2 = new THREE.Quaternion(), P2 = new THREE.Vector3();
-  const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-
-  /** Hand frame around a bar at P with axis X, the wrist turned toward the shoulder and a bit toward `n`. */
-  function barFrame(shoulder, n, out) {
-    Z.subVectors(shoulder, P);
-    Z.addScaledVector(X, -Z.dot(X)).normalize();
-    Z.multiplyScalar(0.7).addScaledVector(n, 0.1);
-    Z.y -= 0.45; // wrists hang a little: keeps the back of a hand at the top of the rim low
-    Z.addScaledVector(X, -Z.dot(X)).normalize();
-    Yv.crossVectors(Z, X);
-    basis.makeBasis(X, Yv, Z);
-    out.quaternion.setFromRotationMatrix(basis);
-    out.position.copy(P);
-  }
-
-  /** Hand frame on the rim at world rim angle g (0 = top, + = clockwise), lifted toward the driver. */
-  function rimFrame(arm, g, lift) {
-    const s = Math.sin(g), c = Math.cos(g);
-    R.set(-s, c, 0);
-    T.set(-c, -s, 0);
-    P.set(-s * RIM, c * RIM, 0).addScaledVector(R, lift * LIFT_OUT);
-    P.z -= lift * LIFT;
-    P.applyMatrix4(mount.matrix);
-    X.copy(T).applyQuaternion(mount.quaternion);
-    N.set(0, 0, -1).applyQuaternion(mount.quaternion);
-    barFrame(arm.shoulder, N, arm.frame);
-  }
+  // --- driver: hands on wheel and levers, a body that follows the car ---
+  const stick = stickAt(trim.own.stick);
+  light.uniforms.uStickAt.value.copy(stick.pivot);
+  const driver = createDriverHands({ seat, carId: spec.id, light, shade, mount, brake, brakeGrip: brakeGrip(), button: NITRO_AT, stick });
+  for (const { arm } of driver.arms) { own.push(arm); group.add(arm.rig); }
 
   let active = false;
-  const maxTurn = (spec.maxSteer ?? 0.9) * WHEEL_RATIO;
   return {
     group,
+    controls,
     hands,
+    motion,
 
     /**
      * Turn the wheel, step the hands and pull the handbrake; from the seat also pose the arms and refresh the gauges.
      * dt drives the hands; 0 freezes them.
      */
     update(car, dt = 0) {
-      // steerAngle is + to the right; a turn about +z (forward) moves the top to the right, clockwise for the driver.
-      const target = Math.max(-maxTurn, Math.min(maxTurn, (car.steerAngle || 0) * WHEEL_RATIO));
-      if (!wheelReady) { wheelMotion.reset(target); wheelReady = true; }
-      const turn = wheelMotion.update(target, dt);
-      spin.rotation.z = turn;
-      hands.update(turn, car.handbrake || 0, dt);
-      const pull = hands.right.lever;
-      brake.rotation.x = BRAKE_REST + (BRAKE_PULLED - BRAKE_REST) * smooth(0.35, 1, pull);
+      controls.update(car, dt);
+      spin.rotation.z = controls.turn; // a turn about +z (forward) moves the top to the right, clockwise for the driver
+      brake.rotation.x = controls.brake;
+      leanStick(stick, hands.stick, light.uniforms.uStick.value);
+      mount.position.copy(seat.wheel).add(motion.hand); // rim and hands tremble as one
       if (!active) return;
       mount.updateMatrix();
       brake.updateMatrix();
-      for (const a of arms) {
-        const h = a.state;
-        rimFrame(a, h.grip + a.side * GRIP_SHIFT, h.lift);
-        // The right hand (toward the console) leaves the wheel for the handbrake: hand first, then the lever moves.
-        const k = a.side < 0 ? smooth(0, 0.55, pull) : 0;
-        if (k > 0) {
-          P2.copy(a.frame.position); q2.copy(a.frame.quaternion);
-          P.copy(brakeGrip).applyMatrix4(brake.matrix);
-          X.set(0, -1, 0).applyQuaternion(brake.quaternion);
-          N.set(0, 0, -1);
-          barFrame(a.shoulder, N, a.frame);
-          a.frame.position.lerpVectors(P2, a.frame.position, k);
-          a.frame.quaternion.slerpQuaternions(q2, a.frame.quaternion, k);
-        }
-        // A change of state (grab, let go, lever) starts where the hand was drawn, moving as it moved: the
-        // difference to the new place dies out like a critically damped spring, so neither place nor speed jumps.
-        const fresh = !a.mode;
-        if (fresh) { a.dPos.set(0, 0, 0); a.dVel.set(0, 0, 0); a.blend = 0; }
-        if (dt > 0) {
-          const g = h.grip + a.side * GRIP_SHIFT, d = h.grip - a.lastGrip, rate = a.mode ? (d - 2 * Math.PI * Math.round(d / (2 * Math.PI))) / dt : 0;
-          const r = (RIM + h.lift * LIFT_OUT) * rate * (1 - k);
-          V.set(-Math.cos(g) * r, -Math.sin(g) * r, 0).applyQuaternion(mount.quaternion); // where the target heads
-          if (h.mode !== a.mode && a.mode) {
-            a.dPos.copy(a.drawn.position).addScaledVector(a.vel, dt).sub(a.frame.position);
-            a.dVel.copy(a.vel).sub(V);
-            a.dRot.copy(a.frame.quaternion).invert().premultiply(a.drawn.quaternion);
-            a.blend = 1;
-          } else if (a.blend > 0 || a.dPos.lengthSq() + a.dVel.lengthSq() * 1e-3 > 1e-10) {
-            for (let left = dt; left > 1e-9;) {
-              const step = Math.min(1 / 240, left);
-              left -= step;
-              a.dVel.addScaledVector(a.dPos, -SPRING * SPRING * step).addScaledVector(a.dVel, -2 * SPRING * step);
-              a.dPos.addScaledVector(a.dVel, step);
-            }
-            a.blend = Math.max(0, a.blend - dt / BLEND);
-          }
-          a.mode = h.mode;
-          a.lastGrip = h.grip;
-        }
-        V.copy(a.drawn.position);
-        a.drawn.position.copy(a.frame.position).add(a.dPos);
-        a.drawn.quaternion.copy(a.frame.quaternion);
-        if (a.blend > 0) {
-          const w = a.blend * a.blend * (3 - 2 * a.blend);
-          q2.identity().slerp(a.dRot, w);
-          a.drawn.quaternion.premultiply(q2);
-        }
-        if (fresh) a.vel.set(0, 0, 0);
-        else if (dt > 0) a.vel.subVectors(a.drawn.position, V).multiplyScalar(1 / dt);
-        a.arm.pose(a.shoulder, a.drawn, h.open);
-      }
+      driver.update(hands, motion, controls.turn, dt);
       dial.update(car);
-      trim.own?.update(car);
+      trim.own.update(car);
     },
 
-    /** Arms and gauges only make sense from the driver's seat. */
+    /** The car was put somewhere else (start, restart, respawn): with the next update the driver sits there as at the start of a run. */
+    reset() { controls.reset(); driver.reset(); },
+
+    /** Arms and gauges only make sense from the driver's seat. Hands nobody sees throw no shade and press no button. */
     setActive(on) {
       active = !!on;
-      fill.intensity = active ? FILL : 0;
-      for (const a of arms) { a.arm.rig.visible = active; a.mode = ''; a.blend = 0; }
+      for (const { arm } of driver.arms) arm.rig.visible = active;
+      driver.reset();
       dial.invalidate();
     },
 
@@ -314,49 +190,50 @@ function createDials(spec, style) {
   const faceH = FACE_W * GAUGE_H / GAUGE_W, px = FACE_W / GAUGE_W;
   const at = (x, y, z = 0) => new THREE.Vector3((0.5 - x / GAUGE_W) * FACE_W, (0.5 - y / GAUGE_H) * faceH, z);
   const canvas = document.createElement('canvas');
-  canvas.width = GAUGE_W; canvas.height = GAUGE_H;
+  canvas.width = GAUGE_W * 2; canvas.height = GAUGE_H * 2;
   const b = canvas.getContext('2d');
+  b.scale(2, 2);
   const A0 = Math.PI * 0.75, SWEEP = Math.PI * 1.5; // dials run clockwise from 7:30 to 4:30 (canvas angles)
   const redline = spec.redline ?? 7000, top = Math.ceil(redline / 1000) + 1;
   const KMH = 280;
+  const ink = '#e4e8ee', font = 'system-ui, sans-serif';
 
-  function face(d, ticks, label, red) {
-    const g = b.createRadialGradient(d.x, d.y - d.r * 0.3, d.r * 0.1, d.x, d.y, d.r);
-    g.addColorStop(0, '#1b1d21'); g.addColorStop(1, '#07080a');
+  /** One face: `n` numbered steps with `fine` ticks between them, `red`: where the red zone begins (0..1). */
+  function face(d, { n, fine, labels }, label, red) {
+    const g = b.createRadialGradient(d.x, d.y - d.r * 0.35, d.r * 0.1, d.x, d.y, d.r);
+    g.addColorStop(0, '#191b20'); g.addColorStop(0.62, '#0d0e11'); g.addColorStop(1, '#040405');
     if (twin && d !== temp) { g.addColorStop(0.72, '#0d0e11'); g.addColorStop(0.9, '#4a0d0a'); }
     b.fillStyle = g;
     b.beginPath(); b.arc(d.x, d.y, d.r, 0, Math.PI * 2); b.fill();
-    if (red) {
-      b.strokeStyle = '#b3201d'; b.lineWidth = d.r * 0.08;
-      b.beginPath(); b.arc(d.x, d.y, d.r * 0.86, A0 + SWEEP * red, A0 + SWEEP); b.stroke();
+    const arc = (r, w, color, from = 0, to = 1) => { b.strokeStyle = color; b.lineWidth = d.r * w; b.beginPath(); b.arc(d.x, d.y, d.r * r, A0 + SWEEP * from, A0 + SWEEP * to); b.stroke(); };
+    const tick = (t, r0, r1, w, color) => { const a = A0 + SWEEP * t; b.strokeStyle = color; b.lineWidth = d.r * w; b.beginPath(); b.moveTo(d.x + Math.cos(a) * d.r * r0, d.y + Math.sin(a) * d.r * r0); b.lineTo(d.x + Math.cos(a) * d.r * r1, d.y + Math.sin(a) * d.r * r1); b.stroke(); };
+    // A lit ring in the colour of the car, the scale outside of it, the red zone as a band.
+    b.globalAlpha = 0.22; arc(0.5, 0.05, style.accent); b.globalAlpha = 1;
+    arc(0.5, 0.012, style.accent);
+    arc(0.945, 0.01, '#7d838c');
+    if (red) arc(0.9, 0.075, '#c4211c', red);
+    for (let k = 0; k <= n * fine; k++) {
+      const t = k / (n * fine), hot = red && t > red - 1e-6;
+      if (k % fine === 0) tick(t, 0.8, 0.945, 0.03, hot ? '#ffd9d4' : ink); else tick(t, 0.875, 0.945, 0.012, hot ? '#ffd9d4' : '#aab0b9');
     }
-    b.strokeStyle = '#d8dce2'; b.fillStyle = '#d8dce2';
     b.textAlign = 'center'; b.textBaseline = 'middle';
-    for (let k = 0; k <= ticks.n * 2; k++) {
-      const a = A0 + SWEEP * k / (ticks.n * 2), major = k % 2 === 0;
-      const r0 = d.r * (major ? 0.78 : 0.84), r1 = d.r * 0.92;
-      b.lineWidth = major ? 3 : 1.5;
-      b.beginPath(); b.moveTo(d.x + Math.cos(a) * r0, d.y + Math.sin(a) * r0); b.lineTo(d.x + Math.cos(a) * r1, d.y + Math.sin(a) * r1); b.stroke();
-      if (major && ticks.labels) {
-        b.font = `600 ${Math.round(d.r * 0.17)}px system-ui, sans-serif`;
-        b.fillText(ticks.labels(k / 2), d.x + Math.cos(a) * d.r * 0.62, d.y + Math.sin(a) * d.r * 0.62);
-      }
-    }
-    b.fillStyle = '#8b929c';
-    b.font = `600 ${Math.round(d.r * 0.12)}px system-ui, sans-serif`;
-    b.fillText(label, d.x, d.y + d.r * 0.62);
+    b.font = `italic 700 ${(d.r * (n > 8 ? 0.165 : 0.185)).toFixed(1)}px ${font}`;
+    for (let k = 0; k <= n; k++) { const a = A0 + SWEEP * k / n; b.fillStyle = red && k / n > red + 1e-6 ? '#ff6a5c' : ink; b.fillText(labels(k), d.x + Math.cos(a) * d.r * 0.655, d.y + Math.sin(a) * d.r * 0.655); }
+    b.fillStyle = '#9aa1ab';
+    b.font = `600 ${(d.r * 0.1).toFixed(1)}px ${font}`;
+    b.fillText(label, d.x, d.y + d.r * 0.72);
   }
   b.fillStyle = '#060708';
   b.fillRect(0, 0, GAUGE_W, GAUGE_H);
-  face(temp, { n: 2, labels: (k) => ['C', '', 'H'][k] }, 'TEMP', 0.8);
-  face(tach, { n: top, labels: (k) => String(k) }, 'x1000 rpm', redline / 1000 / top);
-  face(speedo, { n: 7, labels: (k) => String(k * 40) }, 'km/h', 0);
+  face(temp, { n: 2, fine: 4, labels: (k) => ['C', '', 'H'][k] }, 'TEMP', 0.8);
+  face(tach, { n: top, fine: 4, labels: (k) => String(k) }, 'x1000 rpm', redline / 1000 / top);
+  face(speedo, { n: 7, fine: 4, labels: (k) => String(k * 40) }, 'km/h', 0);
   // Dark disc for the gear in the tachometer.
   b.fillStyle = '#050607';
   b.beginPath(); b.arc(tach.x, tach.y - tach.r * 0.1, tach.r * 0.3, 0, Math.PI * 2); b.fill();
   const faceTex = new THREE.CanvasTexture(canvas);
   faceTex.colorSpace = THREE.SRGBColorSpace;
-  faceTex.anisotropy = 4;
+  faceTex.anisotropy = 8;
 
   const group = new THREE.Group();
   const geos = [], mats = [];
@@ -372,29 +249,30 @@ function createDials(spec, style) {
     add(g.rotateY(Math.PI), basic({ map: faceTex }));
   } else add(new THREE.PlaneGeometry(FACE_W, faceH).rotateY(Math.PI), basic({ map: faceTex }));
 
-  // Needles: built pointing at canvas angle 0 (local −x), turned about z by the canvas angle.
+  // Needles: built pointing at canvas angle 0 (local −x), turned about z by the canvas angle. They float above the face,
+  // taper to the tip and have a short tail, so they move against the scale when the head turns.
   const needle = (d, color, z) => {
-    const r = d.r * px, g = new THREE.PlaneGeometry(r, Math.max(0.0016, r * 0.05)).rotateY(Math.PI).translate(-0.38 * r, 0, 0);
-    return add(g, basic({ color }), at(d.x, d.y, z));
+    const r = d.r * px, w = Math.max(0.0011, r * 0.034), sh = new THREE.Shape([[0.2 * r, -w], [0.2 * r, w], [-0.5 * r, w * 0.75], [-0.86 * r, w * 0.25], [-0.86 * r, -w * 0.25], [-0.5 * r, -w * 0.75]].map(([x, y]) => new THREE.Vector2(x, y)));
+    return add(new THREE.ShapeGeometry(sh, 1).rotateX(Math.PI), basic({ color }), at(d.x, d.y, z));
   };
-  const nTemp = needle(temp, style.accent, -0.0015), nSpeed = needle(speedo, style.accent, -0.0015), nTach = needle(tach, '#ff6a1a', -0.0015);
-  const hubs = new Bucket();
-  for (const d of [temp, speedo]) hubs.add(new THREE.CircleGeometry(d.r * px * 0.1, 16).rotateY(Math.PI).translate(...at(d.x, d.y, -0.0018).toArray()));
-  // The gear sits on a dark disc over the tachometer needle's hub.
-  hubs.add(new THREE.CircleGeometry(tach.r * px * 0.3, 32).rotateY(Math.PI).translate(...at(tach.x, tach.y - tach.r * 0.1, -0.0018).toArray()));
-  add(hubs.build(), basic({ color: '#0b0c0e' }));
+  const nTemp = needle(temp, style.accent, -0.005), nSpeed = needle(speedo, style.accent, -0.005), nTach = needle(tach, '#ff6a1a', -0.005);
   nTemp.rotation.z = A0 + SWEEP * 0.48;
 
-  // Shift lights: ten dots, colours written into the vertex colours.
-  const lights = new Bucket(), per = [];
+  // Shift lights: ten dots whose vertex colours are written. In the same mesh, never rewritten: the caps on the needles.
+  const lights = new Parts(), per = [];
   for (let i = 0; i < 10; i++) {
     const a = -Math.PI * 0.8 + i * Math.PI * 0.6 / 9;
-    const c = new THREE.CircleGeometry(5.5 * px, 12).rotateY(Math.PI).translate(...at(tach.x + Math.cos(a) * tach.r * 0.5, tach.y + Math.sin(a) * tach.r * 0.5 - tach.r * 0.06, -0.001).toArray());
+    const c = new THREE.CircleGeometry(4.6 * px, 14).rotateY(Math.PI).translate(...at(tach.x + Math.cos(a) * tach.r * 0.41, tach.y + Math.sin(a) * tach.r * 0.41 - tach.r * 0.05, -0.0012).toArray());
     per.push(c.attributes.position.count);
     lights.add(c);
   }
+  const caps = lights.size;
+  for (const d of [temp, speedo]) lights.add(new THREE.LatheGeometry([[0.13, 0], [0.13, 0.1], [0.1, 0.14], [0.0001, 0.15]].map(([r, h]) => new THREE.Vector2(r * d.r * px, h * d.r * px)), 24).rotateX(-Math.PI / 2).translate(...at(d.x, d.y, -0.0045).toArray()));
+  // The gear sits on a dark disc over the hub of the tachometer needle.
+  lights.add(new THREE.LatheGeometry([[0.31, 0], [0.31, 0.045], [0.29, 0.06], [0.0001, 0.06]].map(([r, h]) => new THREE.Vector2(r * tach.r * px, h * tach.r * px)), 40).rotateX(-Math.PI / 2).translate(...at(tach.x, tach.y - tach.r * 0.1, -0.0035).toArray()));
   const lightGeo = lights.build();
   const colors = new Float32Array(lightGeo.attributes.position.count * 3);
+  for (let v = caps; v < lights.size; v++) { const e = lightGeo.attributes.normal.getY(v), c = 0.006 + 0.05 * Math.max(0, e) + 0.004 * -lightGeo.attributes.normal.getZ(v); colors.set([c, c, c * 1.1], v * 3); }
   lightGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   add(lightGeo, basic({ vertexColors: true }));
   const ON = [...Array(10)].map((_, i) => new THREE.Color(i < 5 ? '#39d353' : i < 8 ? '#f2c230' : '#ff3b30'));
@@ -403,18 +281,18 @@ function createDials(spec, style) {
     let v = 0;
     for (let i = 0; i < 10; i++) {
       const c = lit > i ? ON[i] : OFF;
-      for (let k = 0; k < per[i]; k++, v++) colors.set([c.r, c.g, c.b], v * 3);
+      for (let k = 0; k < per[i]; k++, v++) { colors[v * 3] = c.r; colors[v * 3 + 1] = c.g; colors[v * 3 + 2] = c.b; }
     }
     lightGeo.attributes.color.needsUpdate = true;
   }
 
   // Digits: gear in the tachometer, three for km/h in the speedometer.
-  const glyph = (x, y, h, color) => {
+  const glyph = (x, y, h, color, z = -0.0015) => {
     const tex = glyphTexture(), m = basic({ map: tex, color, transparent: true, depthWrite: false });
-    const mesh = add(new THREE.PlaneGeometry(h * px * 64 / 96, h * px).rotateY(Math.PI), m, at(x, y, -0.002));
+    const mesh = add(new THREE.PlaneGeometry(h * px * 64 / 96, h * px).rotateY(Math.PI), m, at(x, y, z));
     return { mesh, tex, m, set(ch) { const i = GLYPHS.indexOf(ch); tex.offset.x = (i < 0 ? GLYPHS.length - 1 : i) / 16; } };
   };
-  const gearGlyph = glyph(tach.x, tach.y - tach.r * 0.08, tach.r * 0.56, '#ffffff');
+  const gearGlyph = glyph(tach.x, tach.y - tach.r * 0.08, tach.r * 0.5, '#ffffff', -0.0072);
   const kmhGlyphs = [-1, 0, 1].map((k) => glyph(speedo.x + k * speedo.r * 0.2, speedo.y + speedo.r * 0.36, speedo.r * 0.34, '#ffffff'));
   const owned = [gearGlyph, ...kmhGlyphs];
 
@@ -446,28 +324,53 @@ function createDials(spec, style) {
   };
 }
 
+/** Alpha 0 at the bottom, dense at the top, with rows of dots that shrink between: the printed edge of a windscreen. */
+let bandSource = null;
+function bandTexture() {
+  if (bandSource) return bandSource;
+  const W = 32, H = 128, data = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const row = Math.floor(y / 8), t = (row + 0.5) / 16, r = 5.6 * Math.max(0, t - 0.3), d = Math.hypot(((x + (row % 2) * 4) % 8) - 3.5, (y % 8) - 3.5);
+    data.set([255, 255, 255, 255 * Math.min(1, 0.5 * t * t + Math.max(0, Math.min(1, r - d + 0.5)))], (y * W + x) * 4);
+  }
+  bandSource = new THREE.DataTexture(data, W, H);
+  bandSource.wrapS = THREE.RepeatWrapping;
+  bandSource.generateMipmaps = true;
+  bandSource.minFilter = THREE.LinearMipmapLinearFilter; bandSource.magFilter = THREE.LinearFilter;
+  bandSource.anisotropy = 4;
+  bandSource.needsUpdate = true;
+  return bandSource;
+}
+
+/** Handbrake lever, foot in the origin, along +y: slim shaft, shaped grip with a seam's ridge, metal collar and button. */
+function brakeLever(lever, grip) {
+  const turned = (pts, n) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), n);
+  lever.add(new THREE.CylinderGeometry(0.0085, 0.011, BRAKE_LEN - 0.07, 16).translate(0, (BRAKE_LEN - 0.07) / 2, 0));
+  lever.add(new THREE.CylinderGeometry(0.02, 0.02, 0.026, 20).rotateZ(Math.PI / 2));
+  lever.add(turned([[0.0085, -0.092], [0.0165, -0.09], [0.0168, -0.083], [0.0155, -0.081]], 28).translate(0, BRAKE_LEN, 0));
+  lever.add(turned([[0.0145, 0.016], [0.0158, 0.017], [0.0158, 0.022], [0.0135, 0.0255], [0.0075, 0.026], [0.0072, 0.034], [0.0055, 0.0355], [0.0001, 0.036]], 28).translate(0, BRAKE_LEN, 0));
+  grip.add(turned([[0.0145, -0.083], [0.0165, -0.078], [0.0178, -0.06], [0.0166, -0.045], [0.0176, -0.028], [0.0165, -0.012], [0.0172, 0.004], [0.016, 0.014], [0.0148, 0.017]], 28).translate(0, BRAKE_LEN, 0));
+}
+
 /**
- * Dash, gauge hood, door cards, console with gear lever, centre stack and rear-view mirror: one mesh per material.
- * Built from the cabin measurements, so both cars get their own proportions.
+ * Everything that stands still between the windscreen and the seats, one mesh per material, with the shade baked in:
+ * the cabin of the car (CABINS), rings of the dials, steering column, mirror, pillars, headliner, visors and floor.
+ * `openings`: outlines of the windows, if the design has them (glasshouse.js); else a pillar is as wide at the top as below.
+ * @returns {{ group: THREE.Group, own: object, band: THREE.BufferGeometry }} own: parts of the cabin with their own
+ *   materials; band: strip on the glass under the header
  */
-function buildCabinTrim(seat, spec, style, tex, gauge, mats, geos) {
-  const { dashTop, dashRear, outline, floor, side, seatZ, header, belt } = seat;
-  const B = { dash: new Bucket(), panel: new Bucket(), cloth: new Bucket(), dark: new Bucket(), metal: new Bucket(), accent: new Bucket(), mirror: new Bucket(), seam: new Bucket() };
-  if (style.carbon) B.carbon = new Bucket();
-  const insert = B.carbon ?? B.dark;
-  const uv = (g, k = 10) => metricUv(g, k), lining = style.cabin ? 30 : 12; // headliner cloth, repeats per metre
+function buildCabinTrim(seat, style, light, { openings, gauge, mount, layout, surface: material, keep }) {
+  const { dashTop, dashRear, outline, floor, side, seatZ, header, cabin, eye } = seat;
+  const B = Object.fromEntries(['dash', 'panel', 'cloth', 'suede', 'carpet', 'dark', 'black', 'metal', 'accent', 'mirror', 'seam', 'carbon'].map((n) => [n, new Parts()]));
+  const uv = (g, k = UV) => (g.userData.laid ? g : metricUv(g, k));
   /** Stitched seam strip of length `len` along x, facing −z (toward the driver). */
   const seam = (len, h = 0.005) => {
-    const g = new THREE.PlaneGeometry(len, h).rotateY(Math.PI);
-    const a = g.attributes.uv;
-    for (let i = 0; i < a.count; i++) a.setX(i, a.getX(i) * len / 0.07);
+    const g = new THREE.PlaneGeometry(len, h).rotateY(Math.PI), a = g.attributes.uv, [v0, v1] = STITCH.single;
+    for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * len / (STITCH.length * STITCH.tile), v0 + (v1 - v0) * a.getY(i));
     return g;
   };
 
   const wide = outline[outline.length - 1][0] - 0.02;
-  // Dash top: follows the windscreen at dash height and ends straight in front of the driver; a soft crown in
-  // the middle that dips toward the glass, so light runs over it instead of a flat black plane.
-  const xmax = outline[outline.length - 1][0] - 0.015;
   const glassZ = (x) => {
     for (let k = 1; k < outline.length; k++) {
       const [x0, z0] = outline[k - 1], [x1, z1] = outline[k];
@@ -475,128 +378,165 @@ function buildCabinTrim(seat, spec, style, tex, gauge, mats, geos) {
     }
     return dashRear;
   };
-  let own = null;
-  if (style.cabin) own = CABINS[style.cabin][0]({ B, seat, gauge, faceW: FACE_W, faceH: FACE_W * GAUGE_H / GAUGE_W, wide, uv, seam, surface, glassZ, pivot: brakePivot(seat) });
-  else {
-  B.dash.add(uv(surface(48, 12, (u, v, o) => {
-    const x = (u * 2 - 1) * xmax, z = dashRear + (glassZ(Math.abs(x)) - dashRear) * v;
-    o.set(x, dashTop + 0.012 * Math.sin(Math.PI * Math.min(1, v * 1.15)) - 0.014 * v * v, z);
-  }, (n) => n.y > 0)));
-  // Rounded rear edge with a stitched seam, and the face below it, where gauges and vents sit.
-  B.dash.add(uv(new THREE.CylinderGeometry(0.03, 0.03, wide * 2, 16).rotateZ(Math.PI / 2).translate(0, dashTop - 0.03, dashRear + 0.01)));
-  B.seam.add(seam(wide * 2 - 0.04).translate(0, dashTop - 0.03, dashRear - 0.0205));
-  B.dash.add(uv(roundBox(wide * 2, 0.17, 0.08, 0.025, 3).translate(0, dashTop - 0.1, dashRear + 0.045)));
-  // A trim band across the passenger side of the dash face: carbon on the Brawler, dark grain on the Kaido.
-  B[style.carbon ? 'carbon' : 'dark'].add(uv(roundBox(wide - 0.12, 0.05, 0.01, 0.006, 2).translate(-(wide / 2) + 0.02, dashTop - 0.13, dashRear + 0.002), 8));
-  B.accent.add(roundBox(wide - 0.12, 0.004, 0.004, 0.0015, 1).translate(-(wide / 2) + 0.02, dashTop - 0.102, dashRear - 0.002));
-  const under = dashTop - 0.18 - floor;
-  if (under > 0.04) B.dark.add(uv(roundBox(wide * 2 - 0.1, under, 0.3, 0.04, 3).translate(0, floor + under / 2, dashRear + 0.2)));
+  const faceH = FACE_W * GAUGE_H / GAUGE_W;
+  const own = CABINS[style.cabin][0]({ B, seat, gauge, faceW: FACE_W, faceH, wide, uv, seam, surface, glassZ, pivot: brakePivot(seat) });
 
-  // Gauge hood: a rounded brow arching over the dials, open toward the driver.
-  const hood = new THREE.Shape();
-  const hw = FACE_W / 2 + 0.03;
-  hood.absarc(0, 0, hw + 0.012, 0.08, Math.PI - 0.08, false);
-  hood.absarc(0, 0, hw, Math.PI - 0.08, 0.08, true);
-  const hg = new THREE.ExtrudeGeometry(hood, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 3, curveSegments: 28 });
-  hg.scale(1, 0.5, 1).translate(0, -0.02, -0.045).applyMatrix4(gauge.matrix);
-  B.dash.add(uv(hg));
-  B.dark.add(uv(roundBox(FACE_W + 0.03, FACE_W * GAUGE_H / GAUGE_W + 0.03, 0.03, 0.01, 2).translate(0, 0, 0.018).applyMatrix4(gauge.matrix)));
-
-  // Round vents with metal rings: two in the middle, one at the far end.
-  for (const x of [0.11, -0.11, -(wide - 0.1)]) {
-    const y = dashTop - 0.075, z = dashRear - 0.004;
-    B.metal.add(new THREE.TorusGeometry(0.03, 0.005, 8, 24).translate(x, y, z));
-    B.dark.add(new THREE.CircleGeometry(0.03, 24).rotateY(Math.PI).translate(x, y, z + 0.004));
-    for (let k = -1; k <= 1; k++) B.metal.add(roundBox(0.05, 0.003, 0.01, 0.0015, 1).translate(x, y + k * 0.013, z - 0.002));
+  // Rings of the dials: a bright edge toward the driver and a dark wall that runs down to the face.
+  const ring = style.cabin === 'retro' ? B.dark : B.metal;
+  for (const d of layout) {
+    const r = d.r / GAUGE_W * FACE_W, put = (g) => g.rotateX(-Math.PI / 2).translate((0.5 - d.x / GAUGE_W) * FACE_W, (0.5 - d.y / GAUGE_H) * faceH, 0).applyMatrix4(gauge.matrix), turned = (pts) => new THREE.LatheGeometry(pts.map(([a, h]) => new THREE.Vector2(r + a, h)), 56);
+    ring.add(put(turned([[0.0058, 0], [0.0062, RIM_DEEP - 0.002], [0.0046, RIM_DEEP + 0.001], [0.002, RIM_DEEP + 0.0012], [0.0006, RIM_DEEP - 0.0004]])));
+    B.dark.add(put(turned([[0.0006, RIM_DEEP - 0.0004], [-0.0012, 0.0004]])));
   }
-  // Centre stack with a small screen and buttons, console between the seats, gear lever in a leather boot.
-  B.dash.add(uv(roundBox(0.26, dashTop - 0.16 - floor, 0.1, 0.03, 3).translate(0, (dashTop - 0.14 + floor) / 2, dashRear + 0.06)));
-  B.dark.add(roundBox(0.16, 0.075, 0.01, 0.006, 2).translate(0, dashTop - 0.165, dashRear + 0.005));
-  for (let k = 0; k < 4; k++) B.metal.add(roundBox(0.03, 0.012, 0.01, 0.004, 1).translate(-0.06 + k * 0.04, dashTop - 0.225, dashRear + 0.006));
-  const conLen = dashRear - (seatZ + 0.05), conH = seat.consoleH;
-  B.dash.add(uv(roundBox(0.22, conH, conLen, 0.045, 3).translate(0, floor + conH / 2, dashRear - conLen / 2)));
-  insert.add(uv(roundBox(0.012, conH * 0.6, conLen - 0.1, 0.004, 1).translate(0.112, floor + conH * 0.55, dashRear - conLen / 2), 8));
-  insert.add(uv(roundBox(0.012, conH * 0.6, conLen - 0.1, 0.004, 1).translate(-0.112, floor + conH * 0.55, dashRear - conLen / 2), 8));
-  const lever = new THREE.Vector3(-0.03, floor + conH, seatZ + 0.68);
-  const pivot = brakePivot(seat);
-  B.dark.add(uv(roundBox(0.075, 0.03, 0.16, 0.012, 2).translate(pivot.x, pivot.y + 0.012, pivot.z)));
-  B.panel.add(uv(new THREE.LatheGeometry([[0.05, 0], [0.046, 0.02], [0.03, 0.045], [0.014, 0.07]].map(([r, y]) => new THREE.Vector2(r, y)), 16).translate(lever.x, lever.y, lever.z)));
-  B.metal.add(new THREE.CylinderGeometry(0.008, 0.01, 0.2, 8).rotateX(-0.25).translate(lever.x, lever.y + 0.1, lever.z - 0.025));
-  B.accent.add(new THREE.SphereGeometry(0.026, 18, 12).scale(1, 1.15, 1).translate(lever.x, lever.y + 0.2, lever.z - 0.05));
+  // Steering column: the boss of the wheel and a shroud that runs into the dash.
+  const onMount = (g) => g.applyMatrix4(mount.matrix);
+  B.dark.add(onMount(new THREE.CylinderGeometry(0.031, 0.036, 0.034, 28).rotateX(Math.PI / 2).translate(0, 0, DISH + 0.03)));
+  B.panel.add(uv(onMount(proSweep(9, 24, (i, j) => {
+    const t = i / 8, a = j / 24 * Math.PI * 2, e = Math.sqrt(Math.min(1, t * 7)), c = Math.cos(a), s = Math.sin(a);
+    return [Math.sign(c) * Math.abs(c) ** 0.7 * (0.03 + 0.018 * e), Math.sign(s) * Math.abs(s) ** 0.7 * (0.028 + 0.012 * e) - 0.012 * t, DISH + 0.042 + 0.13 * t];
+  }))));
 
-  // Door cards: from the floor to the window sill, cloth insert, leather arm rest, accent strip, handle, speaker.
-  const doorFront = dashRear + 0.12, doorRear = seatZ - 0.5, len = doorFront - doorRear, mid = (doorFront + doorRear) / 2;
-  for (const s of [1, -1]) {
-    const x = s * (side - 0.035);
-    B.panel.add(uv(roundBox(0.05, belt - floor, len, 0.025, 3).translate(x, (belt + floor) / 2 - 0.005, mid)));
-    B.cloth.add(uv(roundBox(0.012, (belt - floor) * 0.42, len * 0.6, 0.005, 2).translate(x - s * 0.026, floor + (belt - floor) * 0.62, mid - len * 0.05), 10));
-    B.dash.add(uv(roundBox(0.08, 0.046, len, 0.022, 5).translate(x - s * 0.012, belt - 0.008, mid)));
-    B.dash.add(uv(roundBox(0.085, 0.055, 0.42, 0.024, 3).translate(x - s * 0.05, belt - 0.13, seatZ + 0.12)));
-    B.accent.add(roundBox(0.012, 0.012, len - 0.1, 0.005, 1).translate(x - s * 0.026, belt - 0.06, mid));
-    B.metal.add(roundBox(0.02, 0.03, 0.1, 0.008, 2).translate(x - s * 0.03, belt - 0.07, seatZ + 0.42));
-    B.dark.add(new THREE.CircleGeometry(0.06, 24).rotateY(s * Math.PI / 2).translate(x - s * 0.027, floor + 0.14, doorFront - 0.25));
-    B.metal.add(new THREE.TorusGeometry(0.06, 0.004, 6, 28).rotateY(s * Math.PI / 2).translate(x - s * 0.028, floor + 0.14, doorFront - 0.25));
-  }
-  }
-  // Rear-view mirror under the windscreen header.
-  const m = new THREE.Vector3(0, header.y - 0.085, header.z - 0.09);
-  B.dark.add(new THREE.CylinderGeometry(0.009, 0.011, 0.08, 12).translate(m.x, m.y + 0.045, m.z + 0.03));
-  B.dark.add(new THREE.SphereGeometry(0.016, 14, 10).translate(m.x, m.y + 0.008, m.z + 0.03));
-  B.dark.add(roundBox(0.25, 0.07, 0.04, 0.03, 5).translate(m.x, m.y, m.z + 0.004));
-  const glassShape = new THREE.Shape();
-  roundedRect(glassShape, -0.112, -0.024, 0.224, 0.048, 0.022);
-  B.mirror.add(new THREE.ShapeGeometry(glassShape, 8).rotateY(Math.PI).translate(m.x, m.y, m.z - 0.0165));
-
-  // Padded A-pillars and the header above the windscreen, in headliner cloth: the cabin itself is a thin shell.
-  const { cabin, eye } = seat;
-  if (cabin?.pillarA) {
-    const c0 = new THREE.Vector3(), c1 = new THREE.Vector3(), c2 = new THREE.Vector3(), nn = new THREE.Vector3();
-    /** Point at column i, height t, pushed `depth` toward the inside of the cabin. */
-    const inside = (i, t, depth, o) => {
-      cabin.point(i, t, o);
-      cabin.point(i + 0.6, t, c1); cabin.point(i - 0.6, t, c2); c1.sub(c2);
-      cabin.point(i, t + 0.01, c0); cabin.point(i, t - 0.01, c2); c0.sub(c2);
-      nn.crossVectors(c1, c0).normalize();
-      if (nn.dot(c2.subVectors(eye, o)) < 0) nn.negate();
-      return o.addScaledVector(nn, depth);
-    };
-    const pad = (u) => 0.004 + 0.02 * Math.sqrt(Math.max(0, Math.sin(Math.PI * u)));
-    const towardEye = (n, q) => n.dot(c2.subVectors(eye, q)) > 0;
-    const [a0, a1] = cabin.pillarA;
-    for (const sgn of [1, -1]) {
-      B.cloth.add(uv(surface(10, 28, (u, v, o) => inside(sgn * (a0 + (a1 - a0) * u), 0.03 + 0.93 * v, pad(u), o), towardEye), lining));
-    }
-    B.cloth.add(uv(surface(60, 8, (u, v, o) => inside((u * 2 - 1) * a1, 0.935 + 0.065 * v, 0.003 + 0.012 * Math.sqrt(Math.sin(Math.PI * Math.min(1, 0.05 + v * 0.5))), o), towardEye), lining));
-  }
-
-  const M = (o) => { const x = new THREE.MeshStandardMaterial(o); mats.push(x); return x; };
-  const look = {
-    dash: M({ color: style.dash, map: tex.leather, bumpMap: tex.bump, bumpScale: 0.5, roughness: 0.66, envMapIntensity: 1.1 }),
-    panel: M({ color: style.panel, map: tex.leather, bumpMap: tex.bump, bumpScale: 0.3, roughness: 0.64, envMapIntensity: 1.1 }),
-    cloth: M({ color: style.cloth, map: tex.cloth, roughness: 0.92, envMapIntensity: 0.9 }),
-    dark: M({ color: '#1a1b1e', map: tex.leather, roughness: 0.6, envMapIntensity: 1.1 }),
-    metal: M({ color: '#8b9096', metalness: 0.9, roughness: 0.3 }),
-    accent: M({ color: style.accent, roughness: 0.55 }),
-    mirror: M({ color: '#aab3bb', metalness: 1, roughness: 0.06 }),
-    seam: M({ map: tex.seam[style.thread], roughness: 0.8 }),
-    carbon: M({ map: tex.carbon, roughness: 0.28, metalness: 0.2 }),
+  // Rear-view mirror: a slim shell on a stalk from the header, its glass set into a narrow edge and turned to the driver.
+  const at = new THREE.Vector3(0, header.y - 0.078, header.z - 0.085);
+  const face = new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.06, -0.24, 0, 'YXZ')), new THREE.Vector3(1, 1, 1));
+  const lens = (k, dz) => (j) => { // outline of the mirror, wider at the top, 40 points
+    const a = j / 40 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), n = 1 / (Math.abs(c) ** 5 + Math.abs(s) ** 5) ** 0.2;
+    return [c * n * (0.108 - k) * (1 + 0.05 * s * n), s * n * (0.0275 - k) - 0.004 * (c * n) ** 2, dz];
   };
-  const out = new THREE.Group();
+  const shell = [lens(0.0035, -0.0075), lens(0.0008, -0.0092), lens(0, -0.007), lens(0.0002, 0.001), lens(0.006, 0.011), lens(0.013, 0.0165), lens(0.022, 0.018)];
+  B.panel.add(uv(proSweep(shell.length, 40, (i, j) => shell[i](j)).applyMatrix4(face)));
+  const glass = new THREE.ShapeGeometry(new THREE.Shape(Array.from({ length: 40 }, (_, j) => { const [x, y] = lens(0.003, 0)(j); return new THREE.Vector2(x, y); })), 1);
+  glass.rotateY(Math.PI).translate(0, 0, -0.0094);
+  fitGlass(glass); // before it is turned to the driver
+  glass.applyMatrix4(face);
+  // Lining: padded pillars beside the windscreen with a rubber edge at the glass, and one skin from the header over the roof.
+  const c0 = new THREE.Vector3(), c1 = new THREE.Vector3(), c2 = new THREE.Vector3(), nn = new THREE.Vector3();
+  /** Point at column i, height t, pushed `depth` toward the inside of the cabin. */
+  const inside = (i, t, depth, o) => {
+    cabin.point(i, t, o);
+    cabin.point(i + 0.6, t, c1); cabin.point(i - 0.6, t, c2); c1.sub(c2);
+    cabin.point(i, t + 0.01, c0); cabin.point(i, t - 0.01, c2); c0.sub(c2);
+    nn.crossVectors(c1, c0).normalize();
+    if (nn.dot(c2.subVectors(eye, o)) < 0) nn.negate();
+    return o.addScaledVector(nn, depth);
+  };
+  const towardEye = (n, q) => n.dot(c2.subVectors(eye, q)) > 0;
+  const mm = 0.001 / cabin.point(cabin.pillarA[0], 0.5, c0).distanceTo(cabin.point(cabin.pillarA[0] - 1, 0.5, c1)); // columns of the glasshouse; with openings the glass has a black edge, the lining ends on it
+  const a0 = cabin.pillarA[0] - (openings ? 20 : 3) * mm, a1 = cabin.pillarA[1], [foot] = openings?.side ?? [], head = openings?.side.at(-1);
+  /** Column where the pillar ends at height t: it follows the front edge of the side window. */
+  const behind = (t) => {
+    if (!head) return a1;
+    let lo = a0, hi = a1 + (a1 - a0) * 2;
+    for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; cabin.point(m, t, c0); if (c0.z > foot[0] + (head[0] - foot[0]) * (c0.y - foot[1]) / (head[1] - foot[1])) lo = m; else hi = m; }
+    return lo + 5 * mm;
+  };
+  const reach = Array.from({ length: 29 }, (_, k) => behind(0.03 + 0.93 * k / 28)), rear = (v) => { const k = Math.min(27, Math.floor(v * 28)); return reach[k] + (reach[k + 1] - reach[k]) * (v * 28 - k); };
+  const under = openings ? 0.01 : 0.004; // m below the outer skin: glass in an opening lies behind the skin
+  // Flat in the middle with a clear edge on both sides, so light breaks there.
+  const step = openings ? 0.011 : 0; // the glass is flatter between its corners than the skin
+  const pad = (u) => under + step * (1 - u) ** 6 + 0.017 * Math.min(1, Math.min(u, 1 - u) / 0.16) ** 0.6 + 0.004 * Math.sin(Math.PI * u);
+  for (const s of [1, -1]) {
+    B.suede.add(uv(surface(18, 28, (u, v, o) => inside(s * (a0 + (rear(v) - a0) * u), 0.03 + 0.93 * v, pad(u), o), towardEye)));
+    for (const [i, sink] of [[() => a0, step], [rear, 0]]) B.dark.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line(14, (t) => inside(s * i(t), 0.03 + 0.93 * t, under + sink + 0.002, new THREE.Vector3()).toArray())), 28, 0.0036, 6));
+  }
+  const edge = openings ? openings.screen.hi - 0.022 : 0.93;
+  // Foot of the mirror: a pad flat under the header, and the stalk down to the joint behind the shell.
+  const stem = inside(0, 0.95, under + 0.012, new THREE.Vector3()), flat = nn.clone().negate(), hub = at.clone().add(new THREE.Vector3(0, 0.012, 0.014));
+  B.panel.add(uv(roundBox(0.04, 0.012, 0.03, 0.005, 3).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), flat)).translate(stem.x, stem.y, stem.z)));
+  B.dark.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([stem, stem.clone().lerp(hub, 0.5).addScaledVector(flat, -0.006), hub]), 12, 0.0058, 10));
+  B.dark.add(new THREE.SphereGeometry(0.0105, 16, 12).translate(hub.x, hub.y, hub.z));
+  /** Where the lining ends behind the seats: before the rounded rear edge of the roof. */
+  const back = (x) => {
+    let lo = cabin.sideColumn, hi = cabin.columns;
+    for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (cabin.point(m, 1, c0).x > Math.abs(x)) lo = m; else hi = m; }
+    return Math.max(seatZ - 0.62, c0.z + 0.09);
+  };
+  const ends = Array.from({ length: 45 }, (_, k) => back((k / 22 - 1) * cabin.point(reach[28], 1, c1).x)), wideTop = reach[28], lined = (u, v, o) => {
+    const i = (u * 2 - 1) * wideTop;
+    if (v < 0.3) return inside(i, edge + (1 - edge) * v / 0.3, under + 0.012 * Math.sqrt(Math.sin(Math.PI * Math.min(1, 0.05 + v * 1.6))), o);
+    inside(i, 1, under + 0.0015, o);
+    const s = (v - 0.3) / 0.7, y = o.y, e = Math.min(1, s / 0.16), drop = 0.03 + 0.022 * Math.abs(u * 2 - 1) ** 8;
+    o.x *= 1 - 0.07 * s;
+    o.z += (ends[Math.round(u * 44)] - o.z) * s * s;
+    o.y = y + (cabin.roofAt(o.x, o.z) - drop - y) * e * e * (3 - 2 * e);
+    return o;
+  };
+  B.suede.add(uv(surface(44, 30, lined, towardEye)));
+  // Sun visors, folded up against the lining.
+  const visor = visorPlace(seat, openings);
+  for (const s of [1, -1]) {
+    const put = (g) => g.rotateX(visor.slope).translate(s * visor.x, visor.y, visor.z);
+    B.suede.add(uv(put(roundBox(visor.w, 0.014, visor.d, 0.0065, 3))));
+    B.seam.add(put(seamLine(line(40, (t) => [(t - 0.5) * (visor.w - 0.02), -0.0071, visor.d / 2 - 0.009]), () => new THREE.Vector3(0, -1, 0), { width: 0.0045 })));
+    B.dark.add(put(new THREE.CylinderGeometry(0.0045, 0.0045, visor.w + 0.03, 10).rotateZ(Math.PI / 2).translate(0, 0.005, visor.d / 2 - 0.006)));
+  }
+  // Carpet over the floor and up the bulkhead, with a rubber heel pad in front of the driver.
+  const z0 = seatZ - 0.35, z1 = dashRear + 0.42;
+  B.carpet.add(uv(surface(24, 30, (u, v, o) => {
+    const z = z0 + (z1 - z0) * v, up = Math.max(0, z - (z1 - 0.2)) / 0.2;
+    return o.set((u * 2 - 1) * (side - 0.03), floor + 0.017 + 0.26 * up ** 1.7, z);
+  }, (n) => n.y > 0)));
+  B.dark.add(roundBox(0.3, 0.006, 0.2, 0.003, 1).translate(0.335, floor + 0.02, dashRear + 0.08));
+  for (let k = 0; k < 7; k++) B.dark.add(roundBox(0.27, 0.004, 0.008, 0.0018, 1).translate(0.335, floor + 0.0235, dashRear + 0.005 + k * 0.025));
+
+  const look = {
+    dash: ['leather', { color: style.dash }], panel: ['plastic', { color: style.panel }], cloth: ['cloth', { color: style.cloth }], suede: ['suede', { color: style.suede }],
+    carpet: ['carpet', { color: style.carpet }], dark: ['gloss', { color: '#141518' }], black: ['paint', { color: '#020203', rough: 1 }], metal: ['metal', { color: '#81868c' }],
+    accent: ['paint', { color: style.accent }], mirror: ['paint', { color: '#aab3bb' }], seam: ['stitch', { color: style.dash, thread: style.thread }], carbon: ['carbon', {}],
+  };
+  const out = new THREE.Group(), shaded = own.pictures.map((p) => p.mesh.geometry);
   for (const [name, b] of Object.entries(B)) {
     if (!b.size) continue;
-    const g = b.build();
-    geos.push(g);
-    const mesh = new THREE.Mesh(g, look[name]);
-    mesh.receiveShadow = true;
-    out.add(mesh);
+    const g = keep(b.build());
+    shaded.push(g);
+    out.add(new THREE.Mesh(g, material(...look[name])));
   }
-  if (own) out.add(own.group);
-  return { group: out, own };
+  for (const p of own.pictures) { p.mesh.material = cabinPicture(light, p.pic, p.lit, p.look); own.mats.push(p.mesh.material); }
+  // The seats belong to the body (seats.js); here they only stand in the light.
+  const solids = [0.35, -0.35].flatMap((x) => [[x - 0.24, x + 0.24, floor, floor + 0.2, seatZ - 0.04, seatZ + 0.46], [x - 0.23, x + 0.23, floor, floor + 0.65, seatZ - 0.28, seatZ - 0.06]]);
+  bakeShade(seat, shaded, { solids, lamps: own.lamps });
+  out.add(own.group);
+  // Shows a still road until showMirrors() (js/car/mirrors.js) gives it the picture.
+  const mirrorMat = createMirrorGlass(mirrorCrop('inner', 0.21 / 0.049)), mirrorGlass = new THREE.Mesh(keep(glass), mirrorMat);
+  own.mats.push(mirrorMat);
+  mirrorGlass.name = 'mirrorGlass';
+  out.add(mirrorGlass);
+  const dots = openings ? openings.screen.hi - 0.075 : 0.89;
+  const band = surface(40, 1, (u, v, o) => inside((u * 2 - 1) * a0, dots + 0.045 * v, under - 0.002, o), towardEye), bu = band.attributes.uv;
+  for (let i = 0; i < bu.count; i++) bu.setXY(i, i % 41 * 0.7, Math.floor(i / 41));
+  return { group: out, own, band };
+}
+
+/** Collects finished geometries for one material and joins them in one step: a cabin is made of a thousand small parts. */
+class Parts {
+  constructor() { this.list = []; this.size = 0; }
+  add(g) { this.list.push(g); this.size += g.attributes.position.count; return this; }
+  build() {
+    const count = this.list.reduce((k, g) => k + (g.index ?? g.attributes.position).count, 0);
+    const P = new Float32Array(this.size * 3), N = new Float32Array(this.size * 3), T = new Float32Array(this.size * 2), I = new Uint32Array(count);
+    const M = this.list.some((g) => g.userData.move) ? new Uint8Array(this.size * 4) : null; // what moves inside the mesh (cabinMaterial.js)
+    let v = 0, i = 0;
+    for (const { attributes: a, index, userData: { move } } of this.list) {
+      if (move) for (let k = 0; k < a.position.count; k++) M.set(move(a.position.getX(k), a.position.getY(k)).map((m) => m * 255), (v + k) * 4);
+      P.set(a.position.array, v * 3); N.set(a.normal.array, v * 3);
+      if (a.uv) T.set(a.uv.array, v * 2);
+      const n = (index ?? a.position).count, from = index?.array;
+      for (let k = 0; k < n; k++) I[i++] = v + (from ? from[k] : k);
+      v += a.position.count;
+    }
+    this.list = [];
+    const g = new THREE.BufferGeometry();
+    for (const [name, data, items] of [['position', P, 3], ['normal', N, 3], ['uv', T, 2]]) g.setAttribute(name, new THREE.BufferAttribute(data, items));
+    if (M) g.setAttribute('aMove', new THREE.BufferAttribute(M, 4, true));
+    g.setIndex(new THREE.BufferAttribute(I, 1));
+    return g;
+  }
 }
 
 /**
  * A smooth grid surface: at(u, v, out) places the point for u, v in 0..1; facing(normal, point) says which side
- * should be visible (the triangles are flipped if needed). Normals are smoothed.
+ * should be visible (the triangles are flipped if needed). Normals are smoothed, and the uv is the way along the surface
+ * (UV per metre), so a pattern does not smear where the surface turns.
  */
 function surface(nu, nv, at, facing) {
   const pos = [], p = new THREE.Vector3();
@@ -618,20 +558,14 @@ function surface(nu, nv, at, facing) {
     g.setIndex(idx);
     g.computeVertexNormals();
   }
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+  const row = nu + 1, uvs = new Float32Array((nv + 1) * row * 2), way = (a, b) => Math.hypot(pos[a * 3] - pos[b * 3], pos[a * 3 + 1] - pos[b * 3 + 1], pos[a * 3 + 2] - pos[b * 3 + 2]) * UV;
+  for (let j = 0; j <= nv; j++) {
+    const m = j * row + (nu >> 1); // the middle column stays straight
+    for (let i = m + 1; i < (j + 1) * row; i++) uvs[i * 2] = uvs[i * 2 - 2] + way(i, i - 1);
+    for (let i = m - 1; i >= j * row; i--) uvs[i * 2] = uvs[i * 2 + 2] - way(i, i + 1);
+    if (j) for (let i = j * row; i < (j + 1) * row; i++) uvs[i * 2 + 1] = uvs[(i - row) * 2 + 1] + way(i, i - row);
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  g.userData.laid = true;
   return g;
-}
-
-/** Rounded rectangle outline into a shape. */
-function roundedRect(sh, x, y, w, h, r) {
-  sh.moveTo(x + r, y);
-  sh.lineTo(x + w - r, y); sh.quadraticCurveTo(x + w, y, x + w, y + r);
-  sh.lineTo(x + w, y + h - r); sh.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  sh.lineTo(x + r, y + h); sh.quadraticCurveTo(x, y + h, x, y + h - r);
-  sh.lineTo(x, y + r); sh.quadraticCurveTo(x, y, x + r, y);
-}
-
-/** Foot of the handbrake lever: on the console, on the driver's side, beside the seat. */
-function brakePivot(seat) {
-  return new THREE.Vector3(0.13, seat.floor + seat.consoleH, seat.seatZ + 0.48);
 }

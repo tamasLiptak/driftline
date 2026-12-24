@@ -9,8 +9,10 @@ import * as trackModule from './track/buildTrack.js'; // namespace import: track
 import { createDrift } from './game/drift.js';
 import { createRace } from './game/race.js';
 import { createCarView, LAMPS } from './car/carView.js';
+import { loadArms } from './car/arm.js';
 import { lampColor } from './car/beam.js';
 import { createCarCube, applySurroundings } from './car/carCube.js';
+import { createMirrors, showMirrors } from './car/mirrors.js';
 import { wetMarks } from './world/road.js';
 import { buildSpec } from './physics/specs.js';
 import { audioParts, cleanBuild, recordClass } from './car/build.js';
@@ -18,6 +20,7 @@ import { createBackfire } from './car/backfire.js';
 import { createNitro } from './fx/nitro.js';
 import { createWorld } from './world/world.js';
 import { loadPhotos, photosReady } from './world/photos.js';
+import { GPU_HINT, createGpuHint, maybeSlowChip } from './ui/gpuHint.js';
 import { sceneryQuality, tierSettings } from './world/quality.js';
 import { createPost, GRAPHICS } from './fx/post.js';
 import { carBox, carMatrix, nearestFirst } from './fx/motionBlur.js';
@@ -63,6 +66,7 @@ await nextPaint();
 const MAX_STEPS = 12;          // per frame; below 10 fps the game slows down instead of jumping
 const FLIP_RESET_TIME = 2;     // s on the roof or side before the automatic reset
 const RESULT_DELAY = 1.6;      // s between crossing the finish and the result screen
+const ARMS_WAIT = 4000;        // ms the first car waits for the arm models
 const COMPILE_WAIT = 12000;    // ms the parallel shader compile may take before the warm-up frames go on without it
 /** The garage build of a car (saved), and the car spec its parts give. */
 const buildOf = (carId) => save.garage(carId);
@@ -136,6 +140,8 @@ let worldTier = null; // graphics tier the current world was built with
 let rain = null, storm = null, leaves = null;
 /** What the player's car mirrors (js/car/carCube.js), or null on a tier without it. */
 let surroundings = null;
+/** The picture in the mirrors of the cockpit view (js/car/mirrors.js), or null on a tier without it. */
+let mirrors = null;
 const rainTint = new THREE.Color(), WHITE = new THREE.Color('#ffffff');
 /** Lamps whose streaks show on a wet road this frame (world.streaks): a fixed pool, refilled each frame. */
 const spotPool = Array.from({ length: 64 }, () => ({ x: 0, y: 0, z: 0, h: 0, r: 0, g: 0, b: 0, power: 0, fx: 0, fz: 0 }));
@@ -222,6 +228,9 @@ function loadTrack(id, force = false) {
   post?.setWet(look.wet > 0);
   surroundings?.dispose();
   surroundings = createCarCube(renderer, tierSettings(worldTier).carCube);
+  mirrors?.dispose();
+  mirrors = createMirrors(renderer, tierSettings(worldTier).mirror);
+  if (game.view) showMirrors(game.view.group, game.viewMode === 'cockpit' ? mirrors : null);
   weatherSound();
   if (look.lightning) storm = createStorm({ onFlash: (p) => world?.flash(p), onThunder: (p, delay) => audio.thunder?.(p, delay) });
   shareShadowDepth(scene);
@@ -275,6 +284,7 @@ const views = new Map(); // car views by id; only the current one is visible
 let backfire = null;
 const nitroFx = createNitro();
 
+const armsReady = loadArms(); // awaited before the first car is built
 loadPhotos(); // in the background; the pass uses them (js/world/photos.js)
 loadTrack(game.config.trackId);
 hud = createHud(ui, track, { zones });
@@ -316,6 +326,7 @@ function useView(carId) {
 /** Camera view on the car model and the matching listener position (cockpit sound inside). */
 function showView(mode) {
   game.view.setView(mode);
+  showMirrors(game.view.group, mode === 'cockpit' ? mirrors : null);
   game.viewMode = mode;
   audio.setView(mode === 'cockpit' ? 'cockpit' : 'outside');
 }
@@ -972,6 +983,13 @@ function garageStats(carId, build) {
   ];
 }
 
+/** Name of the graphics chip, '' when the browser hides it. */
+function chipName() {
+  const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info');
+  return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+}
+const gpuHint = createGpuHint({ chip: maybeSlowChip(chipName(), navigator.userAgent), seen: !save.get().gpuHint });
+
 const menu = createMenu(ui, {
   tracks: TRACK_DEFS.map(trackCard),
   cars: CAR_SPECS,
@@ -1004,6 +1022,7 @@ const menu = createMenu(ui, {
     onMotionBlur(on) { save.set({ motionBlur: !!on }); motionBlurOn = !!on; redraw = true; },
   },
   online: onlineHooks,
+  notice: { get: () => (gpuHint.due ? GPU_HINT : null), close() { gpuHint.close(); save.set({ gpuHint: false }); } },
   async onStart(config) {
     save.set(config);
     await beginRun(config);
@@ -1321,6 +1340,7 @@ function frame(now) {
   const t0 = performance.now();
   if (game.state === 'run') {
     adaptResolution(raw);
+    gpuHint.frame(raw);
     const controls = input.read(dt, cars[0].speed);
     if (controls.shift) game.shift = controls.shift;
     if (controls.pause) pause();
@@ -1388,7 +1408,7 @@ function present(dt) {
   if (filming) attract.update(car, dt);
   else if (dt > 0) chase.update(car, dt, track);
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
-  if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt);
+  if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt, world.look);
   world.update(dt, car.pos);
   const inside = !filming && chase.mode === 'cockpit', glass = inside && !!rain;
   rain?.setInside(inside);
@@ -1397,10 +1417,12 @@ function present(dt) {
   storm?.update(dt);
   leaves?.update(dt, camera, car, online.active && !filming ? bodies.list : null, world.look);
   game.view.rain = world.look.rain;
+  game.view.road = world.look;
   if (rain) game.view.setDropTint(rainTint);
   game.view.setGlassScene(glass ? post?.view ?? null : null);
   world.streaks?.update(camera, wetSpots(car, filming), world.look.wet);
   surroundings?.update(scene, car.pos, dt);
+  if (inside) mirrors?.update(scene, car, dt);
   wetMarks.value = post?.ssr ? 1 : 0;
   if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode });
   if (post) {
@@ -1450,9 +1472,12 @@ async function warmUp(wait = true) {
   }
   view.setView(mode);
   surroundings?.fill(scene, cars[0].pos); // now that the shadow map is there
+  mirrors?.update(scene, cars[0], 0);
   redraw = true;
 }
 
+// The driver's arms belong to the car: without the files, or if they take too long, it gets the plain ones.
+await Promise.race([armsReady, new Promise((done) => setTimeout(done, ARMS_WAIT))]);
 // The autopilot drives the title background once its module is there (it may not exist yet).
 import('./game/autopilot.js')
   .then((m) => {
@@ -1500,6 +1525,7 @@ window.DRIFTLINE = {
   get menu() { return menu; },
   get showroom() { return showroom; },
   get post() { return post; },
+  get mirrors() { return mirrors; },
   /** Switch the graphics tier like the Settings screen does; scenery follows at the next start(). */
   graphics(tier) { setGraphics(tier); return this.info().graphics; },
   cars, drift, chase, renderer, scene, save, attract, audio,

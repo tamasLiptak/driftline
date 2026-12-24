@@ -1,7 +1,8 @@
 # Sound credits
 
 The recordings in this folder come from OpenGameArt and Freesound and are used under
-[CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) or
+[CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/),
+[CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) or
 [CC0](https://creativecommons.org/publicdomain/zero/1.0/) as listed.
 
 All other sounds in DRIFTLINE are synthesized in code. Every recording has a synthesized stand-in that
@@ -31,3 +32,7 @@ plays if the file fails to load.
 | `splash-1.wav` | [40 CC0 water / splash / slime SFX](https://opengameart.org/content/40-cc0-water-splash-slime-sfx) (`water-splash-slime-sfx.zip`, `splash_08.ogg`) | rubberduck | CC0 | mixed to mono, 44.1 kHz 16-bit, cut to 0.025-0.585 s, DC removed, normalized to -1 dBFS, 3 ms fade in, 150 ms cosine fade out |
 | `splash-2.wav` | the same pack, `splash_13.ogg` | rubberduck | CC0 | the same steps: 0.02-0.70 s, 200 ms fade out |
 | `splash-3.wav` | the same pack, `splash_06.ogg` | rubberduck | CC0 | the same steps: 0-0.385 s, 6 ms fade in, 120 ms fade out |
+| `exhaust-bang.wav` | [Audi R8 Idling Reving Backfire.wav](https://freesound.org/people/Jonas_Jocys/sounds/457733/) (OGG preview) | Jonas_Jocys | CC-BY 4.0 | mixed to mono, resampled to 44.1 kHz 16-bit, eight single backfires of 70-130 ms cut from 3.02, 3.18, 59.87, 66.54, 66.62, 68.26, 72.01 and 73.90 s, highpass at 40 Hz, brought to equal loudness, 0.4 ms fade in, 50 ms cosine fade out, put in a row with 12 ms of silence between them, normalized to -1 dBFS |
+| `exhaust-crack.wav` | the same recording | Jonas_Jocys | CC-BY 4.0 | the same steps: eight short cracks of 37-60 ms from 61.82, 66.31, 66.35, 66.71, 69.96, 70.09, 70.14 and 75.84 s, highpass at 90 Hz, 30 ms fade out |
+| `exhaust-crackle.wav` | the same recording | Jonas_Jocys | CC-BY 4.0 | the same steps: five trains of cracks of 120-250 ms from 60.26, 68.44, 73.76, 77.61 and 79.57 s, highpass at 150 Hz, 60 ms fade out |
+| `turbo-beat.wav` | [pigeon.wings.00.WAV](https://freesound.org/people/dobroide/sounds/7156/) (OGG preview) | dobroide | CC-BY 4.0 | the same steps: six wing beats of 75 ms from 1.83-2.49 s, highpass at 200 Hz, 1 ms fade in, 40 ms fade out; the game plays them slower as the beats of the turbo flutter |

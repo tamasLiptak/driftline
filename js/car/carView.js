@@ -2,7 +2,10 @@
 import * as THREE from 'three';
 import { buildModel } from './model.js';
 import { createWheels } from './wheels.js';
+import { createWear } from './wear.js';
 import { createCockpit } from './cockpit.js';
+import { createDriverFigure } from './driverFigure.js';
+import { createMirrorGlass, mirrorCrop } from './mirrors.js';
 import { createGlassDrops } from './glassDrops.js';
 import { stanceOf } from './stance.js';
 import { createFlames } from './flames.js';
@@ -39,15 +42,18 @@ function shadowTexture() {
   return new THREE.CanvasTexture(c);
 }
 
+/** Glow of the tail lamps: brake 0..1, and the running light that comes on with the headlights. */
+export const tailGlow = (brake, lights) => (lights ? 0.95 : 0.3) * (1 - brake) + 3.5 * brake;
+
 /**
  * @param {THREE.Scene} scene
  * @param {object} spec CarSpec
- * @param {{build?: object, color?: string}} [opts] build (js/car/build.js) sets paint, livery, wheels and ride height;
- *   without one, `color` paints the stock car (older callers).
+ * @param {{build?: object, color?: string, driver?: boolean}} [opts] build (js/car/build.js) sets paint, livery, wheels and ride height;
+ *   without one, `color` paints the stock car (older callers). driver: false leaves the seat empty (garage).
  */
-export function createCarView(scene, spec, { build, color } = {}) {
+export function createCarView(scene, spec, { build, color, driver = true } = {}) {
   let look = build ? cleanBuild(spec.id, build) : null;
-  const model = buildModel(spec, look ? PAINTS[look.paint].hex : color ?? DEFAULT_COLOR[spec.id] ?? '#c9ccd0', look ? look.livery : true, look);
+  const model = buildModel(spec, look ? PAINTS[look.paint].hex : color ?? DEFAULT_COLOR[spec.id] ?? '#c9ccd0', look ? look.livery : false, look);
   const wheelSet = createWheels(model.design, model.id, look ?? {});
   const group = new THREE.Group(), lean = new THREE.Group();
   let rest = spec.restHeight ?? 0.5;
@@ -61,8 +67,15 @@ export function createCarView(scene, spec, { build, color } = {}) {
   lean.add(model.group);
   group.add(lean);
   const cockpit = createCockpit(model.seat, spec);
+  // Both door mirrors are one mesh, the rear-view mirror is another; js/main.js hands them the picture (showMirrors).
+  const doorGlass = createMirrorGlass([mirrorCrop('left'), mirrorCrop('right')]), innerGlass = createMirrorGlass(mirrorCrop('inner'));
+  model.group.getObjectByName('mirrorGlass').material = doorGlass;
+  cockpit.group.getObjectByName('mirrorGlass').material = innerGlass;
   model.group.add(cockpit.group);
   cockpit.setActive(false);
+  // The driver as the outside cameras see him. He reads what the cockpit does with wheel and levers: there is one pair of hands.
+  const figure = driver ? createDriverFigure(model.id, model.seat, spec, { controls: cockpit.controls }) : null;
+  if (figure) model.group.add(figure.mesh);
   // Rain on the windscreen and side windows, and the wipers; drawn only from the driver's seat.
   const drops = createGlassDrops(model.group, model.seat);
   let inCockpit = false;
@@ -111,14 +124,23 @@ export function createCarView(scene, spec, { build, color } = {}) {
   group.traverse((o) => { if (o.isMesh && o.castShadow) castPart(o, { beam: false }); });
   scene.add(group);
 
+  const wear = createWear(); // brake heat and dirt of this run
   const inv = new THREE.Quaternion(), v = new THREE.Vector3(), leanInv = new THREE.Matrix4();
   let roll = 0, pitch = 0, brake = 0, lastF = 0, lastL = 0, primed = false;
+
+  function showWear() {
+    for (let i = 0; i < 4; i++) wheelSet.setGlow(i, wear.brakes[i]);
+    wheelSet.setDirt(wear.dust + wear.soil);
+    model.paint.userData.setDirt?.(wear.dust, wear.soil, wear.wet);
+  }
 
   return {
     group,
     eye,
     /** Rain strength 0..1 on the glass (world look's rain); drawn only in the cockpit view. */
     rain: 0,
+    /** How wet the road and the air are: the world's look ({ wet, rain }) or null, for the dirt and the brakes. */
+    road: null,
     /** Tint of the drops: the light outside. */
     setDropTint(c) { drops.setTint(c); },
     /** Called at the start of every wiper sweep with its length in s, or null. */
@@ -131,7 +153,10 @@ export function createCarView(scene, spec, { build, color } = {}) {
       group.position.set(car.pos.x, car.pos.y, car.pos.z);
       group.quaternion.set(car.quat.x, car.quat.y, car.quat.z, car.quat.w);
       cockpit.update(car, dt);
+      figure?.update(car, dt);
       drops.update(dt, inCockpit ? this.rain : 0, car.speed);
+      wear.update(car, dt, this.road);
+      showWear();
       inv.copy(group.quaternion).invert();
       for (let i = 0; i < 4; i++) {
         const c = car.wheels[i], w = wheels[i];
@@ -159,7 +184,7 @@ export function createCarView(scene, spec, { build, color } = {}) {
 
       }
       // The nitro flame follows car.boosting; dt = 0 freezes it.
-      exhaust.update(dt, car.boosting || 0);
+      exhaust.update(dt, car.boosting || 0, car.rpm);
       // Bump stop: where a compressed wheel would tuck deeper than TUCK into its arch, the lowered body rides up.
       lean.position.y = -rest - drop;
       lean.updateMatrix();
@@ -183,7 +208,7 @@ export function createCarView(scene, spec, { build, color } = {}) {
       const reversing = car.gear < 0;
       const on = car.brake > 0.05 && !(reversing && car.forwardSpeed < 0.3) ? 1 : 0;
       brake += (on - brake) * (dt > 0 ? 1 - Math.exp(-28 * dt) : 1);
-      model.tail.emissiveIntensity = 0.3 + 3.2 * brake;
+      model.tail.emissiveIntensity = tailGlow(brake, lightsOn);
       model.reverse.emissiveIntensity = reversing ? 1.6 : 0;
 
       lamps.light.updateWorldMatrix(true, false);
@@ -196,7 +221,7 @@ export function createCarView(scene, spec, { build, color } = {}) {
     setVisible(on) { group.visible = on; },
 
     /**
-     * Show a build (js/car/build.js): paint colour and livery redrawn into the same texture, rim swapped in place,
+     * Show a build (js/car/build.js): finish and carbon by uniforms, paint colour and livery redrawn into the same texture, rim swapped in place,
      * coilover drop. Only textures, geometry, colours and visibility change, so nothing recompiles.
      * Does nothing when the look is the same as now. `carSpec`: the spec the car now drives with (js/physics/specs.js
      * buildSpec); its ride height (the coilover lowers it) moves the body so body and physics agree.
@@ -210,7 +235,7 @@ export function createCarView(scene, spec, { build, color } = {}) {
         eyeY += d; eye.y += d; lean.position.y += d; blob.position.y += d;
         rest = rest2;
       }
-      const painted = model.setPaint(PAINTS[b.paint].hex, b.livery);
+      const painted = model.setPaint(PAINTS[b.paint].hex, b.livery, b.finish);
       const rims = wheelSet.setLook(b);
       const shaped = model.setParts(b);
       if (shaped) exhaust.setTips(model.tips);
@@ -234,8 +259,11 @@ export function createCarView(scene, spec, { build, color } = {}) {
     /** One lift-off pop flame on every exhaust tip (a backfire event), intensity 0..1. */
     flare(intensity, first = false) { exhaust.flare(intensity, first); },
 
-    /** Put out flames, pops and embers at once (restart, respawn, car change). */
-    resetFx() { exhaust.reset(); },
+    /** A fresh car at once: no flames, pops and embers, cold brakes, clean paint, both hands on the wheel (restart, respawn, car change). */
+    resetFx() { exhaust.reset(); wear.reset(); showWear(); cockpit.reset(); figure?.reset(); },
+
+    /** Brake heat and dirt of this run (js/car/wear.js), read only. */
+    wear,
 
     /** Compile the flame shaders now, so the first nitro or pop never hitches. Call once after building. */
     compile(renderer, camera) { exhaust.compile(renderer, camera); },
@@ -254,7 +282,12 @@ export function createCarView(scene, spec, { build, color } = {}) {
     get headlights() { return lightsOn; },
 
     /** Shadows in the headlights: px of the map, 0 = none (tierSettings().beamShadow). Only while a world loads: it changes the shaders. */
-    setBeamShadow(px) { lamps.setShadow(px); },
+    setBeamShadow(px) {
+      lamps.setShadow(px);
+      // A material without lights keeps the program of an older world. The blobs of other players need the one of this world:
+      // ask for it now, so the warm-up builds it and not the first sight of another car.
+      blob.material.needsUpdate = true;
+    },
 
     /** The light of the headlights itself (its shadow map: js/fx/air.js). */
     spotLight: lamps.light,
@@ -268,15 +301,19 @@ export function createCarView(scene, spec, { build, color } = {}) {
     /** Steering wheel, hands and gauges (read-only use, e.g. debugging). */
     cockpit,
 
+    /** The driver seen from outside (js/car/driverFigure.js), or null. */
+    figure,
+
     /**
      * Fit the body to the camera: on the bonnet the cabin is hidden, from the driver's seat the inner lining,
-     * arms and gauges are shown. Any other view shows the plain car.
+     * arms and gauges are shown. Any other view shows the plain car with its driver.
      * @param {string} view camera mode
      */
     setView(view) {
       model.cabin.visible = view !== 'hood';
       model.inner.visible = view === 'cockpit';
       cockpit.setActive(view === 'cockpit');
+      figure?.setVisible(view !== 'cockpit' && view !== 'hood');
       inCockpit = view === 'cockpit';
       exhaust.setHidden(view === 'cockpit');
       clipping = view === 'cockpit';
@@ -291,6 +328,8 @@ export function createCarView(scene, spec, { build, color } = {}) {
       scene.remove(group);
       model.dispose();
       cockpit.dispose();
+      figure?.dispose();
+      doorGlass.dispose(); innerGlass.dispose();
       drops.dispose();
       wheelSet.dispose();
       blob.geometry.dispose(); blob.material.dispose(); blobTex.dispose();

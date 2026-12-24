@@ -154,6 +154,12 @@
 .logo-bar { width: 3.2em; height: 0.24em; background: var(--accent); }
 .tagline { margin: -0.4em 0 0; color: var(--dim); font-size: 1.1em; text-shadow: var(--shadow-text); }
 
+.notice { max-width: 27em; margin-top: 1.2em; padding: 0.8em 1em; background: var(--panel); border-left: 0.22em solid var(--accent); }
+.notice strong { font: italic 700 1.25em/1.1 var(--display); text-transform: uppercase; }
+.notice p { margin: 0.35em 0 0.7em; }
+.notice-close { padding: 0.3em 0.9em; border: 1px solid var(--panel-line); background: var(--raise); }
+.notice-close.is-focus { background: var(--text); color: var(--ink); }
+
 /* --- tracks --- */
 .top-tabs {
   position: absolute;
@@ -268,7 +274,7 @@
   color: var(--dim);
 }
 .gar-car { width: min(25em, calc(100vw - 2 * var(--edge))); margin: 0; padding: 0.35em 0.8em 0.4em; background: var(--panel); }
-.garage-panel { gap: 1em; padding-top: 0.9em; }
+.garage-panel { gap: 1em; padding-top: 0.9em; scrollbar-width: thin; scrollbar-color: rgb(243 241 234 / 0.3) transparent; }
 .gar-panes { display: grid; }
 .gar-panes > * { grid-area: 1 / 1; }
 .gar-rows { display: flex; flex-direction: column; }
@@ -280,7 +286,7 @@
   align-items: center;
   column-gap: 1em;
   margin: 0 -0.7em;
-  padding: 0.3em 0.4em 0.3em 0.7em;
+  padding: 0.2em 0.4em 0.2em 0.7em;
   border-top: 1px solid var(--panel-line);
   cursor: default;
   transition: background-color 0.12s, color 0.12s;
@@ -307,7 +313,7 @@
 .gar-stats-head { display: flex; justify-content: space-between; align-items: baseline; }
 .gar-legend { display: inline-flex; align-items: center; gap: 0.45em; font-size: 0.85em; color: var(--dim); }
 .gar-legend-mark { display: inline-block; width: 2px; height: 0.9em; background: var(--accent); }
-.gar-stats { display: flex; flex-direction: column; gap: 0.5em; }
+.gar-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5em 1.4em; }
 .stat-nums { display: inline-flex; align-items: baseline; gap: 0.6em; }
 .gar-delta { font: 600 0.9em/1 var(--display); color: var(--accent); font-variant-numeric: tabular-nums; }
 .gar-mark { position: absolute; top: -0.22em; bottom: -0.22em; width: 2px; margin-left: -1px; background: var(--accent); }

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CAR_IDS, PAINTS, DEFAULT_PAINT, WHEELS, WHEEL_NAMES, WHEEL_COLORS, PART_NAMES, BODY_NAMES, BUILD_KEYS,
+  FINISHES, FINISH_NAMES, CARBON_KEYS, PERFORMANCE_KEYS, finishOf,
   defaultBuild, cleanBuild, isStock, recordClass, audioParts, sameBuild,
 } from '../js/car/build.js';
 
@@ -18,7 +19,9 @@ test('build: defaults keep today\'s colours and stock parts', () => {
     const b = defaultBuild(id);
     assert.deepEqual(Object.keys(b), [...BUILD_KEYS]);
     assert.equal(b.wheel, 'stock');
-    assert.equal(b.livery, true);
+    assert.equal(b.livery, false, 'stickers and stripes are off from the factory');
+    assert.equal(b.finish, 'gloss');
+    for (const k of CARBON_KEYS) assert.equal(b[k], false, k);
     assert.ok(isStock(b));
     assert.equal(recordClass(b), 'stock');
     assert.deepEqual(audioParts(b), { turbo: false, intake: 'stock' });
@@ -83,4 +86,23 @@ test('build: body parts are per car, stock first, the look only', async () => {
   assert.equal(sameBuild(defaultBuild('kaido86'), { ...defaultBuild('kaido86'), wing: 'clean' }), false);
   assert.deepEqual(bodyOf(undefined), { wing: 'stock', front: 'stock', bonnet: 'stock', exhaust: 'stock' });
   assert.ok(BODY_PARTS.wing.kaido86.includes('race'));
+});
+
+test('build: finish and carbon are the look only, filled in and repaired', () => {
+  assert.deepEqual([...FINISHES], ['gloss', 'matte', 'pearl']);
+  assert.deepEqual([...CARBON_KEYS], ['carbonWing', 'carbonFront', 'carbonBonnet']);
+  for (const f of FINISHES) assert.ok(FINISH_NAMES[f], f);
+  for (const k of ['finish', ...CARBON_KEYS]) { assert.ok(BUILD_KEYS.includes(k)); assert.ok(!PERFORMANCE_KEYS.includes(k)); }
+  for (const id of CAR_IDS) {
+    // A save or a remote player from before: gloss without carbon, and a livery that was on stays on.
+    const old = { paint: 3, livery: true, wheel: 'mesh', wheelColor: 1, wing: 'stock', front: 'stock', bonnet: 'stock', exhaust: 'stock', turbo: false, intake: 'stock', suspension: 'stock', tires: 'street' };
+    assert.deepEqual(cleanBuild(id, old), { ...old, finish: 'gloss', carbonWing: false, carbonFront: false, carbonBonnet: false });
+    const all = { ...defaultBuild(id), finish: 'pearl', carbonWing: true, carbonFront: true, carbonBonnet: true };
+    assert.deepEqual(cleanBuild(id, all), all);
+    assert.ok(isStock(all));
+    assert.equal(sameBuild(defaultBuild(id), all), false);
+    for (const junk of [null, 1, 'GLOSS', 'chrome', {}, ['matte']]) assert.equal(cleanBuild(id, { finish: junk }).finish, 'gloss');
+    for (const junk of [null, 1, 'true', {}]) for (const k of CARBON_KEYS) assert.equal(cleanBuild(id, { [k]: junk })[k], false);
+  }
+  assert.deepEqual(finishOf(undefined), { finish: 'gloss', carbonWing: false, carbonFront: false, carbonBonnet: false });
 });

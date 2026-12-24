@@ -164,7 +164,7 @@ function setCar(id) {
   state.id = id;
   const old = state.car;
   state.car = fakeCar(SPECS[id], track);
-  state.view = createCarView(scene, SPECS[id], state.build ? { build: state.build } : {});
+  state.view = createCarView(scene, SPECS[id], { ...(state.build ? { build: state.build } : {}), driver: query.get('driver') === '1' });
   if (old) state.car.place(old.pos.x, old.pos.z, old.yaw, old.yaw, 0, 0);
   fx.clear();
 }

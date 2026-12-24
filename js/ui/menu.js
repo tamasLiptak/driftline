@@ -7,7 +7,7 @@
 import { h, formatCentis, toCentis } from './dom.js';
 import { gradeTone } from './hud.js';
 import { TIMES, WEATHERS, TIME_NAMES, WEATHER_NAMES, roadOf, cleanConditions } from '../world/conditions.js';
-import { PAINTS, WHEELS, WHEEL_NAMES, WHEEL_COLORS, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BODY_NAMES, bodyParts, defaultBuild } from '../car/build.js';
+import { PAINTS, FINISHES, FINISH_NAMES, WHEELS, WHEEL_NAMES, WHEEL_COLORS, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BODY_NAMES, bodyParts, defaultBuild } from '../car/build.js';
 
 const PS_PER_KW = 1.35962; // metric horsepower
 
@@ -74,6 +74,7 @@ const indexes = (n) => Array.from({ length: n }, (_, i) => i);
 const GARAGE_TABS = [
   { id: 'paint', name: 'Paint', icon: 'paint', rows: [
     { key: 'paint', label: 'Colour', part: 'paint', values: indexes(PAINTS.length), name: (v) => PAINTS[v]?.name ?? '', hex: (v) => PAINTS[v]?.hex },
+    { key: 'finish', label: 'Finish', part: 'paint', values: [...FINISHES], name: (v) => FINISH_NAMES[v] ?? v },
     { key: 'livery', label: 'Livery', part: 'paint', values: [false, true], name: onOff },
   ] },
   { id: 'wheels', name: 'Wheels', icon: 'wheel', rows: [
@@ -84,8 +85,11 @@ const GARAGE_TABS = [
   { id: 'body', name: 'Body', icon: 'body', rows: [
     { key: 'wing', label: 'Wing', part: 'rear', values: (id) => bodyParts('wing', id), name: (v) => BODY_NAMES.wing[v] ?? v },
     { key: 'front', label: 'Front', part: 'front', values: (id) => bodyParts('front', id), name: (v) => BODY_NAMES.front[v] ?? v },
-    { key: 'bonnet', label: 'Bonnet', part: 'engine', values: (id) => bodyParts('bonnet', id), name: (v) => BODY_NAMES.bonnet[v] ?? v },
+    { key: 'bonnet', label: 'Bonnet', part: 'bonnet', values: (id) => bodyParts('bonnet', id), name: (v) => BODY_NAMES.bonnet[v] ?? v },
     { key: 'exhaust', label: 'Exhaust', part: 'exhaust', values: (id) => bodyParts('exhaust', id), name: (v) => BODY_NAMES.exhaust[v] ?? v },
+    { key: 'carbonWing', label: 'Carbon wing', part: 'rear', values: [false, true], name: onOff },
+    { key: 'carbonFront', label: 'Carbon front', part: 'front', values: [false, true], name: onOff },
+    { key: 'carbonBonnet', label: 'Carbon bonnet', part: 'bonnet', values: [false, true], name: onOff },
   ] },
   { id: 'parts', name: 'Parts', icon: 'parts', rows: [
     { key: 'turbo', label: 'Turbo', part: 'engine', values: [false, true], name: (v) => PART_NAMES.turbo[String(v)] },
@@ -266,11 +270,21 @@ export function createMenu(root, o) {
     titleTile('settings', 'Settings', 'Field of view, graphics, volume, ghost and HUD size.', () => go('settings')),
     titleTile('controls', 'Controls', 'Keyboard and gamepad layout.', () => go('controls')),
   ];
+  // A note on the title screen (o.notice: { get(): { title, text } | null, close() }), gone once it is closed.
+  const noticeTitle = h('strong'), noticeText = h('p');
+  const noticeClose = button('notice-close', 'Got it', () => { o.notice?.close(); sound('click'); refreshNotice(); focusOn(titleButtons[0]); });
+  const noticeEl = h('aside.notice', { hidden: true, role: 'note' }, noticeTitle, noticeText, noticeClose);
+  function refreshNotice() {
+    const n = o.notice?.get() ?? null;
+    noticeEl.hidden = !n;
+    if (n) { noticeTitle.textContent = n.title; noticeText.textContent = n.text; }
+  }
   const titleEl = h('section.screen.screen-title', { 'aria-label': 'Title' },
     h('div.logo', { role: 'heading', 'aria-level': '1' },
       h('span.logo-word', null, 'DRIFT', h('span.logo-accent', null, 'LINE')),
       h('span.logo-bar')),
     h('p.tagline', null, 'Hold clean drifts. Charge your boost. Beat the clock.'),
+    noticeEl,
     h('div.dock', null, titleCaption, h('nav.tile-row', null, titleButtons)));
 
   // --- tracks -----------------------------------------------------------------------------------
@@ -925,7 +939,8 @@ export function createMenu(root, o) {
   const screens = {
     title: {
       el: titleEl,
-      rows: () => [titleButtons],
+      rows: () => [[noticeClose], titleButtons],
+      enter: refreshNotice,
       first: () => { const f = titleFirst && !titleFirst.hidden ? titleFirst : titleButtons[0]; titleFirst = null; return f; },
       back: () => {},
     },

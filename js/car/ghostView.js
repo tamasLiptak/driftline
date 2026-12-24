@@ -22,7 +22,7 @@ export const GHOST_FAR = 10;
 export const GHOST_RENDER_ORDER = 5;
 
 // Unlit on purpose: a lit ghost right in the player's low beams turns into a white blob (and blooms), and an unlit one
-// reads the same on bright and dark tracks. The paint map still carries panel gaps and livery.
+// reads the same on bright and dark tracks. The paint map still carries the livery and the shade along the panel gaps.
 const TINT = new THREE.Color('#86c4ff');      // light blue mixed into every colour
 const TINT_MAPPED = 0.5, TINT_PLAIN = 0.65;   // how much blue: maps (paint, livery, lamps) keep more of their own colour
 const BRIGHT = 0.8;                           // unlit colour scale, so the ghost does not glow brighter than the cars
@@ -193,7 +193,7 @@ export function createGhostView(scene, spec, build) {
     setLook(next, carSpec) {
       const b = cleanBuild(spec.id, next);
       const rest2 = (carSpec ?? buildSpec(spec.id, b))?.restHeight ?? rest;
-      const painted = model.setPaint(PAINTS[b.paint].hex, b.livery);
+      const painted = model.setPaint(PAINTS[b.paint].hex, b.livery, b.finish);
       const rims = wheelSet.setLook(b);
       const shaped = model.setParts(b); // same meshes with their ghost materials, new geometry
       const d2 = dropOf(b), changed = d2 !== drop || rest2 !== rest;

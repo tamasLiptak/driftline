@@ -1,8 +1,9 @@
-// Parts the cabins of the cars share: pictures with their own material, vents, gear boot, pedals, door cards.
+// Parts the cabins of the cars share: pictures with their own material, seams, vents, gear boot, pedals, door cards.
 // Body space; `B` holds one bucket per material (cockpit.js).
 import * as THREE from 'three';
 import { roundBox } from './shell.js';
-import { loftRings } from './solids.js';
+import { loftRings, proSweep } from './solids.js';
+import { STITCH } from './interiorTextures.js';
 
 export const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -13,45 +14,192 @@ export function texture(c) {
   return t;
 }
 
-/** Meshes with their own material, and everything that has to be disposed with them. */
+/** Meshes with their own material, and everything that has to be disposed with them. Pictures get their material in cockpit.js. */
 export function ownParts() {
-  const own = { geos: [], mats: [], textures: [], group: new THREE.Group() };
-  const mesh = (g, m) => { own.geos.push(g); if (!own.mats.includes(m)) own.mats.push(m); const o = new THREE.Mesh(g, m); o.receiveShadow = true; own.group.add(o); return o; };
+  const own = { geos: [], mats: [], textures: [], pictures: [], group: new THREE.Group() };
+  const mesh = (g, m) => { own.geos.push(g); if (m && !own.mats.includes(m)) own.mats.push(m); const o = new THREE.Mesh(g, m); own.group.add(o); return o; };
   /** Plate with a canvas picture `c`: colour in its left half, lit parts in the right one. */
   const picture = (g, c, { glow = 0.9, roughness = 0.42 } = {}) => {
     const pic = texture(c), lit = pic.clone();
     pic.repeat.set(0.5, 1); lit.repeat.set(0.5, 1); lit.offset.set(0.5, 0);
     own.textures.push(pic, lit);
-    return mesh(g, new THREE.MeshStandardMaterial({ map: pic, emissiveMap: lit, emissive: '#ffffff', emissiveIntensity: glow, roughness }));
+    const o = mesh(g, null);
+    own.pictures.push({ mesh: o, pic, lit, look: { glow, rough: roughness } });
+    return o;
   };
   return { own, mesh, picture };
 }
 
-/** Air vent facing the driver: frame, black throat, slats (lying, or `upright`) and a turning wheel. */
-export function vent(B, x, y, z, w, h, { slats = 4, upright = false, frame = 'dark' } = {}) {
-  B[frame].add(roundBox(w + 0.014, h + 0.014, 0.014, 0.006, 2).translate(x, y, z));
-  B.dark.add(roundBox(w, h, 0.004, 0.002, 1).translate(x, y, z - 0.0075));
-  for (let k = 0; k < slats; k++) {
-    if (upright) B.metal.add(roundBox(0.0035, h - 0.004, 0.012, 0.0014, 1).rotateY(0.3).translate(x + (k - (slats - 1) / 2) * w / slats, y, z - 0.008));
-    else B.metal.add(roundBox(w - 0.004, 0.0035, 0.012, 0.0014, 1).rotateX(0.35).translate(x, y + (k - (slats - 1) / 2) * h / slats, z - 0.008));
+/**
+ * Raised seam along `pts` (Vector3): a low rounded strip with real thread on it.
+ * @param {(i: number) => THREE.Vector3} up which way the surface under point i faces
+ * @param {object} [o] twin: two panels sewn down on both sides of their joint, else one row of thread; width and lift in m;
+ *   closed: runs back into its first point
+ */
+export function seamLine(pts, up, { twin = false, width = twin ? 0.013 : 0.005, lift = 0.0011, closed = false } = {}) {
+  const P = [], U = [], I = [], n = pts.length, across = 4, row = twin ? STITCH.double : STITCH.single;
+  const side = new THREE.Vector3(), tan = new THREE.Vector3(), rise = new THREE.Vector3();
+  let whole = 0;
+  for (let i = 1; i <= (closed ? n : n - 1); i++) whole += pts[i % n].distanceTo(pts[i - 1]);
+  const tile = STITCH.length * STITCH.tile, fit = closed ? Math.max(1, Math.round(whole / tile)) / whole : 1 / tile; // a closed seam has whole stitches
+  let run = 0;
+  for (let i = 0; i < (closed ? n + 1 : n); i++) {
+    const p = pts[i % n], a = pts[closed ? (i - 1 + n) % n : Math.max(0, i - 1)], b = pts[closed ? (i + 1) % n : Math.min(n - 1, i + 1)];
+    if (i) run += p.distanceTo(pts[i - 1]);
+    const u = up(i % n);
+    side.crossVectors(tan.subVectors(b, a), u).normalize();
+    rise.crossVectors(side, tan).normalize();
+    for (let j = 0; j <= across; j++) {
+      const q = j / across * 2 - 1, h = lift * (1 - q * q) - 0.0004;
+      P.push(p.x + side.x * q * width / 2 + rise.x * h, p.y + side.y * q * width / 2 + rise.y * h, p.z + side.z * q * width / 2 + rise.z * h);
+      U.push(run * fit, row[0] + (row[1] - row[0]) * j / across);
+    }
   }
-  B.metal.add(roundBox(0.007, h * 0.5, 0.012, 0.003, 1).translate(x, y, z - 0.013));
+  for (let i = 0; i < P.length / 3 / (across + 1) - 1; i++) for (let j = 0; j < across; j++) { const a = i * (across + 1) + j, c = a + across + 1; I.push(a, a + 1, c, a + 1, c + 1, c); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  g.setIndex(I);
+  g.computeVertexNormals();
+  return g;
 }
 
-/** Pleated boot of a gear lever on the point `g0`, square at the foot. */
-export function gearBoot(B, uv, g0, { bucket = 'panel', height = 0.082, width = 0.0355, pleats = 7 } = {}) {
-  B[bucket].add(uv(loftRings(20, 24, (i, j) => {
-    const t = i / 19, a = j / 24 * Math.PI * 2, sq = 1 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a))) ** (0.85 * (1 - t)), r = width * sq * (1 - t) ** 0.75 + 0.0125 + 0.0028 * Math.sin(t * Math.PI * pleats) * (1 - t);
+/** Points at(0..1) of a line, n + 1 of them. */
+export const line = (n, at) => Array.from({ length: n + 1 }, (_, i) => new THREE.Vector3(...at(i / n)));
+
+/**
+ * Height of the outer skin above (x, z), from the shape of the glasshouse: the roof with its rounded front edge, and the
+ * windscreen in front of it.
+ * @param {object} cabin seat.cabin of buildModel
+ * @param {object} [openings] DESIGNS[id].cabin.openings: there the glass lies a little behind the skin
+ */
+export function skinAbove(cabin, openings) {
+  const p = new THREE.Vector3(), reach = cabin.pillarA[1];
+  /** Point of the skin at share t of its height that lies at |x|. */
+  const across = (x, t) => { let lo = 0, hi = reach; for (let k = 0; k < 16; k++) { const m = (lo + hi) / 2; if (cabin.point(m, t, p).x < x) lo = m; else hi = m; } return p; };
+  return (x, z) => {
+    x = Math.abs(x);
+    const { y, z: edge } = across(x, 1);
+    if (z > edge) {
+      let lo = 0, hi = 1;
+      for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (across(x, m).z > z) lo = m; else hi = m; }
+      return lo < (openings?.screen.hi ?? 0) ? p.y - 0.0075 : p.y;
+    }
+    const roof = cabin.roofAt(x, z), r = cabin.roofAt(x, edge) - y, d = edge - z;
+    return d < r ? roof - r + Math.sqrt(r * r - (r - d) ** 2) : roof;
+  };
+}
+
+/**
+ * Sun visor of one side, folded up: middle, size and slope of its plate. It hangs below the roof with room for the lining, and
+ * so far back that it stays above the line from the eye to the header.
+ */
+export function visorPlace({ cabin, header, eye }, openings) {
+  const above = skinAbove(cabin, openings), inner = 0.145, w = Math.min(0.31, cabin.point(cabin.pillarA[0], 1, new THREE.Vector3()).x - 0.08 - inner), d = 0.125;
+  const x = inner + w / 2, low = (z) => Math.min(...[-0.5, 0, 0.5].map((k) => above(x + w * k, z)));
+  const place = (front) => {
+    const y0 = low(front) - 0.034, y1 = low(front - d) - 0.046;
+    const short = Math.max(0, ...[0.25, 0.5, 0.75].map((k) => y0 + (y1 - y0) * k + 0.034 - low(front - d * k))); // the header bends between the two edges
+    return { x, y: (y0 + y1) / 2 - short, z: front - d / 2, w, d, slope: Math.atan2(y1 - y0, d), edge: y0 - short - 0.008 };
+  };
+  let front = header.z - 0.05, best = place(front);
+  for (let k = 0; k < 24 && (best.edge - eye.y) / (front - eye.z) < (header.y - eye.y) / (header.z - eye.z); k++) best = place(front -= 0.006);
+  return best;
+}
+
+/** Screw head with a cross slot at `p`, turned from facing the driver (-z) by the matrix `turn`. */
+export function screw(B, turn, x, y, z, r = 0.0038) {
+  const put = (g) => g.translate(x, y, z).applyMatrix4(turn);
+  B.metal.add(put(new THREE.SphereGeometry(r, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.4, 1).rotateX(-Math.PI / 2)));
+  for (const a of [0.4, 0.4 + Math.PI / 2]) B.dark.add(put(roundBox(r * 1.3, r * 0.26, r * 0.5, r * 0.1, 1).rotateZ(a).translate(0, 0, -r * 0.24)));
+}
+
+/**
+ * Air vent facing the driver: a hollow frame that stands `deep` out of the panel, a black throat, curved slats (lying, or
+ * `upright`) with a second row crosswise behind them, and a slider. `turn`: matrix that places it (then x, y, z count in it).
+ */
+export function vent(B, x, y, z, w, h, { slats = 4, upright = false, frame = 'dark', deep = 0.016, turn = null } = {}) {
+  const put = (bucket, g) => B[bucket].add(turn ? g.translate(x, y, z).applyMatrix4(turn) : g.translate(x, y, z));
+  const r = 0.007, ring = (dw, dh, dz, corner) => { // rounded rectangle, 5 points per corner
+    const out = [];
+    for (const [sx, sy, a0] of [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]]) for (let k = 0; k < 5; k++) { const a = (a0 + k / 4) * Math.PI / 2; out.push([sx * (w / 2 + dw - corner) + Math.cos(a) * corner, sy * (h / 2 + dh - corner) + Math.sin(a) * corner, dz]); }
+    return out;
+  };
+  const rows = [ring(0.007, 0.007, 0.004, r + 0.004), ring(0.007, 0.007, 0.002 - deep, r + 0.004), ring(0.0055, 0.0055, -deep, r + 0.003), ring(0.0015, 0.0015, -deep, r), ring(0, 0, 0.002 - deep, r), ring(0, 0, 0.004, r)];
+  put(frame, loftRings(rows.length, 20, (i, j) => rows[i][j]));
+  put('black', roundBox(w, h, 0.002, 0.001, 1).translate(0, 0, 0.0015));
+  const long = upright ? h : w, wide = upright ? w : h, d = deep * 0.62, lean = upright ? 0.25 : 0.3;
+  for (let k = 0; k < slats; k++) { // a slat: thin, a little curved, its front edge rounded
+    const at = ((k + 0.5) / slats - 0.5) * wide;
+    const slat = loftRings(2, 8, (i, j) => { const e = [[-1, 0.4], [-0.6, 0.9], [0.4, 0.8], [1, 0.3], [1, -0.3], [0.4, -0.5], [-0.6, -0.6], [-1, -0.4]][j]; return [(i - 0.5) * long, e[1] * 0.0011 + 0.0012 * (1 - e[0] * e[0]), e[0] * d / 2]; });
+    slat.rotateX(lean).translate(0, at, -deep * 0.5);
+    put(frame === 'dark' ? 'panel' : 'dark', upright ? slat.rotateZ(Math.PI / 2) : slat);
+  }
+  const back = Math.max(3, Math.round(long / 0.014));
+  for (let k = 1; k < back; k++) { const at = (k / back - 0.5) * long; put('dark', upright ? roundBox(wide, 0.0012, 0.003, 0.0005, 1).translate(0, at, -0.0012) : roundBox(0.0012, wide, 0.003, 0.0005, 1).translate(at, 0, -0.0012)); }
+  put('metal', roundBox(upright ? 0.012 : 0.009, upright ? 0.009 : 0.012, 0.005, 0.002, 2).translate(0, upright ? 0 : ((Math.floor(slats / 2) + 0.5) / slats - 0.5) * h, -deep * 0.86));
+}
+
+/**
+ * Marks a part that moves inside its mesh (attribute aMove, js/car/cabinMaterial.js).
+ * @param {number | ((y: number) => number)} share how far it follows the gear lever: 1 = shaft and knob, or by its height
+ */
+export const withStick = (g, share = 1) => { g.userData.move = typeof share === 'function' ? (x, y) => [share(y), 0, 0] : () => [share, 0, 0]; return g; };
+/** The gear lever turns about a point this far below its boot (m). */
+export const STICK_DEPTH = 0.07;
+
+/** Boot of a gear lever on the point `g0`, square at the foot: folds that hang, and four seams up the corners. It leans with the lever, all the way at the top. */
+export function gearBoot(B, uv, g0, { bucket = 'panel', height = 0.082, width = 0.0355, pleats = 7, share = (t) => smooth(0, 0.92, t) } = {}) {
+  const at = (t, a, off = 0) => {
+    const sq = 1 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a))) ** (0.85 * (1 - t)), sag = 0.0028 * Math.sin(t * Math.PI * pleats + 0.5 * Math.sin(a * 2 + t * 5)) * (1 - t);
+    const r = width * sq * (1 - t) ** 0.75 + 0.0125 + sag + off;
     return [g0.x + Math.cos(a) * r, g0.y + height * t, g0.z + Math.sin(a) * r - 0.014 * t];
-  })));
+  };
+  const lean = (y) => share((y - g0.y) / height);
+  B[bucket].add(withStick(uv(loftRings(22, 28, (i, j) => at(i / 21, j / 28 * Math.PI * 2))), lean));
+  for (let k = 0; k < 4; k++) {
+    const a = (k + 0.5) * Math.PI / 2, out = new THREE.Vector3(Math.cos(a), 0.6, Math.sin(a));
+    B.seam.add(withStick(seamLine(line(20, (t) => at(t * 0.93, a, 0.0006)), () => out, { width: 0.0042, lift: 0.0008 }), lean));
+  }
 }
 
-/** Clutch, brake and throttle on their arms. */
+/** Face of the left nitro button on the steering wheel at rest (wheel space, as gtWheel): where the thumb of a hand at 9 o'clock comes down. */
+export const NITRO_AT = new THREE.Vector3(0.104, 0.054, -0.012);
+
+/**
+ * The two nitro buttons: red caps that sink into dark rings, each on a flat arm that grows out of the spoke beside it.
+ * @param {object} W buckets of the steering wheel
+ * @param {object} o arm: bucket of the arm; foot: [x, y, z], where the left arm starts, inside its spoke; wide, neck: half its width
+ *   there and at its narrowest (m); thick; square: 0 = rounded edges, 1 = sharp ones; trim: bucket of a thin ring around the button, or none
+ */
+export function nitroButtons(W, { arm = 'spoke', foot, wide = 0.02, neck = 0.0085, thick = 0.004, square = 0, trim = null }) {
+  const head = 0.0142, back = NITRO_AT.z + 0.0105, end = NITRO_AT.y + head, n = 30, section = [[-1, 0.4], [-0.9, -0.5], [0.9, -0.5], [1, 0.4], [1, 0.5], [-1, 0.5]].map(([x, z]) => [square ? Math.sign(x) : x, z]);
+  for (const s of [1, -1]) {
+    const x = s * NITRO_AT.x, turned = (pts) => new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(r, h)), 32).rotateX(-Math.PI / 2).translate(x, NITRO_AT.y, NITRO_AT.z);
+    W[arm].add(proSweep(n, section.length, (i, j) => {
+      const t = Math.sin(i / (n - 1) * Math.PI / 2), y = foot[1] + (end - foot[1]) * t, k = Math.min(1, (y - foot[1]) / (NITRO_AT.y - foot[1])), d = Math.min(1, Math.abs(y - NITRO_AT.y) / head);
+      const w = Math.max(y > NITRO_AT.y ? 0.0015 : neck + (wide - neck) * (1 - k) ** 2, head * Math.sqrt(1 - d * d));
+      return [s * (foot[0] + (NITRO_AT.x - foot[0]) * k + section[j][0] * w), y, foot[2] + (back - foot[2]) * smooth(0, 0.85, k) + section[j][1] * thick];
+    }));
+    const cap = turned([[0.0074, -0.009], [0.0074, -0.0012], [0.0066, -0.0002], [0.0052, 0], [0.0035, -0.0005], [0.0001, -0.0008]]);
+    cap.userData.move = () => (s > 0 ? [0, 1, 0] : [0, 0, 1]);
+    W.button.add(cap);
+    W.dark.add(turned([[0.0118, -0.014], [0.0122, -0.0045], [0.0112, -0.003], [0.0092, -0.003], [0.0082, -0.0042], [0.0079, -0.012]]));
+    if (trim) W[trim].add(turned([[0.0131, -0.01], [0.0133, -0.0066], [0.0126, -0.0058], [0.0119, -0.006]]));
+  }
+}
+
+/** Clutch, brake and throttle: metal plates with rubber ribs on their arms, and a foot rest. */
 export function pedals(B, floor, z) {
   for (const [x, w, h] of [[0.43, 0.06, 0.07], [0.33, 0.065, 0.07], [0.235, 0.05, 0.13]]) {
-    B.metal.add(roundBox(w, h, 0.01, 0.006, 2).rotateX(-0.5).translate(x, floor + 0.13, z + 0.34));
+    const put = (g) => g.rotateX(-0.5).translate(x, floor + 0.13, z + 0.34);
+    B.metal.add(put(roundBox(w, h, 0.007, 0.0033, 2)));
+    for (let k = 0, n = Math.round(h / 0.0125); k < n; k++) B.dark.add(put(roundBox(w - 0.014, 0.0048, 0.005, 0.0018, 1).translate(0, ((k + 0.5) / n - 0.5) * (h - 0.008), -0.0042)));
     B.dark.add(roundBox(0.014, 0.2, 0.014, 0.004, 1).rotateX(0.5).translate(x, floor + 0.2, z + 0.38));
   }
+  const rest = (g) => g.rotateX(-0.75).translate(0.56, floor + 0.075, z + 0.3);
+  B.panel.add(rest(roundBox(0.09, 0.19, 0.012, 0.005, 2)));
+  for (let k = 0; k < 6; k++) B.dark.add(rest(roundBox(0.07, 0.008, 0.005, 0.0018, 1).translate(0, (k - 2.5) * 0.026, -0.0075)));
 }
 
 /** Side walls of the foot wells, from the door to the bulkhead. */
@@ -70,8 +218,13 @@ export function doorSkin({ seat, surface, s, card }) {
   return { x, skin, H };
 }
 
-/** Round door speaker at (x, y, z) on side `s`. */
+/** Round door speaker at (x, y, z) on side `s`: a ring, and a domed grille with rows of holes. */
 export function speaker(B, s, x, y, z, r = 0.068) {
-  B.dark.add(new THREE.CylinderGeometry(r, r + 0.004, 0.01, 32).rotateZ(Math.PI / 2).translate(x, y, z));
-  for (const k of [0.97, 0.66, 0.35]) B.metal.add(new THREE.TorusGeometry(r * k, 0.0016, 6, 32).rotateY(Math.PI / 2).translate(x - s * 0.0055, y, z));
+  const put = (g) => g.rotateZ(s * Math.PI / 2).translate(x, y, z);
+  B.panel.add(put(new THREE.LatheGeometry([[r * 0.9, 0.002], [r * 0.94, 0.007], [r * 1.02, 0.0075], [r * 1.08, 0.004], [r * 1.1, -0.004]].reverse().map(([a, b]) => new THREE.Vector2(a, b)), 40)));
+  B.dark.add(put(new THREE.LatheGeometry([[0.0001, 0.0065], [r * 0.5, 0.0055], [r * 0.92, 0.0025]].reverse().map(([a, b]) => new THREE.Vector2(a, b)), 40)));
+  for (let k = 1; k < 6; k++) {
+    const q = r * 0.165 * k, n = k * 6;
+    for (let i = 0; i < n; i++) { const a = (i + (k % 2) / 2) / n * Math.PI * 2; B.black.add(put(new THREE.CircleGeometry(r * 0.05, 6).rotateX(-Math.PI / 2).translate(Math.cos(a) * q, 0.0072 - 0.0046 * (k / 5.5) ** 2, Math.sin(a) * q))); }
+  }
 }

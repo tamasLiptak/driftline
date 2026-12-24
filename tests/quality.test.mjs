@@ -18,6 +18,8 @@ test('who gets what', () => {
   assert.equal(low.carCube, null);
   assert.ok(medium.carCube && medium.carCube.every > high.carCube.every);
   assert.ok(ultra.carCube.size > high.carCube.size);
+  assert.deepEqual([low, medium].map((t) => t.mirror), [null, null]);
+  assert.ok(ultra.mirror.width > high.mirror.width && ultra.mirror.every <= high.mirror.every);
   assert.equal(low.air, null);
   assert.equal(medium.air, null);
   assert.ok(ultra.air.steps > high.air.steps);
@@ -36,7 +38,7 @@ test('no tier is weaker than the one below it in any number, and the table canno
   for (let i = 1; i < TIERS.length; i++) {
     const below = Object.fromEntries(flat(tierSettings(TIERS[i - 1]))), here = Object.fromEntries(flat(tierSettings(TIERS[i])));
     for (const [k, v] of Object.entries(below)) {
-      if (k === 'carCube.every') assert.ok(here[k] <= v, `${TIERS[i]} ${k}`); // frames between refreshes: fewer is better
+      if (k.endsWith('.every')) assert.ok(here[k] <= v, `${TIERS[i]} ${k}`); // frames between refreshes: fewer is better
       else assert.ok(here[k] >= v, `${TIERS[i]} ${k}: ${here[k]} < ${v}`);
     }
   }

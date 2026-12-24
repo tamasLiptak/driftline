@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { CAR_SPECS } from '../js/physics/car.js';
-import { createAudio, whinePitch, CURB_STRIPE, squealSources, rainMix } from '../js/audio/audio.js';
+import { createAudio, whinePitch, CURB_STRIPE, squealSources, rainMix, ENVIRONMENTS, ECHOES } from '../js/audio/audio.js';
+import { createOthers } from '../js/audio/others.js';
 import { SAMPLES, loadSamples } from '../js/audio/samples.js';
 import { TestAudioContext, seeded, withRandom, diff, rms, peak, db, nanCount, onsets, levels, bandPower, peakFrequency } from './helpers/webaudio.mjs';
 
@@ -276,7 +277,8 @@ test('samples missing: every new sound still plays through its synth fallback', 
 });
 
 test('recordings: all new files load, mono 44.1 kHz, under 1 MB together, and are used', async () => {
-  const keys = ['nitroIgnite', 'nitroGas', 'nitroFlame', 'nitroBang', 'nitroEnd', 'handbrake', 'shifter', 'tireSqueal2', 'thud', 'fireRoar'];
+  const keys = ['nitroIgnite', 'nitroGas', 'nitroFlame', 'nitroBang', 'nitroEnd', 'handbrake', 'shifter', 'tireSqueal2', 'thud', 'fireRoar',
+    'exhaustBang', 'exhaustCrack', 'exhaustCrackle', 'turboBeat'];
   let bytes = 0;
   for (const k of keys) {
     assert.ok(SAMPLES[k]?.url, k);
@@ -674,4 +676,53 @@ test('wipers: a quiet swish up and back, only in the cockpit', async () => {
   const none = createAudio();
   none.wipe(1);
   assert.equal(none.debug.counts.wipe, 0);
+});
+
+// --- exhaust pops: surroundings, view, other cars ----------------------------------------------------------
+
+test('pops: rock answers with a louder echo than open land, the cockpit hears less of it', async () => {
+  const samples = await realSamples();
+  assert.deepEqual(Object.keys(ECHOES).sort(), Object.keys(ENVIRONMENTS).sort());
+  /** The first echo alone, 75-130 ms after a bang: the run with echoes minus the one without. */
+  const echo = (kind, view) => {
+    const run = () => render({ samples, view, seconds: 0.8, car: makeCar({ rpm: 0.6 }), script: (t, c, a) => { if (t === 0) a.setEnvironment(kind); if (Math.abs(t - 0.3) < FRAME / 2) a.pop(1); } }).out;
+    const taps = ECHOES[kind], withEcho = run();
+    ECHOES[kind] = [];
+    const without = run();
+    ECHOES[kind] = taps;
+    return rms(diff(withEcho, without), at(0.375), at(0.43));
+  };
+  const rock = echo('rock'), open = echo('open'), inside = echo('rock', 'cockpit');
+  assert.ok(rock > 0.005 && rock > 5 * open, `rock ${db(rock)} open ${db(open)}`);
+  assert.ok(inside < 0.6 * rock, `inside ${db(inside)}`);
+});
+
+test('pops: a hard row at full throttle never reaches full scale, with every recording', async () => {
+  const samples = await realSamples();
+  for (const id of ['kaido86', 'raijinGt', 'brawlerV8']) {
+    const { out } = render({ samples, engine: CAR_SPECS[id], seconds: 1.2, car: makeCar({ rpm: 1, throttle: 1 }), script: (t, c, a) => { if (Math.round(t / FRAME) % 6 === 0) a.pop(1, 0, t < 0.1); } });
+    assert.equal(nanCount(out), 0);
+    assert.ok(peak(out) < 0.98, `${id} ${peak(out)}`);
+  }
+});
+
+test('others: their pops are heard near, less far away, and not without a lift', () => {
+  const run = (d, lift) => withRandom(seeded(8), () => {
+    const ac = new TestAudioContext({ sampleRate: 22050 }), noise = ac.createBuffer(1, 22050, 22050);
+    const o = createOthers(ac, { noise, out: ac.destination, samples: () => ({}), squeal: () => [] });
+    const car = { ...makeCar({ rpm: 0.95, throttle: 1 }), pos: { x: 0, y: 0, z: d }, vel: { x: 0, y: 0, z: 0 } };
+    const list = [{ id: 7, car, spec: SPEC }], ear = { x: 0, y: 0, z: 0, rx: 1, rz: 0, vx: 0, vz: 0 };
+    let pops = 0;
+    const start = ac.createBufferSource.bind(ac);
+    for (let i = 0; i < 90; i++) {
+      if (i === 60) ac.createBufferSource = () => { pops++; return start(); };
+      if (lift && i > 60) car.throttle = 0;
+      o.update(list, ear, 1 / 60);
+      ac.advance(1 / 60);
+    }
+    return { pops, level: rms(ac.output, 22050) };
+  });
+  assert.equal(run(10, false).pops, 0);
+  assert.ok(run(10, true).pops >= 3);
+  assert.ok(run(70, true).pops < run(10, true).pops, 'small ones are lost with the distance');
 });

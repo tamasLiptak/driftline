@@ -386,11 +386,52 @@ export function createSmoke(scene) {
       }
     }
   }
+  /** Put the first `shown` puffs of `order` into the instance attributes [iPos, iLook, iLife, iColor]. */
+  function write(attrs, shown) {
+    const P = attrs[0].array, L = attrs[1].array, A = attrs[2].array, C = attrs[3].array;
+    for (let o = 0; o < shown; o++) {
+      const i = order[o], a = o * 4, c = o * 3, k = KINDS[kind[i]];
+      P[a] = px[i]; P[a + 1] = py[i] + size[i] * k.lift; P[a + 2] = pz[i]; P[a + 3] = size[i];
+      L[a] = rot[i]; L[a + 1] = shownAlpha[i]; L[a + 2] = tile[i]; L[a + 3] = ground[i];
+      A[a] = age[i]; A[a + 1] = k.fray * age[i] / life[i]; A[a + 2] = Math.max(0, lit[i]); A[a + 3] = seed[i];
+      C[c] = cr[i]; C[c + 1] = cg[i]; C[c + 2] = cb[i];
+    }
+    for (const at of attrs) {
+      at.clearUpdateRanges();
+      at.addUpdateRange(0, shown * at.itemSize);
+      at.needsUpdate = true;
+    }
+  }
   /** Opacity of a puff by its age alone, before anything is taken away for the player's view. */
   function shownThick(i) {
     const k = KINDS[kind[i]], t = age[i] / life[i];
     return alpha[i] * (1 - smooth(k.hold, 1, t)) * (0.55 + 0.45 * Math.min(1, age[i] / k.fadeIn));
   }
+
+  // The same puffs for a camera that looks back (js/car/mirrors.js): a mesh of its own with the same material, so the same program.
+  const backGeo = puffGeometry(), backAttrs = dynamic.map((a) => inst(a.itemSize)), backMesh = new THREE.Mesh(backGeo, mat);
+  ['iPos', 'iLook', 'iLife', 'iColor'].forEach((name, i) => backGeo.setAttribute(name, backAttrs[i]));
+  backMesh.frustumCulled = backMesh.matrixAutoUpdate = false;
+  backMesh.renderOrder = mesh.renderOrder;
+  /** Fill the second mesh for `camera`, far to near. Call it after update(). @returns {THREE.Mesh|null} null: no smoke there */
+  mesh.userData.seenFrom = (camera) => {
+    const e = camera.matrixWorld.elements;
+    let shown = 0;
+    start.fill(0);
+    for (let i = 0; i < count; i++) {
+      const x = px[i] - e[12], y = py[i] - e[13], z = pz[i] - e[14], depth = -x * e[8] - y * e[9] - z * e[10], s = size[i];
+      const a = shownAlpha[i] = (shownThick(i) * smooth(0.5, 3, depth - s * 0.2) - 0.02) * 1.06;
+      if (a < 0.004 || depth > SORT_RANGE || Math.abs(x * e[0] + y * e[1] + z * e[2]) > depth + s) { bucket[i] = HIDDEN; continue; }
+      shown++;
+      start[(bucket[i] = BUCKETS - 1 - ((depth / SORT_RANGE * (BUCKETS - 1)) | 0)) + 1]++;
+    }
+    if (!shown) return null;
+    for (let b = 0; b < BUCKETS; b++) start[b + 1] += start[b];
+    for (let i = 0; i < count; i++) if (bucket[i] !== HIDDEN) order[start[bucket[i]]++] = i;
+    write(backAttrs, shown);
+    backGeo.instanceCount = shown;
+    return backMesh;
+  };
 
   return {
     mesh,
@@ -502,19 +543,7 @@ export function createSmoke(scene) {
       geo.instanceCount = Math.max(1, shown);
       mesh.visible = shown > 0;
 
-      const P = iPos.array, L = iLook.array, A = iLife.array, C = iColor.array;
-      for (let o = 0; o < shown; o++) {
-        const i = order[o], a = o * 4, c = o * 3, k = KINDS[kind[i]];
-        P[a] = px[i]; P[a + 1] = py[i] + size[i] * k.lift; P[a + 2] = pz[i]; P[a + 3] = size[i];
-        L[a] = rot[i]; L[a + 1] = shownAlpha[i]; L[a + 2] = tile[i]; L[a + 3] = ground[i];
-        A[a] = age[i]; A[a + 1] = k.fray * age[i] / life[i]; A[a + 2] = lit[i]; A[a + 3] = seed[i];
-        C[c] = cr[i]; C[c + 1] = cg[i]; C[c + 2] = cb[i];
-      }
-      for (const at of dynamic) {
-        at.clearUpdateRanges();
-        at.addUpdateRange(0, shown * at.itemSize);
-        at.needsUpdate = true;
-      }
+      write(dynamic, shown);
     },
 
     /** Drop all puffs and pick up the current world's light (call after a track switch). */
@@ -522,7 +551,7 @@ export function createSmoke(scene) {
     dispose() {
       mesh.removeFromParent();
       if (scene.userData.smoke === mesh) delete scene.userData.smoke;
-      for (const t of [geo, mat, tex, flow, none]) t.dispose();
+      for (const t of [geo, backGeo, mat, tex, flow, none]) t.dispose();
     },
   };
 }

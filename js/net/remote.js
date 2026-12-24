@@ -12,13 +12,16 @@
 import * as THREE from 'three';
 import { buildModel } from '../car/model.js';
 import { createWheels } from '../car/wheels.js';
+import { createWear } from '../car/wear.js';
 import { stanceOf } from '../car/stance.js';
 import { PAINTS, cleanBuild } from '../car/build.js';
 import { CAR_SPECS, buildSpec } from '../physics/specs.js';
 import { createCar } from '../physics/state.js';
 import { FRAME_SIZE, applyFrame } from '../physics/frame.js';
-import { COILOVER_DROP, LENS_OFF, LENS_ON } from '../car/carView.js';
+import { COILOVER_DROP, LENS_OFF, LENS_ON, tailGlow } from '../car/carView.js';
 import { lampColor } from '../car/beam.js';
+import { cabinLight } from '../car/cabinMaterial.js';
+import { createDriverFigure } from '../car/driverFigure.js';
 import { applySurroundings } from '../car/carCube.js';
 import { castPart } from '../world/sunShadow.js';
 
@@ -33,8 +36,14 @@ export const TAG_MIN_SCALE = 0.55;
 export const TAG_GRADE_TIME = 2;
 /** m from the camera beyond which the small parts (seats, cage, brake calipers) are hidden: fewer draw calls. */
 export const DETAIL_DISTANCE = 25;
+/** m from the camera beyond which the driver is hidden, and within which he is back. A bright helmet in a dark window is seen from afar: gone at
+ * 25 m it changes 160 pixels at 1920x1080, at 90 m 14. He moves all the way there: it costs next to nothing, and no pose has to be caught up. */
+export const DRIVER_DISTANCE = 90, DRIVER_BACK = 85;
 /** m from the camera beyond which only paint, trim, glass, lamps, tires and rims are drawn. */
 export const FAR_DISTANCE = 50;
+/** m from the camera beyond which nothing closes the view through the cabin any more. The skin under the glass is open: without shell,
+ * lining and underbody the road shines through. That changes up to 290 pixels at 1920x1080 at 52 m, fewer than 20 here, from straight above the worst. */
+export const SHUT_DISTANCE = 160;
 
 const LEAN_MAX = 0.02, TUCK = 0.012;  // as in carView.js
 const lim = (x) => Math.max(-LEAN_MAX, Math.min(LEAN_MAX, x));
@@ -84,7 +93,7 @@ function shadowTexture() {
 }
 
 const carIdOf = (id) => (CAR_SPECS[id] ? id : 'kaido86');
-const lookKey = (carId, b) => `${carId}|${b.paint}|${b.livery}|${b.wheel}|${b.wheelColor}|${b.wing}|${b.front}|${b.bonnet}|${b.exhaust}`;
+const lookKey = (carId, b) => `${carId}|${b.paint}|${b.livery}|${b.wheel}|${b.wheelColor}|${b.wing}|${b.front}|${b.bonnet}|${b.exhaust}|${b.finish}|${b.carbonWing}|${b.carbonFront}|${b.carbonBonnet}`;
 
 /**
  * @param {THREE.Scene} scene
@@ -118,8 +127,12 @@ export function createRemoteCars(scene, overlay) {
       const model = buildModel(CAR_SPECS[carId], PAINTS[b.paint].hex, b.livery, b);
       model.head.emissive.copy(lampColor(model.id));
       model.head.emissiveIntensity = lens;
-      model.group.remove(model.inner); // the cockpit lining is for the player's own seat only
-      t = { key, model, wheelSet: createWheels(model.design, model.id, b), refs: 0 };
+      // Through the glass there is a driver in a cabin, not a lid at the height of the sills: the skin is left out there as in the
+      // player's car, and the lining of the body stands in for the door cards, which belong to the cockpit.
+      model.paint.userData.open(model.seat.open);
+      for (const o of model.inner.children.slice(1)) model.inner.remove(o); // pillars and roof: for the player's own seat only
+      model.inner.visible = true;
+      t = { key, model, wheelSet: createWheels(model.design, model.id, b), refs: 0, light: cabinLight(model.seat).uniforms, lit: Infinity, tick: 0 };
       templates.set(key, t);
     }
     t.refs++;
@@ -165,10 +178,11 @@ export function createRemoteCars(scene, overlay) {
     });
     // Level of detail by camera distance (visibility only: nothing compiles).
     // detail, hidden beyond DETAIL_DISTANCE: seats, seat accents and cage (cabin meshes that are neither body skin,
-    // glass nor the double-sided interior shell), and the calipers below.
+    // glass nor the interior shell) and the calipers below. The driver has a distance of his own.
     // far, hidden beyond FAR_DISTANCE: everything but paint, trim, glass, head and tail lamps (and tires and rims):
-    // interior shell, liners and underbody, chrome, mirrors, grille, small lamps, plates, stickers.
-    const detail = [], far = [];
+    // chrome, mirrors, grille, small lamps, plates, stickers.
+    // shut, hidden beyond SHUT_DISTANCE: interior shell, lining, and underbody with the wheel arch liners (one mesh).
+    const detail = [], far = [], shut = [body.children[model.group.children.indexOf(model.inner)].children[0]];
     const outer = new Set();
     for (const o of body.children) if (o.isMesh) outer.add(o.material);
     const cabin = body.children[model.group.children.indexOf(model.cabin)];
@@ -177,11 +191,16 @@ export function createRemoteCars(scene, overlay) {
       if (!o.isMesh) continue;
       const m = o.material;
       if (outer.has(m) || m.transparent === true) keep.add(m); // paint, trim and glass of the cabin
-      else if (o.visible && m.side !== THREE.DoubleSide) detail.push(o);
+      else if (o.name === 'interior') shut.push(o);
+      else if (o.visible) detail.push(o);
     }
     body.traverse((o) => {
-      if (o.isMesh && o.visible && !keep.has(o.material) && !detail.includes(o)) far.push(o);
+      if (!o.isMesh || !o.visible || keep.has(o.material) || detail.includes(o) || shut.includes(o)) return;
+      (o.name === 'underbody' ? shut : far).push(o);
     });
+    // The driver has a seat object of his own: the light in his cabin follows this car, not the shared model.
+    const figure = createDriverFigure(carId, { ...model.seat }, spec, { wheel: true });
+    body.add(figure.mesh);
     lean.position.set(0, -rest - drop, back);
     lean.add(body);
     group.add(lean);
@@ -197,7 +216,7 @@ export function createRemoteCars(scene, overlay) {
         if (o.parent !== w.spin) detail.push(o); // the caliper: on the steering part, not on the spinning one
       });
       group.add(w.root);
-      return { root: w.root, spin: w.spin, side, spacer: side * stance.spacer[axle], camber: side * stance.camber[axle] };
+      return { ...w, side, spacer: side * stance.spacer[axle], camber: side * stance.camber[axle] };
     });
     const blob = blobOf(spec);
     blob.position.set(0, -rest + 0.02, back);
@@ -208,7 +227,7 @@ export function createRemoteCars(scene, overlay) {
     scene.add(group);
     Object.assign(rec, {
       carId, look: p.look, key: tpl.key, spec, tpl, group, lean, body, tail, wheels, rest, drop, design: d, scale: s, tireR,
-      detail, far, near: true, mid: true,
+      figure, detail, far, shut, near: true, mid: true, closed: true, wear: createWear(),
       car: rec.car && rec.car.spec === spec ? rec.car : createCar(spec, 'arcade', { pos: { x: 0, y: 0, z: 0 }, yaw: 0 }),
       primed: false, roll: 0, pitch: 0, lastF: 0, lastL: 0, lastYaw: 0, brake: 0,
     });
@@ -217,6 +236,7 @@ export function createRemoteCars(scene, overlay) {
   function dropView(rec) {
     scene.remove(rec.group);
     rec.tail?.dispose();
+    rec.figure.dispose();
     release(rec.tpl);
     rec.group = null;
   }
@@ -271,7 +291,7 @@ export function createRemoteCars(scene, overlay) {
   // Scratch for update().
   const v = new THREE.Vector3(), inv = new THREE.Quaternion(), leanInv = new THREE.Matrix4(), viewInv = new THREE.Matrix4();
   const place = { visible: false, x: 0, y: 0, scale: 1 };
-  let net = null, cam = null, step = 0;
+  let net = null, cam = null, step = 0, road = null, tick = 0;
 
   function hideTag(rec) {
     if (rec.tagShown && rec.el) { rec.el.style.visibility = 'hidden'; rec.tagShown = false; }
@@ -282,6 +302,7 @@ export function createRemoteCars(scene, overlay) {
     if (!net.frameAt(id, rec.frame)) {
       rec.group.visible = false;
       rec.primed = false;
+      rec.figure.reset();
       hideTag(rec);
       return;
     }
@@ -296,7 +317,7 @@ export function createRemoteCars(scene, overlay) {
     group.visible = true;
     group.position.set(car.pos.x, car.pos.y, car.pos.z);
     const d2 = group.position.distanceToSquared(cam.position);
-    const near = d2 < DETAIL_DISTANCE * DETAIL_DISTANCE, mid = d2 < FAR_DISTANCE * FAR_DISTANCE;
+    const near = d2 < DETAIL_DISTANCE * DETAIL_DISTANCE, mid = d2 < FAR_DISTANCE * FAR_DISTANCE, closed = d2 < SHUT_DISTANCE * SHUT_DISTANCE;
     if (near !== rec.near) {
       rec.near = near;
       for (let i = 0; i < rec.detail.length; i++) rec.detail[i].visible = near;
@@ -305,6 +326,17 @@ export function createRemoteCars(scene, overlay) {
       rec.mid = mid;
       for (let i = 0; i < rec.far.length; i++) rec.far[i].visible = mid;
     }
+    if (closed !== rec.closed) {
+      rec.closed = closed;
+      for (let i = 0; i < rec.shut.length; i++) rec.shut[i].visible = closed;
+    }
+    const reach = rec.figure.mesh.visible ? DRIVER_DISTANCE : DRIVER_BACK;
+    rec.figure.setVisible(d2 < reach * reach);
+    rec.figure.update(car, dt); // rests while it is hidden
+    // Cars of one look share the materials of the cabin and with them the way the light comes in: that of the nearest one counts.
+    const { tpl } = rec;
+    if (tpl.tick !== tick) { tpl.tick = tick; tpl.lit = Infinity; }
+    if (d2 < tpl.lit) { tpl.lit = d2; tpl.light.uBody.value = rec.body.matrixWorld; }
     group.quaternion.set(car.quat.x, car.quat.y, car.quat.z, car.quat.w);
     inv.copy(group.quaternion).invert();
     for (let i = 0; i < 4; i++) {
@@ -314,6 +346,11 @@ export function createRemoteCars(scene, overlay) {
       w.root.rotation.set(0, -c.steer, w.camber);
       w.spin.rotation.x = (c.spin % TAU) * w.side;
     }
+    // Brake heat is per wheel. The paint is shared by cars of one look: they show the dirt of the car drawn last.
+    const { wear } = rec;
+    wear.update(car, dt, road);
+    for (let i = 0; i < 4; i++) { wheels[i].setGlow(wear.brakes[i]); wheels[i].setDirt(wear.dust + wear.soil); }
+    rec.tpl.model.paint.userData.setDirt?.(wear.dust, wear.soil, wear.wet);
     // Extra lean from acceleration as on the player's car. A frame has no angular velocity: the yaw rate comes
     // from the yaw change between draws.
     if (dt > 0) {
@@ -332,7 +369,7 @@ export function createRemoteCars(scene, overlay) {
       // Brake lamps, as carView.js.
       const on = car.brake > 0.05 && !(car.gear < 0 && car.forwardSpeed < 0.3) ? 1 : 0;
       rec.brake += (on - rec.brake) * (1 - Math.exp(-28 * dt));
-      if (rec.tail) rec.tail.emissiveIntensity = 0.3 + 3.2 * rec.brake;
+      if (rec.tail) rec.tail.emissiveIntensity = tailGlow(rec.brake, lens === LENS_ON);
     }
     // Bump stop as in carView.js.
     lean.position.y = -rec.rest - rec.drop;
@@ -400,9 +437,12 @@ export function createRemoteCars(scene, overlay) {
      * Place every remote car at net.frameAt(id) and its name tag. Hidden while there is no data.
      * @param {{ id: any, frameAt(id, out): boolean, players?: Map }} net
      * @param {THREE.Camera} camera the camera that will draw this frame
-     * @param {number} dt s since the last update (drives lean, brake lamps and the grade timer)
+     * @param {number} dt s since the last update (drives lean, brake lamps, brake heat, dirt and the grade timer)
+     * @param {{ wet: number, rain: number }} [look] the world's look: how wet the road and the air are
      */
-    update(n, camera, dt) {
+    update(n, camera, dt, look = null) {
+      road = look;
+      tick++;
       net = n; cam = camera; step = dt > 0 ? dt : 0;
       camera.updateMatrixWorld();
       viewInv.copy(camera.matrixWorld).invert();
@@ -427,7 +467,7 @@ export function createRemoteCars(scene, overlay) {
     /** Remote cars now. */
     get count() { return recs.size; },
 
-    /** Records by player id (checks and debugging): group, car, tail, el, key. */
+    /** Records by player id (checks and debugging): group, car, tail, figure, el, key. */
     get cars() { return recs; },
 
     /** Shared models in use, by look key (checks). */

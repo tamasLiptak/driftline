@@ -29,6 +29,15 @@ export const SAMPLES = {
   nitroBang: { url: 'audio/nitro-bang.wav' },
   /** Nitro end: shorter steam release "pfff", 0.6 s. Pitched down and darker it is the turbo blow-off. */
   nitroEnd: { url: 'audio/nitro-end.wav' },
+  // Exhaust and turbo: several takes in one file, `cuts` = [start s, length s] of each, 12 ms of silence between them.
+  /** Hard single backfires of a car on the overrun, all about equally loud over their first 30 ms. */
+  exhaustBang: { url: 'audio/exhaust-bang.wav', cuts: [[0, 0.13], [0.142, 0.1], [0.254, 0.08], [0.346, 0.07], [0.428, 0.08], [0.52, 0.1], [0.632, 0.1], [0.744, 0.11]] },
+  /** Short dry cracks of the same exhaust. */
+  exhaustCrack: { url: 'audio/exhaust-crack.wav', cuts: [[0, 0.055], [0.067, 0.055], [0.134, 0.048], [0.194, 0.06], [0.266, 0.06], [0.338, 0.037], [0.387, 0.05], [0.449, 0.045]] },
+  /** Trains of cracks of the same exhaust, to play quietly behind a bang. */
+  exhaustCrackle: { url: 'audio/exhaust-crackle.wav', cuts: [[0, 0.19], [0.202, 0.25], [0.464, 0.2], [0.676, 0.12], [0.808, 0.13]] },
+  /** Air chopped by single wing beats of a bird, high-passed. Played slower they are the beats of the turbo flutter. */
+  turboBeat: { url: 'audio/turbo-beat.wav', cuts: [[0, 0.075], [0.087, 0.075], [0.174, 0.075], [0.261, 0.075], [0.348, 0.075], [0.435, 0.075]] },
   /** Handbrake recorded inside a car: ratchet pull in [start s, length s], then a softer release click. */
   handbrake: { url: 'audio/handbrake.wav', pull: [0, 0.34], release: [0.36, 0.24] },
   /** Gear lever clunk recorded inside a car, 0.39 s, low (centroid about 250 Hz). */

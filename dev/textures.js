@@ -20,6 +20,10 @@ const SURFACES = {
   plaster: ['painted_plaster_wall', [1024, 1024], [512, 512]],
   shutter: ['painted_metal_shutter', [512, 512], [512, 512]],
 };
+/** Cabin materials: [original, size, relief]. The colour becomes grey with this mean, so each car can tint it; normal (made
+    stronger by `relief`: these scans are nearly flat) and roughness are packed. */
+const CABIN = { leather: ['leather_white', [512, 512], 4], suede: ['scuba_suede', [512, 512], 2], cloth: ['jersey_melange', [512, 512], 2], carpet: ['dirty_carpet', [512, 512], 1] };
+const CABIN_MEAN = 200;
 
 const image = async (name) => { const i = new Image(); i.src = FROM + name; await i.decode(); return i; };
 const canvas = (w, h = w) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; };
@@ -31,6 +35,26 @@ function pack(normal, rough) {
   for (let i = 0; i < r.length; i += 4) n.data[i + 2] = r[i];
   g.putImageData(n, 0, 0);
   return normal;
+}
+
+/** Colour picture to grey, brightened to a mean of `mean` (0..255). */
+function grey(c, mean) {
+  const g = c.getContext('2d'), p = g.getImageData(0, 0, c.width, c.height), d = p.data;
+  let sum = 0;
+  for (let i = 0; i < d.length; i += 4) sum += d[i] = 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
+  const k = mean / (sum / (d.length / 4));
+  for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = Math.min(255, mean + (d[i] * k - mean) * 0.8);
+  g.putImageData(p, 0, 0);
+  return c;
+}
+
+/** Normal map tilted `k` times as much, with its mean straight up. */
+function stronger(c, k) {
+  const g = c.getContext('2d'), p = g.getImageData(0, 0, c.width, c.height), d = p.data, mean = [0, 0];
+  for (let i = 0; i < d.length; i += 4) { mean[0] += d[i]; mean[1] += d[i + 1]; }
+  for (let i = 0; i < d.length; i += 4) for (const j of [0, 1]) d[i + j] = Math.min(255, Math.max(0, 128 + (d[i + j] - mean[j] / (d.length / 4)) * k));
+  g.putImageData(p, 0, 0);
+  return c;
 }
 
 /** Cut single leaves out of a leaf photo: boxes [x, y, w, h] in the 1024 px original, stem at the bottom. */
@@ -224,6 +248,10 @@ window.TEXTURES = {
         out[`${file}-n.webp`] = n.toDataURL('image/webp', 0.86);
       }
       if (Array.isArray(rough)) out[`${file}-r.webp`] = shrink(await image(`${id}_Rough.jpg`), rough).toDataURL('image/webp', 0.8);
+    }
+    for (const [file, [id, size, relief]] of Object.entries(CABIN)) {
+      out[`${file}.webp`] = grey(shrink(await image(`${id}_Diffuse.jpg`), size), CABIN_MEAN).toDataURL('image/webp', 0.8);
+      out[`${file}-n.webp`] = pack(stronger(shrink(await image(`${id}_nor_gl.jpg`), size), relief), shrink(await image(`${id}_Rough.jpg`), size)).toDataURL('image/webp', 0.86);
     }
     const [colour, cover] = await foliage();
     out['foliage.webp'] = colour.toDataURL('image/webp', 0.84);

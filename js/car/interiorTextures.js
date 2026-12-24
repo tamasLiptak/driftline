@@ -1,10 +1,18 @@
-// Canvas textures for the cabin: leather grain, seat cloth, carbon weave and a stitched steering wheel rim.
-// Each one is drawn once per page and shared by every car; they are small, so they live as long as the page
-// and a car's dispose() leaves them alone.
+// Surfaces of the cabin: photo leather, suede, cloth and carpet (js/world/photos.js, each with a drawn stand-in), and drawn
+// brushed metal, stitches and carbon. Every picture is made once per page and shared by all cars; they are small, so they
+// live as long as the page and a car's dispose() leaves them alone.
 import * as THREE from 'three';
+import { PHOTOS, flatStandIn, photo } from '../world/photos.js';
+import { armMaterial, cabinMaterial } from './cabinMaterial.js';
 
 const SIZE = 256;
-let cache = null;
+const MEAN = 0.578;          // linear mean of the grey photos (200 of 255)
+export const UV = 10;        // uv units per metre that metricUv is called with where nothing else is said
+/** Stitches: length of one in m, how many lie on one tile of the picture, and the rows of v for one row of thread and for a double seam. */
+export const STITCH = { length: 0.0058, tile: 4, single: [0.03, 0.47], double: [0.53, 0.97] };
+
+const cache = {};
+const once = (key, make) => (cache[key] ??= make());
 
 /** Small deterministic generator, so the patterns look the same on every load. */
 function rng(seed) {
@@ -18,17 +26,24 @@ function canvas(w = SIZE, h = SIZE) {
   return [c, c.getContext('2d')];
 }
 
-function texture(c, { color = true, repeat = true } = {}) {
-  const t = new THREE.CanvasTexture(c);
+function repeating(t, color) {
   if (color) t.colorSpace = THREE.SRGBColorSpace;
-  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 4;
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
   return t;
 }
+/** Picture from at(x, y) -> [r, g, b, a] in 0..1. */
+function drawn(w, h, color, at) {
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0, k = 0; y < h; y++) for (let x = 0; x < w; x++) for (const v of at(x, y)) data[k++] = Math.round(255 * Math.min(1, Math.max(0, v)));
+  return repeating(new THREE.DataTexture(data, w, h), color);
+}
 
-/** Pebbled grain: light base with soft darker cells, tileable. Used as map (a tint) and as bump map. */
+/** Pebbled grain: light base with soft darker cells, tileable. */
 function grain(seed, cells, base, depth) {
   const [c, g] = canvas();
   const r = rng(seed);
@@ -48,25 +63,18 @@ function grain(seed, cells, base, depth) {
   return c;
 }
 
-function leather() {
-  return texture(grain(7, 5200, 238, 26));
-}
-
-/** Seat cloth: a fine woven grid with slight thread noise. */
-function cloth() {
+/** Woven grid around the mean of the photos, for cloth and carpet. */
+function weave(cell) {
   const [c, g] = canvas();
   const r = rng(11);
-  g.fillStyle = '#d8d8d8';
-  g.fillRect(0, 0, SIZE, SIZE);
-  for (let y = 0; y < SIZE; y += 4) {
-    for (let x = 0; x < SIZE; x += 4) {
-      const over = ((x >> 2) + (y >> 2)) % 2 === 0;
-      const v = Math.round((over ? 250 : 185) - r() * 25);
+  for (let y = 0; y < SIZE; y += cell) {
+    for (let x = 0; x < SIZE; x += cell) {
+      const v = Math.round((((x + y) / cell) % 2 ? 175 : 235) - r() * 25);
       g.fillStyle = `rgb(${v},${v},${v})`;
-      g.fillRect(x, y, over ? 4 : 3, over ? 3 : 4);
+      g.fillRect(x, y, cell, cell);
     }
   }
-  return texture(c);
+  return c;
 }
 
 /** 2x2 twill carbon: tows that alternate direction, each with a soft sheen across it. */
@@ -84,71 +92,101 @@ function carbon() {
       g.fillRect(i * s, j * s, s, s);
     }
   }
-  g.strokeStyle = 'rgba(0,0,0,0.35)';
-  g.lineWidth = 1;
-  for (let k = 0; k <= SIZE; k += s) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k, SIZE); g.moveTo(0, k); g.lineTo(SIZE, k); g.stroke(); }
-  return texture(c);
+  return repeating(new THREE.CanvasTexture(c), true);
+}
+
+/** Fine lines along u: brightness, and a slope across them with the roughness. */
+function brushed() {
+  const r = rng(5), H = 256, W = 32, line = Array.from({ length: H }, () => r());
+  const at = (x, y) => line[y] * 0.7 + 0.3 * line[(y + (x >> 4) + 1) % H];
+  return [drawn(W, H, true, (x, y) => { const v = 0.86 + 0.14 * at(x, y); return [v, v, v, 1]; }),
+    drawn(W, H, false, (x, y) => [0.5, 0.5 + 0.1 * (at(x, y) - 0.5), 0.5 + 0.3 * (at(x, y) - 0.5), 1])];
 }
 
 /**
- * Steering wheel rim: leather along the ring (u), around the tube (v). A double row of stitches runs on the
- * inner side of the rim (v = 0.5 on a three.js torus). `thread` is the stitch colour.
+ * Stitched leather, STITCH.tile stitches long. Lower half of v: one row of thread. Upper half: two panels that meet in a
+ * groove, sewn down on both sides. Alpha 0 marks the thread; the second picture holds the relief and the roughness.
  */
-function rim(thread) {
-  const [c, g] = canvas(256, 128);
-  g.drawImage(grain(23, 5200, 238, 30), 0, 0, 256, 256, 0, 0, 256, 128);
-  // Seam groove.
-  g.fillStyle = 'rgba(0,0,0,0.55)';
-  g.fillRect(0, 62, 256, 4);
-  g.strokeStyle = thread;
-  g.lineWidth = 2.2;
-  g.lineCap = 'round';
-  for (let x = 0; x < 256; x += 8) {
-    for (const [y0, y1] of [[52, 60], [76, 68]]) {
-      g.beginPath(); g.moveTo(x + 1, y0); g.lineTo(x + 5, y1); g.stroke();
+function stitches() {
+  const W = 128, H = 128, L = W / STITCH.tile, bump = (d, w) => Math.max(0, 1 - (d / w) ** 2);
+  /** [height, thread 0..1, shade] at a pixel; the rows repeat along x. */
+  const point = (x, y) => {
+    const twin = y >= H / 2, v = (y % (H / 2)) / (H / 2) - 0.5, rows = twin ? [-0.25, 0.25] : [0];
+    const wide = twin ? 0.075 : 0.2;
+    let h = twin ? -1.6 * bump(v, 0.09) ** 0.5 + 0.7 * bump(Math.abs(v) - 0.13, 0.13) : 0, thread = 0, shade = twin ? 1 - 0.75 * bump(v, 0.08) : 1;
+    for (const c of rows) {
+      const s = ((x % L) + L) % L / L - 0.5, lean = c + s * wide * 0.5; // each stitch lies a little across
+      const d = Math.abs(v - lean) / wide, along = Math.max(0, Math.abs(s) - 0.26) / 0.12, e = Math.hypot(d, along);
+      h -= 0.7 * bump(v - c, wide * 2.4);
+      shade *= 1 - 0.55 * Math.max(0, bump(e, 1.7) - 0.1);
+      if (e < 1) { thread = Math.min(1, (1 - e) * 4); h += 1.9 * Math.sqrt(1 - e * e) + 0.16 * Math.sin((s * 3 + v / wide) * 9); }
     }
-  }
-  const t = texture(c);
-  t.repeat.set(6, 1); // about 6 mm per stitch around a 34 cm wheel
-  return t;
+    return [h, thread, shade];
+  };
+  const all = Array.from({ length: H * L }, (_, i) => point(i % L, Math.floor(i / L))), get = (x, y) => all[y * L + (x + L) % L]; // one stitch is enough, the others are the same
+  return [drawn(W, H, true, (x, y) => { const [, t, s] = get(x, y); return [s, s, s, 1 - t]; }),
+    drawn(W, H, false, (x, y) => {
+      const k = 0.17, half = y >= H / 2 ? H / 2 : 0, up = half + ((y - half + 1) % (H / 2)), down = half + ((y - half - 1 + H / 2) % (H / 2));
+      return [0.5 - k * (get(x + 1, y)[0] - get(x - 1, y)[0]), 0.5 - k * (get(x, up)[0] - get(x, down)[0]), 0.6, 1];
+    })];
 }
 
-/** Stitch line for trim seams: transparent with a dashed thread row across the middle (used on thin strips). */
-function seam(thread) {
-  const [c, g] = canvas(128, 16);
-  g.fillStyle = '#1a1b1e';
-  g.fillRect(0, 0, 128, 16);
-  g.strokeStyle = thread;
-  g.lineWidth = 3;
-  for (let x = 2; x < 128; x += 10) { g.beginPath(); g.moveTo(x, 8); g.lineTo(x + 6, 8); g.stroke(); }
-  const t = texture(c);
-  t.wrapT = THREE.ClampToEdgeWrapping;
-  return t;
-}
+const plain = () => once('plain', () => [drawn(1, 1, true, () => [1, 1, 1, 1]), drawn(1, 1, false, () => [0.5, 0.5, 0.5, 1])]);
+/** Pictures of a photo surface; `b`: mean roughness (0..255) in its relief picture. */
+const photoPair = (key, b, standIn) => ({
+  pictures: () => once(key, () => [photo(key, { standIn }), photo(key, { normal: true, standIn: flatStandIn(`#8080${b.toString(16)}`) })]),
+  size: PHOTOS[key].size, mean: MEAN, packMean: b / 255,
+});
+const leatherPhoto = photoPair('leather', 157, () => grain(7, 5200, 206, 26));
 
 /**
- * The shared cabin textures, built on first use.
- * @returns {{leather: THREE.Texture, cloth: THREE.Texture, carbon: THREE.Texture,
- *   rim: Record<string, THREE.Texture>, seam: Record<string, THREE.Texture>, bump: THREE.Texture}}
+ * Kinds of surface: pictures, metres per repeat (`size`; none = the uv of the geometry count) and the numbers of
+ * cabinMaterial(). Plastic is moulded with a leather grain, as in real cars, only finer and flatter.
  */
-export function interiorTextures() {
-  if (cache) return cache;
-  const bump = texture(grain(7, 5200, 238, 60), { color: false });
-  cache = {
-    leather: leather(),
-    bump,
-    cloth: cloth(),
-    carbon: carbon(),
-    rim: { grey: rim('#8d9096'), red: rim('#c0322a'), orange: rim('#e2701c'), blue: rim('#3f74c4') },
-    seam: { grey: seam('#8d9096'), red: seam('#c0322a'), orange: seam('#e2701c'), blue: seam('#3f74c4') },
-  };
-  return cache;
+const SURFACES = {
+  leather: { ...leatherPhoto, relief: 1, rough: 0.56, grain: 0.9, edge: 0.3 },
+  suede: { ...photoPair('suede', 181, () => grain(23, 5200, 206, 30)), relief: 0.9, rough: 0.95, grain: 0.3, edge: 2.2 },
+  cloth: { ...photoPair('cloth', 142, () => weave(4)), size: [0.11, 0.11], relief: 0.6, rough: 0.92, grain: 0.3, edge: 1.1 },
+  carpet: { ...photoPair('carpet', 207, () => weave(8)), relief: 1.3, rough: 1, edge: 1.2 },
+  plastic: { ...leatherPhoto, size: [0.11, 0.11], relief: 0.7, rough: 0.64, grain: 0.6 },
+  gloss: { ...leatherPhoto, size: [0.07, 0.07], relief: 0.5, rough: 0.34, grain: 0.4 },
+  metal: { pictures: () => once('metal', brushed), relief: 1, packMean: 0.5, rough: 0.36, grain: 0.8, metal: 0.92 },
+  chrome: { pictures: plain, rough: 0.14, metal: 1 },
+  paint: { pictures: plain, rough: 0.42 },
+  stitch: { pictures: () => once('stitch', stitches), relief: 1, packMean: 0.6, rough: 0.55 },
+  carbon: { pictures: () => once('carbon', () => [carbon(), plain()[1]]), rough: 0.24 },
+};
+
+/**
+ * Material of one kind for the car whose light is `light` (cabinLight).
+ * @param {string} kind of SURFACES
+ * @param {object} [o] numbers of cabinMaterial() that differ, and `per`: uv units per metre (metricUv), default UV
+ */
+export function cabinSurface(light, kind, { per = UV, ...o } = {}) {
+  const { pictures, size, ...look } = SURFACES[kind], [map, pack] = pictures();
+  return cabinMaterial(light, { map, pack, tile: size ? [1 / (per * size[0]), 1 / (per * size[1])] : [1, 1], ...look, ...o });
 }
+
+/** A kind of SURFACES as armMaterial() wants it. */
+const armKind = (kind, o) => { const { pictures, ...look } = SURFACES[kind], [map, pack] = pictures(); return { map, pack, ...look, ...o }; };
+/** Glove: suede, and leather where its mask says so. Sleeve: cloth, and a knitted cuff. */
+const ARMS = {
+  glove: () => ({ main: armKind('suede', { size: [0.16, 0.16], relief: 1.1, rough: 0.9, edge: 0.4 }), second: armKind('leather', { size: [0.16, 0.16], relief: 0.8, rough: 0.46 }), worn: 0.8 }),
+  sleeve: () => ({ main: armKind('cloth', { size: [0.14, 0.14], edge: 0.5 }), second: armKind('cloth', { size: [0.05, 0.05], relief: 0.25, rough: 0.96, edge: 1.1 }), print: 0.35 }),
+};
+/** Material of the driver's 'glove' or 'sleeve'; o: colors and shade of armMaterial(). */
+export function armSurface(light, part, o) {
+  const picture = (css, normal) => photo(part, { normal, standIn: flatStandIn(css) });
+  return armMaterial(light, { ...ARMS[part](), folds: picture('#8080ff', true), mask: picture('#000000', false), ...o });
+}
+
+/** Plate with its own picture: `map` in colour, `lit` what glows in it. */
+export const cabinPicture = (light, map, lit, { glow = 0.9, rough = 0.42 } = {}) => cabinMaterial(light, { map, pack: lit, lit: glow, rough });
 
 /**
  * Planar UVs in metres from the dominant normal axis, so a texture keeps its scale on every face.
  * @param {THREE.BufferGeometry} g
- * @param {number} perMetre texture repeats per metre
+ * @param {number} perMetre uv units per metre
  */
 export function metricUv(g, perMetre) {
   const p = g.attributes.position, n = g.attributes.normal;

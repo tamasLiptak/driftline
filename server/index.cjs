@@ -16,7 +16,7 @@ const TYPES = {
 // The server is reachable from the LAN, so it serves only what the game and its dev pages load. Everything
 // else in the folder (.git, .claude, package.json, docs, CONTRACT.md, audio-sources ...) is never served.
 const ALLOWED_FILES = new Set(['index.html']);
-const ALLOWED_DIRS = new Set(['js', 'css', 'vendor', 'audio', 'fonts', 'textures', 'dev']);
+const ALLOWED_DIRS = new Set(['js', 'css', 'vendor', 'audio', 'fonts', 'textures', 'models', 'dev']);
 
 /**
  * Path segments of a decoded request path, or null when it must be refused: dot segments ('.', '..', .git),

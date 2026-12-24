@@ -19,6 +19,14 @@ export const PHOTOS = {
   concreteRough: { url: 'concrete-r.webp', size: [3, 3], data: true },
   plaster: { url: 'plaster.webp', normal: 'plaster-n.webp', size: [2, 2] },
   shutter: { url: 'shutter.webp', normal: 'shutter-n.webp', size: [2, 2] },
+  // Cabin materials (js/car/interiorTextures.js): grey with a mean of 200/255, tinted by the material; normal: x, y and roughness in blue.
+  leather: { url: 'leather.webp', normal: 'leather-n.webp', size: [0.3, 0.3] },
+  suede: { url: 'suede.webp', normal: 'suede-n.webp', size: [0.28, 0.28] },
+  cloth: { url: 'cloth.webp', normal: 'cloth-n.webp', size: [0.28, 0.28] },
+  carpet: { url: 'carpet.webp', normal: 'carpet-n.webp', size: [0.6, 0.6] },
+  // The driver's arms (js/car/arm.js), drawn by dev/hands/: which surface where, and the relief with how open a place is to the light in blue.
+  glove: { url: 'glove-m.webp', normal: 'glove-n.webp', atlas: true, data: true },
+  sleeve: { url: 'sleeve-m.webp', normal: 'sleeve-n.webp', atlas: true, data: true },
   foliage: { url: 'foliage.webp', atlas: true },
   foliageAlpha: { url: 'foliage-a.webp', atlas: true, data: true },
 };

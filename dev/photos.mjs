@@ -1,8 +1,9 @@
 // Developer tool: the fixed photo round for car models. Same six views every time, by day and at dusk with the lamps on.
-// Usage: node dev/photos.mjs [carId ...] [--label=now] [--before=<label>] [--paint=<index>] [--no-livery]
+// Usage: node dev/photos.mjs [carId ...] [--label=now] [--before=<label>] [--paint=<index>] [--no-livery] [--driver]
 //   [--time=<morning|noon|afternoon|dusk|night>] [--weather=<clear|cloudy|drizzle|rain|storm>] one time of day (default: day and
 //   dusk) and the weather; the pictures are named <car>_<time>[-<weather>]_<view>.jpg then
 //   [--parts=wing:race,front:splitter,...] body parts (js/car/build.js BODY_PARTS); a value a car does not offer is stock
+//   --driver  somebody at the wheel (default: an empty car, as in the reference pictures)
 //   --label   folder the pictures go to: dev/photos/<label>/ (ignored by git)
 //   --before  an earlier label: also writes before | after sheets and says how much of each picture changed
 // Needs the dev server (npm start, or URL=http://host:port) and Chrome (or CHROME=<path>). No packages.
@@ -71,7 +72,7 @@ async function main() {
   const page = await openChrome();
   try {
     for (const [mood, query, lamps] of moods) {
-      await page.open(`${url}/dev/view.html?track=proving-ground${query}&car=${cars[0]}`);
+      await page.open(`${url}/dev/view.html?track=proving-ground${query}${args.includes('--driver') ? '&driver=1' : ''}&car=${cars[0]}`);
       await page.until('!!window.VIEW');
       // Nothing moves and nothing but the picture is on the page, so two rounds of the same code match.
       await page.run(`VIEW.state.hold = true; document.querySelectorAll('body > *').forEach((e) => { if (!e.matches('canvas') && !e.querySelector('canvas')) e.style.display = 'none'; });`);
@@ -108,7 +109,7 @@ async function openChrome() {
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => p && existsSync(p));
   if (!exe) throw new Error('Chrome not found: set CHROME=<path>');
   const profile = mkdtempSync(join(tmpdir(), 'driftline-photos-'));
-  const chrome = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--enable-gpu', '--ignore-gpu-blocklist',
+  const chrome = spawn(exe, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--enable-gpu', '--ignore-gpu-blocklist',
     ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const gone = new Promise((r) => chrome.once('exit', r));
   const port = await new Promise((res, rej) => {

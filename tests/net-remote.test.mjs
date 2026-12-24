@@ -27,8 +27,9 @@ const element = () => ({
 globalThis.document ??= { createElement: element };
 
 const THREE = await import('three');
-const { createRemoteCars, tagPlacement, tagScale, TAG_MAX_DISTANCE, TAG_MIN_SCALE, TAG_NEAR } = await import('../js/net/remote.js');
+const { createRemoteCars, tagPlacement, tagScale, DETAIL_DISTANCE, DRIVER_BACK, DRIVER_DISTANCE, SHUT_DISTANCE, TAG_MAX_DISTANCE, TAG_MIN_SCALE, TAG_NEAR } = await import('../js/net/remote.js');
 const { mirrorsSurroundings } = await import('../js/car/carCube.js');
+const { cabinLight } = await import('../js/car/cabinMaterial.js');
 const { packFrame, FRAME_SIZE } = await import('../js/physics/frame.js');
 const { createCar } = await import('../js/physics/state.js');
 const { CAR_SPECS } = await import('../js/physics/specs.js');
@@ -96,7 +97,7 @@ test('remote cars: shared model per look, no lights, rebuilt on a look change, f
   assert.equal(lens.emissiveIntensity, day);
   const matsA = new Set(meshesOf(a.group).map((m) => m.material)), matsB = new Set(meshesOf(b.group).map((m) => m.material));
   const own = [...matsA].filter((m) => !matsB.has(m));
-  assert.deepEqual(own, [a.tail], 'only the tail lamp material is per car');
+  assert.deepEqual(own, [a.tail, a.figure.mesh.material], 'only the tail lamps and the driver, who sits in the light of his own cabin, are per car');
 
   const car = createCar(CAR_SPECS.kaido86, 'arcade', { pos: { x: 0, y: 0, z: 0 }, yaw: 0 });
   const net = fakeNet(car, new Map([[2, 3]]));
@@ -113,7 +114,16 @@ test('remote cars: shared model per look, no lights, rebuilt on a look change, f
 
   // Small parts (seats, accent, cage, 4 calipers) are hidden at a distance and back up close.
   assert.equal(a.detail.length, 7);
+  const lining = a.body.getObjectsByProperty('isMesh', true).filter((o) => o.material.side === THREE.BackSide);
+  assert.equal(lining.length, 1, 'the lining stands in for the door cards');
+  assert.ok(lining[0].parent.visible && !a.detail.includes(lining[0]));
   assert.ok(a.detail.every((o) => o.visible));
+  // The skin under the glass is open, and what is behind it closes the view for as long as anybody could tell.
+  assert.deepEqual(a.shut.map((o) => o.name || o.parent.children.length), [1, 'interior', 'underbody']);
+  assert.equal(a.shut[0], lining[0]);
+  const light = {}, { open } = a.tpl.model.seat;
+  a.tpl.model.paint.onBeforeCompile({ uniforms: light, vertexShader: '', fragmentShader: '' }, null);
+  assert.deepEqual([light.uOpenHi.value.toArray(), light.uOpenLo.value.toArray().slice(1), light.uOpenSlant.value.toArray()], [[open.x, open.y1, open.z1], [open.y0, open.z0], open.slant]);
   const drawn = () => meshesOf(a.group).filter((m) => { for (let o = m; o; o = o.parent) if (!o.visible) return false; return true; }).length;
   const all = drawn();
   camera.position.set(0, 3, -40);
@@ -122,13 +132,17 @@ test('remote cars: shared model per look, no lights, rebuilt on a look change, f
   assert.ok(a.far.every((o) => o.visible));
   camera.position.set(0, 3, -80);
   remote.update(net, camera, 1 / 60);
-  assert.ok(a.far.length >= 8 && a.far.every((o) => !o.visible));
+  assert.ok(a.far.length >= 5 && a.far.every((o) => !o.visible));
+  assert.ok(a.shut.every((o) => o.visible) && SHUT_DISTANCE >= DRIVER_DISTANCE);
+  camera.position.set(0, 3, -SHUT_DISTANCE - 5);
+  remote.update(net, camera, 1 / 60);
+  assert.ok(a.shut.every((o) => !o.visible));
   assert.ok(drawn() <= 17, `far car draws ${drawn()} meshes`);
   const kept = new Set(meshesOf(a.group).filter((m) => m.visible).map((m) => m.material));
   assert.ok(kept.has(a.tpl.model.paint) && kept.has(a.tail), 'paint and tail lamps stay');
   camera.position.set(0, 3, -10);
   remote.update(net, camera, 1 / 60);
-  assert.ok(a.detail.every((o) => o.visible) && a.far.every((o) => o.visible));
+  assert.ok(a.detail.every((o) => o.visible) && a.far.every((o) => o.visible) && a.shut.every((o) => o.visible));
   assert.equal(drawn(), all);
 
   // Grade on the tag after a zone, gone after TAG_GRADE_TIME.
@@ -179,4 +193,95 @@ test('remote cars: body parts are part of the look, a part change builds the car
   assert.deepEqual(remote.templates.get(after[0]).model.parts, { wing: 'duck', front: 'stock', bonnet: 'stock', exhaust: 'quad' });
   assert.equal(lightsIn(scene), 0);
   remote.dispose?.();
+});
+
+test('remote drivers: after a gap in the data he sits as in a car that has just come', () => {
+  const remote = createRemoteCars(new THREE.Scene(), { clientWidth: 1280, clientHeight: 720, ...element() }), look = defaultBuild('kaido86');
+  remote.sync(new Map([2, 3].map((id) => [id, { id, name: `P${id}`, car: 'kaido86', look }])), 1);
+  const cars = new Map(), net = { id: 1, players: new Map(), frameAt(id, out) { const c = cars.get(id); if (!c) return false; packFrame(c, out); return true; } };
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000), car = () => createCar(CAR_SPECS.kaido86, 'arcade', { pos: { x: 0, y: 0.5, z: 0 }, yaw: 0 }), before = car();
+  camera.position.set(0, 2, -6);
+  cars.set(2, before);
+  for (let i = 0; i < 60; i++) { before.steerAngle = Math.min(0.5, i / 60); before.handbrake = 1; remote.update(net, camera, 1 / 60); }
+  const bones = [2, 3].map((id) => remote.cars.get(id).figure.bones), apart = () => ['left', 'right'].map((side) => bones[0][side].hand.position.distanceTo(bones[1][side].hand.position));
+  cars.clear();
+  remote.update(net, camera, 1 / 60);
+  cars.set(2, car()); cars.set(3, car()); // he waits at the same spot, the other one has never been seen
+  remote.update(net, camera, 1 / 60);
+  assert.deepEqual(apart().map((x) => x < 1e-6), [true, true], apart().join());
+  remote.dispose();
+});
+
+test('remote drivers: one shape, moving apart, resting while hidden, nothing left behind', () => {
+  const scene = new THREE.Scene(), remote = createRemoteCars(scene, { clientWidth: 1280, clientHeight: 720, ...element() });
+  const look = defaultBuild('raijinGt'), player = (id) => [id, { id, name: `P${id}`, car: 'raijinGt', look }], players = new Map([player(2), player(3)]);
+  remote.sync(players, 1);
+  const a = remote.cars.get(2), b = remote.cars.get(3), ma = a.figure.mesh, mb = b.figure.mesh;
+  assert.equal(ma.geometry, mb.geometry, 'the shape is shared');
+  assert.notEqual(ma.skeleton, mb.skeleton);
+  assert.equal(ma.material.customProgramCacheKey(), mb.material.customProgramCacheKey(), 'one program');
+  assert.deepEqual([ma.castShadow, ma.receiveShadow, ma.material.onBeforeCompile.toString()], [mb.castShadow, mb.receiveShadow, mb.material.onBeforeCompile.toString()]);
+  assert.ok(ma.skeleton.bones.some((o) => o.name === 'wheel'), 'a car without a cockpit has a steering wheel for him');
+
+  // Two cars side by side: one turns left, one right and pulls the handbrake.
+  const cars = new Map([2, 3].map((id) => [id, createCar(CAR_SPECS.raijinGt, 'arcade', { pos: { x: id * 3 - 7.5, y: 0.5, z: 0 }, yaw: 0 })]));
+  const net = { id: 1, players: new Map(), frameAt(id, out) { const c = cars.get(id); if (!c) return false; packFrame(c, out); return true; } };
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+  camera.position.set(0, 2, -6);
+  const drive = (n) => { for (let i = 0; i < n; i++) { cars.get(2).steerAngle = Math.max(-0.2, cars.get(2).steerAngle - 0.01); const c = cars.get(3); if (c) { c.steerAngle = Math.min(0.2, c.steerAngle + 0.01); c.handbrake = 1; } remote.update(net, camera, 1 / 60); } };
+  drive(60);
+  assert.ok(ma.visible && mb.visible);
+  const hand = (r, side) => r.figure.bones[side].hand.position;
+  assert.ok(hand(a, 'left').y < hand(b, 'left').y - 0.1, 'left hands on different places of their wheels');
+  assert.ok(hand(a, 'right').distanceTo(hand(b, 'right')) > 0.15, 'one right hand on the handbrake');
+  scene.updateMatrixWorld(true);
+  assert.ok(Math.abs(ma.matrixWorld.elements[12] - mb.matrixWorld.elements[12]) > 2, 'each sits in his own car');
+
+  // Each driver is lit through the windows of his own car.
+  for (const m of [ma, mb]) {
+    const s = { uniforms: {}, vertexShader: '', fragmentShader: '' };
+    m.material.onBeforeCompile(s, null);
+    assert.equal(s.uniforms.uBody.value, m.matrixWorld);
+  }
+
+  // The seats are lit through the windows of the nearest car of this look, each driver through his own.
+  const seats = cabinLight(a.tpl.model.seat).uniforms.uBody;
+  assert.equal(a.tpl, b.tpl);
+  const lit = (x) => { camera.position.x = x; drive(1); return seats.value; };
+  const [onA, onB] = a.group.position.x < b.group.position.x ? [-8, 8] : [8, -8];
+  assert.equal(lit(onA), a.body.matrixWorld);
+  assert.equal(lit(onB), b.body.matrixWorld);
+  camera.position.x = 0;
+
+  // Without the seats he is still there; hidden far away, without flicker at the border, and then he rests.
+  const away = (z) => { camera.position.set(0, 2, -z); drive(1); return ma.visible; };
+  assert.deepEqual([DETAIL_DISTANCE + 5, 80, DRIVER_BACK + 2, DRIVER_DISTANCE + 2, DRIVER_BACK + 2, DRIVER_BACK - 2, DRIVER_BACK + 2, DRIVER_DISTANCE + 2].map(away), [true, true, true, false, false, true, true, false]);
+  assert.ok(!a.detail[0].visible);
+  const frozen = hand(a, 'left').clone();
+  cars.get(2).steerAngle = 0.3;
+  drive(20);
+  assert.ok(hand(a, 'left').equals(frozen), 'no work while hidden');
+  camera.position.set(0, 2, -6);
+  drive(1);
+  assert.ok(ma.visible && !hand(a, 'left').equals(frozen), 'awake again in the first frame');
+
+  // Leaving and joining: skeletons and materials go, the shape stays for the next one.
+  const freed = [];
+  for (const o of [mb.material, mb.geometry]) o.addEventListener('dispose', () => freed.push(o));
+  let bones = 0;
+  const free = mb.skeleton.dispose;
+  mb.skeleton.dispose = function () { bones++; free.call(this); };
+  players.delete(3); cars.delete(3);
+  remote.sync(players, 1);
+  assert.deepEqual(freed, [mb.material]);
+  assert.equal(bones, 1);
+  assert.equal(mb.parent, null);
+  players.set(...player(3));
+  remote.sync(players, 1);
+  assert.equal(remote.cars.get(3).figure.mesh.geometry, ma.geometry);
+  let drivers = 0;
+  scene.traverse((o) => { if (o.name === 'driver') drivers++; });
+  assert.equal(drivers, 2);
+  remote.dispose();
+  assert.equal(scene.children.length, 0);
 });
