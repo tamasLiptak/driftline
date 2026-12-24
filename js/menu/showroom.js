@@ -30,7 +30,21 @@ const HALL_GRADE = Object.freeze({
  */
 export function createBonnet({ create, prepare, still = () => false }) {
   let bay = null, owner = null, compiled = false, rising = false, from = 0, time = 0, way = 0;
-  const drop = () => { bay?.dispose(); bay = owner = null; way = 0; };
+  const jobs = new Map(); // bay → how many times its programs are being made ready right now
+  /** The renderer looks at the materials until their programs are done, so a bay is freed only after that. */
+  function warm(b) {
+    jobs.set(b, (jobs.get(b) ?? 0) + 1);
+    const done = () => { const left = jobs.get(b) - 1; if (left) jobs.set(b, left); else { jobs.delete(b); if (b !== bay) b.dispose(); } };
+    const work = prepare(b);
+    work.then(done, done);
+    return work;
+  }
+  function drop() {
+    const old = bay;
+    bay = owner = null; way = 0;
+    if (!old) return;
+    if (jobs.has(old)) old.setOpen(0); else old.dispose();
+  }
   return {
     get way() { return way; },
     get bay() { return bay; },
@@ -38,7 +52,7 @@ export function createBonnet({ create, prepare, still = () => false }) {
     setLook(entry, build) {
       if (entry !== owner || !bay) return;
       bay.setParts(build);
-      prepare(bay);
+      warm(bay);
     },
     /** Once per frame. `entry`: the car whose bonnet should be up, or null. */
     update(dt, entry) {
@@ -53,7 +67,7 @@ export function createBonnet({ create, prepare, still = () => false }) {
         if (!bay.step(8)) return;
         compiled = true; time = -1; // the lid waits for the programs
         const mine = bay;
-        prepare(bay).then(() => { if (bay === mine) time = Infinity; });
+        warm(bay).then(() => { if (bay === mine) time = Infinity; });
         return;
       }
       if (time < 0) { if (!want) drop(); return; }
@@ -63,7 +77,7 @@ export function createBonnet({ create, prepare, still = () => false }) {
       way = rising ? from + (1 - from) * openingAt(time) : from * closingAt(time);
       if (!rising && way <= 0) drop(); else bay.setOpen(way);
     },
-    /** Shut and free at once: the page is left or a race starts. */
+    /** Shut at once and free, or free once its programs are done: the page is left or a race starts. */
     drop,
   };
 }

@@ -166,9 +166,9 @@ export function createBayMaterial() {
 export const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 export const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 export const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-export const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-export const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-export const len = (a) => Math.hypot(a[0], a[1], a[2]);
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const len = (a) => Math.hypot(a[0], a[1], a[2]);
 export const unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** Placement: moved to (x, y, z) after turns about x, then y, then z (radians). */
@@ -200,6 +200,14 @@ export function bent(pts, r, step = 0.22) {
 export function soft(pts, n = 16) {
   const c = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal'), v = new THREE.Vector3();
   return Array.from({ length: n + 1 }, (_, k) => c.getPoint(k / n, v).toArray());
+}
+
+/** The points of a line that it needs to stay within `off` metres of its way: straight stretches lose theirs. */
+function lean(pts, off) {
+  const a = pts[0], b = pts[pts.length - 1], d = sub(b, a), l2 = dot(d, d) || 1;
+  let far = 0, most = off;
+  for (let i = 1; i < pts.length - 1; i++) { const p = sub(pts[i], a), away = len(add(p, d, -Math.min(1, Math.max(0, dot(p, d) / l2)))); if (away > most) { most = away; far = i; } }
+  return far ? [...lean(pts.slice(0, far + 1), off), ...lean(pts.slice(far), off).slice(1)] : [a, b];
 }
 
 /** Polygon [x, z] with corners rounded by r. */
@@ -440,21 +448,23 @@ export function clamp(m, p, dir, r, turn = 0) {
 /** Silicone coupler over the joint of two pipes at p along dir, with a clamp at each end. */
 export function coupler(m, p, dir, r, length = 0.07, { surface = 'accent', turn = 0.6 } = {}) {
   const d = unit(dir), h = length / 2, R = r + 0.0045;
-  m.use(surface).in(along(p, d), () => m.lathe([[r, -h], [R - 0.001, -h], [R, -h + 0.0015], [R, -0.01], [R + 0.0008, 0], [R, 0.01], [R, h - 0.0015], [R - 0.001, h], [r, h]], 24));
+  m.use(surface).in(along(p, d), () => m.lathe([[r, -h], [R - 0.001, -h], [R, -h + 0.0015], [R + 0.0008, 0], [R, h - 0.0015], [R - 0.001, h], [r, h]], 24));
   for (const s of [-1, 1]) clamp(m, add(p, d, s * (h - 0.012)), d, R, turn);
 }
 
-/** Hose through points: soft bends, a bead and clamp at both ends. */
-export function hose(m, pts, r, { surface = 'rubber', n = 22, radial = 14, clamps = true, turn = 0.5 } = {}) {
+/** Hose through points: soft bends, a clamp at both ends. clamps: false for none, 1 where only the first end is in sight. off: metres that rings left out of straight stretches may move it, 0 keeps all. */
+export function hose(m, pts, r, { surface = 'rubber', n = 22, radial = 14, clamps = true, turn = 0.5, off = 0 } = {}) {
   const line = soft(pts, n);
-  m.use(surface).tube(line, r, { radial });
+  m.use(surface).tube(off ? lean(line, off) : line, r, { radial });
   if (!clamps) return;
   const e = line.length - 1, d0 = unit(sub(line[1], line[0])), d1 = unit(sub(line[e], line[e - 1]));
-  for (const [p, d] of [[add(line[0], d0, 0.012), d0], [add(line[e], d1, -0.012), d1]]) clamp(m, p, d, r + 0.0004, turn);
+  for (const [p, d] of [[add(line[0], d0, 0.012), d0], [add(line[e], d1, -0.012), d1]].slice(0, clamps === 1 ? 1 : 2)) clamp(m, p, d, r + 0.0004, turn);
 }
 
 /** Thin line: cable, vacuum hose or steel pipe. */
 export function line(m, pts, r = 0.003, surface = 'rubber', n = 14) { m.use(surface).tube(soft(pts, n), r, { radial: 7 }); }
+/** The same line with rings only where it bends: within 0.3 mm of line(). */
+export function leanLine(m, pts, r = 0.003, surface = 'rubber', n = 14, radial = 7) { m.use(surface).tube(lean(soft(pts, n), 0.0003), r, { radial }); }
 
 /** Braided line with anodised fittings at both ends. */
 export function braided(m, pts, r = 0.007, n = 18) {

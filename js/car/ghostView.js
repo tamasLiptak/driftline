@@ -19,7 +19,7 @@ export const GHOST_OPACITY = 0.35;
 export const GHOST_NEAR = 6;
 export const GHOST_FAR = 10;
 /** Draw order: as the player's glass (5), so ghost and glass sort by depth; after skid marks and the contact shadow. */
-export const GHOST_RENDER_ORDER = 5;
+const GHOST_RENDER_ORDER = 5;
 
 // Unlit on purpose: a lit ghost right in the player's low beams turns into a white blob (and blooms), and an unlit one
 // reads the same on bright and dark tracks. The paint map still carries the livery and the shade along the panel gaps.

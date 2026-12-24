@@ -560,7 +560,8 @@ const unit = (v) => (v > 0 ? (v < 1 ? v : 1) : 0); // NaN: 0
 /**
  * Shared wheel geometry and materials for one car. `look` picks the rim: { wheel, wheelColor } as in a build;
  * 'stock' (the default) is the car's own rim and colour.
- * @returns {{ make(side: 1|-1): {root, spin, setGlow(v), setDirt(v)}, setGlow(i, v), setDirt(v), setLook(look): boolean, readonly look: string, dispose() }}
+ * @returns {{ make(side: 1|-1): {root, spin, setGlow(v), setDirt(v)}, drop(wheel), setGlow(i, v), setDirt(v), setTireDirt(v), setLook(look): boolean,
+ *   readonly look: string, dispose() }}
  */
 export function createWheels(design, id, look = {}) {
   const base = STYLE[id] ?? STYLE.kaido86, brake = BRAKES[base.brake];
@@ -585,7 +586,7 @@ export function createWheels(design, id, look = {}) {
       const mesh = (g, m, parent, cast) => { const o = new THREE.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; o.renderOrder = -5;
           parent.add(o); return o; };
       mesh(tire, rubber, spin, true);
-      const wheel = { rim: mesh(parts.rim, metal, spin, false), caliper: mesh(parts.caliper, metal, flip, false),
+      const wheel = { root, rim: mesh(parts.rim, metal, spin, false), caliper: mesh(parts.caliper, metal, flip, false),
         setGlow(v) { state.x = unit(v); }, setDirt(v) { state.y = unit(v); } };
       wheel.rim.onBeforeRender = wheel.caliper.onBeforeRender = handOver(metal, uWheel, state);
       made.push(wheel);
@@ -594,10 +595,14 @@ export function createWheels(design, id, look = {}) {
       root.add(flip);
       return { root, spin, setGlow: wheel.setGlow, setDirt: wheel.setDirt };
     },
+    /** Give a wheel from make() back: its car is gone. Otherwise the set keeps it, for the next change of the rims, as long as the set lives. */
+    drop({ root }) { const i = made.findIndex((w) => w.root === root); if (i >= 0) made.splice(i, 1); },
     /** Heat 0..1 of the disc of the wheel made as number `i` (0 to 3 in the order of car.wheels). */
     setGlow(i, v) { made[i]?.setGlow(v); },
     /** Dust 0..1 on every rim and on the tires of this set. */
-    setDirt(v) { tireDirt.value = unit(v); for (let i = 0; i < made.length; i++) made[i].setDirt(v); },
+    setDirt(v) { this.setTireDirt(v); for (let i = 0; i < made.length; i++) made[i].setDirt(v); },
+    /** Dirt 0..1 on the tires alone, which share one material: the rims of a wheel have a dirt of their own (setDirt of make). */
+    setTireDirt(v) { tireDirt.value = unit(v); },
     /**
      * Swap the rim design and finish in place: every wheel made so far gets the new geometry, the old one is
      * disposed. Materials stay, so nothing recompiles. Returns false on no change.

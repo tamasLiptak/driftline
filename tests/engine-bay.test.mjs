@@ -156,11 +156,27 @@ each('everything stays inside the body and under the shut lid', ({ id, model, bu
     }
     assert.ok(high[0] < 0, `turbo ${turbo} ${intake}: through the lid ${high.map((v) => v.toFixed(3))}`);
     assert.ok(out[0] < 0, `turbo ${turbo} ${intake}: through the wing ${out.map((v) => v.toFixed(3))}`);
-    const { n, calls } = sizeOf(bay);
-    console.log(`${id} turbo ${turbo} ${intake}: ${Math.round(n)} triangles, ${calls} draw calls`);
-    assert.ok(n < 90000 && calls <= 14, `${n} triangles, ${calls} draws`);
     bay.dispose();
   }
+});
+
+each('every bonnet with every engine stays under 90000 triangles and within 14 draws', ({ id, build, make }) => {
+  // The lid hangs on the bonnet alone, the engine on turbo and intake alone: each is built once and every pair is added up.
+  const car = make(), bay = createEngineBay(car, CAR_SPECS[id], build), lids = [], over = [];
+  const fit = (parts) => { if (parts.bonnet) car.setParts({ ...build, ...parts }); bay.setParts({ ...build, ...parts }); bay.step(Infinity); return sizeOf(bay); };
+  bay.setOpen(1);
+  const first = sizeOf(bay);
+  for (const bonnet of bodyParts('bonnet', id)) { const { n, calls } = fit({ bonnet }); lids.push({ bonnet, n: n - first.n, calls: calls - first.calls }); }
+  fit({ bonnet: 'stock' });
+  let most = { n: 0 };
+  for (const [turbo, intake] of FITTINGS) {
+    const engine = fit({ turbo, intake }), sizes = lids.map(({ bonnet, n, calls }) => ({ turbo, intake, bonnet, n: engine.n + n, calls: engine.calls + calls }));
+    for (const s of sizes) { if (s.n > most.n) most = s; if (s.n >= 90000 || s.calls > 14) over.push(s); }
+    console.log(`${id} turbo ${turbo} ${intake}, triangles in draws: ${sizes.map((s) => `${s.bonnet} ${s.n} in ${s.calls}`).join(', ')}`);
+  }
+  assert.deepEqual(fit(most), { n: most.n, calls: most.calls }, 'the biggest one as it is really built');
+  bay.dispose(); car.dispose();
+  assert.deepEqual(over, []);
 });
 
 each('no triangle that is drawn has a normal without length, with every engine', ({ id, F }) => {

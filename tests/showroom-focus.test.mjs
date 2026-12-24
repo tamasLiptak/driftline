@@ -149,6 +149,7 @@ test('bonnet: built first, waits for its programs, then opens; leaving the engin
   run(0.8, CAR);
   assert.equal(bonnet.way, 1);
   bonnet.setLook(CAR, { turbo: true });
+  await ready();
   bonnet.setLook(OTHER, { turbo: true });
   run(0.3, null);
   assert.ok(bonnet.way > 0.1 && bonnet.way < 1);
@@ -187,12 +188,28 @@ test('bonnet: another car shuts this one first; a race or leaving the page frees
   run(0.2, CAR); await ready(); run(1, CAR);
   run(0.7, OTHER);
   assert.deepEqual(log, ['create a', 'dispose a', 'create b']);
+  await ready(); run(1, OTHER);
   bonnet.drop();
   assert.equal(bonnet.bay, null);
   assert.equal(log.at(-1), 'dispose b');
-  // Left while the programs were still being built: the late answer changes nothing.
-  run(0.2, CAR); run(0.1, null); await ready(); run(0.1, null);
+});
+
+test('bonnet: left while its programs are being built, it is shut at once and freed when the renderer is done with it', async () => {
+  const { log, bonnet, run, ready, hands } = stage();
+  run(0.2, CAR);
+  const first = bonnet.bay, done = hands.go;
+  first.open = 0.5;
+  bonnet.drop();
   assert.equal(bonnet.bay, null);
+  assert.equal(first.open, 0);
+  assert.deepEqual(log, ['create a'], 'the renderer still reads its materials');
+  // The same car again before the first answer: a bay of its own, and the late answer does not open or free it.
+  run(0.2, CAR);
+  done(); await new Promise((r) => setTimeout(r)); run(0.1, CAR);
+  assert.deepEqual(log, ['create a', 'create a', 'dispose a']);
+  assert.equal(bonnet.way, 0);
+  await ready(); run(1.5, CAR);
+  assert.equal(bonnet.way, 1);
 });
 
 test('bonnet: a car without an engine stays shut, reduced motion cuts', async () => {

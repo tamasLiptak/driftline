@@ -185,11 +185,18 @@ export function createNitro(): { update(firing, held, bar, dt): { amount 0..1, m
 // gtCabin(), retroCabin() and muscleCabin() return { group, update(car, dt), geos, mats, textures };
 // the owner disposes the last three. Remote cars get the seats, a driver with a steering wheel and
 // the lining of the body for door cards, but no dash; their skin is open under the glass, as the player's.
+// js/car/interiorTextures.js: cabinSurface(light, kind, o?) for every surface of a cabin, cabinPicture(light, map, lit) for printed panels, UV and
+// STITCH for the seams. js/car/cabinMaterial.js: the one shader behind them, cabinLight(seat) its light through the windows, armMaterial for glove
+// and sleeve. js/car/cabinShade.js: bakeShade(seat, geometries, { solids, lamps }) stores in each vertex how much light gets there.
+// js/car/lamps.js: lamps as geometry behind DESIGNS[id].cuts; lit parts go into the head and tail buckets. js/car/solids.js: proGrid, proSweep,
+// loftRings turn a formula into a mesh.
+// js/car/engines/raijin.js, kaido.js, brawler.js: one engine per file, { accent, wideCore?, slam?, *build(m, F, { turbo, intake }) }, yields between
+// its pieces; engines/parts.js: Mold (collects shapes into one mesh, the surface stored per vertex) and the parts every bay needs.
 // js/car/stance.js: pure data. The view lowers the body by drop, pushes each wheel out by spacer and tilts it by
 // camber (front, rear). A bump stop lifts body and eye when a tire would rise more than 12 mm into its arch.
 export const STANCE: { [carId]: { drop: number /* m */, spacer: [front, rear] /* m per side */, camber: [front, rear] /* rad */ } };
 export function stanceOf(id): STANCE[id] /* the Kaido's for an unknown id */;
-export function createWorld(scene, track, opts?: { quality?: 'low'|'medium'|'high' }): {
+export function createWorld(scene, track, opts?: { quality?: 'low'|'medium'|'high'|'ultra' }): {
   update(dt, focus: {x,y,z}), dispose() };                       // lights, sky, fog, road, walls, scenery; shadows follow focus
 export function createChaseCamera(camera): {
   update(car, dt, track), snap(car, track), cycle(): string, mode: 'chase'|'drift'|'far'|'hood'|'cockpit',
@@ -564,7 +571,7 @@ Spec `docs/superpowers/specs/2026-12-17-garage-design.md`, plan `docs/superpower
 ### Build: `js/car/build.js` (pure data)
 
 ```js
-// Build = { paint: 0..11, livery: boolean, wheel: 'stock'|'six'|'split'|'mesh'|'dish', wheelColor: 0..2,
+// Build = { paint: 0..12, livery: boolean, wheel: 'stock'|'six'|'split'|'mesh'|'dish', wheelColor: 0..2,
 //           wing, front, bonnet, exhaust: body part ids per car (BODY_PARTS), 'stock' first = today's car,
 //           finish: 'gloss'|'matte'|'pearl', carbonWing, carbonFront, carbonBonnet: boolean (look only),
 //           turbo: boolean, intake: 'stock'|'cold-air', suspension: 'stock'|'coilover', tires: 'street'|'grip'|'drift' }
@@ -768,7 +775,9 @@ createNetClient({ url }) -> { connect(), create(o), join(o), sendState(frame, dr
 // create/join reject after REQUEST_TIMEOUT (10 s) with code 'closed'; drifting(id) is false once its newest state is DRIFT_STALE (500 ms) old
 // js/net/remote.js
 // one shared model per car and look (paint, finish, carbon, livery, wheels, the four body parts); a look change builds the new one, frees the old
-createRemoteCars(scene, overlay) -> { sync(players, selfId), update(net, camera, dt), dispose(), count }
+createRemoteCars(scene, overlay) -> { sync(players, selfId), update(net, camera, dt, look?), settle(), dispose(), count }
+// settle(): finish the coarse shapes now (tests, pictures); in the game update() makes them bit by bit, for about 100 frames after a new look came.
+// lookKey(carId, build): which cars share a model. A new build key that can be seen belongs in it (a test watches).
 // js/game/tandem.js
 createTandem(track) -> { reset(), update(car, drift, others, dt) -> points, active, partner, gap }
 // pays only on fresh forward ground at >= TANDEM_MIN_SPEED (5 m/s), and only behind a partner also moving forward that fast
@@ -867,7 +876,7 @@ the choice is saved and used by the next run there. Rain and storm wet the road 
 // js/car/glassDrops.js: createGlassDrops(parent, seat) -> update(dt, intensity, speed), setTint, setScene(texture|null), setVisible, onWipe(sweep)|null, dispose;
 //   wiperTiming(intensity) -> { sweep, period }. Lies on windscreen and side windows (seat.cabin.pillarA, .windows, .point); wipers are
 //   drawn in its shader. carView: view.rain, setDropTint(c), setGlassScene(t), setOnWipe(fn). post.render({ glass: true }) copies the frame into post.view for it.
-// js/fx/ssr.js: SsrPass (High only, wet roads); js/fx/post.js: PASSES.high + 'ssr', ssrOn(tier, wet), post.setWet(on), post.ssr
+// js/fx/ssr.js: SsrPass (High and Ultra, wet roads); js/fx/post.js: PASSES.high + 'ssr', ssrOn(tier, wet), post.setWet(on), post.ssr
 // js/audio/audio.js: setWeather({ rain 0..1, wet }), thunder(power, delay), splash(power), wipe(sweep s); rainMix(rain);
 //   counts.thunder, counts.splash, counts.wipe, debug.weather { rain, wet, voices, recorded, splashes }
 // js/save.js: conditions(trackId), setConditions(trackId, c); best, record, zoneBest, setZoneBest, ghost, setGhost take a last `road`
@@ -947,6 +956,10 @@ Spec `docs/superpowers/specs/2026-12-23-graphics-look-design.md`. Where it diffe
 // js/net/remote.js: every record has figure (js/car/driverFigure.js), hidden and at rest beyond DRIVER_DISTANCE = 90 m, back within DRIVER_BACK = 85 m
 // (the other small parts: DETAIL_DISTANCE = 25 m; chrome, mirrors, small lamps: FAR_DISTANCE = 50 m; cabin shell, lining and underbody, which close
 // the view through the open skin under the glass: SHUT_DISTANCE = 160 m). Cars of one look share the light in the cabin: that of the car nearest to the camera.
+// Triangles of another player's car: at most 200k near, 100k from 50 m, 60k from 160 m (tests/net-remote.test.mjs); its shapes swap at 50 and 160 m.
+// js/car/coarse.js: coarsen(geometry, [{ off, edge, turn }], { uv }): generator, gives per step a geometry with a new, shorter index over the same
+//   vertices. Reads geometry.userData.twins = [first vertex, count] of the mirrored left halves (Bucket in js/car/shell.js).
+// js/car/wheels.js: drop(wheel) gives a wheel back, setTireDirt(v) is the dirt of the shared tires; setDirt(v) does rims and tires.
 // js/net/remote.js: remotes.setHeadlights(on): glow of the head lamps. Their body shell throws a shadow in the own headlights.
 // js/menu/attract.js: on a road narrower than 13 m the title camera stays between the rails.
 ```

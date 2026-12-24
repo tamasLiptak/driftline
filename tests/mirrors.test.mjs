@@ -177,6 +177,20 @@ test('the warm-up draws the smoke even when there is none, so its program is the
   m.dispose();
 });
 
+test('another car on the same spot, with lamps of its own: the list is made again, no lamp of the hidden car stays in it', () => {
+  const renderer = fakeRenderer(), { scene, own, lamp } = stage(), m = createMirrors(renderer, tierSettings('high').mirror);
+  m.update(scene, carAt(), 0);
+  assert.ok(renderer.draws[0].seen.includes(lamp));
+  const next = new THREE.Group(), fresh = new THREE.SpotLight();
+  next.add(fresh); scene.add(next);
+  own.visible = false;
+  scene.updateMatrixWorld();
+  m.update(scene, carAt(), 0);
+  assert.equal(renderer.draws.length, 2, 'drawn at once');
+  assert.ok(!renderer.draws[1].seen.includes(lamp) && renderer.draws[1].seen.includes(fresh));
+  m.dispose();
+});
+
 test('collectBehind leaves out what is too small or too far to see, and the drops and leaves around the player', () => {
   const scene = new THREE.Scene(), far = ball(0, -900), speck = ball(0, -200, 0.05), near = ball(0, -10), leaves = ball(0, -5, 1, new THREE.ShaderMaterial({ transparent: true }));
   const skid = ball(0, 0, 1, new THREE.ShaderMaterial({ transparent: true, uniforms: { tRoad: { value: null } } })), hidden = new THREE.Group(), trees = new THREE.Group();

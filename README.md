@@ -5,11 +5,12 @@ hit loses what the current drift has earned. All shapes are generated in code an
 build step. The only asset files are CC0 photo textures in `textures/`, recorded sounds in `audio/`, the UI fonts in
 `fonts/` and the driver's gloves and sleeves in `models/`, which our own scripts in `dev/hands/` compute.
 
-**Status:** phase 3. Three cars (a lowered street-drift Kaido 86, a pro-drift widebody Brawler V8 and a boxy straight-six coupe, the Raijin GT), one long mountain pass (two older circuits are archived), a cockpit view with hand-over-hand steering, and a full
+**Status:** phase 3. Three cars (the light four-cylinder Kaido 86, the wide Brawler V8 and the boxy straight-six coupe Raijin GT), each with its own cabin and an engine under the bonnet, one long mountain pass (two older circuits are archived), a cockpit view with hand-over-hand steering, and a full
 menu: title screen, track choice, car turntable, garage, pause and result. In the garage (G or pad Y on the car
-screen) each car gets its own saved build: 13 paints, livery on/off, five wheel designs in three finishes,
+screen) each car gets its own saved build: 13 paints in gloss, matte or pearl, livery on/off, five wheel designs in three finishes, carbon parts,
 body parts (wing, front lip or splitter, bonnet, exhaust; three per car, look only) and light
-performance parts (turbo, cold-air intake, coilovers, grip or drift tires). Best times are saved per track, mode and
+performance parts (turbo, cold-air intake, coilovers, grip or drift tires); the bonnet opens on the engine page and shows them. While
+driving, the brakes glow, dust and rain settle on the paint, and on High and Ultra the mirrors show what is behind. Best times are saved per track, mode and
 class: stock builds and tuned builds keep separate records. The record run comes back as a see-through ghost car
 that drives along; the message band shows the gap to it at every checkpoint (Settings: Ghost on/off).
 Every track has 3-6 drift zones (pink gates on the road, pink on the map): each pass gets a grade S, A, B or C

@@ -27,7 +27,6 @@ export function writeWebps(pictures) {
     if (run.status !== 0) throw new Error(`no pictures from Chrome: ${run.stderr}`);
   } finally { remove(dir); }
 }
-export const writeWebp = (path, rgba, width, height, quality = 0.85) => writeWebps([{ path, rgba, width, height, quality }]);
 
 /** The other process: `node webp.mjs <jobs.json>`. */
 async function encode(list) {

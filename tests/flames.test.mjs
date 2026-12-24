@@ -108,6 +108,14 @@ test('flames: reset clears bursts and embers', () => {
   f.dispose();
 });
 
+test('flames: with other pipes the light sits behind the new tips', () => {
+  const f = createFlames(tips(), new THREE.Group(), { light: true }), before = f.light.position.clone();
+  f.setTips([new THREE.Vector3(0.6, 0.4, -2.4), new THREE.Vector3(0.5, 0.4, -2.4)]);
+  assert.ok(Math.abs(f.light.position.x - 0.55) < 1e-9, `x ${f.light.position.x}`);
+  assert.ok(Math.abs(f.light.position.y - before.y - 0.1) < 1e-9 && Math.abs(f.light.position.z - before.z + 0.3) < 1e-9);
+  f.dispose?.();
+});
+
 test('flames: light count never changes', () => {
   const parent = new THREE.Group();
   const f = createFlames(tips(), parent, { light: true });

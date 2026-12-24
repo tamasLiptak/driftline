@@ -108,7 +108,7 @@ export function tailLamp(k, cut, depth = 0.03, dish = 0) {
  * inner high), its edge rolls in by `edge` (0: a plain sheet with fewer triangles, for a lens in its own rim). `ribs` upright flutes, or lying ones with `lying`. `rect` is the part
  * [u0, v0, u1, v1] of the lamp picture it shows.
  */
-export function ribbed(k, bucket, c, { off = 0.001, ribs = 24, amp = 0.0012, lying = false, rear = false, edge = 0.007, rect = [0, 0, 1, 1] } = {}) {
+function ribbed(k, bucket, c, { off = 0.001, ribs = 24, amp = 0.0012, lying = false, rear = false, edge = 0.007, rect = [0, 0, 1, 1] } = {}) {
   const { body, out } = k, L = body.outline.length, at = new THREE.Vector3(), n = new THREE.Vector3(), lip = [0, 0.004, 0.012, 0.03];
   const ends = edge ? 7 : 1, nu = (lying ? (edge ? 14 : 10) : ribs * 4) + ends, nv = (lying ? ribs * 4 : 6) + ends;
   /** Even steps with a few close ones at both ends for the rolled edge. */

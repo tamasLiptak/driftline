@@ -59,7 +59,7 @@ function seatMeasures(body, cabin, d, belt, seatZ, head, floor) {
   const header = cabin.point(0, 0.925, new THREE.Vector3());
   const dashTop = belt + 0.03;
   const eye = new THREE.Vector3(0.34, (header.y + dashTop) / 2, header.z - 0.42);
-  const dashRear = eye.z + 0.55;
+  const dashRear = eye.z + 0.583; // room between dash and wheel for the spokes and for the fingers around the rim (tests/cabin.test.mjs)
   const outline = [];
   for (let i = 0; i <= N; i += 3) {
     const [x, z] = at(i, dashTop);
@@ -67,10 +67,10 @@ function seatMeasures(body, cabin, d, belt, seatZ, head, floor) {
     outline.push([x, z]);
   }
   // The same box from outside: a little smaller and ending behind the feet of the front pillars, or it would bite into them.
-  const open = { x: at(cabin.sideColumn, belt)[0] - 0.035, y0: floor - 0.05, y1: belt + 0.03, z0: seatZ - 0.75, z1: dashRear + 0.25 };
+  const open = { x: at(cabin.sideColumn, belt)[0] - 0.035, y0: floor - 0.05, y1: belt + 0.03, z0: seatZ - 0.75, z1: eye.z + 0.8 };
   // The body's top skin runs under the cabin at sill height. From the seat it is cut away inside this box,
   // which opens the foot well down to the dark core (the floor).
-  const cutaway = { x: at(cabin.sideColumn, belt)[0] - 0.01, y0: floor - 0.05, y1: belt + 0.06, z0: seatZ - 0.75, z1: dashRear + 0.25 };
+  const cutaway = { x: at(cabin.sideColumn, belt)[0] - 0.01, y0: floor - 0.05, y1: belt + 0.06, z0: seatZ - 0.75, z1: eye.z + 0.8 };
   // On the Brawler the skin climbs out of both boxes toward the hip and would stand there as a strip of body colour. They get as high as it; the
   // one from the seat reaches the foot of the glasshouse, the one from outside stays inside its sides, which lean in.
   let high = 0;

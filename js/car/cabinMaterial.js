@@ -41,7 +41,7 @@ export function cabinLight(seat) {
   const uniforms = {
     uBody: { value: new THREE.Matrix4() },
     uWindow: { value: new THREE.Vector4(side, belt, header.y + 0.01, head.x) },                        // half width, sill, roof height, half width of the roof
-    uRoof: { value: new THREE.Vector4(seatZ - 0.62, header.z, dashRear + 0.36, dashTop - 0.045) },      // roof from, to; foot of the windscreen and its height
+    uRoof: { value: new THREE.Vector4(seatZ - 0.62, header.z, dashRear + 0.327, dashTop - 0.045) },      // roof from, to; foot of the windscreen and its height
     uPostFoot: { value: new THREE.Vector4(foot.x, foot.y, foot.z, post) },
     uPostHead: { value: head },
     uGlowColor: { value: new THREE.Color('#5b9dff') },

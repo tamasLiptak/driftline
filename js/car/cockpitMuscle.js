@@ -54,7 +54,7 @@ function print() {
       for (let i = 0; i <= 12; i++) { const a = Math.PI * (0.8 + 1.4 * i / 12), x = Math.cos(a), y = Math.sin(a), on = k ? ink : i < 5 ? '#4aa8ff' : i > 7 ? '#ff5a3c' : ink; path(on, k === 1 ? 1 + i * 0.28 : 2.2, [42 + x * 34, 42 + y * 34], [42 + x * 39.5, 42 + y * 39.5]); }
       text(['TEMP', 'FAN', 'AIR'][k], 42, 77, 11, ink);
     });
-    at(NAMES, (w, h) => { plain(0, 0, w, h, 0, '#17181b'); ['PUMP', 'FAN', 'LINE', 'NOS'].forEach((s, k) => { text(s, 72 + k * 46, 8, 11, k === 3 ? hot : ink, 700); box(68 + k * 46, 29, 8, 3, 1, lit ? (k === 3 ? '#ff4a30' : '#ff9a4a') : '#50545a'); }); });
+    at(NAMES, (w, h) => { plain(0, 0, w, h, 0, '#17181b'); ['PUMP', 'FAN', 'LINE', 'N2O'].forEach((s, k) => { text(s, 72 + k * 46, 8, 11, k === 3 ? hot : ink, 700); box(68 + k * 46, 29, 8, 3, 1, lit ? (k === 3 ? '#ff4a30' : '#ff9a4a') : '#50545a'); }); });
     at(START, () => { plain(0, 0, 56, 56, 0, '#a3170f'); ring(28, 28, 24, 2, lit ? '#ff6a3a' : '#e8e2dc'); text('START', 28, 34, 13, lit ? '#ffd2bc' : '#fff', 800); ring(28, 21, 5, 1.8, lit ? '#ffd2bc' : '#fff', -1.1, Math.PI + 1.1); path(lit ? '#ffd2bc' : '#fff', 1.8, [28, 12], [28, 19]); });
     at(LIGHTS, () => { // off, side lamp, main lamp
       plain(0, 0, 84, 84, 0, '#101113');
@@ -376,7 +376,7 @@ export function muscleWheel(W, { rim, tube, dish }) {
   const sew = 0.62, arc = line(150, (t) => { const a = t * Math.PI * 2, r = rim - thick * Math.cos(sew); return [Math.cos(a) * r, Math.sin(a) * r, -thick * Math.sin(sew)]; }).slice(0, -1);
   W.seam.add(seamLine(arc, (i) => new THREE.Vector3(-arc[i].x * 5.4, -arc[i].y * 5.4, -0.6), { twin: true, closed: true, width: 0.0112, lift: 0.0009 }));
   // Spokes: plates from the boss up to the rim, each with four round holes that get smaller, and a clamp at the rim.
-  const r0 = 0.036, r1 = rim - thick * 0.4, zHub = dish * 0.8, len = Math.hypot(r1 - r0, zHub), tilt = Math.atan2(zHub, r1 - r0);
+  const r0 = 0.036, r1 = rim - thick * 0.4, zHub = dish * 0.55, len = Math.hypot(r1 - r0, zHub), tilt = Math.atan2(zHub, r1 - r0);
   for (const a of [-0.1, Math.PI + 0.1, -Math.PI / 2]) {
     const s = new THREE.Shape(), half = (t) => 0.0125 + 0.0045 * (1 - t) ** 1.5 + 0.004 * smooth(0.8, 1, t);
     s.moveTo(0, -half(0));
@@ -386,9 +386,9 @@ export function muscleWheel(W, { rim, tube, dish }) {
     W.spoke.add(new THREE.ExtrudeGeometry(s, { depth: 0.0032, bevelEnabled: true, bevelThickness: 0.0011, bevelSize: 0.0012, bevelSegments: 2, curveSegments: 14 }).translate(0, 0, -0.0016).rotateY(tilt).translate(r0, 0, zHub).rotateZ(a));
     W.dark.add(roundBox(0.02, 0.041, 0.012, 0.0055, 2).rotateY(tilt).translate(r1 - 0.006, 0, 0.003).rotateZ(a));
   }
-  nitroButtons(W, { arm: 'dark', foot: [0.112, 0, 0.0165], wide: 0.02, neck: 0.0105, thick: 0.006, trim: 'spoke' });
+  nitroButtons(W, { arm: 'dark', foot: [0.112, 0, 0.011], wide: 0.02, neck: 0.0105, thick: 0.006, trim: 'spoke' });
   // Boss, the ring with six bolts that holds the spokes, the pad: leather, domed, with a bright ring at its foot.
-  W.dark.add(turnedAt([[0.03, -0.026], [0.033, -0.012], [0.0402, -0.0035]], 40, zHub));
+  W.dark.add(turnedAt([[0.0285, -0.0085], [0.0315, -0.0065], [0.0402, -0.0035]], 40, zHub));
   W.spoke.add(turnedAt([[0.0402, -0.0035], [0.0407, 0.0042], [0.0393, 0.0062], [0.028, 0.0062]], 48, zHub));
   for (let k = 0; k < 6; k++) {
     const a = (k + 0.5) / 6 * Math.PI * 2, x = Math.cos(a) * 0.0362, y = Math.sin(a) * 0.0362;

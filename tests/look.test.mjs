@@ -96,6 +96,16 @@ test('wheelSet.setLook swaps the geometry of every wheel and disposes the old on
   }
 });
 
+test('wheelSet.drop: a wheel that was given back is left alone, every other one still gets the new rim', () => {
+  const set = createWheels(DESIGNS.kaido86, 'kaido86', { wheel: 'stock' }), wheels = [1, -1, 1, -1, 1].map((s) => set.make(s)), rim = (w) => w.spin.children[1].geometry, old = rim(wheels[1]);
+  set.drop(wheels[1]);
+  set.drop(wheels[1]); // twice does no harm
+  set.setLook({ wheel: 'dish', wheelColor: 2 });
+  assert.deepEqual(wheels.map((w) => rim(w) === set.geometries[1]), [true, false, true, true, true]);
+  assert.equal(rim(wheels[1]), old);
+  set.dispose();
+});
+
 test('paint layers: livery off keeps gaps, vents and the Kaido two-tone, drops stripes, stickers and flank', () => {
   for (const id of IDS) {
     const on = paintLayers(id, true), off = paintLayers(id, false);

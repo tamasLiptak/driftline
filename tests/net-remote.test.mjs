@@ -27,13 +27,13 @@ const element = () => ({
 globalThis.document ??= { createElement: element };
 
 const THREE = await import('three');
-const { createRemoteCars, tagPlacement, tagScale, DETAIL_DISTANCE, DRIVER_BACK, DRIVER_DISTANCE, SHUT_DISTANCE, TAG_MAX_DISTANCE, TAG_MIN_SCALE, TAG_NEAR } = await import('../js/net/remote.js');
-const { mirrorsSurroundings } = await import('../js/car/carCube.js');
+const { createRemoteCars, lookKey, tagPlacement, tagScale, DETAIL_DISTANCE, DRIVER_BACK, DRIVER_DISTANCE, SHUT_DISTANCE, TAG_MAX_DISTANCE, TAG_MIN_SCALE, TAG_NEAR } = await import('../js/net/remote.js');
+const { mirrorsSurroundings, surroundingsUniforms } = await import('../js/car/carCube.js');
 const { cabinLight } = await import('../js/car/cabinMaterial.js');
 const { packFrame, FRAME_SIZE } = await import('../js/physics/frame.js');
 const { createCar } = await import('../js/physics/state.js');
 const { CAR_SPECS } = await import('../js/physics/specs.js');
-const { defaultBuild } = await import('../js/car/build.js');
+const { BUILD_KEYS, PERFORMANCE_KEYS, defaultBuild } = await import('../js/car/build.js');
 
 test('tag scale: 1 near, TAG_MIN_SCALE at the far limit', () => {
   assert.equal(tagScale(3), 1);
@@ -119,8 +119,7 @@ test('remote cars: shared model per look, no lights, rebuilt on a look change, f
   assert.ok(lining[0].parent.visible && !a.detail.includes(lining[0]));
   assert.ok(a.detail.every((o) => o.visible));
   // The skin under the glass is open, and what is behind it closes the view for as long as anybody could tell.
-  assert.deepEqual(a.shut.map((o) => o.name || o.parent.children.length), [1, 'interior', 'underbody']);
-  assert.equal(a.shut[0], lining[0]);
+  assert.deepEqual(a.shut.map((o) => (o === lining[0] ? 'lining' : o.name)).sort(), ['interior', 'lining', 'underbody']);
   const light = {}, { open } = a.tpl.model.seat;
   a.tpl.model.paint.onBeforeCompile({ uniforms: light, vertexShader: '', fragmentShader: '' }, null);
   assert.deepEqual([light.uOpenHi.value.toArray(), light.uOpenLo.value.toArray().slice(1), light.uOpenSlant.value.toArray()], [[open.x, open.y1, open.z1], [open.y0, open.z0], open.slant]);
@@ -284,4 +283,68 @@ test('remote drivers: one shape, moving apart, resting while hidden, nothing lef
   assert.equal(drivers, 2);
   remote.dispose();
   assert.equal(scene.children.length, 0);
+});
+
+/** One other player's car 6 m from the camera; go(dt, road) draws it once. */
+function single(id = 'kaido86') {
+  const remote = createRemoteCars(new THREE.Scene(), null), camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000), player = (n) => [n, { id: n, name: `P${n}`, car: id, look: defaultBuild(id) }];
+  const car = createCar(CAR_SPECS[id], 'arcade', { pos: { x: 0, y: 0.5, z: 6 }, yaw: 0 });
+  remote.sync(new Map([player(2)]), 1);
+  return { remote, player, car, rec: remote.cars.get(2), go: (dt, road) => remote.update(fakeNet(car, new Map([[2, 0]])), camera, dt, road) };
+}
+const uniformsOf = (m) => { const s = { uniforms: {}, vertexShader: '', fragmentShader: '' }; m.onBeforeCompile(s, null); return s.uniforms; };
+
+test('lookKey: two cars share a model only if every key of the build that is seen is the same', () => {
+  const look = defaultBuild('kaido86'), other = (v) => (typeof v === 'boolean' ? !v : typeof v === 'number' ? v + 1 : `${v}2`);
+  assert.deepEqual(Object.keys(look).sort(), [...BUILD_KEYS].sort());
+  for (const key of BUILD_KEYS) {
+    const same = lookKey('kaido86', { ...look, [key]: other(look[key]) }) === lookKey('kaido86', look);
+    // Parts that change how a car drives are not seen on its model; how low it sits is set per car.
+    assert.equal(same, PERFORMANCE_KEYS.includes(key), `${key}: a new key of a build belongs into lookKey or PERFORMANCE_KEYS`);
+  }
+  assert.notEqual(lookKey('raijinGt', look), lookKey('kaido86', look));
+});
+
+test('remote cars: the state of the road reaches the wear, the wear reaches paint, rims and tires', () => {
+  const { remote, rec, car, go } = single();
+  car.speed = car.vel.z = 30;
+  for (let i = 0; i < 60; i++) go(1 / 60, { wet: 0, rain: 0 });
+  const dry = rec.wear.wet;
+  for (let i = 0; i < 60; i++) go(1 / 60, { wet: 1, rain: 1 });
+  assert.ok(rec.wear.wet > dry + 0.1, `${dry} dry, ${rec.wear.wet} in the rain`);
+  Object.assign(rec.wear, { dust: 0.25, soil: 0.5, wet: 0.125 });
+  go(0, null); // no time passes: the numbers stay as they are
+  assert.deepEqual(uniformsOf(rec.tpl.model.paint).uDirt.value.toArray(), [0.25, 0.5, 0.125]);
+  const [tire, rim] = rec.wheels[0].spin.children;
+  assert.equal(uniformsOf(tire.material).uTireDirt.value, 0.75);
+  const { uWheel } = uniformsOf(rim.material), renderer = { properties: { get: () => ({}) }, getContext: () => ({ getParameter: () => null }) };
+  rim.onBeforeRender(renderer, null, null, null, rim.material);
+  assert.equal(uWheel.value.y, 0.75);
+  remote.dispose();
+});
+
+test('remote cars keep the still sky: the mirror cube of the own car is not for them', () => {
+  const { remote, rec } = single('raijinGt');
+  let seen = 0;
+  for (const { material } of meshesOf(rec.group)) {
+    if (!mirrorsSurroundings(material)) continue;
+    const { uCubeSet } = uniformsOf(material);
+    assert.ok(uCubeSet && uCubeSet !== surroundingsUniforms.uCubeSet && uCubeSet.value.x === 0, material.name || material.type);
+    seen++;
+  }
+  assert.ok(seen > 8);
+  remote.dispose();
+});
+
+test('remote cars: who leaves gives his wheels back, though others of his look stay', () => {
+  const { remote, rec, player } = single();
+  remote.sync(new Map([player(2), player(3)]), 1);
+  const rimOf = (r) => r.wheels.map((w) => w.spin.children[1].geometry), gone = remote.cars.get(3), old = rimOf(gone);
+  assert.equal(gone.tpl, rec.tpl);
+  remote.sync(new Map([player(2)]), 1);
+  // The set swaps the rims of every wheel it knows: those of the car that left are not among them any more.
+  rec.tpl.wheelSet.setLook({ wheel: 'mesh', wheelColor: 1 });
+  assert.deepEqual(rimOf(gone).map((g, i) => g === old[i]), [true, true, true, true]);
+  assert.ok(rimOf(rec).every((g) => g === rec.tpl.wheelSet.geometries[1]));
+  remote.dispose();
 });

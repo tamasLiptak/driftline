@@ -4,7 +4,7 @@
 // to see its floor. Laid out from the bay (frame of js/car/engineBay.js), so it moves with the shape of the car.
 import {
   add, airBox, airPipe, along, at, battery, belt, bent, blowOff, bolt, bolts, booster, braided, clamp, coneFilter, coupler, fuseBox,
-  heatTint, hose, line, loom, mix, pad, plug, pulley, radiator, rounded, screw, shieldWall, snail, soft, strutBrace, sub, unit,
+  heatTint, hose, leanLine, loom, mix, pad, plug, pulley, radiator, rounded, screw, shieldWall, snail, soft, strutBrace, sub, unit,
 } from './parts.js';
 import * as THREE from 'three';
 
@@ -40,7 +40,7 @@ function core(m) {
 
   m.use('blackSteel').in(at(0, -0.375, LONG / 2 + 0.02), () => m.box(0.24, 0.045, LONG - 0.06, 0.012));
   m.use('cast').in(along([0, -0.2, 0.02], [0, 0, -1]), () => m.lathe([[0.17, 0], [0.184, 0.001], [0.186, 0.004], [0.186, 0.014], [0.176, 0.017], [0.165, 0.05], [0.14, 0.085], [0.12, 0.1]], 32));
-  for (const a of [0.1, 0.5, 0.9, 2.24, 2.64, 3.04]) bolt(m, [Math.cos(a) * 0.178, -0.2 + Math.sin(a) * 0.178, 0.021], [0, 0, 1], 0.0055);
+  for (const a of [0.1, 0.5, 2.64, 3.04]) bolt(m, [Math.cos(a) * 0.178, -0.2 + Math.sin(a) * 0.178, 0.021], [0, 0, 1], 0.0055);
   // Head: bright casting, a step under the covers, core plugs between the ports.
   m.use('cast').in(at(0, -0.062, LONG / 2), () => m.box(HALF * 2, 0.118, LONG, 0.007));
   m.use('steel').in(at(0, -0.1215, LONG / 2), () => m.box(HALF * 2 - 0.006, 0.0025, LONG - 0.004, 0.001));
@@ -72,7 +72,7 @@ function core(m) {
   m.both(() => m.use('machined').in(along([CAM, 0.045, 0.012], [0, 0.35, -1]), () => m.lathe([[0.011, 0], [0.011, 0.016], [0.0085, 0.018], [0.0085, 0.028], [0, 0.028]], 14)));
   // Lifting eye at the rear, dipstick with its yellow loop at the front on the right.
   m.use('zinc').in(at(0.03, -0.02, -0.004, -Math.PI / 2), () => m.plate(rounded([[-0.016, -0.05], [0.016, -0.05], [0.016, 0.03], [-0.016, 0.03]], 0.012), 0.005, { holes: [circle(0, -0.032, 0.008, 12)] }));
-  line(m, [[-0.132, -0.2, LONG - 0.03], [-0.166, -0.13, LONG - 0.026], [-0.166, -0.02, LONG - 0.016], [-0.164, 0.03, LONG - 0.012]], 0.0042, 'zinc', 12);
+  leanLine(m, [[-0.132, -0.2, LONG - 0.03], [-0.166, -0.13, LONG - 0.026], [-0.166, -0.02, LONG - 0.016], [-0.164, 0.03, LONG - 0.012]], 0.0042, 'zinc', 12);
   m.use('yellow').tube(Array.from({ length: 15 }, (_, j) => { const a = j / 14 * 6.2832 - Math.PI / 2; return [-0.164 + Math.cos(a) * 0.0115, 0.045 + Math.sin(a) * 0.0145, LONG - 0.012]; }), 0.0026, { radial: 7 });
 }
 
@@ -96,7 +96,7 @@ function ignition(m) {
     const way = [[0.018, 0.064, z], [0.04, HIGH - 0.0095, z + 0.001], [CAM, HIGH - 0.006, z + 0.003], [HALF - 0.01, 0.067, z + 0.007], [x - 0.001, y + 0.004, z + 0.026]];
     if (i < 3) way.push([x, y, z + 0.055], [x, y, LONG - 0.115]);
     way.push([mix([x, 0, 0], tower, 0.45)[0], y + 0.001, tower[2] - 0.034], add(add(tower, dir, 0.04), [0, 0, -0.009]), add(tower, dir, 0.017));
-    m.use('red').tube(soft(way, i < 3 ? 30 : 20), LEAD, { radial: 6 });
+    leanLine(m, way, LEAD, 'red', i < 3 ? 30 : 20, 6);
     boot(tower, dir);
     // Saddle on the cover.
     m.use('gloss').in(at(CAM, HIGH - 0.0105, z + 0.003), () => m.box(0.011, 0.012, 0.0125, 0.002));
@@ -134,7 +134,7 @@ function front(m) {
   m.use('machined').in(along([0, wheels[1][1], zb], [0, 0, 1]), () => m.lathe([[0.046, -0.01], [0.046, 0.01], [0.04, 0.01], [0.036, 0.002], [0.018, 0.002], [0.016, 0.01], [0, 0.01]], 22));
   belt(m, wheels, zb, 0.016);
   m.use('cast').in(along([0.182, -0.205, zb - 0.118], [0, 0, 1]), () => m.lathe([[0.03, 0], [0.05, 0.007], [0.055, 0.018], [0.055, 0.042], [0.059, 0.044], [0.059, 0.052], [0.055, 0.054], [0.055, 0.084], [0.045, 0.097], [0.018, 0.1], [0.018, 0.108]], 26));
-  for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283; m.use('shade').in(at(0.182 + Math.cos(a) * 0.048, -0.205 + Math.sin(a) * 0.048, zb - 0.0265, 0, 0, a), () => m.box(0.013, 0.006, 0.005, 0.001)); }
+  for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283; m.use('shade').in(at(0.182 + Math.cos(a) * 0.048, -0.205 + Math.sin(a) * 0.048, zb - 0.029, Math.PI / 2, 0, a), () => m.plate([[-0.0065, -0.003], [0.0065, -0.003], [0.0065, 0.003], [-0.0065, 0.003]], 0.005, { b: 0.001 })); }
   m.use('steel').tube(bent([[0.176, -0.148, zb - 0.045], [0.165, -0.125, zb - 0.05], [0.12, -0.12, zb - 0.055]], 0.02), 0.005, { radial: 8, flat: [2.4, 0.7] });
   bolt(m, [0.175, -0.147, zb - 0.04], [0, 0, 1], 0.0065);
   m.use('cast').in(along([0, -0.175, z + 0.03], [0, 0, 1]), () => m.lathe([[0.05, 0], [0.05, 0.02], [0.022, 0.028], [0.022, 0.044]], 22));
@@ -212,7 +212,7 @@ function plenum(m) {
   // Lid of the plenum on screws, vacuum lines, idle valve.
   m.use('machined').in(at(px, py + half[1] - 0.0015, z0 + 0.195), () => m.plate(pad(0.062, 0.07, 0.01), 0.006, { b: 0.0015 }));
   for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) screw(m, [px + a * 0.024, py + half[1] + 0.0045, z0 + 0.195 + b * 0.028], [0, 1, 0], 0.0036);
-  for (const z of [0.05, 0.3]) line(m, [[px + 0.02, py + half[1] - 0.004, z0 + z], [px + 0.03, py + half[1] + 0.014, z0 + z], [rx + 0.012, 0.05, z0 + z + 0.02], [-HALF - 0.012, 0.02, z0 + z + 0.03]], 0.0034, 'rubber', 12);
+  for (const z of [0.05, 0.3]) leanLine(m, [[px + 0.02, py + half[1] - 0.004, z0 + z], [px + 0.03, py + half[1] + 0.014, z0 + z], [rx + 0.012, 0.05, z0 + z + 0.02], [-HALF - 0.012, 0.02, z0 + z + 0.03]], 0.0034, 'rubber', 12);
   m.use('blackSteel').in(along([px - 0.006, py + half[1] + 0.011, z0 + 0.09], [0, 0, 1]), () => m.lathe([[0, 0], [0.0135, 0.001], [0.0145, 0.006], [0.0145, 0.036], [0.0105, 0.04], [0.0105, 0.05], [0, 0.051]], 18));
   // Throttle: flange, housing, open mouth, cable wheel, sensor, return spring.
   m.in(along([px, py, zt], [0, 0, 1]), () => {
@@ -258,7 +258,7 @@ function headers(m) {
 function turbo(m) {
   flanges(m);
   const x = 0.272, y = -0.052, zt = 0.158, zc = 0.246, hot = (a, b) => (t) => heatTint(a + (b - a) * t), meet = [x - 0.02, -0.142, zt];
-  for (const z of PORTS) m.use('hot').tube(bent([[HALF + 0.006, -0.064, z], [0.196, -0.068, z], [0.222, -0.118, z + (zt - z) * 0.4], meet], 0.034, 0.24), 0.0165, { radial: 12, tint: hot(0.1, 0.95) });
+  for (const z of PORTS) m.use('hot').tube(bent([[HALF + 0.006, -0.064, z], [0.196, -0.068, z], [0.222, -0.118, z + (zt - z) * 0.4], meet], 0.034, 0.28), 0.0165, { radial: 10, tint: hot(0.1, 0.95) });
   m.use('iron').in(at(x - 0.018, -0.128, zt), () => m.box(0.076, 0.018, 0.068, 0.005));
   for (const [a, b] of [[1, -1], [1, 1]]) bolt(m, [x - 0.018 + a * 0.029, -0.119, zt + b * 0.025], [0, 1, 0], 0.0055, 'zinc');
   // Turbine, tinted by the heat; its outlet turns down in front of the firewall.
@@ -267,23 +267,23 @@ function turbo(m) {
     m.use('hot').lathe([[0.042, -0.024], [0.05, -0.016], [0.05, 0.011], [0.04, 0.021], [0.034, 0.027], [0.034, 0.036]], 28, hot(0.55, 0.8));
     m.use('steel').lathe([[0.034, 0.032], [0.044, 0.032], [0.0455, 0.037], [0.044, 0.042], [0.032, 0.042]], 28);
   });
-  m.use('hot').tube(bent([[x, y, zt - 0.036], [x, y, zt - 0.094], [x - 0.012, y - 0.11, zt - 0.112], [x - 0.045, -0.37, zt - 0.12]], 0.05, 0.16), 0.0305, { radial: 18, tint: (t) => heatTint(0.95 - 0.9 * t) });
+  m.use('hot').tube(bent([[x, y, zt - 0.036], [x, y, zt - 0.094], [x - 0.012, y - 0.11, zt - 0.112], [x - 0.045, -0.37, zt - 0.12]], 0.05, 0.22), 0.0305, { radial: 16, tint: (t) => heatTint(0.95 - 0.9 * t) });
   // Bearing housing with oil and water.
   m.use('iron').in(along([x, y, zt + 0.022], [0, 0, 1]), () => m.lathe([[0.04, 0], [0.029, 0.005], [0.024, 0.016], [0.025, 0.036], [0.036, 0.043], [0.049, 0.046]], 24));
   braided(m, [[x, y + 0.024, zt + 0.041], [x - 0.004, y + 0.05, zt + 0.038], [x - 0.07, y + 0.04, zt + 0.02], [HALF + 0.004, -0.03, zt + 0.018]], 0.0048, 14);
-  line(m, [[x, y - 0.024, zt + 0.041], [x, y - 0.06, zt + 0.045], [x - 0.05, y - 0.13, zt + 0.07], [0.13, -0.24, zt + 0.08]], 0.0072, 'rubber', 12);
-  // Compressor: polished, bolts on the back plate, wide mouth, the wheel inside.
+  leanLine(m, [[x, y - 0.024, zt + 0.041], [x, y - 0.06, zt + 0.045], [x - 0.05, y - 0.13, zt + 0.07], [0.13, -0.24, zt + 0.08]], 0.0072, 'rubber', 12);
+  // Compressor: polished, wide mouth, on the back plate the two bolts that its channel leaves in sight.
   const outlet = snail(m, [x, y, zc], 'polished', { r0: 0.009, r1: 0.0225, ring: 0.045, out: 0.036 });
   m.in(along([x, y, zc], [0, 0, 1]), () => {
-    m.use('polished').lathe([[0.032, -0.024], [0.06, -0.024], [0.062, -0.021], [0.062, -0.016], [0.053, -0.013], [0.053, 0.005], [0.046, 0.014], [0.037, 0.021], [0.033, 0.027], [0.032, 0.042], [0.034, 0.044], [0.034, 0.05], [0.03, 0.051], [0.027, 0.045], [0.024, 0.024]], 32);
-    for (let k = 0; k < 6; k++) { const a = k / 6 * 6.283; bolt(m, [Math.cos(a) * 0.057, -0.016, Math.sin(a) * 0.057], [0, 1, 0], 0.0034); }
+    m.use('polished').lathe([[0.032, -0.024], [0.06, -0.024], [0.062, -0.021], [0.062, -0.016], [0.053, -0.013], [0.053, 0.005], [0.046, 0.014], [0.037, 0.021], [0.033, 0.027], [0.032, 0.046]], 32); // its mouth ends inside the coupler
+    for (const k of [3, 4]) { const a = k / 6 * 6.283; bolt(m, [Math.cos(a) * 0.057, -0.016, Math.sin(a) * 0.057], [0, 1, 0], 0.0034); }
   });
   // Wastegate can on its bracket, rod to the lever at the turbine.
   const can = [x + 0.046, y + 0.062, zc - 0.026];
   m.use('zinc').in(at(can[0] - 0.01, can[1] - 0.01, can[2] + 0.004), () => m.box(0.026, 0.0035, 0.042, 0.001));
   m.in(along(can, [0, -0.06, -1]), () => { m.use('accent').lathe([[0, -0.025], [0.015, -0.024], [0.019, -0.02], [0.019, -0.003]], 22); m.use('machined').lathe([[0.019, -0.003], [0.0225, -0.003], [0.0225, 0.002], [0.019, 0.003], [0.0175, 0.013], [0.01, 0.018], [0.003, 0.019], [0.003, 0.082], [0, 0.082]], 22); });
   m.use('steel').in(at(can[0] - 0.006, can[1] - 0.018, zt - 0.006), () => m.box(0.018, 0.032, 0.005, 0.0015));
-  line(m, [add(can, [0, 0.003, 0.023]), add(can, [0.004, 0.005, 0.045]), [x + 0.062, y + 0.016, zc + 0.03], [x + 0.053, y - 0.016, zc + 0.01]], 0.0034, 'rubber', 12);
+  leanLine(m, [add(can, [0, 0.003, 0.023]), add(can, [0.004, 0.005, 0.045]), [x + 0.062, y + 0.016, zc + 0.03], [x + 0.053, y - 0.016, zc + 0.01]], 0.0034, 'rubber', 12);
   return { inlet: [x, y, zc + 0.05], outlet };
 }
 
@@ -342,7 +342,7 @@ export const kaido = {
       clamp(m, add(way[e], out, -0.014), out, 0.037, 0.9);
       const nib = add(way[0], [0.006, 0.034, 0.05]);
       m.use('gloss').in(along(nib, [0.2, 1, 0]), () => m.lathe([[0.0085, -0.004], [0.0085, 0.012], [0.007, 0.014]], 12));
-      line(m, [add(nib, [0.001, 0.006, 0]), add(nib, [0.012, 0.034, -0.008]), world([-0.215, 0.07, LONG - 0.03]), world([-CAM - 0.034, 0.05, LONG - 0.045])], 0.0062, 'rubber', 14);
+      leanLine(m, [add(nib, [0.001, 0.006, 0]), add(nib, [0.012, 0.034, -0.008]), world([-0.215, 0.07, LONG - 0.03]), world([-CAM - 0.034, 0.05, LONG - 0.045])], 0.0062, 'rubber', 14);
     }
     if (cold) {
       coneFilter(m, add(mouth, [-0.034, 0, 0]), [-1, 0, 0.06], 0.066, 0.145);
@@ -363,9 +363,9 @@ export const kaido = {
     m.in(at(cooler.cap[0], cooler.cap[1] + 0.004, cooler.cap[2]), () => { m.use('polished').lathe([[0.0245, 0], [0.0245, 0.006], [0.019, 0.0085], [0, 0.0095]], 24); m.in(at(0, 0.0102, 0, 0, 0.7), () => m.sticker('hot', 0.032, 0.016)); });
     const out = world(water), ahead = unit(sub(world([0, 0, 1]), world([0, 0, 0]))), inTop = [cooler.right[0], cooler.right[1] - 0.012, cooler.right[2]];
     for (const p of [inTop, cooler.low]) m.use('polished').in(along(add(p, [0, 0, 0.012]), [0, 0, -1]), () => m.lathe([[0.0185, 0], [0.0185, 0.045]], 18));
-    hose(m, [out, add(out, ahead, 0.045), add(inTop, [0.004, 0.0, -0.075]), add(inTop, [0, 0, -0.012])], 0.0212, { radial: 16, n: 18 });
+    hose(m, [out, add(out, ahead, 0.045), add(inTop, [0.004, 0.0, -0.075]), add(inTop, [0, 0, -0.012])], 0.0212, { radial: 16, n: 18, off: 0.0005 });
     const low = world([0.1, -0.255, LONG + 0.02]);
-    hose(m, [low, add(low, [0.05, -0.02, 0.07]), add(cooler.low, [0.0, 0.02, -0.08]), add(cooler.low, [0, 0, -0.012])], 0.0205, { radial: 12, n: 14, clamps: false });
+    hose(m, [low, add(low, [0.05, -0.02, 0.07]), add(cooler.low, [0.0, 0.02, -0.08]), add(cooler.low, [0, 0, -0.012])], 0.0205, { radial: 12, n: 14, clamps: false, off: 0.0005 });
     clamp(m, add(cooler.low, [0, 0, -0.024]), [0, 0, 1], 0.021, 0.5);
     yield;
 
@@ -373,7 +373,7 @@ export const kaido = {
       // To the intercooler in the nose on the left, back from it on the right, up to the throttle; blow-off valve on the way.
       const o = world(feed.outlet), side = 0.39, y1 = F.pan + 0.17, end = F.front + 0.02;
       const pipe = (pts, r, bend) => { // the far end is out of sight in the nose
-        const way = bent(pts, bend, 0.2), d = sub(way[1], way[0]);
+        const way = bent(pts, bend, 0.26), d = sub(way[1], way[0]);
         m.use('polished').tube(way, r, { radial: 16 });
         coupler(m, add(way[0], unit(d), 0.014), d, r, 0.056);
         return way;
@@ -381,9 +381,9 @@ export const kaido = {
       pipe([add(o, [0, -0.002, 0]), [o[0] + 0.004, o[1] - 0.085, o[2] + 0.01], [side, y1, o[2] + 0.13], [side, y1, end]], 0.0235, 0.06);
       const zx = throttle[2] + 0.072, way = pipe([throttle, [throttle[0] - 0.004, throttle[1], zx], [-side + 0.02, throttle[1] - 0.17, zx + 0.012], [-side, y1, zx + 0.05], [-side, y1, end]], 0.0265, 0.056);
       const p = way.reduce((a, b) => (Math.abs(b[1] - throttle[1] + 0.07) < Math.abs(a[1] - throttle[1] + 0.07) ? b : a)), lift = unit([-0.42, 0.9, 0.12]);
-      blowOff(m, p, lift);
+      blowOff(m, p, lift, { screws: 0 });
       const nib = add(p, lift, 0.112);
-      line(m, [nib, add(nib, lift, 0.014), world([-0.36, 0.062, LONG - 0.06]), world([-0.31, 0.045, LONG - 0.13])], 0.0036, 'rubber', 14);
+      leanLine(m, [nib, add(nib, lift, 0.014), world([-0.36, 0.062, LONG - 0.06]), world([-0.31, 0.045, LONG - 0.13])], 0.0036, 'rubber', 14);
     }
     yield;
 
@@ -395,7 +395,7 @@ export const kaido = {
     m.use('red').in(at(plus[0], plus[1] + 0.004, plus[2]), () => { m.box(0.04, 0.02, 0.05, 0.007); m.in(at(-0.012, 0.0, -0.03), () => m.box(0.018, 0.016, 0.026, 0.005)); });
     // Down the inner wing and back along the leg of the frame to the starter.
     const leg = F.pan + 0.187, xl = F.inner - 0.03;
-    line(m, [add(plus, [-0.012, 0.0, -0.04]), add(plus, [-0.03, -0.004, -0.07]), [xl + 0.012, bb + 0.03, zb - 0.105], [xl + 0.012, leg + 0.04, zb - 0.13], [xl, leg, zb - 0.19], [xl, leg, zb - 0.32], [xl, leg, tz + 0.02], [xl - 0.06, leg + 0.02, tz - 0.06], world([0.14, -0.26, 0.06])], 0.0058, 'red', 34);
+    leanLine(m, [add(plus, [-0.012, 0.0, -0.04]), add(plus, [-0.03, -0.004, -0.07]), [xl + 0.012, bb + 0.03, zb - 0.105], [xl + 0.012, leg + 0.04, zb - 0.13], [xl, leg, zb - 0.19], [xl, leg, zb - 0.32], [xl, leg, tz + 0.02], [xl - 0.06, leg + 0.02, tz - 0.06], world([0.14, -0.26, 0.06])], 0.0058, 'red', 34);
     yield;
 
     // Tanks: coolant on the left shelf in front of the tower, washer water hung in the well on the right.
@@ -408,14 +408,14 @@ export const kaido = {
     const zc = tz + 0.255, dc = 0.105, wc = 0.092, xc = sideX(zc + dc / 2, wc + 0.004);
     let hc = 0;
     const yc = stand(xc, zc, wc, dc, (y) => { hc = Math.min(0.13, F.roof(xc, zc + dc / 2) - y - 0.034); tank(m, wc, hc, dc, { fluid: '#a9c08e', level: 0.5 }); });
-    line(m, [[xc - 0.03, yc + hc - 0.02, zc + dc / 2], [xc - 0.05, yc + hc - 0.01, zc + dc / 2 + 0.03], [F.inner - 0.09, F.top(0.4, F.front - 0.1) - 0.08, F.front - 0.1], [cooler.cap[0] + 0.045, cooler.cap[1] + 0.008, cooler.cap[2] - 0.012], add(cooler.cap, [0.02, 0.003, 0])], 0.0048, 'rubber', 20);
+    leanLine(m, [[xc - 0.03, yc + hc - 0.02, zc + dc / 2], [xc - 0.05, yc + hc - 0.01, zc + dc / 2 + 0.03], [F.inner - 0.09, F.top(0.4, F.front - 0.1) - 0.08, F.front - 0.1], [cooler.cap[0] + 0.045, cooler.cap[1] + 0.008, cooler.cap[2] - 0.012], add(cooler.cap, [0.02, 0.003, 0])], 0.0048, 'rubber', 20);
     const grommet = (p, dir) => m.use('rubber').in(along(p, dir), () => m.lathe([[0.0125, -0.002], [0.012, 0.0025], [0.0065, 0.0045], [0.002, 0.005]], 14));
     const zw = Math.min(tz + 0.3, corner - 0.1 - 0.078), xw = -(F.inner - 0.062), hw = 0.165, yw = F.roof(0.45, zw + 0.06) - 0.05 - hw;
     const xo = F.side(zw - 0.15) - 0.044, yo = F.top(xo, zw - 0.15) - 0.1;
     m.in(at(xw, yw, zw), () => tank(m, 0.098, hw, 0.13, { fluid: '#cfc79f', lid: 'blue', level: 0.62, neck: 0.024 }));
     m.use('zinc').in(at(-F.inner + 0.006, yw + hw * 0.85, zw), () => m.box(0.012, 0.03, 0.05, 0.002));
     m.use('gloss').in(along([xw + 0.02, yw + 0.03, zw - 0.066], [0, 0, -1]), () => m.lathe([[0.016, 0], [0.016, 0.03], [0.008, 0.032], [0, 0.032]], 16));
-    line(m, [[xw + 0.02, yw + 0.03, zw - 0.098], [xw + 0.02, yw + 0.06, zw - 0.12], [-F.inner - 0.012, F.shelf(zw - 0.13) + 0.006, zw - 0.13], [-xo + 0.02, F.shelf(zw - 0.13) + 0.03, zw - 0.14], [-xo, yo, zw - 0.15]], 0.0036, 'rubber', 22);
+    leanLine(m, [[xw + 0.02, yw + 0.03, zw - 0.098], [xw + 0.02, yw + 0.06, zw - 0.12], [-F.inner - 0.012, F.shelf(zw - 0.13) + 0.006, zw - 0.13], [-xo + 0.02, F.shelf(zw - 0.13) + 0.03, zw - 0.14], [-xo, yo, zw - 0.15]], 0.0036, 'rubber', 22);
     grommet([-xo + 0.001, yo, zw - 0.15], [1, 0, 0]);
     // Fuse box behind the right tower, ignition coil on the left one's shelf.
     const zf = tz - 0.215, wf = 0.095, xf = sideX(zf, wf + 0.01);
@@ -434,22 +434,22 @@ export const kaido = {
     bolt(m, strap, [0, 1, 0], 0.0055); bolt(m, ground, [0, 0, 1], 0.0055);
     // Brake booster with its tank, line from the intake, a second small tank for the clutch.
     const xk = 0.415, yk = F.roof(0.41, F.fire + 0.16) - 0.11;
-    booster(m, [xk, yk, F.fire], 0.092);
-    hose(m, [[xk - 0.045, yk + 0.045, F.fire + 0.07], [xk - 0.08, yk + 0.075, F.fire + 0.06], [0.1, y0 + 0.055, F.fire + 0.045], [-0.12, y0 + 0.05, F.fire + 0.05], world(open ? [-HALF - 0.02, 0.0, 0.004] : [-0.292, 0.01, 0.028])], 0.0072, { n: 22, radial: 8 });
+    booster(m, [xk, yk, F.fire], 0.092, { seg: 28, top: knob });
+    hose(m, [[xk - 0.045, yk + 0.045, F.fire + 0.07], [xk - 0.08, yk + 0.075, F.fire + 0.06], [0.1, y0 + 0.055, F.fire + 0.045], [-0.12, y0 + 0.05, F.fire + 0.05], world(open ? [-HALF - 0.02, 0.0, 0.004] : [-0.292, 0.01, 0.028])], 0.0072, { n: 22, radial: 8, off: 0.0003 });
     const jar = [Math.min(xk + 0.15, F.side(F.fire + 0.05) - 0.09), yk + 0.01, F.fire + 0.036];
     m.use('tank', '#e2dcc2').in(at(...jar), () => m.lathe([[0.014, -0.03], [0.021, -0.024], [0.0225, 0], [0.0225, 0.026], [0.019, 0.03]], 20));
     m.use('tank', '#b98a2e').in(at(...jar), () => m.lathe([[0.0227, -0.006], [0.0229, 0.008], [0.0227, 0.009]], 20));
     knob(m, add(jar, [0, 0.028, 0]), [0, 1, 0], 0.022, 'plastic');
     m.use('zinc').in(at(jar[0], jar[1] - 0.012, F.fire + 0.007), () => m.box(0.036, 0.03, 0.014, 0.002));
-    line(m, [add(jar, [0, -0.028, 0]), add(jar, [-0.004, -0.06, 0.002]), add(jar, [-0.014, -0.085, -0.012]), add(jar, [-0.02, -0.09, -0.037])], 0.0045, 'rubber', 10);
+    leanLine(m, [add(jar, [0, -0.028, 0]), add(jar, [-0.004, -0.06, 0.002]), add(jar, [-0.014, -0.085, -0.012]), add(jar, [-0.02, -0.09, -0.037])], 0.0045, 'rubber', 10);
     grommet([jar[0] - 0.02, jar[1] - 0.09, F.fire], [0, 0, 1]);
     yield;
 
     // Firewall: heater hoses, throttle cable, looms along both inner wings, plate.
     const yq = F.top(0, F.fire) - 0.1;
-    for (const k of [0, 1]) hose(m, [[-0.2 - k * 0.05, yq - 0.05, F.fire], [-0.2 - k * 0.05, yq - 0.05, F.fire + 0.028], [-0.16 - k * 0.045, yq - 0.1, F.fire + 0.045], [-0.1 - k * 0.05, yq - 0.2, F.fire + 0.06], [-0.1 - k * 0.05, yq - 0.3, F.fire + 0.09]], 0.0095, { radial: 8, n: 10, clamps: !k });
+    for (const k of [0, 1]) hose(m, [[-0.2 - k * 0.05, yq - 0.05, F.fire], [-0.2 - k * 0.05, yq - 0.05, F.fire + 0.028], [-0.16 - k * 0.045, yq - 0.1, F.fire + 0.045], [-0.1 - k * 0.05, yq - 0.2, F.fire + 0.06], [-0.1 - k * 0.05, yq - 0.3, F.fire + 0.09]], 0.0095, { radial: 8, n: 10, clamps: k ? false : 1, off: 0.0005 });
     const pull = world(breath.cable);
-    line(m, [pull, add(pull, [0.002, 0.004, -0.05]), world([breath.cable[0] + 0.01, HIGH - 0.03, 0.02]), [-0.12, yq - 0.02, F.fire + 0.03], [0.16, yq + 0.0, F.fire + 0.02], [0.24, yq - 0.03, F.fire]], 0.0028, 'gloss', 26);
+    leanLine(m, [pull, add(pull, [0.002, 0.004, -0.05]), world([breath.cable[0] + 0.01, HIGH - 0.03, 0.02]), [-0.12, yq - 0.02, F.fire + 0.03], [0.16, yq + 0.0, F.fire + 0.02], [0.24, yq - 0.03, F.fire]], 0.0028, 'gloss', 26);
     const wire = [[xk + 0.2, -0.06], [0.42, 0.012], [0.26, 0.006], [0.1, -0.004], [-0.06, -0.006], [-0.22, 0.0], [-0.36, 0.004], [-0.46, -0.004]].map(([x, dy]) => [x, yq + dy, F.wall(x, yq + dy) + 0.0125]);
     loom(m, [...wire, [-xf + wf / 2 - 0.01, F.shelf(zf) + 0.045, zf - 0.075]], 0.0085, 22);
     // Out of the inner wing in front of each tower, along it and through the front frame.
@@ -471,7 +471,7 @@ export const kaido = {
 
       m.use('body').in(at(F.inner - 0.042, F.pan + 0.13, (F.fire + F.front) / 2), () => m.box(0.08, 0.1, F.front - F.fire - 0.004, 0.012));
       m.use('blackSteel').in(at(0.29, F.pan + 0.17, z0 + 0.27, 0, 0, 0.28), () => m.box(0.34, 0.03, 0.07, 0.006));
-      m.use('rubber').in(at(0.4, F.pan + 0.185, z0 + 0.27), () => m.lathe([[0.034, 0], [0.034, 0.01], [0.026, 0.016], [0.026, 0.026], [0.034, 0.032], [0.034, 0.042], [0, 0.043]], 16));
+      m.use('rubber').in(at(0.4, F.pan + 0.185, z0 + 0.27), () => m.lathe([[0.034, 0], [0.034, 0.042], [0, 0.043]], 16));
       bolt(m, [0.4, F.pan + 0.228, z0 + 0.27], [0, 1, 0], 0.0095);
     });
     m.use('blackSteel').tube(bent([[-F.inner - 0.01, F.pan + 0.205, tz + 0.2], [-F.inner + 0.1, F.pan + 0.205, tz + 0.34], [F.inner - 0.1, F.pan + 0.205, tz + 0.34], [F.inner + 0.01, F.pan + 0.205, tz + 0.2]], 0.06), 0.0105, { radial: 10 });

@@ -166,14 +166,14 @@ export function retroCabin({ B, seat, gauge, faceW, faceH, wide, uv, surface, gl
 
   // --- instrument box: a wedge with a thin sewn brow, the dials deep inside, a grey pod with switches on both sides ---
   const on = (g) => g.applyMatrix4(gauge.matrix), h = faceH / 2;
-  const brow = [[-0.0575, h + 0.0245], [-0.0595, h + 0.0205], [-0.0575, h + 0.0165], [-0.052, h + 0.0145], [0, h + 0.009], [0.06, h + 0.004], [0.16, -0.01], [0.17, h - 0.03], [0.1, h + 0.018], [0.03, h + 0.0335], [-0.03, h + 0.0325], [-0.051, h + 0.0285]];
+  const brow = [[-0.0575, h + 0.0245], [-0.0595, h + 0.0205], [-0.0575, h + 0.0165], [-0.052, h + 0.0145], [0, h + 0.009], [0.05, h + 0.005], [0.127, -0.01], [0.137, h - 0.03], [0.067, h + 0.0255], [0.03, h + 0.0335], [-0.03, h + 0.0325], [-0.051, h + 0.0285]];
   const ends = [0, 0.002, 0.006, 0.012, 0.022, 0.12, 0.238], across = [...ends.slice(0, -1).map((d) => HW - d), 0, ...ends.slice(0, -1).reverse().map((d) => d - HW)];
   const corner = (x) => 1 - Math.sqrt(1 - (1 - Math.min(1, (HW - Math.abs(x)) / 0.022)) ** 2); // rounded shoulders
   B.dash.add(uv(on(loftRings(across.length, brow.length, (i, j) => { const [z, y] = brow[j], c = corner(across[i]) * (y > h + 0.016 || z > 0.09 ? 1 : 0); return [across[i], y - 0.016 * c, z + (z < 0 ? 0.007 : 0) * c]; }))));
   B.seam.add(on(seamLine([...line(4, (t) => [HW - 0.03, h + 0.0345, 0.022 - 0.045 * t]), ...line(2, (t) => [HW - 0.031 - 0.005 * t, h + 0.0335, -0.03 - 0.004 * t]), ...line(50, (t) => [(HW - 0.042) * (1 - 2 * t), h + 0.0325, -0.0355]),
     ...line(2, (t) => [0.036 + 0.005 * t - HW, h + 0.0335, -0.034 + 0.004 * t]), ...line(4, (t) => [0.03 - HW, h + 0.0345, -0.023 + 0.045 * t])], () => V(0, 1, -0.12), { twin: true, width: 0.0125, lift: 0.0014 })));
   for (const s of [1, -1]) {
-    const cheek = [[0.12, -h - 0.02], [0.12, h + 0.012], [-0.05, h + 0.018], [-0.0525, h + 0.014], [-0.022, -h - 0.012], [-0.016, -h - 0.02]];
+    const cheek = [[0.087, -h - 0.02], [0.087, h + 0.012], [-0.05, h + 0.018], [-0.0525, h + 0.014], [-0.022, -h - 0.012], [-0.016, -h - 0.02]];
     B.dash.add(uv(on(proSweep(2, cheek.length, (i, j) => [s * (HW - 0.002 - 0.008 * i), cheek[j][1], cheek[j][0]]))));
     // Pod: a plate with a bevel in a dark joint.
     const px = s * (faceW / 2 + 0.0485), pw = 0.0855, ph = faceH + 0.024;
@@ -320,7 +320,7 @@ export function retroCabin({ B, seat, gauge, faceW, faceH, wide, uv, surface, gl
     B.panel.add(uv(face(rows.slice(0, 5), zB, zF, 0, 8)));
     B.dash.add(uv(face(rows.slice(4), zB, zF, 0, 10)));
     // Cloth, a little padded, sewn along its middle, with a bright strip above and below.
-    const za = zB + 0.04, zb = zF - 0.05, puff = (q, z) => 0.0035 * Math.min(1, Math.min(q - 0.64, 0.88 - q) / 0.02, Math.min(z - za, zb - z) / 0.01) ** 0.5;
+    const za = zB + 0.04, zb = zF - 0.05, puff = (q, z) => 0.0035 * Math.min(1, Math.min(q - 0.64, 0.88 - q) / 0.02, Math.max(0, Math.min(z - za, zb - z)) / 0.01) ** 0.5;
     B.cloth.add(uv(surface(16, 10, (u, v, o) => { const e = (t, k) => (t < 1 / k ? 0.08 * t * k : t > 1 - 1 / k ? 1 - 0.08 * (1 - t) * k : 0.08 + 0.84 * (t - 1 / k) / (1 - 2 / k)), q = 0.64 + 0.24 * e(v, 10), z = za + (zb - za) * e(u, 16); o.set(x(q, z, 0.0004 + puff(q, z)), y(q), z); }, (m) => m.x * s < 0)));
     B.seam.add(seamLine(line(60, (t) => { const z = za + 0.01 + (zb - za - 0.02) * t; return [x(0.93, z, 0.0004), y(0.932), z]; }), () => V(-s, 0.5, 0), { width: 0.005 }));
     for (const q of [0.8895, 0.6305]) B.metal.add(proSweep(2, 4, (i, k) => { const z = i ? zb : za; return [x(q, z, [0, 0.0028, 0.0028, 0][k]), y(q) + [0.0022, 0.0014, -0.0014, -0.0022][k], z]; }));

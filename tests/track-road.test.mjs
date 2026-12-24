@@ -1,14 +1,16 @@
 // Road state of a track: dry answers as before, damp and wet road, fixed puddles; and every reader of
 // surface names knows the two new ones.
+import './helpers/three.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ALL_TRACKS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { SURFACES } from '../js/physics/specs.js';
-import { isPaved } from '../js/world/road.js';
 import { packFrame, applyFrame, FRAME_SIZE } from '../js/physics/frame.js';
 import { createCar } from '../js/physics/state.js';
 import { CAR_SPECS } from '../js/physics/specs.js';
+
+const { isPaved } = await import('../js/world/road.js');
 
 const tracks = new Map(ALL_TRACKS.map((d) => [d.id, buildTrack(d)]));
 

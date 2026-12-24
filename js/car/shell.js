@@ -16,7 +16,6 @@
 import * as THREE from 'three';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-export const step01 = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 /** Monotone cubic curve through [x, y] pairs with ascending x; constant beyond the ends. */
 export function profile(pts) {
@@ -38,7 +37,7 @@ export function profile(pts) {
  * The same curve with its bends rounded over about `pitch` metres, so that the curvature has no steps either: paint shows
  * them as kinks in every reflection. Goes straight on beyond the ends for one pitch, then level.
  */
-export function smoothProfile(pts, pitch) {
+function smoothProfile(pts, pitch) {
   const n = pts.length, f = profile(pts), a = pts[0], b = pts[n - 1], ka = (pts[1][1] - a[1]) / (pts[1][0] - a[0]), kb = (b[1] - pts[n - 2][1]) / (b[0] - pts[n - 2][0]);
   const x0 = a[0] - pitch, N = Math.ceil((b[0] - a[0]) / pitch) + 2, c = new Float64Array(N + 3);
   for (let i = 0; i < N + 3; i++) { const x = x0 + (i - 1) * pitch; c[i] = x < a[0] ? a[1] + ka * (x - a[0]) : x > b[0] ? b[1] + kb * (x - b[0]) : f(x); }
@@ -253,7 +252,7 @@ function mendNormal(pos, nrm, ix, v) {
 
 /** Collects triangles for one material. */
 export class Bucket {
-  constructor() { this.p = []; this.n = []; this.uv = []; this.i = []; }
+  constructor() { this.p = []; this.n = []; this.uv = []; this.i = []; this.twins = []; }
   get size() { return this.p.length / 3; }
   vert(x, y, z, nx, ny, nz, u, v) { this.p.push(x, y, z); this.n.push(nx, ny, nz); this.uv.push(u, v); return this.size - 1; }
   quad(a, b, c, d) { this.i.push(a, b, c, a, c, d); }
@@ -262,6 +261,7 @@ export class Bucket {
     // Straight from the arrays: a car sends some 200000 vertices through here.
     const pos = g.attributes.position.array, nrm = g.attributes.normal.array, uv = g.attributes.uv?.array, ix = g.index?.array, n = ix ? ix.length : pos.length / 3, { p, n: N, uv: U, i: I } = this;
     mendNormals(pos, nrm, ix);
+    if (mirror) this.twins.push(p.length / 3, pos.length / 3);
     for (const k of mirror ? [1, -1] : [1]) {
       const base = p.length / 3, one = k > 0 ? 1 : 2, two = 3 - one;
       for (let j = 0, q = p.length; j < pos.length; j += 3) { p[q++] = pos[j] * k; p[q++] = pos[j + 1]; p[q++] = pos[j + 2]; }
@@ -280,6 +280,7 @@ export class Bucket {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setIndex(this.i);
+    g.userData.twins = this.twins; // [first vertex, vertices] of every left half; its right one follows (js/car/coarse.js)
     return g;
   }
 }

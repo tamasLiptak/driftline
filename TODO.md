@@ -10,3 +10,12 @@ Ideas for later.
 - Next car: a wide modern sports coupe in deep metallic green. Tall twin grille, slim angular lamps with bright daytime
   lines, long bonnet, carbon splitter, skirts and mirrors, black multi-spoke wheels (user, 2026-12-23). The reference picture
   is kept locally in `dev/photos/reference/next-coupe/` (ignored by git). Own name, own badge and own grille shape.
+- Small open points of the car work (2026-12-24), none of them stops the game:
+  - Last look at the other players' cars on the graphics card: holes or jumps at 50 m and 160 m, frame time with 7 others.
+  - Garage: leave the parts page, change the car or start a race while the engine is still being made ready (tested in Node only, not in the game).
+  - Kaido and Raijin: when the hands change their grip, a glove dips about 25 mm into the dash for a moment.
+  - Raijin: a strip of body colour shows between the dash and the foot of the windscreen, seen from outside.
+  - Kaido: black plastic parts do not get dirty, a faint dashed line on the crest of the duck tail.
+  - Brawler: tiny dark tip at the corner of the scoop, tiny curl of the bumper gap at the corner of the bonnet.
+  - Dark triangles at the sleeve cuff while the hand brake is pulled; the driver is faint at night in the chase camera.
+  - A near car of another player makes about 3 KB of garbage per frame, most of it in the driver files.

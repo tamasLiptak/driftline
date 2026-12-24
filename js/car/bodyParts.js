@@ -14,7 +14,7 @@ export function exhaust(chrome, dark, x, y, z, r) {
 }
 
 /** Atlas rect [x, y, w, h] in px to a UV at (u, v) inside it, v = 0 at the bottom. */
-export const rectUv = (r, u, v) => [(r[0] + r[2] * u) / ATLAS.w, 1 - (r[1] + r[3] * (1 - v)) / ATLAS.h];
+const rectUv = (r, u, v) => [(r[0] + r[2] * u) / ATLAS.w, 1 - (r[1] + r[3] * (1 - v)) / ATLAS.h];
 
 /** Sticker on both flanks between z0 > z1 and y0 < y1, mapped to atlas rect `r`; the right copy is flipped so text reads. */
 export function decal(paint, body, z0, z1, y0, y1, r) {
@@ -57,7 +57,7 @@ export function plainUv(g, body) {
 }
 
 /** UV rect [u0, v0, u1, v1] of a cell of the sticker sheet (ART.proSheet). */
-export function proCell(name) {
+function proCell(name) {
   const [x, y, w, h] = ART.proSheet.cells[name], S = 1024;
   return [x / S, 1 - (y + h) / S, (x + w) / S, 1 - y / S];
 }

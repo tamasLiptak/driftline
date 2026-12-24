@@ -13,7 +13,7 @@ A car change is judged by pictures from fixed cameras, against a reference, one 
 Pictures from a new angle each time, judged from memory, hide mistakes and show progress that is not there.
 
 **Not this skill:** how a car drives (`vehicle-physics`), scene light, sky and post effects
-(`threejs-materials-lighting`), the steering hands (`hands.js`).
+(`threejs-materials-lighting`), the arms and hands (`arm.js`, `driverHands.js`, `steeringHands.js`).
 
 ## The round
 
@@ -65,11 +65,14 @@ the plan outline: 0 at the middle of the nose, `body.outline.length` at the midd
 | Materials of the outside | `js/car/model.js` | `mats` in `buildModel` |
 | Engine bay, engines | `js/car/engineBay.js`, `js/car/engines/<car>.js` | `ENGINES[id]`: `build`, `accent`, `wideCore`, `slam`; pipes, turbo and heat shields for all engines in `engines/parts.js` |
 | Panel gaps, vents, livery, lamp pictures | `js/car/paint.js` | `drawPaint` (one map per car), `ART` |
-| Metallic paint, opening under the glass | `js/car/carPaint.js` | `createCarPaint`, used by cars with a `reliefTexture` (all three: needs `GAPS[id]` in `paint.js`); `userData.setColor`, `userData.open(box)` |
+| Metallic paint, opening under the glass | `js/car/carPaint.js` | `createCarPaint`, used by every car, needs `GAPS[id]` in `paint.js`; `userData.setColor`, `userData.open(box)` |
 | Dash, console, doors, steering wheel | `js/car/cockpit.js`, `cockpitGt.js`, `cockpitRetro.js`, `cockpitMuscle.js` | `STYLE[id].cabin`: `gt` (Raijin), `retro` (Kaido), `muscle` (Brawler). Shared vents, pedals, boots, door skins: `cockpitParts.js` |
 | Seats, bench, shelf, belts | `js/car/seats.js`, `interior()` in `model.js` | `sportCabin` with a look from `LOOKS` (`sport`, `retro`, `muscle`), chosen in `CABIN[id].seats`; needs `DESIGNS[id].floor` and `consoleH` |
+| Roof, pillars, window openings | `js/car/glasshouse.js` | `DESIGNS[id].cabin`: `openings` (screen, rear, side), `post`, `ditch`; `buildGlasshouse` makes glass, seals, mouldings and roof from it |
+| Cabin surfaces | `js/car/interiorTextures.js`, `cabinMaterial.js`, `cabinShade.js` | `cabinSurface(light, kind)`: leather, suede, cloth, carpet and more in one program; the shade is baked into the vertices |
+| Mirrors | `js/car/mirrors.js` | Pictures behind the car on High and Ultra; the glass is `mirrorGlass` |
 | Solids from a formula | `js/car/solids.js` | `proSweep` (rings that are roughly convex), `loftRings` (hollow rings such as seat padding), `proGrid` |
-| Rims, tires, brakes | `js/car/wheels.js` | `STYLE[id]` (`forged`, `brake: 'sport'`), `WHEEL_PRESETS` (shared by all cars), `rimGeometry` |
+| Rims, tires, brakes | `js/car/wheels.js` | `STYLE[id]` (`brake: <carId>` picks a row of `BRAKES`), `WHEEL_PRESETS` (shared by all cars), `rimGeometry` |
 | Ride height, wheel offset, camber | `js/car/stance.js` | `STANCE[id]` |
 | Switching lamps, garage look, light sources | `js/car/carView.js` | `LAMPS[id]`, `update` (brake), `setHeadlights`, `setLook` |
 | Paint colours | `js/car/build.js` | `PAINTS`: saves store the index, new ones go at the end |
@@ -110,8 +113,9 @@ cars have lamps of this kind; a new car gets `cuts` and the lamp function closes
 - Everything is made in code. The reference gives proportion, depth and mood. Badge, grille emblem, model name,
   lettering and the exact outline of a real car stay out, and reference pictures are never committed
   (`dev/photos/` is ignored by git).
-- One car is about 60 to 65 meshes and 170k to 230k triangles with its full cabin. A room or a ghost puts more cars on screen, so new parts go into
-  an existing bucket. A new bucket is a new draw call per car: only for a material that does not exist yet.
+- One car is 67 to 73 meshes and 260k to 302k triangles with its full cabin (count of `dev/photos.mjs`); the limit is 320k, 90k for an open
+  engine bay, 200k for another player's car near by and 60k far away. Building one car takes at most 62 ms (median, quiet computer).
+  A room or a ghost puts more cars on screen, so new parts go into an existing bucket. A new bucket is a new draw call per car: only for a material that does not exist yet.
 - No `transmission` on any material (it renders the scene a second time). No new light sources per car.
 - New colour or livery must repaint in place (`setPaint`): draw baked shading inside `drawPaint`, after the base
   colour and before the gaps.
@@ -131,7 +135,11 @@ cars have lamps of this kind; a new car gets `cuts` and the lamp function closes
 | Livery text is mirrored | The paint map is shared by both sides. Text goes into `ATLAS_DECALS` through `decal()` |
 | Lamps glow by day | `emissiveMap` is the same bright picture as `map`: give the lit part its own map |
 | Padding or a boot looks torn, with black triangles | `proSweep` turns each triangle away from the middle of its ring, which is wrong for hollow rings: use `loftRings` |
-| Body colour shows through the windows instead of the cabin | The skin runs under the glass. The player's car leaves it out with `paint.userData.open(seat.open)`. Remote cars have no dash, so their skin stays closed |
+| Body colour shows through the windows instead of the cabin | The skin runs under the glass. The player's car leaves it out with `paint.userData.open(seat.open)`. Remote cars do the same; the body lining stands in for the door cards |
+| The whole picture is black, with one car or from one side only | A normal of length zero (a ring that shrinks to a point, `along` with a direction that is not a unit vector) gives NaN, and bloom spreads it. `mendNormals` repairs buckets, `tests/normals.test.mjs` finds the part |
+| A hole in the skin beside a new part | `openTop` cuts everything that is in the bucket already: cut first, then add the part that covers the opening |
+| A short stop at the first sight of something | A program built during the run. Compare `DRIFTLINE.renderer.info.programs` before and after a drive, then draw the thing once in the warm-up |
+| Parts vanish and no test notices | Add the part to the list of places of its car (`tests/brawler-body.test.mjs`, `tests/cabin.test.mjs`, `tests/engine-bay.test.mjs`): a ray from outside must meet the right bucket |
 | Rim change shows on the other cars | `WHEEL_PRESETS` are shared. Only `STYLE[id]` belongs to one car |
 
 ## Proof
@@ -140,9 +148,16 @@ cars have lamps of this kind; a new car gets `cuts` and the lamp function closes
 2. The mesh and triangle count printed by `dev/photos.mjs`, before and after.
    `tests/lamps.test.mjs` counts the open edges of the skin: a crack beside an opening fails it.
 3. Frame time before and after in the same visible browser window at 1920x1080:
-   `dev/view.html?car=<carId>`, then `await VIEW.frames(300)`. Budget: median and p95 at most 7 ms on the RTX 4060.
-   Report the difference. A hidden window gives wrong numbers.
+   `dev/view.html?car=<carId>`, then `await VIEW.frames(300)`. Budget per tier: see `CLAUDE.md`.
+   Report the difference. A hidden window or a second program on the graphics card gives wrong numbers.
 4. In the game: garage with another paint, livery off and another rim, then the cockpit view.
+
+## A whole car
+
+One car is three jobs with their own files, which can run side by side: body (`body<Car>.js`, lamps, paint), engine bay
+(`engines/<car>.js`) and cabin (`cockpit<Style>.js`, seats). Two things come first, because all three build on them: the window
+openings in `DESIGNS[id].cabin` and the names of the body parts in `BODY_PARTS`. Afterwards somebody who has not seen the work checks
+the car from all sides, in every variant, at night, in rain and while driving, and breaks parts in a copy to see whether a test notices.
 
 A new car needs an entry for its id in every file that `grep -rl raijinGt js tests dev` lists. Its design note
 goes to `docs/superpowers/specs/`, like `2026-12-19-raijin-gt-design.md`, and it needs the user's yes first.

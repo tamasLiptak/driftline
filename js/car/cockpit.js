@@ -78,7 +78,7 @@ export function createCockpit(seat, spec) {
   const glassMat = mat(THREE.MeshStandardMaterial, { color: '#0b0d10', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.6, depthWrite: false });
   const gauge = new THREE.Group();
   const deep = style.cabin === 'muscle'; // the dials of the Brawler look up at the eye out of their barrels
-  gauge.position.set(seat.wheel.x, seat.dashTop - (deep ? 0.0475 : 0.03), seat.dashRear - 0.02);
+  gauge.position.set(seat.wheel.x, seat.dashTop - (deep ? 0.053 : 0.036), seat.dashRear - 0.02);
   gauge.rotation.x = deep ? 0.16 : -0.24;
   const faceH = FACE_W * GAUGE_H / GAUGE_W;
   gauge.add(dial.group);
@@ -393,10 +393,12 @@ function buildCabinTrim(seat, style, light, { openings, gauge, mount, layout, su
   }
   // Steering column: the boss of the wheel and a shroud that runs into the dash.
   const onMount = (g) => g.applyMatrix4(mount.matrix);
-  B.dark.add(onMount(new THREE.CylinderGeometry(0.031, 0.036, 0.034, 28).rotateX(Math.PI / 2).translate(0, 0, DISH + 0.03)));
+  // Slim up to the shroud, so that it does not stand before the numbers of the dials. The wheel of the Brawler is flatter, its column longer.
+  const from = style.cabin === 'muscle' ? 0.037 : DISH + 0.013, to = DISH + 0.08;
+  B.dark.add(onMount(new THREE.CylinderGeometry(0.024, 0.027, to - from, 28).rotateX(Math.PI / 2).translate(0, 0, (from + to) / 2)));
   B.panel.add(uv(onMount(proSweep(9, 24, (i, j) => {
     const t = i / 8, a = j / 24 * Math.PI * 2, e = Math.sqrt(Math.min(1, t * 7)), c = Math.cos(a), s = Math.sin(a);
-    return [Math.sign(c) * Math.abs(c) ** 0.7 * (0.03 + 0.018 * e), Math.sign(s) * Math.abs(s) ** 0.7 * (0.028 + 0.012 * e) - 0.012 * t, DISH + 0.042 + 0.13 * t];
+    return [Math.sign(c) * Math.abs(c) ** 0.7 * (0.03 + 0.018 * e), Math.sign(s) * Math.abs(s) ** 0.7 * (0.028 + 0.012 * e) - 0.012 * t, DISH + 0.075 + 0.1 * t];
   }))));
 
   // Rear-view mirror: a slim shell on a stalk from the header, its glass set into a narrow edge and turned to the driver.

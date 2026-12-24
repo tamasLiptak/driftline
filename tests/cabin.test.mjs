@@ -29,6 +29,7 @@ const { mirrorsSurroundings } = await import('../js/car/carCube.js');
 const { DESIGNS } = await import('../js/car/designs.js');
 const { CAR_SPECS } = await import('../js/physics/specs.js');
 const { defaultBuild, PAINTS } = await import('../js/car/build.js');
+const { WHEEL_RATIO } = await import('../js/car/steeringHands.js');
 
 const IDS = ['raijinGt', 'kaido86', 'brawlerV8'];
 const cars = Object.fromEntries(IDS.map((id) => {
@@ -87,6 +88,36 @@ test('the hands still find the same rim: radius 0.17 m, tube 0.0175 m', () => {
     assert.ok(Math.abs(max.x - 0.1875) < 0.004, `${id}: ${max.x}`);
     assert.ok(Math.abs(max.z - 0.0175) < 0.003 && Math.abs(min.z + 0.0175) < 0.003, `${id}: ${min.z} ${max.z}`);
   }
+});
+
+test('the steering wheel turns free of the dash: 15 mm of air at every angle, however hard it shakes', () => {
+  const HUB = 0.037, SHAKE = 0.003, STEP = 0.002, R = 0.21, NEAR = 0.03, box = new THREE.Box3(new THREE.Vector3(-R, -R, -0.03), new THREE.Vector3(R, R, 0.12)); // m: the boss on its column; most of driverMotion.js
+  const bad = [];
+  for (const id of IDS) {
+    const { meshes } = cars[id], spin = meshes.find((m) => m.name === 'wheel rim').parent, toMount = spin.parent.matrixWorld.clone().invert();
+    // The wheel turns by more than half a turn to both sides, so whatever stands at the same distance from its axis meets: angles need no steps.
+    assert.ok(CAR_SPECS[id].maxSteer * WHEEL_RATIO > Math.PI, id);
+    const turning = new Map(), still = new Map(), tri = [0, 0, 0].map(() => new THREE.Vector3()), around = new THREE.Box3(), p = new THREE.Vector3();
+    for (const m of meshes) {
+      if (m.isSkinnedMesh) continue; // the arms
+      const { attributes: { position: a }, index } = m.geometry, M = toMount.clone().multiply(m.matrixWorld), cells = m.parent === spin ? turning : still, all = a.clone().applyMatrix4(M);
+      for (let t = 0; t < (index ?? a).count; t += 3) {
+        for (const k of [0, 1, 2]) tri[k].fromBufferAttribute(all, index ? index.getX(t + k) : t + k);
+        if (!around.setFromPoints(tri).intersectsBox(box)) continue;
+        const [A, B, C] = tri, n = Math.ceil(Math.max(A.distanceTo(B), B.distanceTo(C), C.distanceTo(A)) / STEP) || 1;
+        for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) {
+          p.copy(A).multiplyScalar(1 - (i + j) / n).addScaledVector(B, i / n).addScaledVector(C, j / n);
+          const r = Math.hypot(p.x, p.y);
+          if (r > HUB && r < R && p.z > box.min.z && p.z < box.max.z) cells.set(Math.round(r * 1000) * 1000 + Math.round(p.z * 1000) + 500, [r, p.z, m.name]);
+        }
+      }
+    }
+    let least = [NEAR];
+    const others = [...still.values()], Q = Float64Array.from(others, (c) => c[0]), W = Float64Array.from(others, (c) => c[1]);
+    for (const [r, z, name] of turning.values()) for (let i = 0; i < Q.length; i++) if ((r - Q[i]) ** 2 + (z - W[i]) ** 2 < least[0] ** 2) least = [Math.hypot(r - Q[i], z - W[i]), name, others[i][2] || 'a dial or a print', r];
+    if (least[0] - SHAKE < 0.015) bad.push(`${id}: ${((least[0] - SHAKE) * 1000).toFixed(1)} mm between ${least[1]} and ${least[2]}, ${(least[3] * 1000).toFixed(0)} mm from the axis`);
+  }
+  assert.equal(bad.length, 0, bad.join('; '));
 });
 
 test('still parts carry baked shade: the foot well is darker than the top of the dash', () => {
@@ -370,8 +401,8 @@ test('the four dials of the Brawler lie in a row and open to the eye: no rim, br
  */
 const PLACES = [
   ...[0.43, 0.33, 0.235].map((x) => [`pedal at ${x}`, [0, -0.3, 1], ['F', x, 0.13, 0.336], 'metal']),
-  ['lower spoke', 'eye', ['D', 0.354, -0.163, -0.016], 'wheel spoke'], ['left spoke', 'eye', ['D', 0.402, -0.097, -0.037], 'wheel spoke'], ['right spoke', 'eye', ['D', 0.278, -0.097, -0.037], 'wheel spoke'],
-  ['face of the revs', 'eye', ['D', 0.41, -0.064, -0.023], '', 'x1000 rpm'], ['face of the speed', 'eye', ['D', 0.27, -0.034, -0.018], '', 'km/h'],
+  ['lower spoke', 'eye', ['D', 0.354, -0.147, -0.061], 'wheel spoke'], ['left spoke', 'eye', ['D', 0.402, -0.095, -0.082], 'wheel spoke'], ['right spoke', 'eye', ['D', 0.278, -0.095, -0.082], 'wheel spoke'],
+  ['face of the revs', 'eye', ['D', 0.41, -0.069, -0.023], '', 'x1000 rpm'], ['face of the speed', 'eye', ['D', 0.27, -0.04, -0.018], '', 'km/h'],
   ['oil dial', 'eye', ['D', 0.552, -0.009, -0.053], '', 'OIL'], ['water dial', 'eye', ['D', 0.128, -0.009, -0.053], '', 'WATER'],
   ['screen, its page', [0, 0, 1], ['D', 0.022, -0.146, -0.013], '', [0, 0, 248, 116]], ['screen, its middle', [0, 0, 1], ['D', 0.032, -0.183, -0.015], '', 'ANGLE'],
   ['left knob of the screen', [0, 0, 1], ['D', 0.079, -0.159, -0.016], 'metal'], ['right knob of the screen', [0, 0, 1], ['D', -0.075, -0.159, -0.044], 'metal'],

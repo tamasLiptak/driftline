@@ -3,7 +3,7 @@
 // pipes. Laid out from the bay (frame of js/car/engineBay.js), so it moves with the shape of the car.
 import {
   add, airBox, airPipe, along, at, battery, belt, bent, blowOff, bolt, bolts, booster, bottle, braided, cap, coneFilter, fuseBox, heatTint, hose,
-  line, loom, mix, pad, plug, pulley, radiator, rounded, screw, shieldWall, snail, strutBrace, sub,
+  leanLine, loom, mix, pad, plug, pulley, radiator, rounded, screw, shieldWall, snail, strutBrace, sub,
 } from './parts.js';
 import * as THREE from 'three';
 
@@ -66,7 +66,7 @@ function front(m) {
   wheels.forEach(([x, y, r], i) => pulley(m, [x, y, zb], [0, 0, 1], r, 0.022, i === 1 ? 'machined' : i === 3 ? 'blackSteel' : 'steel'));
   belt(m, wheels, zb, 0.02);
   m.use('cast').in(along([-0.172, -0.19, zb - 0.135], [0, 0, 1]), () => m.lathe([[0.04, 0], [0.058, 0.008], [0.062, 0.02], [0.062, 0.05], [0.066, 0.052], [0.066, 0.06], [0.062, 0.062], [0.062, 0.095], [0.05, 0.11], [0.02, 0.114], [0.02, 0.124]], 26));
-  for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283; m.use('shade').in(at(-0.172 + Math.cos(a) * 0.047, -0.19 + Math.sin(a) * 0.047, zb - 0.0275, 0, 0, a), () => m.box(0.016, 0.006, 0.006, 0.001)); }
+  for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283; m.use('shade').in(at(-0.172 + Math.cos(a) * 0.047, -0.19 + Math.sin(a) * 0.047, zb - 0.0305, Math.PI / 2, 0, a), () => m.plate([[-0.008, -0.003], [0.008, -0.003], [0.008, 0.003], [-0.008, 0.003]], 0.006, { b: 0.001 })); }
   m.use('castDark').in(along([0.165, -0.2, zb - 0.11], [0, 0, 1]), () => m.lathe([[0, 0], [0.036, 0], [0.042, 0.01], [0.042, 0.07], [0.03, 0.084], [0.018, 0.086], [0.018, 0.1]], 22));
 }
 
@@ -84,8 +84,8 @@ function intakeSide(m) {
     const lo = [-0.214, -0.028, z], hi = [-0.236, 0.016, z];
     m.in(along(lo, sub(hi, lo)), () => { m.use('machined').lathe([[0.012, -0.004], [0.012, 0.006], [0.008, 0.007]], 12); m.use('blue').lathe([[0.0075, 0.006], [0.0075, 0.03], [0.0055, 0.031], [0.0055, 0.04]], 12); });
     plug(m, [-0.217, -0.003, z], [0.75, 0.6, 0], 0.62);
-    line(m, [[-0.198, 0.014, z], [-0.194, 0.024, z + 0.008], [-0.198, 0.024, z + 0.026]], 0.0022, 'gloss', 5);
-    if (i % 2) line(m, [[px + 0.02, py + r - 0.002, z + 0.03], [px + 0.045, py + r + 0.012, z + 0.03], [px + 0.09, 0.03, z + 0.02], [px + 0.12, -0.02, z + 0.03]], 0.0026, 'accent', 10);
+    leanLine(m, [[-0.198, 0.014, z], [-0.194, 0.024, z + 0.008], [-0.198, 0.024, z + 0.026]], 0.0022, 'gloss', 5);
+    if (i % 2) leanLine(m, [[px + 0.02, py + r - 0.002, z + 0.03], [px + 0.045, py + r + 0.012, z + 0.03], [px + 0.09, 0.03, z + 0.02], [px + 0.12, -0.02, z + 0.03]], 0.0026, 'accent', 10);
   });
   loom(m, [[-0.2, 0.012, 0.0], [-0.199, 0.026, 0.06], [-0.199, 0.026, 0.3], [-0.199, 0.026, LONG - 0.05]], 0.0055, 20);
   m.use('red').tube([[-0.24, 0.024, 0.026], [-0.24, 0.024, LONG - 0.028]], 0.0112, { radial: 14, caps: true });
@@ -100,7 +100,7 @@ function intakeSide(m) {
   });
   for (let k = 0; k < 4; k++) { const a = (k + 0.5) / 4 * 6.283; bolt(m, [px + Math.cos(a) * 0.05, py + Math.sin(a) * 0.05, LONG - 0.018], [0, 0, 1], 0.0055); }
   m.use('zinc').in(along([px + 0.04, py + 0.004, LONG], [1, 0, 0]), () => m.lathe([[0.007, 0], [0.007, 0.012], [0.023, 0.012], [0.0225, 0.015], [0.0195, 0.0165], [0.0225, 0.018], [0.023, 0.021], [0.006, 0.022], [0, 0.022]], 22));
-  line(m, [[px + 0.057, py + 0.026, LONG], [px + 0.057, py + 0.034, LONG - 0.06], [px + 0.07, 0.06, 0.28], [px + 0.04, 0.05, 0.06], [px + 0.06, 0.02, -0.05]], 0.0026, 'gloss', 18);
+  leanLine(m, [[px + 0.057, py + 0.026, LONG], [px + 0.057, py + 0.034, LONG - 0.06], [px + 0.07, 0.06, 0.28], [px + 0.04, 0.05, 0.06], [px + 0.06, 0.02, -0.05]], 0.0026, 'gloss', 18);
   m.use('plastic').in(at(px - 0.052, py, LONG), () => m.box(0.026, 0.034, 0.03, 0.004)); plug(m, [px - 0.06, py + 0.012, LONG], [-0.4, 1, 0], 0.8);
   // Idle valve on the plenum.
   m.use('blackSteel').in(along([px + 0.005, py + r + 0.012, 0.19], [0, 0, 1]), () => m.lathe([[0, 0], [0.015, 0.001], [0.016, 0.006], [0.016, 0.05], [0.012, 0.054], [0.012, 0.066], [0, 0.067]], 18));
@@ -128,7 +128,7 @@ function headers(m) {
   for (const z of [z0 + 0.045, z0 + 0.19, z1 - 0.19, z1 - 0.045]) bolt(m, [0.226, -0.0095, z], [0.25, 1, 0], 0.0072);
   // Oxygen sensor.
   m.use('steel').in(along([0.302, -0.12, 0.2], [1, 0.25, 0]), () => m.lathe([[0.011, -0.004], [0.011, 0.01], [0.007, 0.012], [0.007, 0.034], [0.004, 0.036], [0, 0.036]], 12));
-  line(m, [[0.335, -0.11, 0.2], [0.36, -0.1, 0.18], [0.36, -0.12, 0.08], [0.3, -0.06, -0.02]], 0.0032, 'rubber', 12);
+  leanLine(m, [[0.335, -0.11, 0.2], [0.36, -0.1, 0.18], [0.36, -0.12, 0.08], [0.3, -0.06, -0.02]], 0.0032, 'rubber', 12);
 }
 
 /** Turbo with its manifold. @returns { inlet, outlet } in local space: the mouth of the compressor (to the front) and the end of its channel (down) */
@@ -150,19 +150,19 @@ function turbo(m) {
   // Bearing housing with oil and water lines.
   m.use('iron').in(along([x, y, zt + 0.028], [0, 0, 1]), () => m.lathe([[0.05, 0], [0.036, 0.006], [0.029, 0.02], [0.03, 0.045], [0.044, 0.054], [0.06, 0.058]], 26));
   braided(m, [[x, y + 0.03, zt + 0.052], [x - 0.008, y + 0.058, zt + 0.05], [x - 0.075, y + 0.045, zt + 0.01], [0.2, -0.04, zt - 0.05]], 0.0055, 14);
-  line(m, [[x + 0.02, y - 0.03, zt + 0.05], [x + 0.03, y - 0.08, zt + 0.05], [x - 0.02, y - 0.16, zt + 0.06], [0.17, -0.22, zt + 0.06]], 0.008, 'rubber', 12);
-  // Compressor: polished, back plate with bolts, wide bell.
+  leanLine(m, [[x + 0.02, y - 0.03, zt + 0.05], [x + 0.03, y - 0.08, zt + 0.05], [x - 0.02, y - 0.16, zt + 0.06], [0.17, -0.22, zt + 0.06]], 0.008, 'rubber', 12);
+  // Compressor: polished, wide bell, on the back plate the three bolts that its channel leaves in sight.
   const outlet = snail(m, [x, y, zc], 'polished', { r0: 0.011, r1: 0.028, ring: 0.056, out: 0.05 });
   m.use('polished').in(along([x, y, zc], [0, 0, 1]), () => {
-    m.lathe([[0.04, -0.03], [0.074, -0.03], [0.077, -0.026], [0.077, -0.02], [0.066, -0.016], [0.066, 0.006], [0.058, 0.018], [0.046, 0.026], [0.041, 0.034], [0.04, 0.05], [0.042, 0.052], [0.042, 0.06], [0.038, 0.062], [0.034, 0.055], [0.03, 0.03]], 36);
-    for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283; bolt(m, [Math.cos(a) * 0.071, -0.02, Math.sin(a) * 0.071], [0, 1, 0], 0.0042); }
+    m.lathe([[0.04, -0.03], [0.074, -0.03], [0.077, -0.026], [0.077, -0.02], [0.066, -0.016], [0.066, 0.006], [0.058, 0.018], [0.046, 0.026], [0.041, 0.034], [0.04, 0.05], [0.042, 0.052], [0.042, 0.06], [0.038, 0.062]], 36); // the inside of its mouth is under the coupler
+    for (const k of [3, 4, 5]) { const a = k / 8 * 6.283; bolt(m, [Math.cos(a) * 0.071, -0.02, Math.sin(a) * 0.071], [0, 1, 0], 0.0042); }
   });
   // Wastegate can on its bracket, rod to the lever at the turbine.
   const can = [x + 0.058, y + 0.075, zc - 0.03];
   m.use('zinc').in(at(can[0] - 0.012, can[1] - 0.012, can[2] + 0.004), () => m.box(0.03, 0.004, 0.05, 0.001));
   m.in(along(can, [0, -0.06, -1]), () => { m.use('accent').lathe([[0, -0.03], [0.018, -0.029], [0.023, -0.024], [0.023, -0.004]], 22); m.use('machined').lathe([[0.023, -0.004], [0.027, -0.004], [0.027, 0.002], [0.023, 0.003], [0.021, 0.016], [0.012, 0.022], [0.0035, 0.023], [0.0035, 0.1], [0, 0.1]], 22); });
   m.use('steel').in(at(can[0] - 0.006, can[1] - 0.02, zt - 0.004), () => m.box(0.022, 0.036, 0.006, 0.002));
-  line(m, [add(can, [0, 0.004, 0.028]), add(can, [0.004, 0.006, 0.055]), [x + 0.075, y + 0.02, zc + 0.035], [x + 0.066, y - 0.02, zc + 0.012]], 0.0036, 'accent', 12);
+  leanLine(m, [add(can, [0, 0.004, 0.028]), add(can, [0.004, 0.006, 0.055]), [x + 0.075, y + 0.02, zc + 0.035], [x + 0.066, y - 0.02, zc + 0.012]], 0.0036, 'accent', 12);
   return { inlet: [x, y, zc + 0.062], outlet };
 }
 
@@ -226,8 +226,8 @@ export const raijin = {
       airPipe(m, [add(o, [0, -0.002, 0]), [o[0] + 0.004, o[1] - 0.09, o[2] + 0.01], [side, y1, o[2] + 0.12], [side, y1, end]], 0.0285, 0.07);
       const zx = F.front - 0.185, up = [-side + 0.012, throttle[1], zx], way = airPipe(m, [throttle, [throttle[0], throttle[1], zx - 0.02], [up[0], throttle[1] - 0.16, zx + 0.025], [-side, y1, zx + 0.05], [-side, y1, end]], 0.033, 0.07);
       const p = way.reduce((a, b) => (Math.abs(b[1] - throttle[1] + 0.07) < Math.abs(a[1] - throttle[1] + 0.07) ? b : a));
-      blowOff(m, p, [0.86, 0.5, -0.12]);
-      line(m, [add(p, [0.1, 0.057, -0.014]), add(p, [0.12, 0.085, -0.06]), world([-0.27, 0.05, LONG - 0.03]), world([-0.35, 0.05, LONG - 0.1])], 0.0036, 'accent', 14);
+      blowOff(m, p, [0.86, 0.5, -0.12], { screws: 0 });
+      leanLine(m, [add(p, [0.1, 0.057, -0.014]), add(p, [0.12, 0.085, -0.06]), world([-0.27, 0.05, LONG - 0.03]), world([-0.35, 0.05, LONG - 0.1])], 0.0036, 'accent', 14);
     }
     yield;
 
@@ -235,11 +235,11 @@ export const raijin = {
     const zb = F.front - 0.125, bb = F.shelf(zb), xb = -(F.inner + 0.02);
     m.use('blackSteel').in(at(xb, bb + 0.004, zb), () => m.plate(pad(0.235, 0.175, 0.014), 0.012, { b: 0.003, under: true }));
     m.in(at(xb, bb + 0.016, zb), () => battery(m, 0.19, 0.168, 0.135));
-    line(m, [[xb + 0.07, bb + 0.2, zb - 0.036], [xb + 0.08, bb + 0.215, zb - 0.1], [-F.inner - 0.05, F.shelf(zb - 0.2) + 0.05, zb - 0.2], [-F.inner + 0.004, F.shelf(F.tower[2] + 0.17) + 0.012, F.tower[2] + 0.18], [-F.inner + 0.02, F.shelf(F.tower[2] + 0.15) - 0.12, F.tower[2] + 0.17]], 0.0062, 'red', 30);
-    line(m, [[xb - 0.07, bb + 0.195, zb - 0.036], [xb - 0.085, bb + 0.2, zb - 0.09], [xb - 0.09, bb + 0.16, zb - 0.12]], 0.006, 'gloss', 10);
+    leanLine(m, [[xb + 0.07, bb + 0.2, zb - 0.036], [xb + 0.08, bb + 0.215, zb - 0.1], [-F.inner - 0.05, F.shelf(zb - 0.2) + 0.05, zb - 0.2], [-F.inner + 0.004, F.shelf(F.tower[2] + 0.17) + 0.012, F.tower[2] + 0.18], [-F.inner + 0.02, F.shelf(F.tower[2] + 0.15) - 0.12, F.tower[2] + 0.17]], 0.0062, 'red', 30);
+    leanLine(m, [[xb - 0.07, bb + 0.195, zb - 0.036], [xb - 0.085, bb + 0.2, zb - 0.09], [xb - 0.09, bb + 0.16, zb - 0.12]], 0.006, 'gloss', 10);
     const yb = F.roof(0.41, F.fire + 0.16) - 0.112;
     booster(m, [0.405, yb, F.fire], 0.102);
-    line(m, [[0.36, yb + 0.05, F.fire + 0.07], [0.33, yb + 0.07, F.fire + 0.1], [0.2, yb + 0.03, F.fire + 0.02], [-0.1, yb + 0.02, F.fire + 0.014], [-0.36, yb - 0.03, F.fire + 0.05]], 0.0075, 'rubber', 20);
+    leanLine(m, [[0.36, yb + 0.05, F.fire + 0.07], [0.33, yb + 0.07, F.fire + 0.1], [0.2, yb + 0.03, F.fire + 0.02], [-0.1, yb + 0.02, F.fire + 0.014], [-0.36, yb - 0.03, F.fire + 0.05]], 0.0075, 'rubber', 20);
     const shelfAt = (x, z, build) => m.in(at(x, F.shelf(z), z), build), xs = F.inner + 0.066, zq = F.tower[2] + 0.225;
     shelfAt(xs, zq, () => fuseBox(m, 0.105, Math.min(0.075, F.roof(xs, zq) - F.shelf(zq) - 0.012), 0.165));
     shelfAt(-xs, zq, () => bottle(m, 0.1, 0.055, 0.13, { capColor: 'blue' }));
@@ -252,17 +252,17 @@ export const raijin = {
     });
     const can = [xs, F.shelf(zt) + high, zt], r1 = world([CAM, 0.088, 0.004]), r2 = world([-CAM, 0.088, 0.004]);
     braided(m, [r1, add(r1, [0.05, 0.004, -0.022]), [0.42, F.roof(0.42, F.fire + 0.03) - 0.008, F.fire + 0.012], add(can, [-0.035, 0.035, 0]), add(can, [-0.018, 0.0, 0.012])], 0.0078, 26);
-    line(m, [r2, add(r2, [0.02, 0.004, -0.02]), add(r1, [-0.05, 0.004, -0.024]), add(r1, [-0.01, 0.0, -0.004])], 0.007, 'rubber', 14);
+    leanLine(m, [r2, add(r2, [0.02, 0.004, -0.02]), add(r1, [-0.05, 0.004, -0.024]), add(r1, [-0.01, 0.0, -0.004])], 0.007, 'rubber', 14);
     yield;
 
     // On the firewall: heater hoses, loom, wiper motor, plate.
     const yw = F.top(0, F.fire) - 0.1;
-    for (const x of [-0.07, -0.13]) hose(m, [[x - 0.05, yw - 0.02, F.fire], [x - 0.05, yw - 0.02, F.fire + 0.026], [x - 0.12, yw - 0.06, F.fire + 0.03], [x - 0.14, yw - 0.22, F.fire + 0.05]], 0.0095, { surface: 'rubber', radial: 10, n: 12 });
+    for (const x of [-0.07, -0.13]) hose(m, [[x - 0.05, yw - 0.02, F.fire], [x - 0.05, yw - 0.02, F.fire + 0.026], [x - 0.12, yw - 0.06, F.fire + 0.03], [x - 0.14, yw - 0.22, F.fire + 0.05]], 0.0095, { surface: 'rubber', radial: 10, n: 12, clamps: 1 });
     loom(m, [[-0.55, yw - 0.05, F.fire + 0.012], [-0.3, yw + 0.012, F.fire + 0.012], [0.1, yw + 0.018, F.fire + 0.012], [0.27, yw + 0.0, F.fire + 0.012]], 0.0105, 26);
     const zl = F.tower[2] + 0.14, up = [-F.inner + 0.02, F.shelf(zl) - 0.12, zl];
     loom(m, [up, [-F.inner - 0.008, F.shelf(zl) + 0.012, zl + 0.03], [-F.inner - 0.014, F.shelf(zq) + 0.012, zq + 0.02], [-F.inner - 0.03, bb + 0.09, zb - 0.11]], 0.0085, 22);
     m.in(at(-0.55, yw - 0.1, F.fire + 0.001, Math.PI / 2), () => m.sticker('vin', 0.085, 0.034));
-    m.use('steel').both(() => line(m, [[F.inner + 0.012, F.shelf(zt) + 0.03, zt - 0.06], [F.inner + 0.01, F.shelf(F.tower[2]) + 0.004, F.tower[2] - 0.1]], 0.0025, 'zinc', 6));
+    m.use('steel').both(() => leanLine(m, [[F.inner + 0.012, F.shelf(zt) + 0.03, zt - 0.06], [F.inner + 0.01, F.shelf(F.tower[2]) + 0.004, F.tower[2] - 0.1]], 0.0025, 'zinc', 6));
     const [tx, ty, tz] = F.tower;
     strutBrace(m, [tx, ty + 0.004, tz], [-tx, ty + 0.004, tz], { surface: 'polished', r: 0.0135, rise: 0.012 });
   },

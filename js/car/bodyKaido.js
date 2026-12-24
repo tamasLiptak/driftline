@@ -7,7 +7,7 @@ import { stanceOf } from './stance.js';
 import { fitGlass } from './mirrors.js';
 import { proGrid, proSweep } from './solids.js';
 import { bezel, clear, lensCell, squareLamp } from './lamps.js';
-import { decal, banner, recess, frame, cowl, scoop, screenWipers, onGlass, louvres, plainUv, proWing, frontLip, splitter } from './bodyParts.js';
+import { decal, banner, recess, frame, cowl, scoop, screenWipers, onGlass, louvres, plainUv, proWing, frontLip, splitter, mirrorPlate, sideOfGlass } from './bodyParts.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z), ramp = (a, b, v) => Math.min(1, Math.max(0, (v - a) / (b - a)));
 
@@ -166,41 +166,6 @@ function duckTail(k, rubber) {
   }));
 }
 
-/** Column and height [i, t] of the glasshouse near the front corner of the door window, from length z and height y. */
-function onSide(cabin, z, y) {
-  const p = V(), up = V(), on = V();
-  let i = cabin.windows[0][0], t = 0.25;
-  for (let n = 0; n < 8; n++) {
-    cabin.point(i, t, p); cabin.point(i, t + 0.01, up).sub(p); cabin.point(i + 0.5, t, on).sub(p);
-    const rise = (y - p.y) / up.y;
-    t += rise * 0.01; i += (z - p.z - up.z * rise) / on.z * 0.5;
-  }
-  return [i, t];
-}
-
-/**
- * Black triangle that fills the front corner of the door window: over the rubber of the window, along its sloping front edge. It follows the
- * glass; its back stays outside the pillar, whose other side is the lining the driver sees.
- */
-function cornerPlate(cabin) {
-  // Front, top and rear corner as [z, y, rounding], then the outline as points around the middle.
-  const corners = [[0.485, 0.913, 0.012], [0.335, 1.002, 0.006], [0.335, 0.913, 0.006]], loop = [];
-  corners.forEach(([z, y, r], c) => {
-    const way = [corners[(c + 2) % 3], corners[(c + 1) % 3]].map(([a, b]) => new THREE.Vector2(a - z, b - y).setLength(r)), [from, to] = way;
-    for (let e = 0; e <= 4; e++) { const u = e / 4, a = (1 - u) ** 2, b = u * u; loop.push([z + from.x * a + to.x * b, y + from.y * a + to.y * b]); }
-  });
-  for (let c = 2; c >= 0; c--) { const at = c * 5 + 4, [a, b] = [loop[at], loop[(at + 1) % loop.length]]; loop.splice(at + 1, 0, ...[1, 2, 3, 4, 5].map((q) => [a[0] + (b[0] - a[0]) * q / 6, a[1] + (b[1] - a[1]) * q / 6])); }
-  const mid = [0.375, 0.94], n = V(), edge = V();
-  // From the middle of the back over the edge to the middle of the face: [size, metres above the glass, how far the normal leans out].
-  const rings = [[0.02, 0.0008, -0.01], [0.5, 0.0008, -0.01], [1, 0.0008, -0.01], [1, 0.0008, 1], [1, 0.0055, 1], [1, 0.0055, 0.6], [0.97, 0.0075, 0.3], [0.97, 0.0075, 0], [0.5, 0.0075, 0], [0.02, 0.0075, 0]];
-  const place = Object.fromEntries([0.02, 0.5, 0.97, 1].map((size) => [size, loop.map(([z, y]) => onSide(cabin, mid[0] + (z - mid[0]) * size, mid[1] + (y - mid[1]) * size))]));
-  return proGrid(loop.length + 1, rings.length, (u, v) => {
-    const c = Math.round(u * loop.length) % loop.length, [z, y] = loop[c], [size, off, lean] = rings[Math.round(v * (rings.length - 1))], p = onGlass(cabin, ...place[size][c], off);
-    n.copy(onGlass(cabin, ...place[size][c], off + 0.01)).sub(p).normalize().multiplyScalar(lean < 0 ? -1 : 1 - lean);
-    return [...p.toArray(), ...n.add(edge.set(0, y - mid[1], z - mid[0]).setLength(Math.max(0, lean))).normalize().toArray()];
-  });
-}
-
 /** Square door mirrors: a box with broken edges that tapers forward, on an arm from the plate in the corner of the window. (x, y, z): middle of the glass. */
 function mirrors(k, x, y, z) {
   const { cabin, out } = k, w = 0.0875, h = 0.055, C = 4;
@@ -219,8 +184,8 @@ function mirrors(k, x, y, z) {
   for (let i = 0; i < ix.length; i += 3) [ix[i + 1], ix[i + 2]] = [ix[i + 2], ix[i + 1]];
   out.mirror.add(fitGlass(left)).add(fitGlass(right));
   // A stubby arm from the housing into the plate; every corner of it ends on the glasshouse.
-  out.trim.add(cornerPlate(cabin), true);
-  const around = [[1, 0.5], [0.5, 1], [-0.5, 1], [-1, 0.5], [-1, -0.5], [-0.5, -1], [0.5, -1], [1, -0.5]], foot = around.map(([a, b]) => onGlass(cabin, ...onSide(cabin, z - 0.036 + a * 0.024, y - 0.026 + b * 0.015), 0.002));
+  out.trim.add(mirrorPlate(cabin, [[0.485, 0.913, 0.012], [0.335, 1.002, 0.006], [0.335, 0.913, 0.006]]), true);
+  const around = [[1, 0.5], [0.5, 1], [-0.5, 1], [-1, 0.5], [-1, -0.5], [-0.5, -1], [0.5, -1], [1, -0.5]], foot = around.map(([a, b]) => onGlass(cabin, ...sideOfGlass(cabin, z - 0.036 + a * 0.024, y - 0.026 + b * 0.015), 0.002));
   out.trim.add(folded(5, 8, (i, j) => {
     const t = i / 4, [a, b] = around[j], from = [x - w + 0.03, y - 0.022 + b * 0.017, z + 0.032 + a * 0.024], q = foot[j].toArray();
     return from.map((v, c) => v + (q[c] - v) * (c === 1 ? t * t : t));

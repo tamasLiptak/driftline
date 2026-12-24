@@ -159,10 +159,10 @@ export function gtCabin({ B, seat, gauge, faceW, faceH, wide, uv, surface, glass
     o.lerpVectors(rows[j][i], rows[j + 1][i], f - j);
   }, (n, p) => n.dot(p) < 0 || n.z < 0);
   const on = (g) => g.applyMatrix4(gauge.matrix);
-  B.suede.add(uv(on(loft([arch(-0.001, 0.006), arch(0, -0.02), arch(0.001, -0.05), arch(0.003, -0.0545)], 2))));
-  const brow = [[0.002, -0.054], [0.0045, -0.0585], [0.009, -0.0595], [0.0135, -0.056], [0.0165, -0.046], [0.0185, -0.03], [0.019, 0.005], [0.0185, 0.05]];
+  B.suede.add(uv(on(loft([arch(-0.001, 0.006), arch(0, -0.02), arch(0.001, -0.042), arch(0.003, -0.0465)], 2))));
+  const brow = [[0.002, -0.046], [0.0045, -0.0505], [0.009, -0.0515], [0.0135, -0.048], [0.0165, -0.038], [0.0185, -0.022], [0.019, 0.005], [0.0185, 0.05]];
   B.dash.add(uv(on(loft([...brow.map(([g, z]) => arch(g, z)), arch(0.0185, 0.1, 0.013), arch(0.0185, 0.15, 0.032), arch(0.014, 0.2, 0.06), arch(0.006, 0.25, 0.1)], 2))));
-  const crest = arch(0.0181, -0.034).slice(2, -2);
+  const crest = arch(0.0181, -0.026).slice(2, -2);
   B.seam.add(on(seamLine(crest, (i) => V(crest[i].x * 0.5, crest[i].y + 0.004, -0.02), { twin: true })));
   const plate = new THREE.Shape(arch(-0.002, 0).map((p) => new THREE.Vector2(p.x, p.y)));
   B.dark.add(on(new THREE.ShapeGeometry(plate, 1).rotateY(Math.PI).translate(0, 0, 0.004)));
