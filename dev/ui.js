@@ -54,31 +54,31 @@ const car = {
   spec: SPECS.kaido86, pos: { x: 0, y: 0, z: 0 }, yaw: 0, speed: 0, slipAngle: 0, rpm: 0.12, gear: 1,
   throttle: 0, brake: 0, handbrake: 0, boosting: 0, groundedCount: 4, wheels: [wheel(), wheel(), wheel(), wheel()]
 };
-const drift = { active: false, angleDeg: 0, side: 0, time: 0, score: 0, multiplier: 1, pending: 0, boost: 0 };
+const drift = { active: false, angleDeg: 0, side: 0, time: 0, score: 0, multiplier: 1, boost: 0 };
 const race = { running: true, lap: 1, lapTime: 0, lastLap: null, bestLap: null, nextCheckpoint: 0, missed: false, wrongWay: false, progress: 0 };
 const SCENES = {
   menu: {}, tracks: {}, cars: {}, garage: {}, settings: {}, controls: {}, online: {}, result: {}, loading: {},
   players: {
     car: { speed: 27.2, rpm: 0.82, gear: 3 },
-    drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, pending: 22, boost: 41 },
+    drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, boost: 41 },
     race: { lap: 7, lapTime: 31.2, lastLap: 72.48, bestLap: 71.9, nextCheckpoint: 5, progress: 640 }
   },
   paused: { car: { speed: 22, rpm: 0.5, gear: 2 }, race: { lap: 2, lapTime: 31.07, lastLap: 72.48, bestLap: 72.48, nextCheckpoint: 4 } },
   idle: {},
   drift: {
     car: { speed: 27.2, rpm: 0.82, gear: 3 },
-    drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, pending: 22, boost: 41 },
+    drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, boost: 41 },
     race: { lap: 2, lapTime: 43.21, lastLap: 72.48, bestLap: 71.9, nextCheckpoint: 5 }
   },
   full: {
     car: { speed: 73.3, rpm: 0.96, gear: 4 },
-    drift: { active: true, angleDeg: 104, score: 128450, multiplier: 4.5, pending: 64, boost: 88 },
+    drift: { active: true, angleDeg: 104, score: 128450, multiplier: 4.5, boost: 88 },
     race: { lap: 12, lapTime: 743.21, lastLap: 672.48, bestLap: 671.9, nextCheckpoint: 5 }
   },
   boost: { car: { speed: 54, rpm: 0.93, gear: 5, boosting: 1 }, drift: { boost: 63 }, race: { lap: 3, lapTime: 8.4, lastLap: 71.02, bestLap: 71.02, nextCheckpoint: 1 } },
   zones: {
     car: { speed: 27.2, rpm: 0.82, gear: 3 },
-    drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, pending: 22, boost: 41 },
+    drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, boost: 41 },
     race: { lap: 2, lapTime: 43.21, lastLap: 72.48, bestLap: 71.9, nextCheckpoint: 5 }
   },
   missed: { car: { speed: 31, rpm: 0.6, gear: 3 }, drift: { boost: 7 }, race: { lapTime: 52.3, nextCheckpoint: 3, missed: true } },
@@ -147,7 +147,7 @@ const begin = (config) => {
     options = config;
     car.spec = SPECS[config.carId];
     car.speed = 0;
-    Object.assign(drift, { active: false, boost: 40, pending: 0 });
+    Object.assign(drift, { active: false, boost: 40 });
     audio.startEngine(car.spec);
   }
   hud.setVisible(true);
@@ -248,16 +248,13 @@ function drive(dt) {
   const was = drift.active;
   drift.active = slide > 0.35 && car.speed > 9;
   if (drift.active) {
-    if (!was) { hud.onDriftEvent({ type: 'start' }); Object.assign(drift, { score: 0, pending: 0, multiplier: 1 }); }
+    if (!was) { hud.onDriftEvent({ type: 'start' }); Object.assign(drift, { score: 0, multiplier: 1 }); }
     drift.angleDeg = slide * 46;
-    drift.pending = Math.min(100, drift.pending + 11 * slide * dt);
+    drift.boost = Math.min(100, drift.boost + 11 * slide * dt);
     drift.score += 900 * dt;
   } else if (was) {
-    const gained = Math.min(drift.pending, 100 - drift.boost);
-    drift.boost += gained;
-    hud.onDriftEvent({ type: 'end', reason: 'clean', score: drift.score, gained });
+    hud.onDriftEvent({ type: 'end', reason: 'clean', score: drift.score });
     audio.sfx('bank');
-    drift.pending = 0;
   }
   if (firing) drift.boost = Math.max(0, drift.boost - 33 * dt);
   race.lapTime += dt;
@@ -311,9 +308,9 @@ bench.append(
   h('p', null, 'Road under the fake car'),
   ...['asphalt', 'wet', 'gravel', 'grass'].map((n) => button(n, () => { surface = n; })),
   h('p', null, 'Messages'),
-  button('banked', () => hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250, gained: 22 })),
-  button('wall', () => hud.onDriftEvent({ type: 'end', reason: 'wall', score: 4250, gained: 0 })),
-  button('spin', () => hud.onDriftEvent({ type: 'end', reason: 'spin', score: 4250, gained: 0 })),
+  button('banked', () => hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250 })),
+  button('wall', () => hud.onDriftEvent({ type: 'end', reason: 'wall', score: 4250 })),
+  button('spin', () => hud.onDriftEvent({ type: 'end', reason: 'spin', score: 4250 })),
   button('best lap', () => hud.onRaceEvent({ type: 'lap', time: 71.02, best: true })),
   button('lap', () => hud.onRaceEvent({ type: 'lap', time: 73.5, best: false })),
   h('p', null, 'Drift zones'),
@@ -321,8 +318,8 @@ bench.append(
   ...['S', 'A', 'B', 'C'].map((g) => button(g, () => hud.onZoneEvent(zoneExit(g, { S: 6120, A: 2340, B: 1210, C: 380 }[g])))),
   button('none', () => hud.onZoneEvent(zoneExit(null, 0, { coverage: 0 }))),
   button('wall', () => hud.onZoneEvent(zoneExit('C', 1860, { wall: true }))),
-  button('bank + A', () => { hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250, gained: 22 }); hud.onZoneEvent(zoneExit('A', 2340)); }),
-  button('A + bank', () => { hud.onZoneEvent(zoneExit('A', 2340)); hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250, gained: 22 }); }),
+  button('bank + A', () => { hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250 }); hud.onZoneEvent(zoneExit('A', 2340)); }),
+  button('A + bank', () => { hud.onZoneEvent(zoneExit('A', 2340)); hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250 }); }),
   button('A + lap', () => { hud.onZoneEvent(zoneExit('A', 2340)); hud.onRaceEvent({ type: 'lap', time: 73.5, best: false }); }),
   h('p', null, 'Online'),
   button('session', () => { inRoom = true; startSession(); }),
@@ -368,7 +365,7 @@ if (zoneArg) setTimeout(() => {
   if (zoneArg === 'enter') hud.onZoneEvent({ type: 'zone-enter', zone: ZONES[0] });
   else if (zoneArg === 'none') hud.onZoneEvent(zoneExit(null, 0, { coverage: 0 }));
   else if (zoneArg === 'wall') hud.onZoneEvent(zoneExit('C', 1860, { wall: true }));
-  else if (zoneArg === 'race') { hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250, gained: 22 }); hud.onZoneEvent(zoneExit('A', 2340)); }
+  else if (zoneArg === 'race') { hud.onDriftEvent({ type: 'end', reason: 'clean', score: 4250 }); hud.onZoneEvent(zoneExit('A', 2340)); }
   else hud.onZoneEvent(zoneExit(zoneArg, { S: 6120, A: 2340, B: 1210, C: 380 }[zoneArg] ?? 0));
 }, 300);
 

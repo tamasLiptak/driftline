@@ -1206,12 +1206,12 @@ function step(controls, quiet = false) {
     if (!quiet) audio.pop(e.intensity, (game.stepInFrame ?? 0) * DT, e.first);
   }
   const d = drift.update(car, events, !!controls.boost, DT);
-  const n = nitroFx.update(car.boosting > 0, !!controls.boost, drift.boost, DT);
+  const n = nitroFx.update(car.boosting > 0, !!controls.boost, drift.dry ? 0 : drift.boost, DT); // dry: a running drift refills at once
   game.nitro = n.amount;
   if (n.moment && !quiet) audio.nitro(n.moment);
   if (d && !quiet) {
     hud.onDriftEvent(d);
-    if (d.type === 'end' && d.reason === 'clean' && d.gained > 0) audio.sfx('bank');
+    if (d.type === 'end' && d.reason === 'clean') audio.sfx('bank');
     else if (d.type === 'end' && d.reason !== 'clean') audio.sfx('lost');
   }
   const r = race.update(car, DT);
@@ -1618,7 +1618,7 @@ window.DRIFTLINE = {
     const c = cars[0];
     return {
       state: game.state, screen: menu.screen, track: track.def.id, car: c.spec.id, mode: c.mode, kmh: Math.round(c.speed * 3.6), gear: c.gear,
-      slipDeg: Math.round(c.slipAngle * 57.3), pos: { ...c.pos }, boost: drift.boost, pending: drift.pending,
+      slipDeg: Math.round(c.slipAngle * 57.3), pos: { ...c.pos }, boost: drift.boost,
       score: drift.score, lap: race.lap, lapTime: race.lapTime, finished: game.finished,
       frameMs: +frameMs.toFixed(1), workMs: +workMs.toFixed(2), resolution: +resolution.scale.toFixed(2),
       calls: post ? post.sceneInfo.calls : renderer.info.render.calls,

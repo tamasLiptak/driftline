@@ -66,6 +66,7 @@ const LEVER_GO = 0.2, LEVER_BACK = 0.24; // s to the handbrake and back; the fin
 const HAUL = 0.12;           // s to pull it, and to let it back
 const COMMIT = 0.5;          // of the way: a hand that has come this far pulls, even if the handbrake was only tapped
 const AWAY_EASE = 12, AWAY_RATE = 40; // 1/s, how fast the place on the rim an absent hand comes back to follows the pattern; rad/s, at most
+const AWAY_GAIN = 900;       // rad/s², how soon such a hand takes up the speed of the wheel
 const KNOB_GO = 0.22, KNOB_BACK = 0.24;   // s from the wheel to the gear knob and back, and the same for the fingers before
 const WAIT_UP = 0.35, WAIT_DOWN = 0.6;    // s the hand stays on the knob after a change; downshifts come in series
 const STICK_TIME = 0.1, STICK_CROSS = 0.04; // s for a change within a gate, and more per gate across
@@ -424,7 +425,7 @@ export function createSteeringHands() {
       if (h === left && (right.mode === 'lever' || right.mode === 'shift') && h.side * (to - before) > 0) {
         to = before + (to - before) * (1 - smooth((h.side * before - LONE_FROM) / (LONE_TO - LONE_FROM)));
       }
-      if (gone > 0) to = before + clamp(to - before, -AWAY_RATE * dt, AWAY_RATE * dt);
+      if (gone > 0) to = before + dt * clamp((to - before) / dt, Math.max(-AWAY_RATE, h.speed - AWAY_GAIN * dt), Math.min(AWAY_RATE, h.speed + AWAY_GAIN * dt));
       h.grip = clampGrip(h, to, h.beyond);
       h.base = h.grip - w - h.side * h.low.x;
     }

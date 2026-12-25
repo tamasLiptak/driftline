@@ -121,10 +121,11 @@ export function createDrift(): Drift;
   update(car, events, boostHeld: boolean, dt): DriftEvent|null,   // once per fixed step, after stepCars
   boostInput: 0|1,        // feed into the next step's CarInput.boost
   active, angleDeg /* 0..180, absolute */, side: -1|0|1, time,
-  score, multiplier: 1..5, pending /* 0..100 */, boost /* 0..100 */, bestScore, totalScore,
+  score, multiplier: 1..5, boost /* 0..100 */, bestScore, totalScore,
+  dry: boolean,           // the bar ran empty with the button held: no new ignition until it is released
   reset(keepBoost = false): void
 }
-/** DriftEvent */ { type: 'start' } | { type: 'end', reason: 'clean'|'wall'|'spin', score, gained }
+/** DriftEvent */ { type: 'start' } | { type: 'end', reason: 'clean'|'wall'|'spin', score }
 
 export function createRace(track): Race;
 /** Race */
@@ -137,6 +138,9 @@ export function createRace(track): Race;
 }
 /** RaceEvent */ { type: 'checkpoint', index } | { type: 'lap', time, best: boolean }
 ```
+A running drift fills `boost` directly (at most 19 % per second, firing burns 33) and it can be fired in the same drift, from
+10 % on. Boost already earned stays after a wall hit or a spin; score and multiplier of that drift are lost.
+
 The clock starts when the car first crosses the start line.
 
 ## View: `js/car/carView.js`, `js/world/world.js`, `js/fx/*.js`

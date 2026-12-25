@@ -1014,7 +1014,7 @@ export function createAudio(opts = {}) {
       tone(62, 0.26, { level: 0.1 + 0.35 * i, to: 40, attack: 0.003 });
       counts.land++;
     },
-    bank(i) { // boost stored: pressure filling up, then a clear confirming fifth
+    bank(i) { // clean drift, points stored: pressure filling up, then a clear confirming fifth
       burst(0.34, { type: 'bandpass', freq: 500, to: 3200, q: 1.4, attack: 0.2, level: 0.14 * i });
       tone(392, 0.2, { type: 'triangle', level: 0.16 * i, when: 0.1 });
       tone(587.3, 0.42, { type: 'triangle', level: 0.2 * i, when: 0.19 });

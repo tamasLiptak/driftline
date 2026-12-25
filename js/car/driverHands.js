@@ -20,12 +20,13 @@ const GRIP_SHIFT = 0.2;      // rad, hands sit this much above their grip angle:
 /** rad a hand is at least tipped toward the driver. With less, the heel of a low hand lies in the rim; the right wrist has to pass the handbrake, too. */
 const LEAST_TIP = { left: 0.13, right: 0.5 };
 const WING = 0.8;            // rad the right elbow swings out halfway to a lever: the hand passes close to the body there, and the elbow would sink into the seat
+const KEEP = 0.6;            // rad less of that for a hand from the top of the rim or from across it: the sleeve would sweep over the handbrake
 const TUCK = -0.85;          // rad the right elbow is held to the body while that hand steers: the sleeve would go through the handbrake
 const TIP = 0.0074;          // m, from the middle of the round tip of the thumb to its skin
 const PRESS = 0.002;         // m, way of a nitro button
 const TOUCH = 0.7;           // share of the thumb's way after which it touches the button
 const TRAIL = 0.11, TRAIL_MOST = 0.35; // rad per m/s that a hand in the air trails behind the wrist, and at most
-const TRAIL_RATE = 45;       // 1/s, how fast it answers
+const TRAIL_RATE = 26;       // 1/s, how fast it answers; faster, the hand turns quicker than a wrist can
 const HALF_OPEN = 0.6;       // `open` of a hand on its way, steeringHands.js: the fingers just let the rim through; wider at the rim, their roots hit it
 const CLEAR = [0.014, 0.03]; // m from the bar between which they straighten
 const LOOSE = 0.12;          // how far the fingers open when nothing happens
@@ -209,8 +210,9 @@ export function createDriverHands({ seat, carId, light, shade, mount, brake, bra
         // The shoulder goes first: forward with a reach, back with a pull.
         const lean = smooth(LEVER_AT * 0.6, 0.95, h.lever);
         const beside = left ? 0 : 1 - smooth(0.1, 0.6, away); // the right arm that steers lies close to the handbrake: nothing pushes it over there
+        const crossed = left ? 0 : smooth(0.8, 1.4, Math.abs(h.grip - 2.2)); // 0 from 3 to 6 o'clock on its own side
         a.shoulder.set(a.base.x + sway.x * (sway.x < 0 ? 1 - 0.6 * beside : 1) - 0.03 * knob, a.base.y + sway.y - 0.015 * away - 0.012 * lean, a.base.z + sway.z + 0.04 * knob + 0.02 * there - 0.055 * lean);
-        grasp.swing = (left ? elbow.left : elbow.right * (elbow.right > 0 ? 1 - beside : 1) + TUCK * beside + WING * 4 * away * (1 - away)) + 0.12 * lean;
+        grasp.swing = (left ? elbow.left : elbow.right * (elbow.right > 0 ? 1 - beside : 1) + TUCK * beside + (WING - KEEP * crossed) * 4 * away * (1 - away)) + 0.12 * lean;
 
         for (let i = 0; i < 5; i++) grasp.play[i] = playOf(i, h.rest) * (1 - away);
         grasp.press = smooth(0, TOUCH, h.button);

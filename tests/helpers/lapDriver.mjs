@@ -19,7 +19,7 @@ export function driveLaps(track, o) {
   const car = createCar(buildSpec(carId, o.build), mode, track.spawn);
   const drift = createDrift(), race = createRace(track);
   const pilot = createAutopilot(track, o);
-  const out = { laps: [], finished: false, total: 0, drifts: 0, clean: 0, walls: 0, spins: 0, banked: 0, boostTime: 0, maxSlip: 0, offRoad: 0, time: 0 };
+  const out = { laps: [], finished: false, total: 0, drifts: 0, clean: 0, walls: 0, spins: 0, charged: 0, boostTime: 0, maxSlip: 0, offRoad: 0, time: 0 };
   const input = { throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0, shift: 0, manual: false };
   for (let t = 0; t < maxTime && out.laps.length < laps; t += DT) {
     pilot.control(car, drift, race, input);
@@ -28,7 +28,7 @@ export function driveLaps(track, o) {
     const d = drift.update(car, events, pilot.wantBoost, DT);
     if (d?.type === 'start') out.drifts++;
     if (d?.type === 'end') {
-      if (d.reason === 'clean') { out.clean++; out.banked += d.gained; } else if (d.reason === 'spin') out.spins++;
+      if (d.reason === 'clean') { out.clean++; } else if (d.reason === 'spin') out.spins++;
     }
     const r = race.update(car, DT);
     if (r?.type === 'lap') out.laps.push(r.time);
@@ -44,6 +44,7 @@ export function driveLaps(track, o) {
     out.time = t;
     trace?.(t, car, p, drift);
   }
+  out.charged = drift.boost + out.boostTime / 3 * 100; // % boost earned: what is left plus what was burnt (a bar lasts 3 s)
   return out;
 }
 

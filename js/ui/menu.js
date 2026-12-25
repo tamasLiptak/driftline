@@ -286,7 +286,7 @@ export function createMenu(root, o) {
     h('div.logo', { role: 'heading', 'aria-level': '1' },
       h('span.logo-word', null, 'DRIFT', h('span.logo-accent', null, 'LINE')),
       h('span.logo-bar')),
-    h('p.tagline', null, 'Hold clean drifts. Charge your boost. Beat the clock.'),
+    h('p.tagline', null, 'Drift to charge. Boost mid-slide. Beat the clock.'),
     noticeEl,
     h('div.dock', null, titleCaption, h('nav.tile-row', null, titleButtons)));
 

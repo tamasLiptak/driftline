@@ -353,6 +353,21 @@ test('the hand lies round the knob, not in it', () => {
   }
 });
 
+test('a hand that comes from the top of the rim or from across it takes its sleeve past the handbrake, not through it', () => {
+  for (const id of IDS) {
+    const { put, step, cockpit: { hands }, sleeves, inBrake, deepest } = drive(id);
+    for (const grip of [-0.4, -0.1, 0.2, 0.5, 0.8]) {
+      put({}, { grip, open: 0.6 });
+      for (let lever = 0.05; lever < 0.3; lever += 0.01) {
+        hands.right.lever = lever;
+        step(); step();
+        const deep = deepest(sleeves.right, inBrake, 16);
+        assert.ok(deep < 0, `${id} from ${grip}, lever ${lever.toFixed(2)}: ${(deep * 1000).toFixed(1)} mm`);
+      }
+    }
+  }
+});
+
 /** Everything a drive can ask of the hands within 15 s, without a step in the steering. */
 function series(car, t) {
   car.steerAngle = t > 2 && t < 2 + 4 * Math.PI / 1.9 ? 0.55 * Math.sin((t - 2) * 1.9) : 0;

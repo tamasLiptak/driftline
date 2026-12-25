@@ -1,8 +1,8 @@
 # DRIFTLINE
 
-A 3D drift racing game for the browser. Race the clock: clean drifts charge a boost, a wall
-hit loses what the current drift has earned. All shapes are generated in code and there is no
-build step. The only asset files are CC0 photo textures in `textures/`, recorded sounds in `audio/`, the UI fonts in
+A 3D drift racing game for the browser. Race the clock: drifting charges a boost that you can
+fire in the same drift. A wall hit or a spin loses the points of the drift, not the boost. All shapes are
+generated in code and there is no build step. The only asset files are CC0 photo textures in `textures/`, recorded sounds in `audio/`, the UI fonts in
 `fonts/` and the driver's gloves and sleeves in `models/`, which our own scripts in `dev/hands/` compute.
 
 **Status:** phase 3. Four cars (the light four-cylinder Kaido 86, the wide Brawler V8, the boxy straight-six coupe Raijin GT and the wide twin-turbo coupe Valkor), each with its own cabin and an engine under the bonnet, one long mountain pass (two older circuits are archived), a cockpit view with hand-over-hand steering, and a full

@@ -1,4 +1,5 @@
 // Drift detection, score and boost. Reads a CarState, never changes it.
+// A drift fills the boost bar while it runs, ready to fire at once. A wall hit or a spin costs only the score.
 
 const START_ANGLE = 12;       // deg
 const SPIN_ANGLE = 100;       // deg
@@ -14,7 +15,7 @@ const FULL_ANGLE = 45;        // deg, from here on the angle factor is at its ma
 const MIN_ANGLE_FACTOR = 0.35; // angle factor right at START_ANGLE
 const REF_SPEED = 80 / 3.6;   // m/s, speed factor 1
 const MAX_SPEED_FACTOR = 1.75; // reached at 140 km/h
-const PENDING_RATE = 11;      // % per second at full angle and reference speed
+const CHARGE_RATE = 11;       // % boost per second at full angle and reference speed; at most 19, below what firing burns
 const SCORE_RATE = 450;       // points per second at full angle and reference speed
 
 const MAX_BOOST = 100;
@@ -56,7 +57,8 @@ export function createDrift() {
 
   const drift = {
     boostInput: 0, active: false, angleDeg: 0, side: 0, time: 0,
-    score: 0, multiplier: 1, pending: 0, boost: 0, bestScore: 0, totalScore: 0,
+    score: 0, multiplier: 1, boost: 0, bestScore: 0, totalScore: 0,
+    dry: false, // the bar ran empty with the button held: no new ignition until it is released
 
     /**
      * Once per fixed step, after stepCars.
@@ -64,13 +66,14 @@ export function createDrift() {
      * @param {object[]} events this step's CarEvents
      * @param {boolean} boostHeld
      * @param {number} dt
-     * @returns {{type:'start'}|{type:'end', reason:'clean'|'wall'|'spin', score:number, gained:number}|null}
+     * @returns {{type:'start'}|{type:'end', reason:'clean'|'wall'|'spin', score:number}|null}
      */
     update(car, events, boostHeld, dt) {
       drift.angleDeg = Math.abs(car.slipAngle) * DEG;
       const event = updateDrift(car, events, dt);
       // Boost needs the throttle in a forward gear, else the bar would burn for nothing.
-      updateBoost(boostHeld && !(car.throttle <= 0.05) && !(car.gear < 1), dt);
+      if (!boostHeld) drift.dry = false;
+      updateBoost(boostHeld && !drift.dry && !(car.throttle <= 0.05) && !(car.gear < 1), dt);
       return event;
     },
 
@@ -79,6 +82,7 @@ export function createDrift() {
       clearDrift();
       drift.angleDeg = 0;
       drift.boostInput = 0;
+      drift.dry = false;
       firing = false;
       lock = 0;
       spinning = false;
@@ -96,21 +100,17 @@ export function createDrift() {
     drift.time = 0;
     drift.score = 0;
     drift.multiplier = 1;
-    drift.pending = 0;
     missing = 0;
   }
 
   function end(reason) {
     const score = Math.round(drift.score);
-    let gained = 0;
     if (reason === 'clean') {
-      gained = Math.min(drift.pending, MAX_BOOST - drift.boost);
-      drift.boost += gained;
       drift.totalScore += score;
       drift.bestScore = Math.max(drift.bestScore, score);
     }
     clearDrift();
-    return { type: 'end', reason, score, gained };
+    return { type: 'end', reason, score };
   }
 
   function updateDrift(car, events, dt) {
@@ -149,7 +149,7 @@ export function createDrift() {
 
     const t = Math.min(1, (angle - START_ANGLE) / (FULL_ANGLE - START_ANGLE));
     const quality = (MIN_ANGLE_FACTOR + (1 - MIN_ANGLE_FACTOR) * t) * Math.min(MAX_SPEED_FACTOR, car.speed / REF_SPEED);
-    drift.pending = Math.min(MAX_BOOST, drift.pending + PENDING_RATE * quality * dt);
+    drift.boost = Math.min(MAX_BOOST, drift.boost + CHARGE_RATE * quality * dt);
     drift.score += SCORE_RATE * quality * drift.multiplier * dt;
     return event;
   }
@@ -160,6 +160,7 @@ export function createDrift() {
       drift.boost -= (MAX_BOOST / FIRE_TIME) * dt;
       if (drift.boost <= EPS) {
         drift.boost = 0;
+        drift.dry = true;
         firing = false;
       }
     }

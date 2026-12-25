@@ -28,7 +28,7 @@ function run(drift, car, seconds, { held = false, events = [] } = {}) {
   return out;
 }
 const wall = (car, impact) => ({ type: 'wall', car, impact, pos: { x: 0, y: 0, z: 0 }, nx: 1, nz: 0 });
-/** Fill the bar through clean drifts only. */
+/** Fill the bar through drifts, straight and without a running drift at the end. */
 function fill(drift, min) {
   while (drift.boost < min) {
     run(drift, fakeCar(45, 100), 1);
@@ -40,8 +40,8 @@ function fill(drift, min) {
 test('initial drift state', () => {
   const d = createDrift();
   assert.deepEqual(
-    [d.boostInput, d.active, d.angleDeg, d.side, d.time, d.score, d.multiplier, d.pending, d.boost, d.bestScore, d.totalScore],
-    [0, false, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
+    [d.boostInput, d.active, d.angleDeg, d.side, d.time, d.score, d.multiplier, d.boost, d.bestScore, d.totalScore, d.dry],
+    [0, false, 0, 0, 0, 0, 1, 0, 0, 0, false]);
 });
 
 test('a drift starts at 12 degrees', () => {
@@ -72,22 +72,20 @@ test('a drift needs two grounded wheels on asphalt, wet or curb', () => {
   assert.ok(!starts('grass'));
 });
 
-test('a drift ends clean after 0.6 s without the condition and banks the boost', () => {
+test('a drift ends clean after 0.6 s without the condition and keeps the boost', () => {
   for (const [slip, kmh, surf] of [[5, 80, 'asphalt'], [30, 30, 'asphalt'], [30, 80, 'grass']]) {
     const d = createDrift();
     run(d, fakeCar(30, 80), 1);
-    const pending = d.pending;
-    assert.ok(pending > 0);
+    const bar = d.boost;
+    assert.ok(bar > 0);
     assert.deepEqual(run(d, fakeCar(slip, kmh, surf), 0.59), []);
     assert.equal(d.active, true);
-    assert.equal(d.pending, pending, 'no growth while the condition is missing');
+    assert.equal(d.boost, bar, 'no growth while the condition is missing');
     const [e, ...rest] = run(d, fakeCar(slip, kmh, surf), 0.04);
     assert.equal(rest.length, 0);
     assert.equal(e.type, 'end');
     assert.equal(e.reason, 'clean');
-    assert.equal(e.gained, pending);
-    assert.equal(d.boost, pending);
-    assert.equal(d.pending, 0);
+    assert.equal(d.boost, bar);
     assert.equal(d.active, false);
     assert.ok(e.score > 0);
     assert.equal(d.totalScore, e.score);
@@ -106,17 +104,18 @@ test('a short gap does not end the drift', () => {
   assert.equal(d.multiplier, 1);
 });
 
-test('above 100 degrees ends as a spin without boost', () => {
+test('above 100 degrees ends as a spin: the score is lost, the boost stays', () => {
   const d = createDrift();
   run(d, fakeCar(40, 80), 1);
   assert.deepEqual(run(d, fakeCar(99.9, 80), 0.2), []);
   assert.equal(d.active, true);
+  const bar = d.boost;
+  assert.ok(bar > 0);
   const ev = run(d, fakeCar(-100.1, 80), DT);
   assert.equal(ev.length, 1);
   assert.equal(ev[0].reason, 'spin');
-  assert.equal(ev[0].gained, 0);
-  assert.equal(d.boost, 0);
-  assert.equal(d.pending, 0);
+  assert.equal(d.boost, bar);
+  assert.equal(d.score, 0);
   assert.equal(d.totalScore, 0);
   // The rest of the same spin is not a new drift, a real new drift is.
   assert.deepEqual(run(d, fakeCar(170, 70), 0.2), []);
@@ -128,21 +127,22 @@ test('above 100 degrees ends as a spin without boost', () => {
 test('rolling backwards ends as a spin', () => {
   const d = createDrift();
   run(d, fakeCar(40, 80), 1);
+  const bar = d.boost;
   const car = fakeCar(0, 5); // slipAngle reads 0 at low speed
   car.forwardSpeed = -1.4;
   const ev = run(d, car, DT);
   assert.equal(ev.length, 1);
   assert.equal(ev[0].reason, 'spin');
-  assert.equal(d.boost, 0);
+  assert.equal(d.boost, bar);
   // Reversing without a drift gives no event at all.
   assert.deepEqual(run(createDrift(), car, 1), []);
 });
 
-test('pending grows with angle up to 45 degrees and with speed', () => {
+test('the bar rises during a drift, faster with angle up to 45 degrees and with speed', () => {
   const p = (deg, kmh) => {
     const d = createDrift();
     run(d, fakeCar(deg, kmh), 1);
-    return d.pending;
+    return d.boost;
   };
   assert.ok(p(20, 80) < p(30, 80) && p(30, 80) < p(44, 80) && p(44, 80) < p(45, 80));
   assert.equal(p(45, 80), p(60, 80));
@@ -150,52 +150,91 @@ test('pending grows with angle up to 45 degrees and with speed', () => {
   assert.ok(p(30, 50) < p(30, 80) && p(30, 80) < p(30, 110));
 });
 
-test('40 degrees at 80 km/h for 3 s banks 25 to 35', () => {
+test('40 degrees at 80 km/h for 3 s charges 25 to 35', () => {
   const d = createDrift();
   run(d, fakeCar(40, 80), 3);
-  const [e] = run(d, fakeCar(0, 80), 0.7);
-  assert.equal(e.reason, 'clean');
-  assert.ok(e.gained >= 25 && e.gained <= 35, `${e.gained}`);
-  assert.ok(d.boost >= 25 && d.boost <= 35);
+  assert.equal(d.active, true, 'no need to finish the drift');
+  assert.ok(d.boost >= 25 && d.boost <= 35, `${d.boost}`);
 });
 
-test('pending and boost are capped at 100', () => {
+test('the bar is capped at 100', () => {
   const d = createDrift();
   run(d, fakeCar(60, 140), 30);
-  assert.equal(d.pending, 100);
-  run(d, fakeCar(0, 100), 0.7);
   assert.equal(d.boost, 100);
-  run(d, fakeCar(45, 100), 3);
-  const [e] = run(d, fakeCar(0, 100), 0.7);
-  assert.equal(d.boost, 100);
-  assert.equal(e.gained, 0, 'gained is what really reached the bar');
 });
 
-test('a wall hit of 1.5 m/s drops pending and keeps the bar', () => {
-  const d = fill(createDrift(), 20);
-  const bar = d.boost;
+test('boost fires in the same drift that charges it, and the drift goes on', () => {
+  const d = createDrift(), car = fakeCar(45, 80);
+  run(d, car, 2);
+  const bar = d.boost, score = d.score;
+  assert.deepEqual(run(d, car, 0.3, { held: true }), []);
+  assert.equal(d.boostInput, 1);
+  assert.equal(d.active, true);
+  assert.ok(d.boost < bar && d.score > score);
+});
+
+test('even the best drift burns the bar empty, then stays off until the button is pressed again', () => {
+  const d = createDrift(), car = fakeCar(60, 200); // highest charge there is
+  run(d, car, 10);
+  assert.equal(d.boost, 100);
+  let t = 0, flips = 0, last = 1;
+  for (; t < 20; t += DT) {
+    run(d, car, DT, { held: true });
+    if (d.boostInput !== last) { flips++; last = d.boostInput; if (flips === 1) assert.ok(t > 5 && t < 8, `empty after ${t} s`); }
+  }
+  assert.equal(flips, 1, 'one clean end, no flicker');
+  assert.equal(d.dry, true);
+  assert.ok(d.boost > 10, 'the drift keeps charging');
+  // Lifting the throttle is not a release of the button.
+  run(d, { ...car, throttle: 0 }, 0.1, { held: true });
+  run(d, car, 0.1, { held: true });
+  assert.equal(d.boostInput, 0);
+  run(d, car, DT);
+  assert.equal(d.dry, false);
+  run(d, car, DT, { held: true });
+  assert.equal(d.boostInput, 1);
+});
+
+test('after running empty in a drift a new press still needs 10 percent', () => {
+  const d = createDrift(), car = fakeCar(45, 80);
+  run(d, car, 1.5);
+  while (!d.dry) run(d, car, DT, { held: true });
+  run(d, car, DT);
+  run(d, car, 0.3, { held: true });
+  assert.ok(d.boost > 0 && d.boost < 10);
+  assert.equal(d.boostInput, 0);
+  run(d, car, 0.8, { held: true });
+  assert.equal(d.boostInput, 1, 'ignites as soon as the bar reaches 10');
+});
+
+test('a wall hit of 1.5 m/s ends the drift and keeps the boost it earned', () => {
+  const d = createDrift();
   const car = fakeCar(40, 80);
   run(d, car, 1);
   assert.deepEqual(run(d, car, DT, { events: [wall(car, 1.49)] }), []);
   assert.equal(d.active, true);
+  const bar = d.boost;
+  assert.ok(bar > 5);
   const ev = run(d, car, DT, { events: [{ type: 'shift', car, gear: 3 }, wall(car, 1.5)] });
   assert.equal(ev.length, 1);
   assert.equal(ev[0].reason, 'wall');
-  assert.equal(ev[0].gained, 0);
-  assert.equal(d.pending, 0);
+  assert.equal(d.score, 0);
+  assert.equal(d.totalScore, 0);
   assert.equal(d.multiplier, 1);
   assert.equal(d.boost, bar);
 });
 
-test('a wall hit inside the 0.6 s window still costs the pending boost', () => {
+test('a wall hit inside the 0.6 s window still costs the score, not the boost', () => {
   const d = createDrift();
   run(d, fakeCar(40, 80), 1);
+  const bar = d.boost;
   run(d, fakeCar(0, 80), 0.4);
   const car = fakeCar(0, 80);
   const ev = run(d, car, 0.5, { events: [wall(car, 5)] });
   assert.equal(ev.length, 1);
   assert.equal(ev[0].reason, 'wall');
-  assert.equal(d.boost, 0);
+  assert.equal(d.totalScore, 0);
+  assert.equal(d.boost, bar);
 });
 
 test("another car's wall hit is ignored, a hit without a drift gives no event", () => {
@@ -218,7 +257,7 @@ test('scraping along a wall does not flood events', () => {
     if (e) out.push({ ...e });
   }
   assert.equal(out.length, 1);
-  assert.equal(d.pending, 0);
+  assert.equal(d.score, 0);
 });
 
 test('a side change inside 0.6 s keeps the drift and raises the multiplier, max 5', () => {
@@ -306,10 +345,10 @@ test('reset in mid-drift leaves nothing behind', () => {
     run(d, fakeCar(30, 80), 0.5, { held: true });
     run(d, fakeCar(-30, 80), 0.5, { held: true });
     const bar = d.boost;
-    assert.ok(d.active && d.pending > 0 && d.multiplier === 2 && d.boostInput === 1 && bar > 0);
+    assert.ok(d.active && d.score > 0 && d.multiplier === 2 && d.boostInput === 1 && bar > 0);
     d.reset(keep);
-    assert.deepEqual([d.active, d.angleDeg, d.side, d.time, d.score, d.multiplier, d.pending, d.boostInput],
-      [false, 0, 0, 0, 0, 1, 0, 0]);
+    assert.deepEqual([d.active, d.angleDeg, d.side, d.time, d.score, d.multiplier, d.boostInput, d.dry],
+      [false, 0, 0, 0, 0, 1, 0, false]);
     assert.equal(d.boost, keep ? bar : 0);
     assert.deepEqual(run(d, fakeCar(0, 0), 2), [], 'no late end event');
     assert.equal(d.boost, keep ? bar : 0);

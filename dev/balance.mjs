@@ -39,7 +39,7 @@ for (const def of ALL_TRACKS) {
     track.setRoad(road, road === 'wet');
     const base = { carId, build: BUILDS[buildName], mode, laps, maxTime: 320 };
     const show = (name, r) => console.log(def.id.padEnd(16), mode, road.padEnd(4), carId.padEnd(10), buildName.padEnd(11), name.padEnd(12), r
-      ? `${r.lap.toFixed(2)} s  clean ${r.clean}/${r.drifts}  banked ${r.banked.toFixed(0)}  boost ${r.boostTime.toFixed(1)} s  maxSlip ${r.maxSlip.toFixed(0)}  off ${r.offRoad.toFixed(1)} s  ${JSON.stringify(r.variant)}` : 'no clean run');
+      ? `${r.lap.toFixed(2)} s  clean ${r.clean}/${r.drifts}  charged ${r.charged.toFixed(0)}  boost ${r.boostTime.toFixed(1)} s  maxSlip ${r.maxSlip.toFixed(0)}  off ${r.offRoad.toFixed(1)} s  ${JSON.stringify(r.variant)}` : 'no clean run');
     const grip = bestLap(track, { ...base, drift: false, boost: false }, grid([0], gripLat, track.closed ? brakings : [5, 6, 7, 8, 9, 10]));
     show('grip', grip);
     show('drift', bestLap(track, { ...base, drift: true, boost: false }, grid(angles, laterals, brakings)));

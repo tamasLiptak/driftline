@@ -109,7 +109,6 @@
 .drift-mult { font-size: 1.75em; font-style: italic; font-weight: 700; color: var(--drift); }
 .drift-sub { display: flex; justify-content: center; gap: 1.1em; margin-top: 0.15em; font: 600 0.85em/1.2 var(--body); letter-spacing: 0.04em; }
 .drift-angle { color: var(--dim); }
-.drift-gain { color: var(--pending); }
 
 /* Bottom left: round heading-up map. */
 /* --hud-map (Settings, 0.8..1.5) scales the whole block, its margins included. */
@@ -174,7 +173,6 @@
 .g-rpm { stroke: var(--text); stroke-width: 5; }
 .g-zone { stroke: var(--alert); stroke-width: 5; }
 .g-bar-track { stroke: rgb(255 255 255 / 0.18); stroke-width: 5; }
-.g-pending { stroke: var(--pending); stroke-opacity: 0.6; stroke-width: 5; }
 .g-boost { stroke: var(--boost); stroke-width: 5; }
 .is-firing .g-boost { stroke: var(--text); }
 .g-ready { stroke: rgb(255 255 255 / 0.35); stroke-width: 1.5; }

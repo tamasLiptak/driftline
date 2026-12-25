@@ -11,6 +11,7 @@ import { createRaceHud } from './raceHud.js';
 
 const SHIFT_ZONE = 0.9;      // share of redline where the red zone starts
 const MIN_BOOST = 10;        // % needed to fire
+const MIN_POINTS = 20;       // a shorter clean drift gets no message
 const TOAST_MS = 2200;
 const POP_MS = 220;
 const FINISH_CALLS = [500, 100]; // m before the end of a pass
@@ -165,12 +166,11 @@ function createGauge() {
   const rpmFill = fillPath('g-rpm', '');
   const zoneFill = fillPath('g-zone', '');
   const bar = `M ${BAR_X} ${BAR_BOTTOM} L ${BAR_X} ${BAR_TOP}`;
-  const pendingFill = fillPath('g-pending', bar);
   const boostFill = fillPath('g-boost', bar);
   const readyY = BAR_BOTTOM - (BAR_BOTTOM - BAR_TOP) * MIN_BOOST / 100;
   const boostValue = s('text', { class: 'g-boost-value', x: BAR_X, y: BAR_BOTTOM + 16, 'text-anchor': 'middle' });
   const live = s('svg', { class: 'g-svg g-live', viewBox: '0 0 232 200', 'aria-hidden': 'true' },
-    rpmFill, zoneFill, pendingFill, boostFill,
+    rpmFill, zoneFill, boostFill,
     s('path', { class: 'g-ready', d: `M ${BAR_X - 6} ${readyY} L ${BAR_X + 6} ${readyY}` }),
     boostValue);
 
@@ -207,7 +207,7 @@ function createGauge() {
     return { zone: zone / top, scale: redline / 1000 / top };
   }
 
-  return { el, rpmFill, zoneFill, boostFill, pendingFill, boostValue, speed, gear, modeLine, setRedline };
+  return { el, rpmFill, zoneFill, boostFill, boostValue, speed, gear, modeLine, setRedline };
 }
 
 /**
@@ -361,10 +361,10 @@ export function createHud(root, track, { zones = [] } = {}) {
   const hint = h('div.band.band-hint', { role: 'status' }, hintTitle, hintDetail);
   const bandBox = h('div.hud-band', null, toast, hint);
 
-  const score = span('drift-score'), mult = span('drift-mult'), angle = span('drift-angle'), gain = span('drift-gain');
+  const score = span('drift-score'), mult = span('drift-mult'), angle = span('drift-angle');
   const driftPop = h('div.drift-pop', null,
     h('div.drift-line', null, score, mult),
-    h('div.drift-sub', null, angle, gain));
+    h('div.drift-sub', null, angle));
   const driftBox = h('div.hud-drift', null, driftPop);
 
   const g = createGauge();
@@ -389,7 +389,7 @@ export function createHud(root, track, { zones = [] } = {}) {
     lapNow: textSetter(lapNow), lapOf: textSetter(lapOf), last: textSetter(last), best: textSetter(best),
     pct: textSetter(pct), pctLabel: textSetter(pctLabel), pctUnit: textSetter(pctUnit),
     time: onChange((cs) => { time.textContent = formatCentis(cs); }),
-    angle: textSetter(angle), mult: textSetter(mult), gain: textSetter(gain),
+    angle: textSetter(angle), mult: textSetter(mult),
     score: onChange((n) => { score.textContent = formatInt(n); }),
     drifting: classSetter(driftBox, 'is-on'),
     gear: textSetter(g.gear), speed: textSetter(g.speed), modeLine: textSetter(g.modeLine),
@@ -397,8 +397,7 @@ export function createHud(root, track, { zones = [] } = {}) {
     // One class string for the gauge, so its states cost one write per frame at most.
     state: onChange((cls) => { g.el.className = cls; }),
     rpm: fillSetter(g.rpmFill), zone: fillSetter(g.zoneFill),
-    boost: fillSetter(g.boostFill), pending: fillSetter(g.pendingFill),
-    boostValue: textSetter(g.boostValue),
+    boost: fillSetter(g.boostFill), boostValue: textSetter(g.boostValue),
     hint: onChange((key) => {
       bandBox.classList.toggle('has-hint', key !== '');
       if (key === 'wrongWay') { hintTitle.textContent = 'Wrong way'; hintDetail.textContent = 'Turn around'; }
@@ -408,7 +407,6 @@ export function createHud(root, track, { zones = [] } = {}) {
 
   let toastAnimation = null;
   let popAnimation = null;
-  let lastPending = 0;   // what a wall or spin takes away is already gone when its event arrives
   let lastBest = null;
   let calls = new Set(); // finish calls already made on this run
 
@@ -455,7 +453,7 @@ export function createHud(root, track, { zones = [] } = {}) {
     const now = performance.now();
     const busy = now < held.until;
     if (busy && prio < held.prio) {
-      // Drift bank/lost messages are moment feedback (the boost bar shows them too); everything else waits.
+      // Drift bank/lost messages are moment feedback (they only repeat the drift points); everything else waits.
       if (prio >= PRIO.info) later(prio, [title, detail, kind, gap], held.until - now);
       return;
     }
@@ -506,9 +504,7 @@ export function createHud(root, track, { zones = [] } = {}) {
       set.modeLine(`${driveMode === 'sim' ? 'Sim' : 'Arcade'} · ${manual ? 'Manual' : 'Auto'}`);
 
       const boost = percent(drift.boost);
-      const withPending = drift.active ? percent(boost + drift.pending) : boost;
       set.boost(boost);
-      set.pending(withPending);
       set.boostValue(String(Math.round(boost)));
       const hot = rpm >= SHIFT_ZONE;
       set.state('hud-gauge'
@@ -519,11 +515,9 @@ export function createHud(root, track, { zones = [] } = {}) {
 
       set.drifting(drift.active);
       if (drift.active) {
-        lastPending = drift.pending;
         set.angle(`${Math.round(drift.angleDeg)}°`);
         set.score(Math.round(drift.score));
         set.mult(`×${Math.round(drift.multiplier * 10) / 10}`);
-        set.gain(`+${Math.round(drift.pending)}% boost`);
       }
 
       const done = raceDone(race);
@@ -559,17 +553,10 @@ export function createHud(root, track, { zones = [] } = {}) {
     /** @param {object|null} e DriftEvent */
     onDriftEvent(e) {
       if (!e) return;
-      if (e.type === 'start') { lastPending = 0; popDrift(); return; }
+      if (e.type === 'start') { popDrift(); return; }
       if (e.type !== 'end') return;
-      const lost = Math.round(lastPending);
-      lastPending = 0;
-      if (e.reason === 'clean') {
-        const points = `${formatInt(e.score)} points`;
-        if (e.gained >= 0.5) post(PRIO.drift, `+${Math.round(e.gained)}% boost`, points, 'bank');
-        else if (lost >= 1) post(PRIO.drift, 'Boost full', points, 'bank');
-      } else {
-        post(PRIO.drift, e.reason === 'wall' ? 'Wall hit' : 'Spun out', lost >= 1 ? `${lost}% boost charge lost` : 'Drift lost', 'lost');
-      }
+      if (e.reason !== 'clean') post(PRIO.drift, e.reason === 'wall' ? 'Wall hit' : 'Spun out', 'Drift points lost', 'lost');
+      else if (e.score >= MIN_POINTS) post(PRIO.drift, `${formatInt(e.score)} points`, 'Clean drift', 'bank');
     },
 
     /** @param {object|null} e RaceEvent */
@@ -607,7 +594,6 @@ export function createHud(root, track, { zones = [] } = {}) {
       toastAnimation?.cancel();
       popAnimation?.cancel();
       dropQueue();
-      lastPending = 0;
       calls = new Set();
     },
 

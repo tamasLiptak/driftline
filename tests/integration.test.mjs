@@ -10,11 +10,12 @@ const tracks = Object.fromEntries(ALL_TRACKS.map((d) => [d.id, buildTrack(d)]));
 
 test('driveLaps on Proving Ground gives the same lap times as before the refactor', () => {
   // Recorded with the phase-1 lap driver (dev/balance.mjs, 2026-12-15) before the autopilot existed.
+  // The two boost runs were recorded again on 2026-12-25, when a running drift began to fill the boost bar directly.
   const BEFORE = [
     ['kaido86', { drift: false, boost: false, angle: 0, lateral: 11, braking: 6 }, [63.0538, 60.6398, 60.2839]],
-    ['kaido86', { drift: true, boost: true, angle: 30, lateral: 13, braking: 6 }, [61.1103, 59.4840, 58.5596]],
+    ['kaido86', { drift: true, boost: true, angle: 30, lateral: 13, braking: 6 }, [61.2680, 59.3254, 59.5110]],
     ['brawlerV8', { drift: false, boost: false, angle: 0, lateral: 10, braking: 6 }, [63.2959, 61.8770, 61.7149]],
-    ['brawlerV8', { drift: true, boost: true, angle: 35, lateral: 12, braking: 6 }, [59.0315, 56.1327, 56.3734]],
+    ['brawlerV8', { drift: true, boost: true, angle: 35, lateral: 12, braking: 6 }, [58.7834, 56.7099, 56.5063]],
   ];
   for (const [carId, v, laps] of BEFORE) {
     const r = driveLaps(tracks['proving-ground'], { carId, mode: 'arcade', laps: 3, maxTime: 320, ...v });
@@ -36,7 +37,7 @@ for (const def of ALL_TRACKS) {
       assert.equal(r.laps.length, track.laps);
       assert.ok(Math.abs(r.total - r.laps.reduce((a, b) => a + b, 0)) < 1e-6, `total ${r.total} vs ${r.laps}`);
       assert.ok(r.clean >= 3, `clean drifts ${r.clean}`);
-      assert.ok(r.banked >= 40, `banked ${r.banked}`);
+      assert.ok(r.charged >= 40, `charged ${r.charged}`);
       assert.ok(r.boostTime > 0.5, `boost used ${r.boostTime} s`);
     });
 
