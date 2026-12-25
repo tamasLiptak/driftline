@@ -7,6 +7,7 @@ import {
 } from './spline.js';
 import { bakeTerrain } from './terrain.js';
 import { contourLoops, createWallIndex, roundedBox } from './walls.js';
+import { addStations, solidWalls, stationAt, stationDiscs, YARD } from './stations.js';
 import { createNearest } from './nearest.js';
 
 const EASE = 8;              // corner entry and exit easing, m
@@ -193,6 +194,10 @@ export function buildTrack(def) {
     const shift = (runL[i] - runR[i]) / 2;
     return { x: px[i] + nx[i] * shift, z: pz[i] + nz[i] * shift, r: (width[i] + runL[i] + runR[i]) / 2 };
   });
+  for (const s of def.stations ?? []) for (const [u, l, r] of stationDiscs()) {
+    const i = wrap(Math.round((s.at + u) / step));
+    discs.push({ x: px[i] + nx[i] * l, z: pz[i] + nz[i] * l, r });
+  }
   const area = pad ? grow(pad, PAD_VERGE) : null;
   const bounds = area ? { ...area } : { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
   const extend = (r) => {
@@ -369,6 +374,8 @@ export function buildTrack(def) {
     return { x1, z1, x2, z2, h: WALL_HEIGHT[kind], kind };
   }));
 
+  for (const s of def.stations ?? []) walls.push(...solidWalls({ pointAt }, s));
+
   const startDist = closed ? 0 : def.startDist ?? START_DIST;
   const count = def.checkpoints;
   const checkpoints = Array.from({ length: count }, (_, i) => {
@@ -377,7 +384,8 @@ export function buildTrack(def) {
     return { dist, x: p.x, y: heightAt(p.x, p.z), z: p.z, yaw: yawAt(dist), width: p.width };
   });
   const spawnDist = closed ? length - SPAWN_BACK : startDist - SPAWN_BACK;
-  const start = pointAt(spawnDist);
+  const home = def.stations?.find((s) => s.start); // a run may start at a fuel station
+  const start = home ? stationAt({ pointAt }, home, YARD.start.u, YARD.start.l) : pointAt(spawnDist);
 
   const track = {
     def, closed, length, points, bounds,
@@ -391,7 +399,7 @@ export function buildTrack(def) {
     heightAt, normalAt, surfaceAt,
     walls, wallsNear: createWallIndex(walls, bounds),
     project, pointAt, yawAt, checkpoints,
-    spawn: { pos: { x: start.x, y: heightAt(start.x, start.z), z: start.z }, yaw: yawAt(spawnDist) },
+    spawn: { pos: { x: start.x, y: heightAt(start.x, start.z), z: start.z }, yaw: home ? start.yaw : yawAt(spawnDist) },
     /** Fixed puddle spots (js/track/puddles.js); wet only after setRoad('wet', true). */
     puddles: [],
     get road() { return road; },
@@ -404,6 +412,7 @@ export function buildTrack(def) {
       puddlesOn = road === 'wet' && !!withPuddles;
     },
   };
+  if (def.stations) addStations(track);
   puddles = findPuddles(track);
   track.puddles = puddles.map((q) => Object.freeze({ ...q }));
   return track;

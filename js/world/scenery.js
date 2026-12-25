@@ -151,7 +151,7 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
   const keep = (x) => { trash.push(x); return x; };
   const rnd = seeded(2024);
   const pts = track.points, b = track.bounds, pad = track.pad;
-  const pass = track.def?.kind === 'pass', port = track.def?.place === 'harbour';
+  const pass = track.def?.kind === 'pass', port = !!track.def?.place;
   const runout = pass ? track.entrance : null;
   const q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
   const updaters = [];
@@ -271,7 +271,7 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
   if (pass) {
     gantry(track.startDist, 'KUROGANE', '#ffb347');
     gantry(track.length, 'FINISH', '#ffb347');
-  } else gantry(0, port ? 'HAGANE' : 'DRIFTLINE', '#ff5a1f');
+  } else gantry(0, track.def?.place === 'harbour' ? 'HAGANE' : port ? 'AKAGANE' : 'DRIFTLINE', '#ff5a1f');
 
   // ---- grandstands along the main straight and at the slow corners (circuits without a practice pad)
   if (!pass && !pad && !port) {

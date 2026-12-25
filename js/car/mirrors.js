@@ -80,6 +80,7 @@ const FRAG = /* glsl */`
   uniform float uOn, uPair;        // uOn 1: there is a picture; uPair 1: the glasses of both doors in one mesh
   uniform vec4 uLeft, uRight;      // offset and repeat of the glass on each side
   uniform vec3 uAir, uSky;
+  uniform vec4 uTube;              // light of the lamps of a tunnel, and how deep inside the car is, 0..1
   uniform float uScreen;           // 1: drawn right to the screen, without js/fx/post.js behind it
   in vec2 vGlass;
   in float vSide;
@@ -99,6 +100,14 @@ const FRAG = /* glsl */`
     }
     return mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.7);
   }
+  // The same inside a tunnel (js/world/expressway): road, pale walls, dark ceiling, two rows of lamps.
+  vec3 tunnel(vec2 at) {
+    float up = at.y > 0.0 ? 5.2 / max(at.y, 1e-4) : 1.1 / max(-at.y, 1e-4), aside = 9.9 / max(abs(at.x), 1e-4), away = min(up, aside);
+    float y = at.y * away + 1.1, x = abs(at.x * away), soft = fwidth(y) + 0.05;
+    float c = aside < up ? mix(0.34, 0.09, smoothstep(3.0 - soft, 3.0 + soft, y)) : at.y > 0.0 ? 0.09 : 0.13;
+    float px = fwidth(at.x) * away + 0.2, lamp = at.y > 0.0 ? smoothstep(px + 0.15, 0.1, abs(x - 4.6)) * smoothstep(1.2, 0.7, abs(fract(away / 12.0) - 0.5) * 12.0) : 0.0;
+    return uTube.rgb * (c * 0.7 * (1.0 - 0.25 * smoothstep(60.0, 15.0, away) * (1.0 - cos(away * 0.5236))) * mix(1.0, 0.5, smoothstep(20.0, 160.0, away)) + 1.6 * lamp * smoothstep(120.0, 60.0, away));
+  }
   void main() {
     vec4 part = uPair > 0.5 && vSide < 0.0 ? uRight : uLeft;
     vec2 g = vGlass * 2.0 - 1.0;
@@ -110,7 +119,10 @@ const FRAG = /* glsl */`
       // Lamps that shine in: a soft limit instead of a white patch.
       float m = max(c.r, max(c.g, c.b)), over = max(m - 1.0, 0.0);
       c *= (min(m, 1.0) + over / (1.0 + over / ${(DAZZLE - 1).toFixed(2)})) / max(m, 1e-4);
-    } else c = still(vec2((1.0 - at.x * 2.0) * ${HALF.toFixed(4)}, (at.y * 2.0 - 1.0) * ${(HALF / WIDE).toFixed(4)} + 0.012));
+    } else {
+      vec2 way = vec2((1.0 - at.x * 2.0) * ${HALF.toFixed(4)}, (at.y * 2.0 - 1.0) * ${(HALF / WIDE).toFixed(4)} + 0.012);
+      c = mix(still(way), tunnel(way), uTube.a);
+    }
     // The edge of the glass is ground dark. Distance to a rounded box, in half heights.
     vec2 q = abs(g) * vec2(abs(part.z) * ${WIDE.toFixed(1)} / part.w, 1.0) - vec2(abs(part.z) * ${WIDE.toFixed(1)} / part.w, 1.0) + 0.8;
     float edge = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.8;
@@ -137,7 +149,7 @@ export function createMirrorGlass(crop, texture = null) {
     uniforms: {
       uPicture: { value: null }, uOn: { value: 0 }, uPair: { value: pair ? 1 : 0 },
       uLeft: { value: four(pair ? crop[0] : crop) }, uRight: { value: four(pair ? crop[1] : crop) },
-      uAir: { value: NO_AIR.clone() }, uSky: { value: NO_SKY.clone() }, uScreen: { value: 0 },
+      uAir: { value: NO_AIR.clone() }, uSky: { value: NO_SKY.clone() }, uScreen: { value: 0 }, uTube: { value: new THREE.Vector4() },
     },
   });
   m.color = new THREE.Color('#1b1e22');  // for the ghost (js/car/ghostView.js), which paints a plain copy of every material
@@ -145,6 +157,7 @@ export function createMirrorGlass(crop, texture = null) {
   m.onBeforeRender = (renderer, scene) => {
     u.uAir.value.copy(scene.fog?.color ?? NO_AIR);
     u.uSky.value.copy(scene.userData.tone?.sky ?? NO_SKY);
+    if (scene.userData.tube) u.uTube.value.copy(scene.userData.tube); else u.uTube.value.set(0, 0, 0, 0);
     u.uScreen.value = renderer.getRenderTarget() ? 0 : 1;
   };
   m.userData.setPicture = (t) => { u.uPicture.value = t; u.uOn.value = t ? 1 : 0; };

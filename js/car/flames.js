@@ -26,6 +26,8 @@ const POP_DUR = [0.06, 0.12]; // s, how long the fire of a pop burns, weak to st
 const SOOT = 3.2;             // the puff lasts this many times as long as the fire
 /** The first pop of a lift: bigger, longer, brighter, more sparks. */
 const FIRST = { size: 1.5, dur: 1.33, glow: 1.35, embers: 5 };
+/** Every pop of a lift, on top of that: a harder shot than at the limiter. */
+const LIFT = { size: 1.27, dur: 1.15, glow: 1.25, embers: 2 };
 /** Lighting the nitro after a pause: a blue-white ball in front of the jet, which starts longer than it burns. */
 const IGNITE = { size: 1.35, dur: 0.12, power: 0.75, embers: 5, stretch: 0.35, time: 0.25 };
 const EMBER_LIFE = [0.14, 0.34];
@@ -371,6 +373,7 @@ export function createFlames(tips, parent, { light = true } = {}) {
   const nitroLamp = new THREE.Color(0.45, 0.6, 1), popLamp = new THREE.Color(1, 0.5, 0.15);
 
   let lampBlue = 0; // how much of the light of the balls is the blue one of an ignition
+  let shine = 0;    // of all flames, also while they are hidden
   let time = 0, burn = 0, offTime = Infinity, flash = 0, hidden = false, flickAt = 0;
   const jetLook = {}, popLook = {};
 
@@ -442,7 +445,7 @@ export function createFlames(tips, parent, { light = true } = {}) {
   }
 
   function clearAll() {
-    burn = 0; flash = 0; offTime = Infinity;
+    burn = 0; flash = 0; offTime = Infinity; shine = 0;
     for (const f of flames) {
       for (const p of f.pops) p.wait = -1;
       for (const v of f.u.uPop.value) v.w = 0;
@@ -459,6 +462,8 @@ export function createFlames(tips, parent, { light = true } = {}) {
   return {
     /** The glow light, or null with { light: false }. Always in the scene; intensity 0 when idle. */
     light: lamp,
+    /** How bright the flames are, about 0..2, also from the cockpit: for walls that work out this light themselves (world.tunnels.flash). */
+    get shine() { return shine; },
 
     /**
      * Other exhaust tips (a body part change): one flame per tip, the light moves to their middle and stays the only one.
@@ -525,13 +530,14 @@ export function createFlames(tips, parent, { light = true } = {}) {
         u.uBox.value.set(wide, 0.01, back);
       }
       embers.visible = !hidden && embersAlive > 0;
+      shine = (0.35 * burn * (1 + 0.5 * flash) + lampPop) * flick;
 
       if (lamp) {
         const sum = burn + lampPop;
-        if (hidden || sum < 0.004) lamp.intensity = 0;
+        if (sum < 0.004) lamp.intensity = 0;
         else {
           lamp.color.copy(popLamp).lerp(nitroLamp, Math.min(1, (burn + lampBlue) / sum));
-          lamp.intensity = (LIGHT_NITRO * burn * (1 + 0.5 * flash) + LIGHT_POP * lampPop) * flick;
+          lamp.intensity = hidden ? 0 : (LIGHT_NITRO * burn * (1 + 0.5 * flash) + LIGHT_POP * lampPop) * flick;
         }
       }
     },
@@ -540,15 +546,16 @@ export function createFlames(tips, parent, { light = true } = {}) {
      * Fire one pop on every tip: small per-tip delay, ±20 % size jitter, a few sparks.
      * @param {number} intensity 0..1
      * @param {boolean} [first] the bang that opens a lift: the biggest
+     * @param {boolean} [lift] any pop of a lift
      */
-    flare(intensity, first = false) {
+    flare(intensity, first = false, lift = false) {
       const power = clamp01(intensity);
       if (power <= 0) return;
       for (const f of flames) {
-        const dur = (POP_DUR[0] + (POP_DUR[1] - POP_DUR[0]) * clamp01(0.1 + 0.75 * power + 0.15 * rand())) * (first ? FIRST.dur : 1);
-        const size = (1 + (rand() * 2 - 1) * POP_JITTER) * (0.55 + 0.6 * power) * (first ? FIRST.size : 1);
-        lightBall(f, dur, size, (0.6 + 0.4 * power) * (first ? FIRST.glow : 1), 0);
-        const n = Math.round(power * 3 + rand()) + (first ? FIRST.embers : 0);
+        const dur = (POP_DUR[0] + (POP_DUR[1] - POP_DUR[0]) * clamp01(0.1 + 0.75 * power + 0.15 * rand())) * (first ? FIRST.dur : 1) * (lift ? LIFT.dur : 1);
+        const size = (1 + (rand() * 2 - 1) * POP_JITTER) * (0.55 + 0.6 * power) * (first ? FIRST.size : 1) * (lift ? LIFT.size : 1);
+        lightBall(f, dur, size, (0.6 + 0.4 * power) * (first ? FIRST.glow : 1) * (lift ? LIFT.glow : 1), 0);
+        const n = Math.round(power * 3 + rand()) + (first ? FIRST.embers : 0) + (lift ? LIFT.embers : 0);
         for (let k = 0; k < n; k++) spawnEmber(f.at, power, false);
       }
     },

@@ -10,7 +10,11 @@ import { createDrift } from '../js/game/drift.js';
 import { createRace } from '../js/game/race.js';
 import { createAutopilot } from '../js/game/autopilot.js';
 
-const tracks = ALL_TRACKS.map((def) => buildTrack(def));
+const tracks = ALL_TRACKS.filter((def) => !def.lanes).map((def) => buildTrack(def));
+
+test('an expressway has no graded corners', () => {
+  assert.equal(trackZones({ def: { id: 'x', lanes: 4 }, length: 100 }).length, 0);
+});
 
 test('GRADES best to worst', () => {
   assert.deepEqual(GRADES, ['S', 'A', 'B', 'C']);

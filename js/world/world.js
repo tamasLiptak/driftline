@@ -15,6 +15,8 @@ import { createPlaces } from './places.js';
 import { createLife, lifeFor } from './life.js';
 import { createPort } from './port/port.js';
 import { portLook } from './port/look.js';
+import { createExpressway } from './expressway/expressway.js';
+import { seaAir } from './expressway/look.js';
 import { sceneryKind, sceneryQuality, tierSettings } from './quality.js';
 import { bakeSunShadow } from './sunShadow.js';
 import { loadPhotos } from './photos.js';
@@ -62,14 +64,14 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
   const quality = sceneryQuality(sceneryKind(track.def), tier);
   const conditions = cleanConditions({ time, weather }, { mood: track.mood ?? track.def?.mood });
   const moodName = moodOfTime(conditions.time);
-  const mood = (track.def?.place === 'harbour' ? portLook : (m) => m)(conditionsMood(conditions.time, conditions.weather));
+  const mood = (track.def?.place === 'harbour' ? portLook : track.def?.place === 'expressway' ? seaAir : (m) => m)(conditionsMood(conditions.time, conditions.weather));
   // Shared by every matte material and the dry asphalt; set before anything compiles.
   skyLight.value.copy(mood.skyLight);
   skyRadiance.value.copy(mood.skyRadiance);
   const tex = { asphalt: asphaltTextures(), grass: grassTexture(), gravel: gravelTexture(), noise: noiseTexture() };
   const sky = createSky(scene, quality, tex.noise, mood);
-  // A port brings its own ground, sea and lamps.
-  const port = track.def?.place === 'harbour' ? createPort(scene, track, tex, mood, tierSettings(quality).port) : null;
+  // A port and an expressway bring their own ground, sea and lamps.
+  const port = track.def?.place === 'harbour' ? createPort(scene, track, tex, mood, tierSettings(quality).port) : track.def?.place === 'expressway' ? createExpressway(scene, track, tex, mood, conditions.time, tierSettings(quality).expressway) : null;
   const terrain = port?.terrain ?? createTerrain(scene, track, tex), walls = createWalls(scene, track, port?.wallMaterial);
   const scenery = createScenery(scene, track, terrain, quality, mood);
   const road = createRoad(scene, track, tex, terrain.material, terrain.fillAttr, port?.groundMaterial);
@@ -78,8 +80,8 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
   road.setWet(mood.wet ?? 0);
   const parts = [sky, terrain, road, walls, scenery];
   // Wet weather: puddle patches where the physics has them, and light streaks fed each frame (streaks.update).
-  const puddles = hasPuddles(conditions.weather) && track.puddles?.length ? createPuddles(scene, track, { lean: !!port }) : null;
-  const streaks = mood.wet > 0 ? createStreaks(scene, { mirror: !port, only: port?.wetMap ?? null }) : null;
+  const puddles = hasPuddles(conditions.weather) && track.puddles?.length ? createPuddles(scene, track, { lean: !!port?.wetMap }) : null;
+  const streaks = mood.wet > 0 ? createStreaks(scene, { mirror: !port?.wetMap, only: port?.wetMap ?? null }) : null;
   if (puddles) parts.push(puddles);
   if (streaks) parts.push(streaks);
   // Places first: they say where the forest and the roadside leave room.
@@ -87,7 +89,7 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
   const roadside = pass ? createRoadside(scene, track, terrain, quality, mood, places.taken) : null;
   const vista = pass ? createVista(scene, track, terrain, quality, mood) : null;
   const still = scene.children.filter((o) => !stood.has(o)); // the world so far; what comes after it moves
-  if (port) { scene.add(port.moving); parts.push(port); }
+  if (port) { if (port.moving) scene.add(port.moving); parts.push(port); }
   const life = pass ? createLife(scene, track, quality, conditions) : null;
   for (const p of [places, roadside, vista, life]) if (p) parts.push(p);
   sky.setShadowReach(roadside ? roadside.trees.shadowReach : Infinity);
@@ -117,6 +119,10 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
     roof: port?.roof ?? null,
     /** How open the sky is above a place: 0 under a roof, 1 outside. Null: open everywhere. */
     openAt: port?.openAt ?? null,
+    /** Tunnels of an expressway, else null: closedAt(x, z): nothing of the outside shows; eyeAt(x, z): exposure of an eye used to the dark; flash(flames): the car's flames light the road and the walls; tubes: uniforms of tubeLight.js. */
+    tunnels: port?.tubes ? { closedAt: port.closedAt, eyeAt: port.eyeAt, flash: port.flash, tubes: port.tubes, bangs: port.bangs ?? [] } : null,
+    /** Cars parked beside an expressway (js/game/traffic.js shape), or null. */
+    parked: port?.parked ?? null,
     /** Light streaks on a wet road, or null when dry: update(camera, lamps, wet). */
     streaks,
     /** Real street lamp lights (for their streaks); userData.streak: [r, g, b, power per intensity] when it is not a warm street lamp. */

@@ -374,3 +374,11 @@ test('the sensitivity scales the mouse and the stick, bad values are ignored', (
   assert.ok(turn(3, stick) > 1.5 * turn(1, stick) && turn(0.2, stick) < 0.5 * turn(1, stick));
   for (const bad of [NaN, 0, -1, 'fast', undefined]) assert.equal(turn(bad, mouse), turn(1, mouse));
 });
+
+test('at a pump: Enter opens and accepts, A and D choose while they still steer', () => {
+  const target = new EventTarget(), input = createInput(target), key = (type, code) => { const e = new Event(type); e.code = code; target.dispatchEvent(e); };
+  key('keydown', 'Enter'); let r = input.read(1 / 60, 0); assert.deepEqual([r.use, r.accept, r.choose], [true, true, 0]);
+  key('keydown', 'KeyD'); r = input.read(1 / 60, 0); assert.deepEqual([r.use, r.choose, r.steer > 0], [false, 1, true]);
+  r = input.read(1 / 60, 0); assert.equal(r.choose, 0, 'once per press'); key('keyup', 'KeyD');
+  key('keydown', 'ArrowLeft'); assert.equal(input.read(1 / 60, 0).choose, -1); input.dispose();
+});

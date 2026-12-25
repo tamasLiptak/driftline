@@ -64,11 +64,11 @@ test('grain plan: windows stay inside the buffer and crossfade into each other',
   assert.ok(plan.next().fadeIn < 0.05, 'after a gap the first grain fades in quickly');
 });
 
-test('environments: five kinds with finite values and unit-energy impulses', () => {
-  assert.deepEqual(Object.keys(ENVIRONMENTS).sort(), ['forest', 'hall', 'open', 'rock', 'stands']);
+test('environments: six kinds with finite values and unit-energy impulses', () => {
+  assert.deepEqual(Object.keys(ENVIRONMENTS).sort(), ['forest', 'hall', 'open', 'rock', 'stands', 'tunnel']);
   for (const [kind, e] of Object.entries(ENVIRONMENTS)) {
     for (const k of ['length', 'rt', 'predelay', 'damp', 'wet']) assert.ok(Number.isFinite(e[k]) && e[k] >= 0, `${kind}.${k}`);
-    assert.ok(e.length <= 1.6 && e.wet <= 0.2, `${kind} stays light`);
+    if (kind !== 'tunnel') assert.ok(e.length <= 1.6 && e.wet <= 0.2, `${kind} stays light`); // a tunnel is meant to be loud
     const ir = makeImpulse(kind, 8000);
     assert.equal(ir.length, 2);
     let energy = 0;

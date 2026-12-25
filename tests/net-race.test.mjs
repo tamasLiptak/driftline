@@ -169,7 +169,7 @@ for (const def of ALL_TRACKS) {
     race.launch();
     let time = 0, last = race.raced, finish = null, jump = 0;
     const from = last;
-    while (!finish && time < 400) {
+    while (!finish && time < (def.lanes ? 620 : 400)) { // two laps of the long expressway take nine minutes
       pilot.control(car, drift, race, input);
       stepCars([car], [input], track, DT);
       time += DT;

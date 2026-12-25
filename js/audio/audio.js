@@ -165,6 +165,7 @@ export const ENVIRONMENTS = {
   forest: { length: 1.4, rt: 1.1,  predelay: 0.009, damp: 0.85, wet: 0.11, early: [[0.017, 0.22], [0.029, 0.2], [0.046, 0.16], [0.071, 0.12]] },
   rock:   { length: 1.6, rt: 1.45, predelay: 0.006, damp: 0.35, wet: 0.15, early: [[0.011, 0.7], [0.019, 0.5], [0.032, 0.55], [0.047, 0.4], [0.066, 0.35], [0.093, 0.25]] },
   stands: { length: 1.3, rt: 0.95, predelay: 0.011, damp: 0.5,  wet: 0.12, early: [[0.024, 0.25]], slap: [0.112, 0.75] },
+  tunnel: { length: 2.4, rt: 2.3,  predelay: 0.012, damp: 0.3,  wet: 0.5,  early: [[0.014, 0.9], [0.031, 0.8], [0.05, 0.65], [0.074, 0.55], [0.104, 0.42], [0.142, 0.3]] },
   hall:   { length: 1.6, rt: 1.55, predelay: 0.008, damp: 0.3,  wet: 0.2,  early: [[0.013, 0.6], [0.027, 0.55], [0.044, 0.45], [0.069, 0.4]] },
 };
 
@@ -177,8 +178,14 @@ export const ECHOES = {
   forest: [[0.115, 0.13, 1100], [0.19, 0.09, 750]],
   rock:   [[0.068, 0.3, 3000], [0.145, 0.16, 1900], [0.26, 0.08, 1100]],
   stands: [[0.112, 0.26, 2200], [0.224, 0.1, 1300]],
+  tunnel: [[0.042, 0.5, 3600], [0.088, 0.38, 2800], [0.15, 0.27, 2100], [0.25, 0.17, 1500], [0.4, 0.09, 1000]],
   hall:   [[0.055, 0.3, 2600], [0.11, 0.2, 1900], [0.19, 0.11, 1300]],
 };
+/**
+ * Deep in a tunnel the walls throw the exhaust back on the car: how much louder engine, turbo and the pops of a lift get, how much their rasp
+ * (peak at 1900 Hz; more in the cockpit, whose walls take it away) and body (190 Hz) rise in dB, how much of the engine goes into the reverb on top, what is left of the reverb of the road outside.
+ */
+export const TUNNEL = Object.freeze({ engine: 1.35, turbo: 1.6, rasp: 6.5, raspCockpit: 12, body: 3.5, pops: 1.6, send: 0.6, outside: 0.15 });
 /** Share of the echo that gets into the cockpit. */
 const ECHO_INSIDE = 0.4;
 
@@ -288,6 +295,7 @@ export function createAudio(opts = {}) {
   const placeSamples = {}; // recordings of one place only (samples.js `place`), fetched when it is loaded
   let placeLoading = null;
   let inHall = false;      // under a roof: other reverb, less rain
+  let hasTunnels = false, tunnel = 0, inTunnel = false; // setEnvironment(), setTunnel()
   let music = null;      // js/audio/music.js, built on unlock()
   const tune = { song: null, volume: 0.7, hushed: false }; // remembered before unlock()
   const weather = { rain: 0, wet: false }; // setWeather(), remembered before unlock()
@@ -303,7 +311,7 @@ export function createAudio(opts = {}) {
     comp: null, lastBottom: [-1, -1, -1, -1], lastBump: [-1, -1, -1, -1],
     puddle: false, lastSplash: -1, gripped: true, lastChirp: -9,
   };
-  const counts = { thunder: 0, splash: 0, wipe: 0, handbrake: 0, release: 0, knock: 0, bottom: [0, 0, 0, 0], land: 0, chirp: 0, grains: { tireSqueal: 0, tireSqueal2: 0, tireSqueal3: 0 }, nitro: { start: 0, resume: 0, end: 0, empty: 0 } };
+  const counts = { thunder: 0, firework: 0, splash: 0, wipe: 0, handbrake: 0, release: 0, knock: 0, bottom: [0, 0, 0, 0], land: 0, chirp: 0, grains: { tireSqueal: 0, tireSqueal2: 0, tireSqueal3: 0 }, nitro: { start: 0, resume: 0, end: 0, empty: 0 } };
   const running = () => ac !== null && !paused && (ac === opts.context || ac.state === 'running');
 
   // --- graph -----------------------------------------------------------------------------
@@ -351,14 +359,17 @@ export function createAudio(opts = {}) {
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
 
-    const loops = gain(0, master);
-    g = { master, noise, loops, sfx: gain(1.5, master), layers: [], grains: null, envKind: null, impulses: new Map() };
+    const room = gain(1, master); // engine and tyres step back for a moment under the burst of a firework
+    const loops = gain(0, room);
+    g = { master, noise, loops, room, sfx: gain(1.5, master), layers: [], grains: null, envKind: null, impulses: new Map() };
 
     // Reverb send: both buses -> highpass (keeps engine rumble dry) -> convolver -> return.
     g.verb = ac.createConvolver();
     g.verb.normalize = false; // impulses are already unit energy
     g.verbView = gain(1, master); // halved in the cockpit
-    g.verbOut = gain(0, g.verbView);
+    g.tunnelView = gain(1, master);
+    g.verbDuck = gain(1, g.verbView); // the road outside falls silent in a tunnel
+    g.verbOut = gain(0, g.verbDuck);
     g.verb.connect(g.verbOut);
     const verbIn = filter('highpass', 180, 0.7, g.verb);
     g.loops.connect(gain(0.6, verbIn));
@@ -390,7 +401,12 @@ export function createAudio(opts = {}) {
     // Cockpit filter set (setView): every stage is transparent outside and crossfades in.
     const open = Math.min(20000, ac.sampleRate * 0.45);
     g.view = {};
-    g.view.engine = gain(1, loops);
+    // Rasp, body and level that a tunnel adds (setTunnel); nothing outside.
+    g.engineLoud = gain(1, loops);
+    g.engineRasp = filter('peaking', 1900, 0.7, g.engineLoud);
+    g.engineBody = filter('peaking', 190, 0.8, g.engineRasp);
+    g.turboLoud = gain(1, loops);
+    g.view.engine = gain(1, g.engineBody);
     g.view.boom = filter('peaking', 110, 1.1, g.view.engine);
     g.view.engineLp2 = filter('lowpass', open, -3, g.view.boom);
     g.view.engineLp = filter('lowpass', open, -3, g.view.engineLp2);
@@ -399,7 +415,7 @@ export function createAudio(opts = {}) {
     // The turbo keeps the most highs, or its whistle would be gone.
     g.view.intake = gain(1, loops);
     g.view.intakeLp = filter('lowpass', open, -3, g.view.intake);
-    g.view.turbo = gain(1, loops);
+    g.view.turbo = gain(1, g.turboLoud);
     g.view.turboLp = filter('lowpass', open, -3, g.view.turbo);
     g.view.valves = gain(1, loops);
     g.view.tires = gain(1, loops);
@@ -473,6 +489,7 @@ export function createAudio(opts = {}) {
     g.whineOsc.start();
 
     applyView(true);
+    buildTunnel();
     return true;
   }
 
@@ -501,6 +518,7 @@ export function createAudio(opts = {}) {
       [g.view.rainLp.frequency, c ? 1100 : g.open, true], // drumming on the roof
       [g.view.rain.gain, c ? 1.4 : 1],
       [g.verbView.gain, c ? 0.5 : 1],
+      [g.tunnelView.gain, c ? 0.85 : 1],      // a tunnel gets through the glass
       [g.mechLoop.gain, c ? 1.5 : 1],         // +3.5 dB
       [g.mechShot.gain, c ? 1.5 : 1],
       [g.view.whine.gain, c ? 2 : 1],
@@ -619,6 +637,26 @@ export function createAudio(opts = {}) {
   }
 
   /**
+   * Fireworks, loud enough to stand over an engine at full throttle. Launch: a thump and a whistle that climbs. Burst: a hard crack, a
+   * deep blow under it, the echo from the mountains, then sparks that crackle.
+   */
+  function playFirework(p, when, rise) {
+    if (rise > 0) {
+      burst(0.22, { freq: 210, q: 0.8, level: 0.9 * p, when, attack: 0.004, to: 70, offset: spot() });
+      burst(rise * 0.85, { type: 'bandpass', freq: 1100, q: 9, level: 0.75 * p, when: when + 0.08, attack: rise * 0.3, to: 2700 + 700 * rand(), offset: spot() });
+      return;
+    }
+    const t = ac.currentTime + when;
+    g.room.gain.setTargetAtTime(1 - 0.62 * p, t, 0.006);
+    g.room.gain.setTargetAtTime(1, t + 0.2, 0.22);
+    burst(0.42, { type: 'highpass', freq: 1900, q: 0.6, level: 5.5 * p, when, attack: 0.001, to: 1100, offset: spot() });
+    burst(0.85, { freq: 700, q: 0.8, level: 3.6 * p, when, attack: 0.002, to: 60, offset: spot() });
+    tone(120, 0.7, { level: 1.7 * p, to: 42, when, attack: 0.003 });
+    burst(1.5, { freq: 420, q: 0.7, level: 1.5 * p, when: when + 0.38 + 0.2 * rand(), attack: 0.05, to: 70, offset: spot() });
+    for (let i = 0; i < 16; i++) burst(0.025 + 0.02 * rand(), { type: 'bandpass', freq: 2600 + 2600 * rand(), q: 1.2, level: (7 - 0.3 * i) * p, when: when + 0.5 + i * 0.075 + 0.07 * rand(), attack: 0.001, offset: spot() });
+  }
+
+  /**
    * Tires driving through standing water: a heavy slosh and a spray that hisses away. With recordings one of
    * them (never the last one again) plays slowed down over a quieter slosh.
    */
@@ -667,13 +705,17 @@ export function createAudio(opts = {}) {
       g.view.boom.frequency.value = cabin().boom;
       engine.setParts?.(parts);
       applyEcho();
+      tunePops();
     }
   }
+
+  const tunePops = () => engine?.setPopLevel?.(1 + (TUNNEL.pops - 1) * tunnel);
+  const tuneRasp = () => set(g.engineRasp.gain, (view === 'cockpit' ? TUNNEL.raspCockpit : TUNNEL.rasp) * tunnel, 0.07);
 
   /** Echo of the own exhaust pops for the surroundings and the view. */
   function applyEcho() {
     const inside = view === 'cockpit' ? ECHO_INSIDE : 1;
-    engine?.setEcho?.(ECHOES[surround()].map(([delay, level, dull]) => [delay, level * inside, dull]));
+    engine?.setEcho?.(ECHOES[inTunnel ? 'tunnel' : surround()].map(([delay, level, dull]) => [delay, level * inside, dull]));
   }
 
   // --- garage preview ----------------------------------------------------------------------------
@@ -757,6 +799,21 @@ export function createAudio(opts = {}) {
     if ((g.sheltered ?? 0) !== inside) { g.sheltered = inside; set(g.rain.gain, 1 - 0.75 * inside, 0.08); }
     const hall = inside > (inHall ? 0.3 : 0.6);
     if (hall !== inHall) { inHall = hall; applyEnvironment(); applyEcho(); }
+  }
+
+  /** Reverb of the tunnels beside that of the road, so that one can fade into the other. Built with the track: its impulse takes a moment. */
+  function buildTunnel() {
+    if (!g || g.tunnel || !hasTunnels) return;
+    const verb = ac.createConvolver(), out = gain(ENVIRONMENTS.tunnel.wet, g.tunnelView);
+    verb.normalize = false;
+    verb.buffer = impulse('tunnel');
+    verb.connect(out);
+    const send = gain(0, filter('highpass', 130, 0.7, verb));
+    g.loops.connect(gain(0.6, send));
+    g.engineLoud.connect(gain(TUNNEL.send, send));
+    g.sfx.connect(send);
+    g.others.connect(gain(0.6, send));
+    g.tunnel = { send };
   }
 
   /** Squeal recordings: grains -> highpass -> lowpass (brightness) -> level -> tire bus. */
@@ -1049,6 +1106,10 @@ export function createAudio(opts = {}) {
       tone(587.3, 0.42, { type: 'triangle', level: 0.2 * i, when: 0.19 });
       tone(1174.7, 0.36, { level: 0.06 * i, when: 0.19 });
     },
+    close(i) { // a close pass: the air between two bodies, then a short high note
+      burst(0.3, { type: 'bandpass', freq: 1500, to: 320, q: 0.8, attack: 0.07, level: 0.34 * i, offset: spot() });
+      tone(784, 0.16, { type: 'triangle', level: 0.09 * i, when: 0.05 });
+    },
     lost(i) { // pressure escaping
       burst(0.42, { type: 'bandpass', freq: 2400, to: 260, q: 1.1, level: 0.22 * i });
       tone(233, 0.34, { type: 'triangle', level: 0.17 * i, to: 110 });
@@ -1257,10 +1318,33 @@ export function createAudio(opts = {}) {
      * Acoustic surroundings for the reverb: 'open' | 'forest' | 'rock' | 'stands' (unknown -> 'open').
      * Remembered if called before unlock().
      */
-    setEnvironment(kind) {
+    setEnvironment(kind, tunnels = false) {
       envKind = Object.hasOwn(ENVIRONMENTS, kind) ? kind : 'open';
+      this.setTunnel(0);
+      hasTunnels = tunnels;
+      buildTunnel();
       applyEnvironment();
       applyEcho();
+    },
+
+    /**
+     * Once per frame on a track with tunnels: exhaust and turbo get louder and harder between the walls, the reverb closes in.
+     * @param {number} inside 0 outside .. 1 deep in the tunnel
+     */
+    setTunnel(inside) {
+      if (!g || Math.abs(inside - tunnel) < 0.01 && !(inside !== tunnel && (inside === 0 || inside === 1))) return;
+      tunnel = inside;
+      const mix = (to) => 1 + (to - 1) * inside, tau = 0.07;
+      tuneRasp();
+      set(g.engineLoud.gain, mix(TUNNEL.engine), tau);
+      set(g.turboLoud.gain, mix(TUNNEL.turbo), tau);
+      set(g.engineBody.gain, TUNNEL.body * inside, tau);
+      set(g.verbDuck.gain, mix(TUNNEL.outside), tau);
+      set(g.rain.gain, 1 - 0.92 * inside, tau);
+      if (g.tunnel) set(g.tunnel.send.gain, inside, tau);
+      tunePops();
+      const deep = inside > (inTunnel ? 0.35 : 0.6);
+      if (deep !== inTunnel) { inTunnel = deep; applyEcho(); }
     },
 
     /** Resolves with the recordings that loaded ({} before unlock() or when none did). */
@@ -1313,7 +1397,7 @@ export function createAudio(opts = {}) {
       others?.stop();
       nature?.stop();
       harbour?.stop();
-      shelter(0);
+      shelter(0); this.setTunnel(0);
       engine?.stop();
       engine = null;
       if (ac) { muteLoops(); cutNitro(); }
@@ -1366,7 +1450,7 @@ export function createAudio(opts = {}) {
       surroundings = what ?? null;
       nature?.set(surroundings);
       harbour?.set(surroundings);
-      shelter(0);
+      shelter(0); this.setTunnel(0);
       loadPlace();
     },
 
@@ -1399,9 +1483,9 @@ export function createAudio(opts = {}) {
     stopOthers() { others?.stop(); },
 
     /** One exhaust pop (an event of js/car/backfire.js), intensity 0..1, `when` s from now. Needs a running engine. */
-    pop(intensity, when = 0, first = false) {
+    pop(intensity, when = 0, first = false, lift = false) {
       if (!running() || !engine) return;
-      engine.pop(intensity, when, first);
+      engine.pop(intensity, when, first, lift);
     },
 
     /**
@@ -1422,7 +1506,7 @@ export function createAudio(opts = {}) {
       const next = kind === 'cockpit' ? 'cockpit' : 'outside';
       if (next === view) return;
       view = next;
-      if (g) applyView(false);
+      if (g) { applyView(false); tuneRasp(); }
       applyEcho();
     },
 
@@ -1461,6 +1545,13 @@ export function createAudio(opts = {}) {
       if (!running()) return;
       counts.thunder++;
       playThunder(clamp(Number.isFinite(power) ? power : 1, 0, 1.2), clamp(Number.isFinite(delay) ? delay : 0, 0, 6));
+    },
+
+    /** A burst of fireworks that is heard after `delay` s, power 0..1. rise: s its shell climbs, then only the launch is heard. */
+    firework(power = 1, delay = 0, rise = 0) {
+      if (!running()) return;
+      counts.firework++;
+      playFirework(clamp01(power), clamp(Number.isFinite(delay) ? delay : 0, 0, 4), rise);
     },
 
     /** One sweep of the windscreen wipers, `sweep` s up and back; heard only in the cockpit view. */

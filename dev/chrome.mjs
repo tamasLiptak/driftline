@@ -12,7 +12,7 @@ export async function openChrome(W, H) {
   if (!exe) throw new Error('Chrome not found: set CHROME=<path>');
   const profile = mkdtempSync(join(tmpdir(), 'driftline-chrome-'));
   const chrome = spawn(exe, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--enable-gpu', '--ignore-gpu-blocklist',
-    ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []), ...(process.env.CHROME_ARGS?.split(' ') ?? []), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const gone = new Promise((r) => chrome.once('exit', r));
   const port = await new Promise((res, rej) => {
     let text = '';

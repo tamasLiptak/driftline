@@ -1,0 +1,168 @@
+// Traffic of the expressway: lanes, a free gap, following, hits.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { TRACK_DEFS } from '../js/track/trackDefs.js';
+import { buildTrack } from '../js/track/buildTrack.js';
+import { createTraffic, laneAt, AHEAD, BEHIND, CLEAR_AHEAD, CLEAR_BACK, GAP, HARD, MOST } from '../js/game/traffic.js';
+import { createCar } from '../js/physics/car.js';
+import { buildSpec } from '../js/physics/specs.js';
+
+const track = buildTrack(TRACK_DEFS.find((d) => d.lanes)), DT = 1 / 120, L = track.length, lanes = track.def.lanes;
+const wrap = (d) => d - L * Math.round(d / L);
+function seeded(a) { return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+/** A car carried along the road at speed v on lateral lat, without physics. */
+function carrier(s, lat, v) {
+  const car = createCar(buildSpec('kaido86'), 'arcade', { pos: { x: 0, y: 0, z: 0 }, yaw: 0 });
+  const o = { car, s, lat, v, put() {
+    const p = track.pointAt(o.s);
+    car.pos.x = p.x + p.nx * o.lat; car.pos.z = p.z + p.nz * o.lat; car.pos.y = p.y + 0.5;
+    car.vel.x = p.tx * o.v; car.vel.z = p.tz * o.v; car.forward.x = p.tx; car.forward.z = p.tz;
+  }, move() { o.s = (o.s + o.v * DT) % L; o.put(); } };
+  o.put();
+  return o;
+}
+
+test('a run starts with room around the car and vehicles in their lanes', () => {
+  for (let k = 1; k <= 12; k++) {
+    const c = carrier(L - 8, 0, 0), t = createTraffic(track, { random: seeded(k) });
+    t.reset(c.car.pos.x, c.car.pos.z);
+    assert.ok(t.list.length >= 8 && t.list.length <= MOST, `${t.list.length} vehicles`);
+    for (const o of t.list) {
+      const rel = wrap(o.s - c.s);
+      assert.ok(rel < -CLEAR_BACK + 0.1 || rel > CLEAR_AHEAD - 0.1, `one at ${rel}`);
+      assert.ok(rel > -BEHIND - 70 && rel < AHEAD + 70);
+      assert.equal(o.lat, laneAt(o.lane, lanes));
+    }
+  }
+});
+
+test('other random numbers, other traffic', () => {
+  const place = (seed) => { const c = carrier(0, 0, 0), t = createTraffic(track, { random: seeded(seed) }); t.reset(c.car.pos.x, c.car.pos.z); return t.list.map((o) => Math.round(o.s)).join(); };
+  assert.equal(place(5), place(5));
+  assert.notEqual(place(5), place(6));
+});
+
+test('two minutes at 160 km/h: always a free lane, no two in one place, dense and open stretches', () => {
+  const c = carrier(0, 30, 44), t = createTraffic(track, { random: seeded(3) }), counts = [];
+  t.reset(c.car.pos.x, c.car.pos.z);
+  for (let i = 0; i < 120 * 120; i++) {
+    c.move();
+    t.step(c.car, DT);
+    if (i % 40) continue;
+    counts.push(t.list.filter((o) => o.rel > 0 && o.rel < 200).length);
+    assert.ok(t.list.length <= MOST);
+    for (const o of t.list) {
+      assert.equal(o.state, 'drive');
+      assert.ok(Math.abs(o.lat - laneAt(o.lane, lanes)) < 0.01);
+      assert.ok(o.v > 8 && o.v < 34, `speed ${o.v}`);
+      let used = 0;
+      for (const p of t.list) {
+        const d = wrap(p.s - o.s);
+        if (p !== o && p.lane === o.lane) assert.ok(Math.abs(d) > (p.spec.length + o.spec.length) / 2, 'two in one place');
+        if (d >= 0 && d < 9) used |= 1 << p.lane;
+      }
+      assert.notEqual(used, 15, `four abreast at ${i * DT} s`);
+    }
+  }
+  counts.sort((a, b) => a - b);
+  assert.ok(counts[Math.floor(counts.length * 0.1)] <= 8, `open road: ${counts[Math.floor(counts.length * 0.1)]}`);
+  assert.ok(counts[Math.floor(counts.length * 0.9)] >= 12, `dense: ${counts[Math.floor(counts.length * 0.9)]}`);
+});
+
+test('a car that stands in a lane: the others brake behind it or pass', () => {
+  const c = carrier(300, laneAt(1, lanes), 0), t = createTraffic(track, { random: seeded(9) });
+  t.reset(c.car.pos.x, c.car.pos.z);
+  let hits = 0, passed = 0;
+  const seen = new Map();
+  for (let i = 0; i < 40 * 120; i++) {
+    c.put();
+    if (t.step(c.car, DT)) hits++;
+    for (const o of t.list) { if ((seen.get(o.id) ?? 1) < 0 && o.rel > 0) passed++; seen.set(o.id, o.rel); }
+  }
+  assert.equal(hits, 0, 'nobody rams the player');
+  assert.ok(passed >= 5, `${passed} passed`);
+  assert.ok(t.list.some((o) => o.lane === 1 && o.rel < 0 && o.rel > -25 && o.v < 0.5), 'one waits behind');
+});
+
+test('a light touch is a nudge, the vehicle drives on in its lane', () => {
+  const c = carrier(1000, 0, 27), t = createTraffic(track, { random: seeded(4) });
+  t.reset(c.car.pos.x, c.car.pos.z);
+  const o = t.list.find((v) => v.kind === 'saloon' && v.rel > 0);
+  // Beside it, moving across at 1.5 m/s.
+  const p = track.pointAt(o.s);
+  c.car.pos.x = o.x + p.nx * 1.7; c.car.pos.z = o.z + p.nz * 1.7; c.car.pos.y = track.heightAt(o.x, o.z) + 0.5;
+  c.car.forward.x = p.tx; c.car.forward.z = p.tz;
+  c.car.vel.x = o.vel.x - p.nx * 1.5; c.car.vel.z = o.vel.z - p.nz * 1.5;
+  const hit = t.step(c.car, DT);
+  assert.ok(hit && !hit.hard, 'a soft hit');
+  assert.equal(o.state, 'drive');
+  assert.ok(Math.abs(o.latV) > 0.1);
+  c.car.pos.x += p.nx * 40; c.car.pos.z += p.nz * 40;
+  for (let i = 0; i < 600; i++) t.step(c.car, DT);
+  assert.ok(Math.abs(o.lat - laneAt(o.lane, lanes)) < 0.1, 'back in its lane');
+});
+
+test('a hard hit throws a car off its line: it slides, stays on the road, stops with hazard lights and is taken away', () => {
+  let thrown = 0;
+  for (let k = 1; k <= 20; k++) {
+    const c = carrier(5000 + k * 90, 0, 20), t = createTraffic(track, { random: seeded(k) });
+    t.reset(c.car.pos.x, c.car.pos.z);
+    const o = t.list.find((v) => v.rel > 90 && v.kind !== 'truck' && v.kind !== 'bus');
+    if (!o) continue;
+    c.s = (o.s - o.spec.length / 2 - 2.05 + L) % L; c.lat = o.lat + 0.6; c.v = o.v + 18;
+    let hit = null;
+    const before = c.v;
+    for (let i = 0; i < 60 && !hit; i++) { c.move(); hit = t.step(c.car, DT); }
+    assert.ok(hit?.hard && hit.impact >= HARD && hit.vehicle === o, 'a hard hit');
+    assert.ok(Math.hypot(c.car.vel.x, c.car.vel.z) < before, 'it costs the player speed');
+    assert.equal(o.state, 'loose');
+    thrown++;
+    const id = o.id;
+    c.v = 0; c.lat = 30; c.put(); // the player is out of the way
+    for (let i = 0; i < 12 * 120; i++) {
+      t.step(c.car, DT);
+      for (const v of t.list) {
+        assert.ok(Number.isFinite(v.x + v.z + v.yaw + v.v));
+        assert.ok(Math.abs(track.project(v.x, v.z).lateral) < track.def.width / 2 + 1, 'inside the walls');
+      }
+    }
+    assert.equal(o.state, 'wreck');
+    assert.ok(o.hazard && o.id === id);
+    c.s = (c.s + 400) % L; c.put(); t.step(c.car, DT);
+    assert.ok(!t.list.some((v) => v.id === id), 'gone once the player is far off');
+  }
+  assert.ok(thrown >= 12, `${thrown} thrown`);
+});
+
+test('a truck hardly moves, but stops', () => {
+  for (let k = 1; k < 60; k++) {
+    const c = carrier(700, 0, 20), t = createTraffic(track, { random: seeded(k) });
+    t.reset(c.car.pos.x, c.car.pos.z);
+    const o = t.list.find((v) => v.kind === 'truck' && v.rel > 90);
+    if (!o) continue;
+    c.s = o.s - o.spec.length / 2 - 2.05; c.lat = o.lat; c.v = o.v + 14;
+    let hit = null;
+    for (let i = 0; i < 60 && !hit; i++) { c.move(); hit = t.step(c.car, DT); }
+    assert.ok(hit?.hard);
+    assert.equal(o.state, 'drive');
+    assert.ok(o.hazard);
+    c.lat = 30; c.v = 0; c.put();
+    for (let i = 0; i < 1500; i++) t.step(c.car, DT);
+    assert.equal(o.v, 0);
+    return;
+  }
+  assert.fail('no truck in 60 runs');
+});
+
+test('after a respawn there is room, and the rest of the traffic stays', () => {
+  const c = carrier(2000, 0, 0), t = createTraffic(track, { random: seeded(8) });
+  t.reset(c.car.pos.x, c.car.pos.z);
+  c.v = 40;
+  for (let i = 0; i < 600; i++) { c.move(); t.step(c.car, DT); }
+  const far = new Set(t.list.filter((o) => o.rel > CLEAR_AHEAD + 5).map((o) => o.id));
+  t.makeRoom(c.car.pos.x, c.car.pos.z);
+  for (const o of t.list) assert.ok(!(wrap(o.s - c.s) > -CLEAR_BACK && wrap(o.s - c.s) < CLEAR_AHEAD));
+  for (const id of far) assert.ok(t.list.some((o) => o.id === id));
+  assert.ok(GAP > 20);
+});

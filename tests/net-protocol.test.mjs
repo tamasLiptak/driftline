@@ -21,7 +21,7 @@ test('constants', () => {
   assert.equal(STATE_HZ, 20);
   assert.equal(MAX_MESSAGE_BYTES, 2048);
   assert.equal(MAX_MSGS_PER_SEC, 60);
-  assert.deepEqual(TRACK_IDS, ['kurogane-pass', 'hagane-harbor'], 'only tracks in the game, no archived ones');
+  assert.deepEqual(TRACK_IDS, ['kurogane-pass', 'hagane-harbor', 'akagane-expressway'], 'only tracks in the game, no archived ones');
 });
 
 test('codes: unambiguous alphabet, right length, makeCode with custom random', () => {

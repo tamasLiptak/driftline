@@ -258,7 +258,7 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
     wheels: wheelSet,
 
     /** One lift-off pop flame on every exhaust tip (a backfire event), intensity 0..1. */
-    flare(intensity, first = false) { exhaust.flare(intensity, first); },
+    flare(intensity, first = false, lift = false) { exhaust.flare(intensity, first, lift); },
 
     /** A fresh car at once: no flames, pops and embers, cold brakes, clean paint, both hands on the wheel (restart, respawn, car change). */
     resetFx() { exhaust.reset(); wear.reset(); showWear(); cockpit.reset(); figure?.reset(); },

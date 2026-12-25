@@ -361,10 +361,13 @@ export function createHud(root, track, { zones = [] } = {}) {
   const hint = h('div.band.band-hint', { role: 'status' }, hintTitle, hintDetail);
   const bandBox = h('div.hud-band', null, toast, hint);
 
+  // In the traffic mode the same place shows the chain: total, factor, the last close pass and the time until it is banked.
+  const chainNote = span('chain-note'), chainLeft = span('chain-left');
   const score = span('drift-score'), mult = span('drift-mult'), angle = span('drift-angle');
   const driftPop = h('div.drift-pop', null,
     h('div.drift-line', null, score, mult),
-    h('div.drift-sub', null, angle));
+    h('div.drift-sub', null, angle, chainNote),
+    h('div.chain-time', null, chainLeft));
   const driftBox = h('div.hud-drift', null, driftPop);
 
   const g = createGauge();
@@ -374,13 +377,18 @@ export function createHud(root, track, { zones = [] } = {}) {
   root.append(el);
   let place = null;    // online race: { place, of }, shown instead of the progress
   let session = false; // online session: endless laps, lap progress, no finish calls (setSession)
+  let chain = null;     // the chain of the traffic mode (setChain): shown instead of drift points, laps and progress
+  let bestChain = 0;    // the saved best one
+  let noteAnimation = null;
   let road = 'dry';     // road state of the run: the record shown is the one of this road (setTrack)
 
   function labelRows() {
-    lapLabel.textContent = shape.pass ? 'To finish' : 'Lap';
-    lastLabel.textContent = 'Last';
+    lapLabel.textContent = chain ? 'Best chain' : shape.pass ? 'To finish' : 'Lap';
+    lastLabel.textContent = chain ? 'This run' : 'Last';
     bestLabel.textContent = recordLabel(shape.pass, road);
     for (const node of lastRow) node.hidden = shape.pass;
+    bestLabel.hidden = best.hidden = !!chain;
+    el.classList.toggle('is-chain', !!chain);
   }
   labelRows();
 
@@ -391,7 +399,8 @@ export function createHud(root, track, { zones = [] } = {}) {
     time: onChange((cs) => { time.textContent = formatCentis(cs); }),
     angle: textSetter(angle), mult: textSetter(mult),
     score: onChange((n) => { score.textContent = formatInt(n); }),
-    drifting: classSetter(driftBox, 'is-on'),
+    drifting: classSetter(driftBox, 'is-on'), chainLow: classSetter(driftBox, 'is-low'),
+    chainLeft: onChange((v) => { chainLeft.style.transform = `scaleX(${v})`; }),
     gear: textSetter(g.gear), speed: textSetter(g.speed), modeLine: textSetter(g.modeLine),
     redline: onChange((r) => { dial = g.setRedline(r); }),
     // One class string for the gauge, so its states cost one write per frame at most.
@@ -513,19 +522,32 @@ export function createHud(root, track, { zones = [] } = {}) {
         + (boost >= MIN_BOOST ? ' is-ready' : '')
         + (car.boosting > 0.05 ? ' is-firing' : ''));
 
-      set.drifting(drift.active);
-      if (drift.active) {
+      if (chain) {
+        set.drifting(chain.active);
+        if (chain.active) {
+          set.score(chain.total);
+          set.mult(`×${chain.factor}`);
+          set.angle(drift.active ? `${Math.round(drift.angleDeg)}°` : '');
+          set.chainLeft(Math.round(chain.left * 100) / 100);
+          set.chainLow(chain.left < 0.35);
+        }
+      } else set.drifting(drift.active);
+      if (drift.active && !chain) {
         set.angle(`${Math.round(drift.angleDeg)}°`);
         set.score(Math.round(drift.score));
         set.mult(`×${Math.round(drift.multiplier * 10) / 10}`);
       }
 
       const done = raceDone(race);
-      set.pctLabel(place ? 'Position' : 'Progress');
-      set.pct(String(place ? place.place : Math.floor(done * 100)));
-      set.pctUnit(place ? `/${place.of}` : '%');
+      set.pctLabel(place ? 'Position' : chain ? 'Distance' : 'Progress');
+      set.pct(place ? String(place.place) : chain ? (Math.max(0, race.raced ?? 0) / 1000).toFixed(1) : String(Math.floor(done * 100)));
+      set.pctUnit(place ? `/${place.of}` : chain ? 'km' : '%');
       set.time(toCentis(race.totalTime ?? race.lapTime));
-      if (shape.pass) {
+      if (chain) {
+        set.lapNow(formatInt(bestChain));
+        set.lapOf('');
+        set.last(formatInt(chain.best));
+      } else if (shape.pass) {
         const left = race.finished ? 0 : Math.max(0, (runTrack.length ?? 0) - Math.max(race.progress ?? 0, runTrack.startDist ?? 0));
         if (left >= 1000) { set.lapNow((left / 1000).toFixed(1)); set.lapOf('km'); }
         else { set.lapNow(String(Math.ceil(left / 10) * 10)); set.lapOf('m'); }
@@ -556,7 +578,27 @@ export function createHud(root, track, { zones = [] } = {}) {
       if (e.type === 'start') { popDrift(); return; }
       if (e.type !== 'end') return;
       if (e.reason !== 'clean') post(PRIO.drift, e.reason === 'wall' ? 'Wall hit' : 'Spun out', 'Drift points lost', 'lost');
-      else if (e.score >= MIN_POINTS) post(PRIO.drift, `${formatInt(e.score)} points`, 'Clean drift', 'bank');
+      else if (!chain && e.score >= MIN_POINTS) post(PRIO.drift, `${formatInt(e.score)} points`, 'Clean drift', 'bank');
+    },
+
+    /** Events of the chain (js/game/chain.js); a bank with `record` beat the saved best chain. */
+    onChainEvent(e) {
+      if (!e) return;
+      if (e.type === 'pass') {
+        chainNote.textContent = `${e.drift ? 'Drift pass' : 'Close pass'} +${e.points}`;
+        noteAnimation?.cancel();
+        noteAnimation = chainNote.animate?.([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 1300, fill: 'forwards' }) ?? null;
+        popDrift();
+      } else if (e.type === 'bank') post(PRIO.zoneExit, `${formatInt(e.total)} points`, e.record ? 'New best chain' : 'Chain banked', e.record ? 'best' : 'bank');
+      else if (e.type === 'lost') post(PRIO.zoneExit, 'Chain lost', `${formatInt(e.total)} points`, 'lost');
+    },
+
+    /** The traffic mode: show this chain instead of laps, progress and drift points; null: a normal run. best: the saved best chain. */
+    setChain(c, best = 0) {
+      chain = c;
+      bestChain = best;
+      chainNote.textContent = '';
+      labelRows();
     },
 
     /** @param {object|null} e RaceEvent */
@@ -593,11 +635,15 @@ export function createHud(root, track, { zones = [] } = {}) {
     clear() {
       toastAnimation?.cancel();
       popAnimation?.cancel();
+      chainNote.textContent = '';
       dropQueue();
       calls = new Set();
     },
 
     setVisible(v) { el.hidden = !v; },
+
+    /** Put more elements into the HUD: they hide with it. */
+    add(...nodes) { el.append(...nodes); },
 
     /** Drop waiting messages (pause: they would show behind the menu). */
     dropMessages() { dropQueue(); },

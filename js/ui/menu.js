@@ -4,7 +4,7 @@
 // Enter / A confirms, Esc / B goes one screen back. The mouse hovers and clicks.
 // Look (docs/superpowers/specs/2026-12-17-ui-redesign-design.md): a dark panel on the left with
 // names and values, big square tiles at the bottom, one line of key hints at the bottom edge.
-import { h, formatCentis, toCentis } from './dom.js';
+import { h, formatCentis, toCentis, formatInt } from './dom.js';
 import { gradeTone } from './hud.js';
 import { TIMES, WEATHERS, TIME_NAMES, WEATHER_NAMES, roadOf, cleanConditions } from '../world/conditions.js';
 import { PAINTS, FINISHES, FINISH_NAMES, WHEELS, WHEEL_NAMES, WHEEL_COLORS, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BODY_NAMES, bodyParts, defaultBuild } from '../car/build.js';
@@ -62,6 +62,7 @@ const CONTROLS = [
   ['Look back (hold)', ['C'], 'Right stick press'],
   ['Reset car', ['Backspace'], 'B'],
   ['Restart', ['T'], 'Y'],
+  ['Switch car at a pump', ['Enter'], 'D-pad down'],
   ['Pause', ['Esc', 'P'], 'Start'],
   ['Menus: back', ['Esc'], 'B'],
 ];
@@ -117,6 +118,8 @@ const spokes = Array.from({ length: 5 }, (_, i) => {
   return `M${(24 + 5 * c).toFixed(2)} ${(24 + 5 * s).toFixed(2)}L${(24 + 14 * c).toFixed(2)} ${(24 + 14 * s).toFixed(2)}`;
 }).join('');
 const ICONS = {
+  // Two lanes and a car between them.
+  traffic: [['path', { d: 'M12 41 19 7M36 41 29 7' }], ['path', { d: 'M24 7v5M24 17v5' }], ['path', { d: 'M18.5 39v-7l2-5h7l2 5v7z' }], ['path', { d: 'M18.5 32.5h11' }]],
   race: [['path', { d: 'M13 42V7' }], ['path', { d: 'M13 9h24l-5 7 5 7H13' }]],
   garage: [
     ['path', { d: 'M9.5 31H5v-5.4c0-1.2.8-2.2 2-2.4l7.6-1.4 6-6.3h11l7.1 6.5 4.3 1c1.2.3 2 1.3 2 2.5V31h-3.5M19.5 31h11' }],
@@ -267,8 +270,16 @@ export function createMenu(root, o) {
   const titleGarage = titleTile('garage', 'Garage', 'Paint, wheels and parts for your car.', () => openGarage(), { hidden: !garage });
   const online = o.online ?? null;
   const titleOnline = titleTile('online', 'Online', 'Drift with friends in a room: create one or join with a code.', () => go('online'), { hidden: !online });
+  const titleTraffic = titleTile('traffic', 'Traffic', 'Drift through the traffic of an endless expressway. Pass close, keep the chain alive.', () => openTracks(true),
+    { hidden: !tracks.some((t) => t.endless) });
+  /** Race and Traffic share the track screen; each shows its own tracks. */
+  function openTracks(endless) {
+    if (!!trackOf(picked.trackId).endless !== endless) picked.trackId = tracks.find((t) => !!t.endless === endless).id;
+    go('tracks');
+  }
   const titleButtons = [
-    titleTile('race', 'Race', 'Pick a track and a car, then drive.', () => go('tracks')),
+    titleTile('race', 'Race', 'Pick a track and a car, then drive.', () => openTracks(false)),
+    titleTraffic,
     titleOnline,
     titleGarage,
     titleTile('settings', 'Settings', 'Field of view, graphics, volume, ghost and HUD size.', () => go('settings')),
@@ -295,7 +306,7 @@ export function createMenu(root, o) {
   const modeToggle = segmented('Driving mode', MODES, () => picked.mode, (v) => { picked.mode = v; refreshCards(); });
   const cardLooks = new Map(); // track id -> the card's "Dusk · Storm" line
   const cards = tracks.map((t) => {
-    const kindText = t.kind === 'pass' ? 'Pass' : `Circuit · ${t.laps ?? 3} laps`;
+    const kindText = t.kind === 'pass' ? 'Pass' : t.endless ? 'Expressway' : `Circuit · ${t.laps ?? 3} laps`;
     const look = h('span.card-look');
     cardLooks.set(t.id, look);
     const card = tile('track-card', outlineSvg(t), [h('span.card-name', null, t.name), h('span.card-kind', null, kindText), look],
@@ -340,31 +351,38 @@ export function createMenu(root, o) {
     const t = trackOf(picked.trackId);
     if (!t) return;
     const pass = t.kind === 'pass';
-    trackKind.textContent = pass ? 'Mountain pass' : 'Circuit';
+    trackKind.textContent = pass ? 'Mountain pass' : t.endless ? 'City expressway' : 'Circuit';
     trackName.textContent = t.name;
     trackBlurb.textContent = t.blurb ?? '';
     trackLength.textContent = `${(t.lengthKm ?? 0).toFixed(1)} km`;
     lapsLabel.textContent = pass ? 'Run' : 'Laps';
-    trackLaps.textContent = String(pass ? t.laps ?? 1 : t.laps ?? 3);
+    trackLaps.textContent = t.endless ? 'Endless' : String(pass ? t.laps ?? 1 : t.laps ?? 3);
     const c = conditionsOfTrack(t), road = roadOf(c.weather);
     timeRow._refresh(c);
     weatherRow._refresh(c);
     for (const [id, el] of cardLooks) el.textContent = conditionsLabel(conditionsOfTrack(trackOf(id)));
-    bestLabel.textContent = road === 'dry' ? 'Best times' : `Best times · ${ROAD_NAMES[road]}`;
+    const what = t.endless ? 'Best chains' : 'Best times';
+    bestLabel.textContent = road === 'dry' ? what : `${what} · ${ROAD_NAMES[road]}`;
     for (const r of bestRows) {
-      const b = o.save?.best?.(t.id, picked.mode, r.cls, road) ?? null;
-      r.time.textContent = b ? formatTime(b.time) : '-:--.--';
-      r.car.textContent = b ? carOf(b.carId)?.name ?? '' : 'No time yet';
+      const b = (t.endless ? o.save?.bestChain?.(t.id, picked.mode, r.cls, road) : o.save?.best?.(t.id, picked.mode, r.cls, road)) ?? null;
+      r.time.textContent = t.endless ? (b ? formatInt(b.total) : '–') : b ? formatTime(b.time) : '-:--.--';
+      r.car.textContent = b ? carOf(b.carId)?.name ?? '' : t.endless ? 'No chain yet' : 'No time yet';
       r.el.classList.toggle('is-empty', !b);
     }
   }
   function markCards() {
-    for (const c of cards) c.setAttribute('aria-pressed', String(c.dataset.id === picked.trackId));
+    const endless = !!trackOf(picked.trackId)?.endless;
+    for (const c of cards) {
+      c.setAttribute('aria-pressed', String(c.dataset.id === picked.trackId));
+      c.hidden = !!trackOf(c.dataset.id).endless !== endless;
+    }
+    tracksStep.textContent = `${endless ? 'Traffic' : 'Race'} · Step 1 of 2`;
     refreshTrackPanel();
   }
   function refreshCards() { markCards(); }
+  const tracksStep = h('span.screen-step');
   const tracksEl = h('section.screen.screen-tracks', { 'aria-label': 'Choose track' },
-    heading('Race · Step 1 of 2', 'Choose track'),
+    h('header.screen-head', null, tracksStep, h('h2', null, 'Choose track')),
     h('div.top-tabs', null, modeToggle.el),
     h('div.side-panel.track-panel', null,
       trackKind, trackName, trackBlurb,
@@ -376,6 +394,7 @@ export function createMenu(root, o) {
     h('div.dock', null, h('div.tile-row.track-cards', null, cards)));
 
   // --- cars -------------------------------------------------------------------------------------
+  const carsStep = h('span.screen-step');
   const carName = h('h3.car-name'), carTag = h('span.car-tag'), carLine = h('p.car-line'), carCount = h('span.car-count');
   const carClass = h('span.class-badge');
   const statRows = STATS.map(([label]) => {
@@ -393,7 +412,7 @@ export function createMenu(root, o) {
     h('span.picker-top', null, carTag, carCount),
     h('span.picker-main', null, prevCar, carName, nextCar));
   const carsEl = h('section.screen.screen-cars', { 'aria-label': 'Choose car' },
-    h('div.screen-top', null, heading('Race · Step 2 of 2', 'Choose car'), summary),
+    h('div.screen-top', null, h('header.screen-head', null, carsStep, h('h2', null, 'Choose car')), summary),
     h('div.side-panel.cars-panel', null,
       carPicker,
       carLine,
@@ -419,6 +438,7 @@ export function createMenu(root, o) {
     carClass.textContent = cls;
     carClass.classList.toggle('is-tuned', cls === 'Tuned');
     const t = trackOf(picked.trackId);
+    carsStep.textContent = `${t?.endless ? 'Traffic' : 'Race'} · Step 2 of 2`;
     summary.textContent = `${t?.name ?? ''} · ${picked.mode === 'sim' ? 'Sim' : 'Arcade'}`;
     o.onCar?.(spec.id);
   }
@@ -758,7 +778,8 @@ export function createMenu(root, o) {
   // Nickname, a track for a new room, Create; or a 5-letter code and Join. After Create the panel shows
   // the room (code, link, Copy link) and the Drive tile. Text fields take every letter while focused
   // (onKeyDown): only Up/Down, Enter and Esc stay menu keys there.
-  let olTrackId = picked.trackId;
+  const roomTracks = tracks.filter((t) => !t.endless); // the traffic is no mode for a room
+  let olTrackId = (roomTracks.find((t) => t.id === picked.trackId) ?? roomTracks[0] ?? tracks[0])?.id;
   let olBusy = false;
   let olRoom = null;      // { code, link } after a successful create
   let olFirst = null;     // one-shot focus target, e.g. the Join tile when opened with a code
@@ -778,7 +799,7 @@ export function createMenu(root, o) {
   codeInput._submit = () => joinRoom();                      // Enter / A: join with this code
   nameInput._confirm = nameInput._submit;
   codeInput._confirm = codeInput._submit;
-  const olCards = tracks.map((t) => {
+  const olCards = roomTracks.map((t) => {
     const card = tile('ol-card', outlineSvg(t), h('span.card-name', null, t.name),
       () => { olTrackId = t.id; markOnline(); sound('click'); }, { 'data-radio': '', 'data-id': t.id, 'aria-label': `Track ${t.name}` });
     return card;
@@ -913,7 +934,7 @@ export function createMenu(root, o) {
   function enterOnline() {
     // A room left meanwhile (pause → Leave room) is gone.
     if (olRoom && online?.active?.() === false) olRoom = null;
-    if (!tracks.some((t) => t.id === olTrackId)) olTrackId = tracks[0]?.id;
+    if (!roomTracks.some((t) => t.id === olTrackId)) olTrackId = roomTracks[0]?.id;
     if (document.activeElement !== nameInput) nameInput.value = cleanNickname(online?.name?.() ?? '') || nameInput.value || defaultNickname();
     if (olError) setStatus(olError, true);
     else if (!olBusy) setStatus('');
@@ -1313,6 +1334,8 @@ export function createMenu(root, o) {
   }
 
   return {
+    /** The car was switched outside the menu (at a pump): the car screen starts with it. */
+    setCar(id) { if (carOf(id)) picked.carId = id; },
     showTitle() { stack = []; show('title'); },
     showPause(info) {
       stack = [];

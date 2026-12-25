@@ -43,7 +43,8 @@ export function createRace(track) {
         return null;
       }
       const road = track.points[p.index];
-      const inGate = Math.abs(p.lateral) <= road.width / 2 + GATE_MARGIN;
+      // Whoever drives through a fuel station misses no gate.
+      const inGate = Math.abs(p.lateral) <= road.width / 2 + GATE_MARGIN || !!track.stationNear?.(p.dist, p.lateral);
       if (race.running) {
         race.lapTime += dt;
         race.totalTime += dt;

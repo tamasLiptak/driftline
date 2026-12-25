@@ -149,11 +149,11 @@ The clock starts when the car first crosses the start line.
 export function createCarView(scene, spec, opts?: { color?: string, driver?: boolean /* default true; false: empty car, garage and car photos */ }): {
   group, eye: {x,y,z} /* driver's eye, car space */, update(car, dt), setVisible(v), cockpit, figure /* driver from outside, or null */,
   setView(mode) /* fits cabin, lining, arms and gauges to the camera; the driver is seen in every view but 'cockpit' and 'hood' */, setHoodView(on) /* old name */, dispose(),
-  flare(intensity 0..1) /* one pop flame on every tip */, resetFx() /* clears flames and embers */,
+  flare(intensity 0..1, first, lift) /* one pop flame on every tip; lift: bigger */, resetFx() /* clears flames and embers */,
   compile(renderer, camera) /* flame shaders up front; main.js calls it once per new view */ };
 // js/car/flames.js: ray-marched nitro jet (blue, shock diamonds) and pop fireballs (orange), 40 embers per car, one PointLight per car
 // that always exists (intensity 0 when idle, so the light count never changes). Hidden in the cockpit view.
-export function createFlames(tips, parent, { light = true } = {}): { update(dt, nitroPower, rpm = 0.75 /* 0..1, flicker */), flare(intensity, first), reset(),
+export function createFlames(tips, parent, { light = true } = {}): { update(dt, nitroPower, rpm = 0.75 /* 0..1, flicker */), flare(intensity, first, lift), shine /* brightness, also while hidden */, reset(),
   compile(renderer, camera), dispose(), light, pools, setHidden(on), setTips(tips) };
 // setTips: new pipe positions (garage exhaust): one flame per tip, old flame materials disposed, the one light moves
 // between the pipes. pools.bursts = the number of tips.
@@ -250,8 +250,9 @@ export function createAudio(opts?: { context?: BaseAudioContext /* offline tests
   sfx(name: 'wall'|'contact'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click', intensity = 1),
   setVolume(v 0..1), suspend(), resume(),
   playMusic('menu'), stopMusic(), setMusicVolume(v 0..1), hushMusic(hidden), // js/audio/music.js: intro once, then the loop; remembered before unlock()
-  setEnvironment(kind: 'open'|'forest'|'rock'|'stands'|'hall'),  // reverb surroundings; unknown -> 'open'; remembered before unlock()
-  pop(intensity 0..1),              // one exhaust pop (from js/car/backfire.js); no-op before unlock or without an engine
+  setTunnel(inside 0..1),   // every frame on a track with tunnels: exhaust and turbo louder and harder (TUNNEL), own reverb and echo
+  setEnvironment(kind: 'open'|'forest'|'rock'|'stands'|'hall', tunnels = false /* prepare the reverb for setTunnel */),  // reverb surroundings; unknown -> 'open'; remembered before unlock()
+  pop(intensity 0..1, when, first, lift), // one exhaust pop (from js/car/backfire.js); lift: a hard shot, the engine steps back (LIFT in engine.js); no-op before unlock or without an engine
   nitro(moment: 'start'|'resume'|'end'|'empty'),          // nitro sounds (from js/fx/nitro.js); the burn loop follows car.boosting
   setView(kind: 'outside'|'cockpit'),                     // interior sound, 150 ms crossfade; remembered before unlock()
   setParts({ turbo?: boolean, intake?: 'stock'|'cold-air' }),  // prepared engine parts, off by default
@@ -776,6 +777,83 @@ main.js records every run (`sample` each step, `event` at checkpoint, lap and fi
 is a new record (key `driftline.ghost.<track>|<mode>|<cls>`). A run loads the ghost only if its time matches the saved
 record. Race events carry `ghostGap` (s, negative = ahead) for the HUD band. Menu: `view.ghost()`, `view.onGhost(on)`.
 Debug: `DRIFTLINE.ghost()`.
+
+## Expressway and traffic (2026-12-25)
+
+`TrackDef.lanes` makes a closed track an expressway: marked lanes (`LANE` m wide, lane 0 on the left), no zones, no clock, endless laps, no ghost.
+Spec: docs/superpowers/specs/2026-12-25-akagane-expressway-design.md.
+
+```js
+// js/game/traffic.js, pure JS
+createTraffic(track, { random? }) -> {
+  list,                       // vehicles there now (reused): { id, kind, paint 0..1, spec, x, y, z, yaw, v, vel, state 'drive'|'loose'|'wreck', braking, hazard, rel }
+  reset(x, z), makeRoom(x, z),  // new traffic around a start; room around a respawn
+  step(car, dt),              // after stepCars; changes the car by contact.js; -> null or { impact, hard, pos, nx, nz, vehicle } (reused)
+  settle(),                   // once per frame: ground height of the far vehicles
+}
+// js/world/expressway/cars.js: createTrafficView(scene, track) -> { setHeadlights(on), update(dt, eye, lists, back), dispose() }
+// js/world/expressway/oncoming.js: createOncoming(track) -> { list, update(dt, dist) }   the other carriageway, for the eye only
+// js/world/expressway/expressway.js: createExpressway(scene, track, tex, mood, time, detail = tierSettings(tier).expressway)   the world of def.place 'expressway', same shape as port.js
+//   and { tubes, openAt(x, z) 1 outside .. 0 in a tunnel, closedAt(x, z) nothing of the outside shows, eyeAt(x, z) exposure, flash(flames) their light on road and walls }; world.tunnels = { tubes, closedAt, eyeAt, flash } | null
+// js/world/expressway/tubeLight.js: LAMP, depthIn(tunnels, dist) m behind the nearest mouth, tubeUniforms(tunnels, track), inTubes(material, uniforms, {…}), createTubeLights()
+// js/world/expressway/tunnel.js: createTunnels(group, track, uniforms, {…}) -> { setClosed(closed), dispose() }
+// js/world/expressway/look.js: seaAir(mood) -> mood with clearer air in dry weather and `clear` 0..1, darker nights, round halos (`grade.bloom.round`) and round stars (`sky.roundStars`)
+// js/world/expressway/shore.js: SEA, inland(x, z) m from the water's edge (< 0 at sea), createLand(track) -> { heightAt(x, z), inland, onDam(dist), roadNear, wild }   pure
+// js/world/expressway/coast.js: createCoast(group, track, tex, mood, detail) -> { land, root, glows, update(focus), dispose() }   ground, forest, tetrapods, lighthouse
+// js/world/expressway/sea.js: FAR_DEPTH, createSea(mood, { time, noise, inland, detail }) -> { mesh, dispose() }
+// js/world/expressway/mountain.js: PEAK, flank(r km, angle) km, rangeAt(range, degrees, t) km, createMountain(mood, noise, clear, columns) -> { mesh, dispose() }   with the ranges behind the bay
+// js/world/expressway/bridgeShow.js: ARCH, CARP, archPlaces(), archAt(k), createBridgeShow(group, track, { map, noise, lit, dark, wind, share }) -> { root, poles, update(dt), dispose() }   arches, light on the cables, carp in the wind
+// js/world/expressway/bay.js: GATE, BOATS, boatPlan(track, inland), boatAt(boat, t, out), createBay(group, track, land, { map, noise, lit, mood, share }) -> { root, glows, update(dt, focus), dispose() }   boats and wakes, red gate, balloons (fair weather), gulls (daylight)
+// js/world/expressway/fireworks.js: SHOW, createFireworks(track, { sparks, dark }) -> { points, fire: { at, color }, bangs, update(dt, dist), dispose() }   dusk and night in fair weather, while the car is on the bridge; fire shines on the sea (createSea { fire }), bangs reach audio.firework(power, delay, rise) through world.tunnels.bangs
+// js/track/stations.js: PUMP, pumpAt(u, l) -> { number, u, l } | null.  js/game/pumpStop.js: createPumpStop(ids) -> { spot, ready, open, index, chosen, update(track, car, dt), show(current), move(way), close(), reset() }
+// js/ui/pumpPanel.js: createPumpPanel(cars, { specOf, paintOf, onPick }) -> { prompt, panel, hint(spot, stopped, pad), open(spot, current, pad), select(id), close() }.  input.read() also gives use, accept, choose; hud.add(...nodes); menu.setCar(id). Not in online rooms
+// js/world/expressway/bridge.js: BRIDGE, courseX(track), createBridge(group, track, mood, time, { map, noise }) -> { root, glows, update(), dispose() }   with the ship below
+// js/world/expressway/streetLamps.js: STREET, lampPosts(track), postLamps(track), lampMap(lamps, track, { on }) -> { uniforms, dispose() } light of all street lamps in one map, lampLit(material, map) a matte material takes it, createPosts(…)
+// js/world/expressway/surfaces.js: FACE, OVER (blending for see-through things: leaves alpha, the mark of wet ground, alone), builtMaterial({ map, noise, on, key, head, light, more, uniforms, far, side }) steel, ribs, plates, stone for `Steel` geometry (uv in m, aSkin); barrierMaterial(map, noise, deck)
+// js/world/expressway/canopy.js: dense(…) 0..1, createCanopy(root, { noise, map, cells, clear }) -> { add(…), dispose() }   the closed forest on the hills
+// js/world/expressway/cityPlan.js: CITY, FRONT, cityPlan(track, land, far) -> { houses, streets, ground }, touch(a, b)   pure; nothing over a carriageway, a tunnel or a station. FRONT: ten kinds of house { id, bay, floor, floors, wide, share: [first row, behind] }
+// js/world/expressway/waysPlan.js: WAYS, waysPlan(track) -> ways with points, wayAt(way, s, out), wayGround(ways)   roads and railways that cross above the city; pure
+// js/world/expressway/ways.js: createWays(group, ways, { map, noise, lit, ground }) -> { root, glows, cars (for the traffic view), update(dt, focus), dispose() }
+// js/world/expressway/landmarks.js: WHEEL, TURBINES, createLandmarks(group, track, land, { map, noise, lit, ground }) -> { root, glows, update(dt), dispose() }   tower, wheel, wind turbines
+// js/world/expressway/village.js: VILLAGES, villagePlan(track, land) (pure; coast.js keeps the forest off it), createVillages(group, plan, …)
+// js/world/expressway/roadDetail.js: createRoadDetail(group, track, { map, noise, lit, share }) -> { root, update(focus), dispose() }   paint, patches, drains, rails, plates, arrow boards
+// js/world/expressway/city.js: createCity(group, track, land, { map, noise, mood, time, detail }) -> { root, glows, plan, update(focus), dispose() }; citySigns.js: citySheet(), signUv(name)
+// js/world/expressway/houses.js: buildHouse(big, small, o, { ground, level, rnd, glows, place, fit })   shape of one house: outline, ledges, balconies, plants, roof, signs; fronts.js: FACE, SIDE, cityMaterial({ map, noise, sheet, on, time, mood })   windows with rooms, one shader for all kinds
+// js/world/expressway/roadside.js: GANTRIES, SCREENS, createRoadside(group, track, { map, noise, lit, onDam }) -> { root, update(focus), dispose() }   gantries, noise walls, glare blades, joints
+// js/world/expressway/carShapes.js: trafficShapes() -> kind: [near, far][], LAMPS_AT; carSheet.js: the painted sheet of the vehicles; trafficLights.js: createTrafficLights(group)
+// js/track/stations.js: STATION, YARD, wayOf(u), rimOf(u, side), stationAt(track, station, u, l), solidWalls, addStations(track)   u m along the road from the station, l m to its left; pure
+// js/world/expressway/station.js: createStations(group, track, tex, mood, ground) -> { parked (cars for the traffic view), update(focus), light(list, dist, lateral), dispose() }
+// js/world/expressway/stationHouses.js: LOOKS, canopy(s, i), shop(s, glass, i), garage(s, i), mast(s, i), island(s, i, number)   one house per station, i = its place in track.stations; stationSigns.js: HOUSES, AT, uvOf(name), stationSheet(); stationYard.js: wearMaterial(noise), lampChain(s, house, corner, rim)
+```
+
+`TrackDef.tunnels` (two at most, with the same stretches in `roofed`): the ceiling lamps are not lights of three.js. Road, walls and traffic work them out
+in their shaders from their place along the road (`inTubes`); four point lights follow the player's car and are left out by those materials. A new
+material that shall stand in a tunnel has to go through `inTubes`, or the sky lights it there. `scene.userData.tube` tells the mirrors without a picture.
+
+`TrackDef.stations` ({ at, name, ground: 'shore' | 'city', start? }): fuel stations left of the road; a track with one marked `start` spawns between its pumps.
+`track.stations` and `track.stationNear(dist, lateral)` (else null) tell the race and the autopilot that a car is off the road on purpose. Walls with `solid: true`
+are the things of a station: the car hits them, `walls.js` does not draw them. `TrackDef.dams` ([from, to], may wrap): the road lies on a dam, elsewhere on pillars.
+Far things are clamped in depth (`FAR_DEPTH`: sky > mountain > sea > land). Whatever uses it may have no part near the road, or it covers the road.
+
+The group of the expressway works out the places of its parts once (`updateMatrixWorld` in expressway.js). A new part that moves has to be named there.
+
+The mode has its own tile in the main menu (Traffic); Race and the rooms do not offer tracks with `lanes`.
+
+```js
+// js/game/chain.js, pure JS: drifts and close passes in a row
+createChain() -> {
+  active, points, factor, total, left 0..1, passes, best,   // total = points * factor; best: of this run
+  update(car, drift, driftEvent, vehicles, hit, events, dt), // after drift.update -> { type 'pass', points, gap, drift } | { type 'bank', total, best } | { type 'lost', total } | null
+  finish(), drop(), reset(),  // bank now (restart, quit) | lose it (respawn) | new run
+}
+save.bestChain(trackId, mode, cls, road) -> { total, carId } | null;  save.recordChain(trackId, mode, total, carId, cls, road) -> boolean
+hud.setChain(chain | null, best), hud.onChainEvent(e)     // shown instead of laps, progress and drift points
+```
+
+A chain is banked `HOLD` s after its last drift or close pass (gap under `CLOSE` m). A hit or a wall of `HARD` m/s or more loses it, a spin only its drift.
+
+One lane is always free (`GAP`). A hit of `HARD` m/s or more ends the drift like a wall (js/main.js trafficStep). In a room there is no traffic.
+A circuit of more than 6000 samples is baked from the road near each block (js/track/terrain.js); shorter tracks keep the full sum, bit for bit.
 
 ## Drift zones (2026-12-18)
 

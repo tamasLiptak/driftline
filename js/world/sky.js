@@ -21,7 +21,7 @@ const SKY_VERT = /* glsl */`
 const SKY_FRAG = /* glsl */`
   uniform vec3 uSun;
   uniform vec3 uFog;
-  uniform float uTime;
+  uniform float uTime, uRoundStars;
   uniform float uEnv;
   uniform float uFlash;
   uniform sampler2D uNoise;
@@ -57,7 +57,15 @@ const SKY_FRAG = /* glsl */`
       vec3 g = floor(d * 380.0);
       float h = h21(g.xz + g.y * 17.0), size = h21(g.zy + 3.0);
       float band = exp(-pow(dot(d, vec3(0.52, 0.38, 0.765)) / 0.17, 2.0));
-      float star = step(0.9965 - 0.004 * band, h) * (0.12 + 1.5 * pow(size, 5.0)) * (0.75 + 0.25 * sin(uTime * 1.7 + h * 60.0));
+      float star = 0.0;
+      if (uRoundStars < 0.5) star = step(0.9965 - 0.004 * band, h) * (0.12 + 1.5 * pow(size, 5.0)) * (0.75 + 0.25 * sin(uTime * 1.7 + h * 60.0));
+      if (uRoundStars > 0.5) {
+        // Round (expressway): cells on the six sides of a cube, each star a soft dot somewhere in its cell.
+        vec3 ad = abs(d), side = ad.y > max(ad.x, ad.z) ? vec3(d.xz / ad.y, 1.0) : ad.x > ad.z ? vec3(d.yz / ad.x, d.x > 0.0 ? 3.0 : 4.0) : vec3(d.xy / ad.z, d.z > 0.0 ? 5.0 : 6.0);
+        vec2 at = side.xy * 240.0, cell = floor(at), key = cell + 300.0 + side.z * vec2(37.0, 11.0); h = h21(key); size = h21(key.yx + 3.0);
+        vec2 off = at - cell - 0.5 - 0.5 * (vec2(h21(key + 9.0), h21(key + 27.0)) - 0.5); float dotR = 0.08 + 0.13 * size, dotSoft = max(0.08, length(fwidth(d)) * 168.0);
+        star = (1.0 - smoothstep(max(0.0, dotR - dotSoft), dotR + dotSoft, length(off))) * step(0.9915 - 0.01 * band, h) * (0.12 + 1.5 * pow(size, 5.0)) * (0.75 + 0.25 * sin(uTime * 1.7 + h * 60.0));
+      }
       vec2 q = vec2(atan(d.z, d.x), d.y * 1.6);
       float dust = texture2D(uNoise, q * 0.45).r * texture2D(uNoise, q * 1.3 + 0.4).g;
       night = uStars * smoothstep(0.02, 0.3, d.y);
@@ -138,7 +146,7 @@ function skyMaterial(env, noise, mood) {
       uEnvGround0: { value: k.envGround[0] }, uEnvGround1: { value: k.envGround[1] },
       uSun: { value: mood.sunDir.clone() },
       uFog: { value: new THREE.Color(mood.fog.color) },
-      uTime: { value: 0 },
+      uTime: { value: 0 }, uRoundStars: { value: k.roundStars ? 1 : 0 },
       uEnv: { value: env ? 1 : 0 },
       uStars: { value: k.stars ?? 0 }, uMoon: { value: k.moon ?? 0 }, uCirrus: { value: k.cirrus ?? 0 },
       uGap: { value: k.gap ?? new THREE.Color(0, 0, 0) }, uVeil: { value: k.veil ?? 0 }, uBow: { value: k.bow ?? 0 },

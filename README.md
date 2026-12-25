@@ -41,6 +41,7 @@ One baked sun shadow covers the whole mountain on every tier.
 |---|---|---|---|
 | Kurogane Pass | narrow mountain pass, one downhill run, 8 hairpins; cedar, blossom, bamboo, cherry and village sections, shrine, waterfall, tea house | 4.9 km | dusk, headlights on |
 | Hagane Harbor | container port, a flat loop of 3 laps with wide concrete and two hairpins | 2.8 km | night, headlights on |
+| Akagane Expressway | city expressway with traffic, an endless ring: tunnels, a great bridge over the bay, a dense city, four fuel stations; chain drifts and close passes, a hard crash ends the chain | 10 km | dusk, headlights on |
 
 Two circuits, Redline Circuit and Proving Ground, are archived: `ARCHIVED_TRACKS` in `js/track/trackDefs.js`. The game does not load them; the
 tests and the `dev/` pages still do. Move one back into `TRACK_DEFS` to bring it back.
@@ -67,6 +68,7 @@ Open http://localhost:5174. No `npm install` needed, Three.js is included in `ve
 | Brake, reverse | S / ↓ | LT |
 | Steer | A D / ← → | left stick |
 | Handbrake | Space | A |
+| Switch car at a pump (Akagane Expressway) | Enter, then A and D | D-pad down, then D-pad and A |
 | Boost | Shift / F | X |
 | Shift up / down (manual) | E / Q | RB / LB |
 | Camera (chase, drift, far, bonnet, cockpit) | V | D-pad up |

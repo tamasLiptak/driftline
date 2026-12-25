@@ -42,6 +42,7 @@ export const GRADE_LIMITS = Object.freeze({
 export const NO_GRADE = Object.freeze({ normalized: 0.02, coverage: 0.03 });
 
 const cache = new WeakMap();
+const NONE = Object.freeze([]);
 
 /** Track distance of the point on the centerline nearest to [x, z]. */
 function distOf(track, [x, z]) {
@@ -59,6 +60,7 @@ export function trackZones(track) {
   const hit = cache.get(track);
   if (hit) return hit;
   const def = track.def, L = track.length, closed = track.closed !== false;
+  if (def.lanes) { cache.set(track, NONE); return NONE; } // an expressway: its mode counts one long chain, no graded corners
   const { arcs } = closed ? filletLoop(def.start, def.corners, 4) : filletOpen(def.start, def.corners, def.finish, 4);
   // Arcs as track-distance ranges, in driving order.
   const tight = [];

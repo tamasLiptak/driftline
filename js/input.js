@@ -13,7 +13,9 @@ const HELD_KEYS = {
 };
 const EDGE_KEYS = {
   KeyE: 'shiftUp', KeyQ: 'shiftDown', KeyV: 'camera', Backspace: 'reset',
-  KeyT: 'restart', Escape: ['pause', 'back'], KeyP: 'pause'
+  KeyT: 'restart', Escape: ['pause', 'back'], KeyP: 'pause', Enter: 'use', NumpadEnter: 'use',
+  // Also held keys: a press moves the choice at a pump.
+  KeyA: 'prev', ArrowLeft: 'prev', KeyD: 'next', ArrowRight: 'next'
 };
 const PREVENT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace']);
 const FORM_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
@@ -21,7 +23,7 @@ const FORM_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
 // Standard gamepad mapping.
 const PAD = { handbrake: 0, boost: 2, brake: 6, throttle: 7, lookBack: 11 };
 // B is "reset car" while driving and "back" in menus; whoever reads the input picks one.
-const PAD_EDGES = { 5: 'shiftUp', 4: 'shiftDown', 12: 'camera', 1: ['reset', 'back'], 3: 'restart', 9: 'pause' };
+const PAD_EDGES = { 0: 'accept', 13: 'use', 14: 'prev', 15: 'next', 5: 'shiftUp', 4: 'shiftDown', 12: 'camera', 1: ['reset', 'back'], 3: 'restart', 9: 'pause' };
 /** Add one edge name or a list of them. */
 const addEdges = (edges, names) => { for (const n of [].concat(names)) edges.add(n); };
 const STICK_DEADZONE = 0.12;
@@ -237,7 +239,8 @@ export function createInput(target = window) {
         handbrake: isHeld('handbrake') ? 1 : 0,
         boost: isHeld('boost'),
         lookX: 0, lookY: 0, lookBack: isHeld('lookBack'),
-        shift: 0, camera: false, reset: false, restart: false, pause: false, back: false
+        shift: 0, camera: false, reset: false, restart: false, pause: false, back: false,
+        use: false, accept: false, choose: 0
       };
       const current = pollPads();
       updateLook(Math.max(0, finite(dt)), current ? current.analog[3] : 0, current ? current.analog[4] : 0);
@@ -258,6 +261,9 @@ export function createInput(target = window) {
       out.restart = edges.has('restart');
       out.pause = edges.has('pause');
       out.back = edges.has('back');
+      out.use = edges.has('use');
+      out.accept = out.use || edges.has('accept');
+      out.choose = (edges.has('next') ? 1 : 0) - (edges.has('prev') ? 1 : 0);
       edges.clear();
       return out;
     },

@@ -101,6 +101,20 @@ function cleanBest(raw) {
   return out;
 }
 
+/** Best chains of the traffic mode, keyed like the best times: { total, carId, layout }. Anything broken is dropped. */
+function cleanChains(raw) {
+  const out = {};
+  if (!isObject(raw)) return out;
+  for (const [key, r] of Object.entries(raw)) {
+    const [trackId, mode, cls, road = 'dry', ...rest] = key.split('|');
+    if (rest.length || !zoneKeyValid(trackId, mode, cls) || !ROADS.includes(road) || !isObject(r) || !isTotal(r.total) || typeof r.carId !== 'string') continue;
+    if ((r.layout ?? 1) !== layoutOf(trackId)) continue;
+    out[keyOf(trackId, mode, cls, road)] = { total: r.total, carId: r.carId, layout: layoutOf(trackId) };
+  }
+  return out;
+}
+const isTotal = (v) => Number.isSafeInteger(v) && v > 0;
+
 /** Zone ids are `${trackId}:${corner index}` (js/game/zones.js trackZones). */
 const isZoneId = (trackId, id) => typeof id === 'string' && id.startsWith(`${trackId}:`) && /^\d{1,3}$/.test(id.slice(trackId.length + 1));
 const zoneKeyValid = (trackId, mode, cls) => KEPT_TRACKS.includes(trackId) && MODES.includes(mode) && RECORD_CLASSES.includes(cls);
@@ -158,6 +172,7 @@ export function createSave(storage = defaultStorage()) {
   let best = {};
   let garage = cleanGarage(undefined);
   let zones = {};
+  let chains = {};
   let conditions = {};
   const saved = read(KEY);
   if (isObject(saved)) {
@@ -165,6 +180,7 @@ export function createSave(storage = defaultStorage()) {
     best = cleanBest(saved.best);
     garage = cleanGarage(saved.garage);
     zones = cleanZones(saved.zones);
+    chains = cleanChains(saved.chains);
     conditions = cleanAllConditions(saved.conditions);
   } else if (saved === undefined) {
     // No save yet: take over camera and field of view from phase 1. Its fov once was a level 0..3.
@@ -173,7 +189,7 @@ export function createSave(storage = defaultStorage()) {
   }
 
   function write() {
-    try { storage?.setItem(KEY, JSON.stringify({ ...settings, best, garage, zones, conditions })); } catch { /* private mode or full */ }
+    try { storage?.setItem(KEY, JSON.stringify({ ...settings, best, garage, zones, chains, conditions })); } catch { /* private mode or full */ }
   }
 
   return {
@@ -244,6 +260,22 @@ export function createSave(storage = defaultStorage()) {
       const old = r.grades[zoneId];
       if (old !== undefined && GRADES.indexOf(old) <= GRADES.indexOf(grade)) return false;
       r.grades[zoneId] = grade;
+      write();
+      return true;
+    },
+
+    /** Best chain of the traffic mode on a track, keyed like best(). @returns {{ total: number, carId: string } | null} */
+    bestChain(trackId, mode, cls = 'stock', road = 'dry') {
+      const r = chains[keyOf(trackId, mode, cls, road)];
+      return r ? { total: r.total, carId: r.carId } : null;
+    },
+
+    /** Offer a banked chain. Stores it and returns true if it beats the best one. @returns {boolean} */
+    recordChain(trackId, mode, total, carId, cls = 'stock', road = 'dry') {
+      if (!zoneKeyValid(trackId, mode, cls) || !ROADS.includes(road) || !isTotal(total)) return false;
+      const key = keyOf(trackId, mode, cls, road);
+      if (chains[key]?.total >= total) return false;
+      chains[key] = { total, carId: String(carId), layout: layoutOf(trackId) };
       write();
       return true;
     },

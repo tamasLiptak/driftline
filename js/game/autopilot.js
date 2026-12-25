@@ -1,5 +1,6 @@
 // Scripted driver, one control decision per fixed step. Pure JS. It drives the title-screen
 // background and the tests; it never races against the player.
+import { wayOf } from '../track/stations.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -7,6 +8,7 @@ const DEG = Math.PI / 180;
 const WET_FACTOR = 0.76;
 const DAMP_FACTOR = 0.89;
 const STEP = 1 / 120;
+const YARD_SPEED = 13;           // m/s in a fuel station
 
 /**
  * Speed limit along the road: corner speed from lateral grip, then braking distance backwards.
@@ -32,13 +34,14 @@ function speedPlan(track, lateral, braking) {
 /**
  * @param {object} track contract Track
  * @param {{ carId?: string, mode?: string, drift?: boolean, boost?: boolean, lateral?: number,
- *   braking?: number, angle?: number }} [opts] drift = throw the car sideways in every real corner,
- *   else stay in grip; lateral and braking (m/s²) shape the speed plan; angle is the drift angle in degrees
+ *   braking?: number, angle?: number, wide?: number }} [opts] drift = throw the car sideways in every real corner,
+ *   else stay in grip; lateral and braking (m/s²) shape the speed plan; angle is the drift angle in degrees;
+ *   wide: corners up to this radius (m) are drifted
  * @returns {{ control(car, drift, race, out?): object, reset(): void, wantBoost: boolean, dist: number }}
  *   `control` returns the CarInput for the next stepCars. Feed `wantBoost` into drift.update as
  *   `boostHeld` after the step. `dist` is the road distance seen in the last call.
  */
-export function createAutopilot(track, { drift: drifting = true, boost = true, lateral = 9, braking = 8, angle = 30 } = {}) {
+export function createAutopilot(track, { drift: drifting = true, boost = true, lateral = 9, braking = 8, angle = 30, wide = 90 } = {}) {
   const plan = speedPlan(track, lateral, braking);
   const n = track.points.length, closed = track.closed;
   const aim = {}, look = {};
@@ -62,10 +65,14 @@ export function createAutopilot(track, { drift: drifting = true, boost = true, l
       const v = car.speed;
       // Aim at the centerline ahead of the car, judged by the direction of travel.
       track.pointAt(p.dist + 5 + v * 0.45, aim);
+      // In a fuel station: between the pumps and back to the road.
+      const yard = track.stationNear?.(p.dist, p.lateral) ?? null;
+      if (yard) { const l = wayOf(yard.u + 5 + v * 0.45); aim.x += aim.nx * l; aim.z += aim.nz * l; }
       const course = v > 2 ? Math.atan2(car.vel.x, car.vel.z) : car.yaw;
       const courseError = -wrap(Math.atan2(aim.x - car.pos.x, aim.z - car.pos.z) - course); // + = must go right
       const at = Math.round(p.dist + v * 0.1);
-      const limit = plan[closed ? at % n : Math.min(n - 1, at)];
+      let limit = plan[closed ? at % n : Math.min(n - 1, at)];
+      if (yard) limit = Math.min(limit, YARD_SPEED + Math.max(0, yard.u - 50) * 0.3);
       const slip = car.slipAngle, slipRate = (slip - prevSlip) / STEP;
       prevSlip = slip;
 
@@ -75,7 +82,7 @@ export function createAutopilot(track, { drift: drifting = true, boost = true, l
         const c = track.pointAt(p.dist + d, look).curvature;
         if (Math.abs(c) > Math.abs(k)) k = c;
       }
-      const corner = drifting && Math.abs(k) > 1 / 90 && v > 10;
+      const corner = drifting && Math.abs(k) > 1 / wide && v > 10;
       out.handbrake = 0;
       out.shift = 0;
       if (corner) {

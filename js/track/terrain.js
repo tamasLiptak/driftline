@@ -8,6 +8,9 @@ const FLAT_FROM = 10;   // fully flat up to this distance from a flat area
 const FLAT_TO = 40;     // free terrain from here on
 const END_REACH = 40;   // samples (m) at each end of an open line that see the ground beyond the end
 
+const LONG = 6000;       // samples from which on a circuit is baked in blocks, each from the road near it
+const BLOCK = 24;       // grid points per side of such a block
+
 const smoothstep = (a, b, v) => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -56,7 +59,38 @@ export function bakeTerrain(line, bounds, flats, flatHeight, tilt = null) {
   const tiltA = tilt ? tilt.a : 0, tiltB = tilt ? tilt.b : 0;
   const CORE2 = CORE * CORE;
 
-  for (let j = 0; j < nz; j++) {
+  // A long ring: the weight falls with the sixth power of the distance, so road more than three times as far away as the
+  // nearest does not count. The shorter tracks keep the full sum: their records and ghosts belong to exactly that ground.
+  const long = !tilt && line.n > LONG;
+  if (long) {
+    const d = new Float64Array(m), some = new Int32Array(m), half = BLOCK * CELL * Math.SQRT1_2;
+    for (let bj = 0; bj < nz; bj += BLOCK) for (let bi = 0; bi < nx; bi += BLOCK) {
+      const mx = x0 + (bi + BLOCK / 2) * CELL, mz = z0 + (bj + BLOCK / 2) * CELL;
+      let min = Infinity, count = 0;
+      for (let k = 0; k < m; k++) {
+        d[k] = Math.sqrt((sx[k] - mx) ** 2 + (sz[k] - mz) ** 2);
+        if (d[k] < min) min = d[k];
+      }
+      const reach = 3 * min + 2 * half + 60;
+      for (let k = 0; k < m; k++) if (d[k] <= reach) some[count++] = k;
+      for (let j = bj; j < Math.min(nz, bj + BLOCK); j++) for (let i = bi; i < Math.min(nx, bi + BLOCK); i++) {
+        const x = x0 + i * CELL, z = z0 + j * CELL;
+        // Beyond the walls nobody drives: there every fourth sample is enough.
+        const skip = min > 150 ? 4 : 1;
+        let sum = 0, wsum = 0;
+        for (let q = 0; q < count; q += skip) {
+          const k = some[q], dx = x - sx[k], dz = z - sz[k];
+          const near = 1 / (dx * dx + dz * dz + CORE2), w = near * near * near;
+          const lat = dx * lx[k] + dz * lz[k];
+          sum += w * (sy[k] + sb[k] * Math.max(-BANK_REACH, Math.min(BANK_REACH, lat)));
+          wsum += w;
+        }
+        let flat = Infinity;
+        for (const r of flats) flat = Math.min(flat, rectDist(r, x, z));
+        grid[j * nx + i] = flatHeight + (sum / wsum - flatHeight) * smoothstep(FLAT_FROM, FLAT_TO, flat);
+      }
+    }
+  } else for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
       const x = x0 + i * CELL, z = z0 + j * CELL;
       let flat = Infinity;

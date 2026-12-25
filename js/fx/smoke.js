@@ -323,12 +323,13 @@ export function createSmoke(scene) {
   /** Axes of the shadow the puffs throw on each other: `to` points to the light, a and b lie across it. */
   const to = new THREE.Vector3(0, 1, 0), axisA = new THREE.Vector3(1, 0, 0), axisB = new THREE.Vector3(0, 0, 1);
   /** Take light and sky colour from the current world; the world can change after the smoke is built. */
+  let skyShare = 1;          // share of the sky's light that reaches the smoke: little in a tunnel
   function retone() {
     const tone = scene.userData.tone;
     if (!tone) return;
     U.uSunDir.value.copy(tone.sunDir);
     U.uSun.value.copy(tone.sun).multiplyScalar(1.25);
-    U.uSky.value.copy(tone.sky).lerp(WHITE.setScalar(bright(tone.sky)), 0.25).multiplyScalar(1.65); // white smoke gathers the sky from all sides
+    U.uSky.value.copy(tone.sky).lerp(WHITE.setScalar(bright(tone.sky)), 0.25).multiplyScalar(1.65 * skyShare); // white smoke gathers the sky from all sides
     // Under a closed sky the light comes from above.
     const sunny = bright(tone.sun) > 0.5 * bright(tone.sky);
     to.copy(sunny ? tone.sunDir : THREE.Object3D.DEFAULT_UP);
@@ -347,6 +348,7 @@ export function createSmoke(scene) {
   scene.add(mesh);
   /** Distance picture (m) to compare with, the size of the target drawn into; null: none, as in the draw of the scene itself. */
   mesh.userData.setDepth = (picture) => { U.uDepth.value = picture ?? none; U.uSoft.value = picture ? 1 : 0; };
+  mesh.userData.setShade = (k) => { if (Math.abs(k - skyShare) > 0.004) { skyShare = k; retone(); } };
   scene.userData.smoke = mesh;
 
   const size = f(), shownAlpha = f();

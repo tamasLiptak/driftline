@@ -535,6 +535,26 @@ test('weather audio: heavier rain is louder, the cockpit dulls it', () => {
   assert.ok(hi(inside) < hi(outside) * 0.5, 'cockpit takes the highs off the rain');
 });
 
+test('fireworks: the burst is heard after its delay, not before', () => {
+  const { out } = render({ engine: null, seconds: 2, script: (t, car, a) => { if (t === 0) a.firework(1, 1); } });
+  assert.equal(nanCount(out), 0);
+  assert.ok(db(rms(out, 0, at(0.9))) < -80, `silent before the delay: ${db(rms(out, 0, at(0.9))).toFixed(1)} dB`);
+  assert.ok(db(rms(out, at(1.05), at(1.4))) > -40, `the burst: ${db(rms(out, at(1.05), at(1.4))).toFixed(1)} dB`);
+});
+
+test('fireworks: heard over the engine at full throttle, without breaking the ceiling', async () => {
+  const samples = await realSamples();
+  const run = (fire, view) => render({ samples, view, seconds: 2.6, car: makeCar({ rpm: 0.9, throttle: 1, speed: 55 }), script: (t, car, a) => { if (fire && t === 0) a.firework(0.7, 1); } }).out;
+  for (const view of ['outside', 'cockpit']) {
+    const quiet = run(false, view), loud = run(true, view), over = (lo, hi, from, size) => { const p = (o) => bandPower(o, SR, [[lo, hi]], at(from), size)[0]; return 10 * Math.log10(p(loud) / p(quiet)); };
+    const blow = over(35, 110, 1.0, 8192), crack = over(2500, 6000, 1.0, 2048), sparks = over(2500, 6000, 1.5, 16384), peak = loud.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    if (process.env.SHOW) console.log(view, blow.toFixed(1), crack.toFixed(1), sparks.toFixed(1), peak.toFixed(2));
+    assert.ok(blow > 6, `${view}: the blow stands only ${blow.toFixed(1)} dB over the engine`);
+    assert.ok(crack > 4 && sparks > 1.5, `${view}: crack ${crack.toFixed(1)} dB, sparks ${sparks.toFixed(1)} dB over the engine`);
+    assert.ok(peak <= 1, `peak ${peak}`);
+  }
+});
+
 test('weather audio: thunder waits for its delay, then rumbles low', () => {
   const { out, audio } = render({ engine: null, seconds: 4, script: (t, car, a) => { if (t === 0) a.thunder(1, 1.2); } });
   assert.equal(nanCount(out), 0);

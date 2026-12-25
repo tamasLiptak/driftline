@@ -38,6 +38,7 @@ export function findPuddles(track) {
   const allowed = (i) => {
     const p = pts[i];
     if (along(p.dist, startDist) < PUDDLE_CLEAR) return false;
+    if (track.def?.roofed?.some(([from, to]) => p.dist > from - R_MAX && p.dist < to + R_MAX)) return false; // it does not rain there
     if (!closed && (p.dist < startDist + PUDDLE_CLEAR || length - p.dist < PUDDLE_CLEAR)) return false;
     return rects.every((r) => rectDistance(r, p.x, p.z) >= PUDDLE_CLEAR + R_MAX);
   };

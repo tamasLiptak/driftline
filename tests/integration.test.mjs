@@ -30,6 +30,18 @@ for (const def of ALL_TRACKS) {
   // The pass is one run; on a circuit the second lap is the flying one.
   const laps = track.closed ? 2 : 1;
 
+  // An expressway has no clock: there it counts that every car gets round, and can drift the wide bends on the way.
+  if (def.lanes) {
+    for (const carId of ['kaido86', 'brawlerV8', 'raijinGt', 'valkor']) test(`${def.id} ${carId}: a clean lap in grip, long drifts through the wide bends`, () => {
+      const grip = driveLaps(track, { carId, laps: 1, maxTime: 330, drift: false, boost: false, lateral: 9, braking: 6 });
+      assert.ok(grip.finished && !grip.walls && !grip.spins, `walls ${grip.walls}, spins ${grip.spins}`);
+      const drift = driveLaps(track, { carId, laps: 1, maxTime: 330, drift: true, boost: true, lateral: 12, braking: 6, angle: 30, wide: 260 });
+      assert.ok(drift.finished && !drift.spins && drift.clean >= 30, `clean drifts ${drift.clean}, spins ${drift.spins}`);
+      assert.ok(drift.charged > 500, `charged ${drift.charged}`);
+    });
+    continue;
+  }
+
   for (const carId of ['kaido86', 'brawlerV8', 'raijinGt', 'valkor']) {
     test(`${def.id} ${carId}: the autopilot finishes the race, the last lap counts`, () => {
       const r = driveLaps(track, { carId, laps: track.laps, maxTime: 400, ...style.drift[0] });

@@ -256,3 +256,19 @@ test('flames: no new objects while they burn, broken engine speed is harmless', 
   for (const v of [u.uJet.value, u.uBox.value, ...u.uPop.value]) for (const n of v.toArray()) assert.ok(Number.isFinite(n));
   f.dispose();
 });
+
+test('flames: a lift shoots a bigger ball, and its light is known while the flames are hidden', () => {
+  const run = (lift, hidden = false) => {
+    const parent = new THREE.Group(), f = createFlames(tips(), parent), u = uniforms(parent);
+    let size = 0, shine = 0;
+    f.setHidden(hidden);
+    for (let k = 0; k < 8; k++) { f.reset(); f.flare(0.8, true, lift); for (let i = 0; i < 40; i++) { f.update(0.005, 0); size += u.uPop.value[0].z < 1 ? u.uPop.value[0].y : 0; shine = Math.max(shine, f.shine); if (hidden) assert.equal(f.light.intensity, 0); } }
+    f.reset();
+    assert.equal(f.shine, 0);
+    f.dispose();
+    return { size, shine };
+  };
+  const plain = run(false), lift = run(true);
+  assert.ok(lift.size > 1.15 * plain.size && lift.shine > plain.shine);
+  assert.ok(run(true, true).shine > 1);
+});

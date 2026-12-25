@@ -25,7 +25,9 @@
  * @property {Rect|null} [entrance] asphalt between road and pad
  * @property {Rect|null} [runout] pass only: flat asphalt after the finish
  * @property {number} [padHeight] height of the flat areas
- * @property {'harbour'} [place] what stands around a circuit; without it: grass, trees, grandstands
+ * @property {'harbour'|'expressway'} [place] what stands around a circuit; without it: grass, trees, grandstands
+ * @property {number} [lanes] lanes in driving direction, LANE m wide each, the first one on the left: painted lines and traffic
+ * @property {{ from: number, to: number, name: string, light: 'sodium'|'white', shape?: 'arch'|'box' }[]} [tunnels] two at most, m along the road (js/world/expressway/tunnel.js)
  * @property {number[][]} [roofed] stretches [from, to] in m under a roof: dry in any weather
  * @property {boolean} [paved] everything between road and wall is paved: no curbs, no gravel, concrete walls
  * @property {number} [runoffOutside] road edge to wall on corner outsides, m
@@ -167,6 +169,71 @@ const HAGANE = {
   entrance: null,
 };
 
+/** Width of a marked lane (TrackDef.lanes), m. */
+export const LANE = 3.6;
+
+/**
+ * City expressway at dusk: a ring of four lanes, driven clockwise and on the left like in Japan, so the sea lies on the left and
+ * the other carriageway on the right. Coast, great bridge, long tunnel under the bay, city, short tunnel, coast again.
+ */
+const AKAGANE = {
+  id: 'akagane-expressway',
+  name: 'Akagane Expressway',
+  kind: 'circuit',
+  laps: 1,
+  mood: 'dusk',
+  blurb: 'City expressway at dusk: four lanes of traffic, sea, bridge and tunnels.',
+  place: 'expressway',
+  paved: true,
+  lanes: 4,
+  tunnels: [
+    { from: 3240, to: 4330, name: 'Bay Tunnel', light: 'sodium' },
+    { from: 7960, to: 8380, name: 'Hill Gate Tunnel', light: 'white', shape: 'box' },
+  ],
+  roofed: [[3240, 4330], [7960, 8380]],
+  dams: [[8440, 1385], [2570, 3226]], // from, to: the road lies on a dam, not on pillars
+  stations: [
+    { at: 10240, name: 'Umikaze', ground: 'shore', start: true },
+    { at: 2900, name: 'Hoshimi', ground: 'shore' },
+    { at: 5000, name: 'Akatsuki', ground: 'city' },
+    { at: 7500, name: 'Yamabiko', ground: 'city' },
+  ],
+  width: 17,
+  runoff: 1,
+  runoffOutside: 1.4,
+  start: { x: 0, z: 0 },
+  checkpoints: 20,
+  corners: [
+    { name: 'Lighthouse left', x: 420, z: 0, r: 230, y: 7 },
+    { name: 'Shore right', x: 760, z: -170, r: 200, y: 7 },
+    { name: 'Ferry left', x: 1130, z: -120, r: 190, y: [8, 10] },
+    { name: 'Bridge ramp', x: 1400, z: -330, r: 190, y: [15, 18.5] },
+    { name: 'Bay bridge', x: 2050, z: -330, r: 420, y: [30, 30] },
+    { name: 'Anchorage', x: 2500, z: -90, r: 170, y: [20, 15] },
+    { name: 'Fishmarket', x: 2560, z: 270, r: 150, y: [10, 9] },
+    { name: 'Tunnel mouth', x: 2900, z: 480, r: 170, y: [7, 5] },
+    { name: 'Undersea right', x: 2960, z: 960, r: 210, y: [-4, -8] },
+    { name: 'Vent shaft', x: 2560, z: 1260, r: 200, y: [-3, 2] },
+    { name: 'Daylight', x: 2150, z: 1200, r: 190, y: [9, 12] },
+    { name: 'Tower gate', x: 1840, z: 1480, r: 160, y: 14 },
+    { name: 'Glass canyon', x: 1500, z: 1400, r: 150, y: 14 },
+    { name: 'Station bend', x: 1330, z: 1060, r: 140, y: 15 },
+    { name: 'Kiosk left', x: 1000, z: 960, r: 140, y: 14 },
+    { name: 'Neon right', x: 800, z: 1240, r: 130, y: 14 },
+    { name: 'Junction', x: 420, z: 1240, r: 150, y: [17, 18] },
+    { name: 'Canal left', x: 230, z: 930, r: 150, y: [15, 14] },
+    { name: 'Theatre', x: -130, z: 900, r: 170, y: 14 },
+    { name: 'Hill gate', x: -480, z: 1130, r: 180, y: [18, 20] },
+    { name: 'Short tunnel', x: -900, z: 960, r: 190, y: [21, 19] },
+    { name: 'Sea window', x: -880, z: 520, r: 170, y: [14, 12] },
+    { name: 'Pine left', x: -1130, z: 250, r: 160, y: [10, 9] },
+    { name: 'Cape right', x: -960, z: -90, r: 150, y: [8, 7] },
+    { name: 'Home shore', x: -520, z: 0, r: 260, y: 7 },
+  ],
+  pad: null,
+  entrance: null,
+};
+
 /** Open test track by day: a wet bend and a flat practice pad beside the main straight. */
 const PROVING = {
   id: 'proving-ground',
@@ -203,6 +270,7 @@ const PROVING = {
 export const TRACK_DEFS = [
   KUROGANE,
   HAGANE,
+  AKAGANE,
 ];
 
 /** @type {TrackDef[]} */

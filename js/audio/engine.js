@@ -124,6 +124,12 @@ const LOUD = 0.82;
 /** All lift-off pops a touch louder (+2 dB); the shift and limiter tick keeps its own peak. */
 const POP_GAIN = 1.26;
 const TICK_GAP = 0.15;
+/**
+ * Pops of a lift are shots: `level` on top of POP.level, `drive` bends them hard (dense and loud without a higher peak), `crack` the dry crack
+ * on top of a bang, `tail` the crackle behind it, `duck` how far the engine steps back (from `from` on, over `back` s), `air` more highs.
+ */
+const LIFT = { level: 1.5, drive: 2.6, crack: 0.6, tail: 0.55, duck: 0.14, from: 0.12, back: 0.085, air: 1.35 };
+
 /** Recorded pops: level; the engine steps back to `duck` for a full pop and comes back over `back` s; louder ones get a thump and an echo. */
 const POP = { level: 1.7, duck: 0.4, back: 0.06, thump: 0.45, echo: 0.3 };
 /**
@@ -547,6 +553,9 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
   popBus.connect(filter('lowpass', p.pop.tone, 0.7)).connect(popLevel).connect(fade);
   const shotBus = filter('lowpass', p.pop.air, 0.5); // the recorded ones
   shotBus.connect(gain(POP.level * (p.pop.gain ?? 1))).connect(fade);
+  const liftBus = shaper((x) => Math.tanh(x * LIFT.drive) / Math.tanh(LIFT.drive)); // those of a lift
+  const popSpace = gain(1);  // setPopLevel()
+  liftBus.connect(filter('lowpass', p.pop.air * LIFT.air, 0.5)).connect(gain(POP.level * Math.min(1.3, p.pop.gain ?? 1) * LIFT.level)).connect(popSpace).connect(fade);
   const thump = toBuffer(cached(`${p.name}/${sr}/thump`, () => renderThump(p.pop.low[0], sr)));
   const takes = {};         // recordings with several takes: key -> { buffer, cuts, next }
   let echo = [];            // [delay s, level, lowpass Hz], see setEcho()
@@ -607,26 +616,27 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
   }
 
   /** The engine makes room for a loud pop. */
-  function stepBack(at, strength) {
-    duck.gain.setTargetAtTime(1 - (1 - (p.pop.duck ?? POP.duck)) * strength, at, 0.002);
-    duck.gain.setTargetAtTime(1, at + 0.03, POP.back);
+  function stepBack(at, strength, to = p.pop.duck ?? POP.duck, back = POP.back) {
+    duck.gain.setTargetAtTime(1 - (1 - to) * strength, at, 0.002);
+    duck.gain.setTargetAtTime(1, at + 0.03, back);
   }
 
   /** A pop from the recordings: hard bangs for strong ones, dry cracks for the rest. */
-  function recordedPop(strength, at, first) {
+  function recordedPop(strength, at, first, lift) {
+    const shotTo = lift ? liftBus : shotBus, crack = Math.max(p.pop.crackle ?? 0, lift ? LIFT.crack : 0);
     const big = clamp01((strength - POP.thump) / (1 - POP.thump));
     const take = first || big > 0.25 ? takes[p.pop.bangs] ?? takes.exhaustBang : takes.exhaustCrack, cut = take.cuts[take.next()];
     // Strong ones deeper; some spread in pitch and level on top.
     const rate = p.pop.speed * (first ? 0.9 : 1) * (1.08 - 0.12 * strength) * (0.93 + 0.14 * Math.random());
     const level = strength * (first ? 1.25 : 0.9 + 0.2 * Math.random());
-    playTake(take.buffer, cut, shotBus, at, rate, level);
+    playTake(take.buffer, cut, shotTo, at, rate, level);
     if (big > 0 || first) playTake(thump, [0, thump.duration], shotBus, at, 0.94 + 0.12 * Math.random(), p.pop.low[1] * (0.35 + 0.65 * big) * strength);
     // The dry crack on top that makes a shot of a bang.
-    if (p.pop.crackle && big > 0) playTake(takes.exhaustCrack.buffer, takes.exhaustCrack.cuts[takes.exhaustCrack.next()], shotBus, at, rate * 1.25, p.pop.crackle * big * strength);
+    if (crack && big > 0) playTake(takes.exhaustCrack.buffer, takes.exhaustCrack.cuts[takes.exhaustCrack.next()], shotTo, at, rate * 1.25, crack * big * strength);
     // Crackle of the leftover fuel close behind a hard one.
     const tail = takes[p.pop.trains] ?? takes.exhaustCrackle;
     if (tail && (first || (big > 0.5 && Math.random() < 0.5))) {
-      playTake(tail.buffer, tail.cuts[tail.next()], shotBus, at + 0.03 + 0.03 * Math.random(), rate * 1.1, 0.3 * strength);
+      playTake(tail.buffer, tail.cuts[tail.next()], shotTo, at + 0.03 + 0.03 * Math.random(), rate * 1.1, (lift ? LIFT.tail : 0.3) * strength);
     }
     if (strength > POP.echo) for (const [delay, share, dull] of echo) playTake(take.buffer, cut, shotBus, at + delay * (0.94 + 0.12 * Math.random()), rate * 0.97, level * share, dull);
   }
@@ -821,13 +831,17 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
       sampleTone.connect(sampleGain).connect(bite);
     },
 
-    /** One exhaust pop, intensity 0..1 (an event of js/car/backfire.js), `when` s from now (keeps train timing). */
-    pop(intensity, when = 0, first = false) {
+    /** Level of the pops of a lift for the surroundings: between tunnel walls the engine is louder, and they have to stand above it. */
+    setPopLevel(k) { popSpace.gain.setTargetAtTime(k, ac.currentTime, 0.05); },
+
+    /** One exhaust pop, intensity 0..1 (an event of js/car/backfire.js), `when` s from now (keeps train timing); lift: a shot of letting go of the throttle. */
+    pop(intensity, when = 0, first = false, lift = false) {
       const s = clamp01(intensity);
       if (!(s > 0) || stopped) return;
       const at = ac.currentTime + (when > 0 && when < 0.5 ? when : 0);
-      if (s > POP.thump) stepBack(at, (s - POP.thump) / (1 - POP.thump));
-      if (takes.exhaustBang && takes.exhaustCrack) { recordedPop(s, at, first); return; }
+      if (lift) { if (s > LIFT.from) stepBack(at, Math.min(1, s * 1.4), LIFT.duck, LIFT.back); }
+      else if (s > POP.thump) stepBack(at, (s - POP.thump) / (1 - POP.thump));
+      if (takes.exhaustBang && takes.exhaustCrack) { recordedPop(s, at, first, lift); return; }
       if (!first) { firePop(s, when); return; }
       // The first bang of a lift: two pops a few ms apart, pitched lower, read as one fat, deep shot.
       firePop(s, when, 0.72 + 0.12 * Math.random());

@@ -70,7 +70,7 @@ Load it before touching `js/car/*` for looks. It needs reference pictures in `de
   `camera`, `info`). See `README.md`.
 - Performance budget at 1920x1080 on an RTX 4060: Low and Medium median and p95 at most 7 ms per frame, High median at most 9 ms,
   Ultra median at most 12 ms. Every effect takes its numbers per tier from `js/world/quality.js`.
-- The game has two tracks, Kurogane Pass and Hagane Harbor (a port, `place: 'harbour'`). Redline Circuit and Proving Ground are archived (`ARCHIVED_TRACKS` in
+- The game has three tracks: Kurogane Pass, Hagane Harbor (a port, `place: 'harbour'`) and Akagane Expressway (traffic, `place: 'expressway'`, being built in stages). Redline Circuit and Proving Ground are archived (`ARCHIVED_TRACKS` in
   `js/track/trackDefs.js`): not loaded, not deleted. Tests and dev pages use `ALL_TRACKS`.
 - The light is settled (sun shadow, headlights, air, tone curve ACES, moods in `js/world/moods.js`). Car work adapts to it.
 - Every push to `main` updates GitHub Pages: https://tamasliptak.github.io/driftline/

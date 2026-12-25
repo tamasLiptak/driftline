@@ -15,7 +15,8 @@ import { createCarCube, applySurroundings } from './car/carCube.js';
 import { createMirrors, showMirrors } from './car/mirrors.js';
 import { wetMarks } from './world/road.js';
 import { buildSpec } from './physics/specs.js';
-import { audioParts, cleanBuild, recordClass } from './car/build.js';
+import { PAINTS, audioParts, cleanBuild, recordClass } from './car/build.js';
+import { stationAt } from './track/stations.js';
 import { createBackfire } from './car/backfire.js';
 import { createNitro } from './fx/nitro.js';
 import { createWorld } from './world/world.js';
@@ -47,6 +48,12 @@ import { createRemoteCars } from './net/remote.js';
 import { createBodies } from './net/bodies.js';
 import { createTandem } from './game/tandem.js';
 import { createContact } from './game/contact.js';
+import { createTraffic } from './game/traffic.js';
+import { createChain } from './game/chain.js';
+import { createPumpStop } from './game/pumpStop.js';
+import { createPumpPanel } from './ui/pumpPanel.js';
+import { createTrafficView } from './world/expressway/cars.js';
+import { createOncoming } from './world/expressway/oncoming.js';
 import { gridSpot } from './game/grid.js';
 import { isRacing, standings, gapText, countText } from './game/roomRace.js';
 import { formatCentis, toCentis } from './ui/dom.js';
@@ -126,6 +133,8 @@ const drift = createDrift();
 /** The other cars of an online room as they are now: views, tandem rule, contact, smoke and sound share these poses. */
 const bodies = createBodies();
 const contact = createContact();
+/** Traffic of an expressway (TrackDef.lanes): the vehicles, their picture and the other carriageway. Null on every other track. */
+let traffic = null;
 const attract = createAttract(camera);
 const cars = [];
 const inputs = [{ throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0, shift: 0, manual: false }];
@@ -176,6 +185,13 @@ function wetSpots(car, filming) {
     addSpot(light.position.x, light.position.z, light.position.y - track.heightAt(light.position.x, light.position.z), r, g, b, light.intensity * k);
   }
   return spots;
+}
+/** Exposure of an eye that takes a moment to get used to a tunnel, and less to get used to the light again. */
+let eye = 1;
+function eyeNow(dt) {
+  const to = world.tunnels?.eyeAt(camera.position.x, camera.position.z) ?? 1;
+  eye += (to - eye) * (dt > 0 ? 1 - Math.exp(-dt / (to > eye ? 0.9 : 0.5)) : 1);
+  return eye;
 }
 /** Lamps that light the smoke (js/fx/fx.js smokeLamps), reused every frame. */
 const smokeLights = { headlights: false, lampOf: LAMPS, beam: null, streetLights: [] };
@@ -242,9 +258,10 @@ function loadTrack(id, force = false) {
   post?.setGrade(world.look.grade);
   post?.setSun(world.look.sunDir, world.look.sky.disc);
   post?.setAir(world);
-  audio.setEnvironment(SOUND_ENVIRONMENT[def.id] ?? 'open');
+  audio.setEnvironment(SOUND_ENVIRONMENT[def.id] ?? 'open', !!world.tunnels);
   audio.setNature(world.nature);
   race = createRace(track);
+  loadTraffic();
   zones = trackZones(track);
   zoneJudge = createZoneJudge(track, zones);
   zoneMarks?.dispose();
@@ -273,8 +290,20 @@ function driveBackground(options) {
   attract.setup(track, cars[0], { ...game.config, mode: 'arcade' }, options);
 }
 
+/** An expressway comes with traffic, new in every run (js/game/traffic.js). */
+function loadTraffic() {
+  traffic?.view.dispose();
+  traffic = track.def.lanes ? { sim: createTraffic(track), view: createTrafficView(scene, track, world.tunnels?.tubes), oncoming: createOncoming(track), lists: [[], []], movers: new Map() } : null;
+  if (traffic) traffic.lists = [traffic.sim.list, traffic.oncoming.list, world.parked ?? []];
+}
+/** Drifts and close passes in a row among the traffic, js/game/chain.js. */
+const chain = createChain();
+/** Is the player among the traffic? Not in a room (a hit would look different for everyone) and not behind the menu. */
+const inTraffic = () => !!traffic && !online.active && game.state !== 'attract' && game.state !== 'result';
+
 function applyHeadlights() {
   const on = !!world?.headlights;
+  traffic?.view.setHeadlights(on);
   if (typeof game.view?.setHeadlights === 'function') game.view.setHeadlights(on);
   game.view?.setBeamShadow(on ? tierSettings(worldTier).beamShadow : 0); // set before the warm-up: it changes the shaders
 }
@@ -337,26 +366,30 @@ function showView(mode) {
   audio.setView(mode === 'cockpit' ? 'cockpit' : 'outside');
 }
 
-/** Put the configured car at the spawn and clear everything left over from the last run. */
-function setupCar(config) {
+/**
+ * Put the configured car at the spawn and clear everything left over from the last run.
+ * stay: { pos, yaw } puts it there instead, in the middle of the run: way, time and boost go on.
+ */
+function setupCar(config, stay = null) {
+  const spot = stay ?? track.spawn;
   game.config = { ...game.config, ...config };
   const spec = specOf(game.config.carId);
   game.view = useView(spec.id);
   chase.eye = game.view.eye;
   if (backfire?.spec !== spec) backfire = { spec, ...createBackfire(spec) };
   if (cars[0]?.spec !== spec) {
-    cars[0] = createCar(spec, game.config.mode, track.spawn);
-    pose.car = createCar(spec, game.config.mode, track.spawn); // drawing copy, never simulated
+    cars[0] = createCar(spec, game.config.mode, spot);
+    pose.car = createCar(spec, game.config.mode, spot); // drawing copy, never simulated
   } else {
     setMode(cars[0], game.config.mode);
     setMode(pose.car, game.config.mode);
-    resetCar(cars[0], track.spawn);
+    resetCar(cars[0], spot);
   }
   inputs[0].manual = !!game.config.manual;
   applyHeadlights();
   online.remotes?.setHeadlights(!!world.headlights);
-  drift.reset();
-  race.reset();
+  drift.reset(!!stay);
+  if (!stay) race.reset();
   zoneJudge?.reset();
   game.finished = false;
   game.finishTimer = 0;
@@ -382,6 +415,7 @@ function setupGhost() {
   ghost.player = null;
   const cls = classOf();
   const road = roadNow();
+  if (traffic) { race.laps = Infinity; ghost.view?.setVisible(false); return; } // endless, and no clock: the traffic is never the same
   const best = save.best(track.def.id, game.config.mode, cls, road);
   const data = save.get().ghost !== false && best ? decodeGhost(save.ghost(track.def.id, game.config.mode, cls, road)) : null;
   // Only the ghost of the saved record: an older one (other layout, lost save) is ignored.
@@ -440,7 +474,74 @@ function startRun(config) {
   hud.setRecord(save.best(track.def.id, game.config.mode, classOf(), roadNow())?.time ?? null);
   game.parts = audioParts(buildOf(cars[0].spec.id)); // kept for restarts: the run's parts, not later edits
   setupGhost();
+  traffic?.sim.reset(cars[0].pos.x, cars[0].pos.z);
+  hud.setSession(!!traffic || online.active); // endless laps
+  chain.reset();
+  hud.setChain(traffic ? chain : null, bestChain());
   audio.startEngine(cars[0].spec, game.parts);
+}
+
+// --- fuel stop: stand at a pump of the traffic mode and go on with another car (js/game/pumpStop.js)
+const pump = createPumpStop(Object.keys(CAR_SPECS));
+const pumpPanel = createPumpPanel(Object.values(CAR_SPECS), {
+  specOf, paintOf: (id) => PAINTS[buildOf(id).paint]?.hex ?? null,
+  onPick(id) { if (pump.open) switchCar(id); },
+});
+hud.add(pumpPanel.prompt, pumpPanel.panel);
+
+function closePump() { pump.close(); pumpPanel.close(); }
+
+/** Once per frame while driving. @returns {boolean} the choice is open: the car stands still and the keys belong to it */
+function pumpStep(controls, dt) {
+  if (!inTraffic()) { if (pump.spot) { pump.reset(); pumpPanel.close(); pumpPanel.hint(null); } return false; }
+  const was = pump.open, pad = input.device === 'gamepad';
+  pump.update(track, cars[0], dt);
+  if (was && !pump.open) pumpPanel.close(); // pushed away from the pump
+  if (!pump.open) {
+    if (controls.use && pump.show(cars[0].spec.id)) { pumpPanel.open(pump.spot, cars[0].spec.id, pad); pumpPanel.select(pump.chosen); audio.sfx('click'); }
+  } else if (controls.back || controls.pause) closePump();
+  else if (controls.accept) switchCar(pump.chosen);
+  else if (controls.choose) { pump.move(controls.choose); pumpPanel.select(pump.chosen); audio.sfx('click'); }
+  pumpPanel.hint(pump.open ? null : pump.spot, pump.ready, pad);
+  return pump.open || game.state !== 'run' || was;
+}
+
+/** Go on with another car, at the pump the old one stands at. The run stays: way and time go on, the chain is banked with the old car. */
+async function switchCar(carId) {
+  const { spot } = pump;
+  closePump(); pumpPanel.hint(null); pump.reset();
+  if (!spot || game.state !== 'run' || carId === cars[0].spec.id) return;
+  chainEvent(chain.finish());
+  const p = stationAt(track, spot.station, spot.u, spot.l), stay = { pos: { x: p.x, y: track.heightAt(p.x, p.z), z: p.z }, yaw: p.yaw + (spot.back ? Math.PI : 0) }, fresh = !views.has(carId);
+  audio.stopEngine();
+  game.state = 'loading';
+  try {
+    if (fresh) { menu.loading(`Fetching the ${CAR_SPECS[carId].name}`); await frames(); }
+    setupCar({ carId }, stay);
+    save.set({ carId });
+    menu.setCar(carId);
+    game.parts = audioParts(buildOf(cars[0].spec.id));
+    hud.setChain(chain, bestChain());
+    if (fresh) await warmUp();
+  } catch (e) { console.error('DRIFTLINE: car switch failed', e); } // the run goes on with whatever stands there
+  menu.loading(null);
+  audio.startEngine(cars[0].spec, game.parts);
+  toRun();
+  hud.notice(CAR_SPECS[carId].name, 'Ready to go');
+  if (document.hidden || !document.hasFocus()) pause();
+}
+
+const bestChain = () => save.bestChain(track.def.id, game.config.mode, classOf(), roadNow())?.total ?? 0;
+/** What the chain just did: message and sound; a banked one is offered as the best. */
+function chainEvent(e) {
+  if (!e) return;
+  if (e.type === 'bank') {
+    e.record = save.recordChain(track.def.id, game.config.mode, e.total, cars[0].spec.id, classOf(), roadNow());
+    if (e.record) hud.setChain(chain, bestChain());
+  }
+  hud.onChainEvent(e);
+  if (e.type === 'pass') audio.sfx('close', Math.min(1, 0.45 + e.points / 400));
+  else audio.sfx(e.record ? 'lap' : e.type === 'bank' ? 'bank' : 'lost');
 }
 
 /** After any teleport: no smoke, no skid strip, no camera swing, no leftover time. */
@@ -466,11 +567,14 @@ function respawn() {
   online.again = 0;
   resetCar(cars[0], race.respawn(roomRace.on ? roomRace.spot : undefined));
   drift.reset(true);           // keeps the boost bar, drops the running drift
+  traffic?.sim.makeRoom(cars[0].pos.x, cars[0].pos.z);
   clearMotion();
+  if (traffic) chainEvent(chain.drop());
 }
 
 function restart() {
   if (roomRace.on) { respawn(); return; } // a race goes on: back to the last checkpoint
+  if (traffic) { chainEvent(chain.finish()); chain.reset(); } // what was driven counts
   resetCar(cars[0], track.spawn);
   drift.reset();
   race.reset(true);             // the best lap stays as the time to beat
@@ -480,6 +584,7 @@ function restart() {
   game.lapSum = 0;
   setupGhost();                 // fresh recording, split count from 0, and the ghost of a record just set
   if (online.active) { ghost.player = null; ghost.view?.setVisible(false); } // no ghost in a room
+  traffic?.sim.reset(cars[0].pos.x, cars[0].pos.z);
   online.again = 0;
   clearMotion();
 }
@@ -592,6 +697,7 @@ function enterSession() {
   online.remotes.setHeadlights(!!world.headlights);
   online.remotes.sync(net.players, net.id);
   hud.setSession?.(true);
+  hud.setChain(null);          // no traffic in a room
   hud.setRoom?.({ code: net.code, players: net.players.size, max: MAX_PLAYERS });
   net.sendCar(cars[0].spec.id, buildOf(cars[0].spec.id));
   if (net.race) toGrid(); // came in during a race
@@ -758,6 +864,16 @@ function hearOthers(dt) {
     if (b.heardLook !== b.look) { b.heardLook = b.look; b.parts = audioParts(cleanBuild(b.spec.id, b.look)); }
   }
   audio.updateOthers(bodies.list, ear, dt);
+}
+
+/** After a fixed step: the traffic moves on. @returns {object|null} the hit of traffic.step */
+function trafficStep(car) {
+  const hit = traffic.sim.step(car, DT);
+  if (!hit) return null;
+  audio.sfx(hit.hard ? 'wall' : 'contact', Math.min(1, hit.impact / 11));
+  if (hit.impact > 1.5) chase.shake(Math.min(1, hit.impact / 15));
+  if (hit.impact > 0.8) fx.sparks(hit.pos, hit.nx, hit.nz, hit.impact * (hit.hard ? 1 : 0.5));
+  return hit;
 }
 
 /** After a fixed step: contact with the other cars. A touch does not end a drift. */
@@ -935,6 +1051,7 @@ function enterShowroom() {
 
 function pause() {
   if (game.state !== 'run') return;
+  closePump();
   game.state = 'paused';
   redraw = true;
   hud.dropMessages?.();
@@ -1054,7 +1171,7 @@ const menu = createMenu(ui, {
     audio.startEngine(cars[0].spec, game.parts);
     toRun();
   },
-  onQuit() { if (online.net) leaveRoom(); game.attractReady = false; },
+  onQuit() { if (inTraffic()) chainEvent(chain.finish()); if (online.net) leaveRoom(); game.attractReady = false; },
   onScreen(name) {
     const turntable = name === 'cars' || name === 'garage';
     if (name !== 'garage') { audio.stopPreview(); showroom?.focus?.('overview'); }
@@ -1130,7 +1247,7 @@ function trackCard(def) {
   for (let i = 1; i < outline.length; i++) length += Math.hypot(outline[i][0] - outline[i - 1][0], outline[i][1] - outline[i - 1][1]);
   if (kind !== 'pass' && outline.length > 2) length += Math.hypot(outline[0][0] - outline.at(-1)[0], outline[0][1] - outline.at(-1)[1]);
   return {
-    id: def.id, name: def.name, kind, laps: def.laps ?? (kind === 'pass' ? 1 : 3), mood: def.mood ?? 'day',
+    id: def.id, name: def.name, kind, laps: def.laps ?? (kind === 'pass' ? 1 : 3), endless: !!def.lanes, mood: def.mood ?? 'day',
     blurb: def.blurb ?? '', lengthKm: (built?.length ?? length) / 1000, outline,
   };
 }
@@ -1186,6 +1303,8 @@ function showResult() {
   menu.showResult(game.result);
 }
 
+/** Nothing but the handbrake: the choice at a pump is open. */
+const PUMP_HOLD = { throttle: 0, brake: 0, steer: 0, handbrake: 1, boost: false, shift: 0, lookX: 0, lookY: 0, lookBack: false, camera: false, reset: false, restart: false, pause: false };
 const GRID_HOLD = { throttle: 0, brake: 0, steer: 0, handbrake: 1, boost: false, shift: 0 };
 /** One fixed simulation step. quiet: no sound and no HUD (title background, result). */
 function step(controls, quiet = false) {
@@ -1203,6 +1322,7 @@ function step(controls, quiet = false) {
   poseBeforeStep();
   const events = stepCars(cars, inputs, track, DT);
   if (online.active && !quiet && !grid) contactStep(car);
+  const among = !quiet && inTraffic(), hit = among ? trafficStep(car) : null;
   for (const e of events) {
     if (e.type === 'wall') {
       if (!quiet) audio.sfx('wall', Math.min(1, e.impact / 12));
@@ -1214,27 +1334,30 @@ function step(controls, quiet = false) {
   }
   // Pops after a lift: one event drives both the flame and the bang, so they always agree.
   for (const e of backfire ? backfire.update(car, DT) : []) {
-    game.view.flare(e.intensity, e.first);
-    if (!quiet) audio.pop(e.intensity, (game.stepInFrame ?? 0) * DT, e.first);
+    game.view.flare(e.intensity, e.first, e.cause === 'lift');
+    if (!quiet) audio.pop(e.intensity, (game.stepInFrame ?? 0) * DT, e.first, e.cause === 'lift');
   }
-  const d = drift.update(car, events, !!controls.boost, DT);
+  // A hard hit ends the drift like a wall, a touch does not.
+  const d = drift.update(car, hit?.hard ? [...events, { type: 'wall', car, impact: hit.impact }] : events, !!controls.boost, DT);
   const n = nitroFx.update(car.boosting > 0, !!controls.boost, drift.dry ? 0 : drift.boost, DT); // dry: a running drift refills at once
   game.nitro = n.amount;
   if (n.moment && !quiet) audio.nitro(n.moment);
   if (d && !quiet) {
     hud.onDriftEvent(d);
-    if (d.type === 'end' && d.reason === 'clean') audio.sfx('bank');
+    if (d.type === 'end' && d.reason === 'clean') { if (!among) audio.sfx('bank'); } // there the chain is banked
     else if (d.type === 'end' && d.reason !== 'clean') audio.sfx('lost');
   }
-  const r = race.update(car, DT);
+  if (among) chainEvent(chain.update(car, drift, d, traffic.sim.list, hit, events, DT));
+  // No laps and gates among the traffic: the race only knows where to put the car back.
+  const r = race.update(car, DT), said = !quiet && !among;
   if (!quiet && race.running && !game.finished) {
-    if (!online.active) ghost.recorder.sample(car, race.totalTime);
+    if (!online.active && !traffic) ghost.recorder.sample(car, race.totalTime);
     const z = zoneJudge?.update(car, drift, events, race.progress, DT); // reused object: show it now
     if (z) hud.onZoneEvent(z);
     if (online.active) sessionStep(car, z);
   } else if (!quiet && online.active) sessionStep(car, null); // tandem points also before the first gate
-  if (r && !quiet && (r.type === 'checkpoint' || r.type === 'lap') && !game.finished && !online.active) ghostSplit(r, race.totalTime);
-  if (r && !quiet) {
+  if (r && said && (r.type === 'checkpoint' || r.type === 'lap') && !game.finished && !online.active) ghostSplit(r, race.totalTime);
+  if (r && said) {
     if (r.type === 'finish' && roomRace.on) finishRoomRace(r);
     else if (r.type === 'finish' && online.active) {
       hud.onRaceEvent(r);       // a pass of the session: its time, then back to the start
@@ -1362,7 +1485,7 @@ function frame(now) {
   if (game.state === 'run') {
     adaptResolution(raw);
     gpuHint.frame(raw);
-    const controls = input.read(dt, cars[0].speed);
+    const read = input.read(dt, cars[0].speed), controls = pumpStep(read, dt) ? PUMP_HOLD : read;
     chase.look(controls.lookX, controls.lookY, controls.lookBack);
     if (controls.shift) game.shift = controls.shift;
     if (controls.pause) pause();
@@ -1380,6 +1503,7 @@ function frame(now) {
       while (game.acc >= DT) { game.acc -= DT; step(controls); game.stepInFrame++; }
       audio.update(cars[0], dt);
       placeEar();
+      if (world.tunnels) audio.setTunnel(1 - world.openAt(ear.x, ear.z));
       audio.updateNature(ear, world.kite, world.openAt ? 1 - world.openAt(ear.x, ear.z) : 0);
       if (online.active) sessionFrame(dt);
       if (game.finished && (game.finishTimer -= dt) <= 0) showResult();
@@ -1408,9 +1532,18 @@ function addMover(c) {
   carMatrix(m.matrix, c);
   movers.push(m);
 }
+/** The same for a vehicle of the traffic, js/game/traffic.js. */
+function addVehicle(o, back) {
+  let m = traffic.movers.get(o);
+  if (!m) traffic.movers.set(o, m = { key: o, matrix: new THREE.Matrix4(), center: new THREE.Vector3(), half: new THREE.Vector3() });
+  if (m.spec !== o.spec) { m.spec = o.spec; m.center.set(0, o.spec.height / 2 + 0.05, 0); m.half.set(o.spec.width / 2 + 0.12, o.spec.height / 2, o.spec.length / 2 + 0.12); }
+  m.matrix.makeRotationY(o.yaw - o.yawRate * back).setPosition(o.x - o.vel.x * back, o.y, o.z - o.vel.z * back);
+  movers.push(m);
+}
 function carMovers(car, others) {
   movers.length = 0;
   addMover(car);
+  if (inTraffic()) for (const o of traffic.sim.list) if (Math.abs(o.rel) < 45) addVehicle(o, DT - game.acc);
   if (others) for (const b of others) if (b.car && b.shown) addMover(b.car);
   nearestFirst(movers);
   if (moverOf.size > 24) for (const c of moverOf.keys()) if (!movers.some((m) => m.key === c)) moverOf.delete(c);
@@ -1430,10 +1563,19 @@ function present(dt) {
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
   if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt, world.look);
   world.update(dt, car.pos);
+  world.tunnels?.flash(game.view.flames);
+  if (world.tunnels && raceHeard()) for (const b of world.tunnels.bangs) audio.firework(b.power, b.delay, b.rise);
+  if (traffic) {
+    const shown = inTraffic();
+    traffic.sim.settle();
+    traffic.oncoming.update(dt, track.project(car.pos.x, car.pos.z).dist);
+    const closed = world.tunnels?.closedAt(car.pos.x, car.pos.z); // no view of the other carriageway
+    traffic.view.update(dt, car.pos, !shown ? [traffic.oncoming.list] : closed ? [traffic.sim.list] : traffic.lists, DT - game.acc);
+  }
   const inside = !filming && chase.mode === 'cockpit', glass = inside && !!rain;
   rain?.setInside(inside);
   rain?.setBeam({ x: car.pos.x, y: car.pos.y + 0.1, z: car.pos.z }, car.forward, world.headlights ? 1 : 0);
-  rain?.update(dt, camera, world.look.rain, world.look.wind);
+  rain?.update(dt, camera, world.look.rain * (world.tunnels ? world.openAt(camera.position.x, camera.position.z) : 1), world.look.wind);
   storm?.update(dt);
   leaves?.update(dt, camera, car, online.active && !filming ? bodies.list : null, world.look);
   const open = world.openAt?.(car.pos.x, car.pos.z) ?? 1; // 0 under a roof
@@ -1450,6 +1592,7 @@ function present(dt) {
     airLights.beam = game.view.beam; airLights.spotLight = game.view.spotLight; airLights.flash = world.flashLevel;
     post.render(scene, camera, {
       dt,
+      eye: eyeNow(dt),
       lights: airLights,
       movers: carMovers(car, online.active && !filming ? bodies.list : null),
       boost: car.boosting ?? 0,
@@ -1541,6 +1684,12 @@ window.DRIFTLINE = {
   /** Weather of the loaded world: time, weather, road and whether rain is falling (checks). */
   weather() { return world ? { ...world.conditions, road: roadNow(), rain: !!rain?.mesh.visible, puddles: track.puddles.length } : null; },
   get race() { return race; },
+  /** Traffic of an expressway (js/game/traffic.js), or null. */
+  get traffic() { return traffic?.sim ?? null; },
+  /** The stop at a pump (js/game/pumpStop.js), and going on with another car there. */
+  get pump() { return pump; }, switchCar,
+  /** Drifts and close passes in a row (js/game/chain.js). */
+  get chain() { return chain; },
   get world() { return world; },
   get view() { return game.view; },
   get menu() { return menu; },

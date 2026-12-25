@@ -461,10 +461,11 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
      * first; motion false: no motion blur (Settings). opts.grade overrides the grade for this frame (the showroom has its own).
      * opts.glass keeps a small copy of this frame in `view` for the rain drops of the next one.
      */
-    render(scene, camera, { dt = 0, movers = [], boost = 0, cockpit = false, grade: frameGrade = null, nitro = 0, motion = true, glass = false, lights } = {}) {
+    render(scene, camera, { dt = 0, movers = [], boost = 0, cockpit = false, grade: frameGrade = null, nitro = 0, motion = true, glass = false, lights, eye = 1 } = {}) {
       scenePass.scene = scene;
       scenePass.camera = camera;
       applyGrade(frameGrade ?? chosen);
+      grade.uniforms.exposure.value = (applied.exposure ?? 1) * eye; // eye: how far it has got used to the dark of a tunnel
       if (scene !== shown) { blur.fresh = true; shown = scene; }
       // The blur pass draws the motion blur and the nitro distortion.
       const moving = blur.frame(camera, motion ? dt : 0, movers, boost);

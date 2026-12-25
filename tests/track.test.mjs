@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TRACK_DEFS, ARCHIVED_TRACKS, ALL_TRACKS } from '../js/track/trackDefs.js';
+import { YARD } from '../js/track/stations.js';
 import { buildTrack, trackOutline } from '../js/track/buildTrack.js';
 
 /** Spec table (design 2026-12-15, section 6). `widthAll` bounds every sample, `width` the straights. */
@@ -8,11 +9,12 @@ const TABLE = {
   'redline-circuit': { name: 'Redline Circuit', kind: 'circuit', laps: 3, mood: 'afternoon', length: [2000, 2400], width: [14, 16], widthAll: [14, 18] },
   'kurogane-pass': { name: 'Kurogane Pass', kind: 'pass', laps: 1, mood: 'dusk', length: [4800, 5300], width: [8, 9], widthAll: [8, 12.5] },
   'hagane-harbor': { name: 'Hagane Harbor', kind: 'circuit', laps: 3, mood: 'night', length: [2600, 3000], width: [12, 14], widthAll: [12, 15] },
+  'akagane-expressway': { name: 'Akagane Expressway', kind: 'circuit', laps: 1, mood: 'dusk', length: [10000, 11000], width: [17, 17], widthAll: [17, 17] },
   'proving-ground': { name: 'Proving Ground', kind: 'circuit', laps: 3, mood: 'day', length: [1400, 1900], width: [12, 15], widthAll: [12, 15] },
 };
 
 test('track order and ids', () => {
-  assert.deepEqual(TRACK_DEFS.map((d) => d.id), ['kurogane-pass', 'hagane-harbor'], 'the tracks in the game');
+  assert.deepEqual(TRACK_DEFS.map((d) => d.id), ['kurogane-pass', 'hagane-harbor', 'akagane-expressway'], 'the tracks in the game');
   assert.deepEqual(ARCHIVED_TRACKS.map((d) => d.id), ['redline-circuit', 'proving-ground']);
   assert.deepEqual(ALL_TRACKS, [...TRACK_DEFS, ...ARCHIVED_TRACKS]);
   for (const d of ALL_TRACKS) {
@@ -453,12 +455,12 @@ for (const def of ALL_TRACKS) {
   test(`${id}: walls form closed lines and never intrude on road, pad or entrance`, () => {
     const ends = new Map();
     // Circuits keep 2.5 m of runoff or more; the pass keeps most of its narrow runoff.
-    const clear = def.kind === 'pass' ? def.runoff * 0.7 : 2.5;
+    const clear = def.kind === 'pass' || def.lanes ? def.runoff * 0.7 : 2.5; // an expressway has a narrow shoulder too
     for (const w of track.walls) {
       assert.ok(['rail', 'concrete', 'tires'].includes(w.kind));
       assert.ok(w.h >= 0.6 && w.h <= 2);
       const len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1);
-      assert.ok(len > 0.2 && len < 20, `wall length ${len}`);
+      assert.ok(len > 0.2 && len < (w.solid ? 60 : 20), `wall length ${len}`); // solid: one side of a building
       for (const k of [`${w.x1},${w.z1}`, `${w.x2},${w.z2}`]) ends.set(k, (ends.get(k) || 0) + 1);
       for (let t = 0; t <= len; t += 0.5) {
         const x = w.x1 + ((w.x2 - w.x1) * t) / len, z = w.z1 + ((w.z2 - w.z1) * t) / len;
@@ -562,9 +564,10 @@ for (const def of ALL_TRACKS) {
     }
     const { pos, yaw } = track.spawn;
     const p = track.project(pos.x, pos.z);
-    const want = closed ? track.length - 8 : track.startDist - 8;
+    // The expressway starts between the pumps of its fuel station (tests/stations.test.mjs).
+    const start = def.stations?.find((s) => s.start), want = start ? start.at + YARD.start.u : closed ? track.length - 8 : track.startDist - 8;
     assert.ok(Math.abs(p.dist - want) < 0.05, `spawn at ${p.dist}, want ${want}`);
-    assert.ok(Math.abs(p.lateral) < 0.05);
+    assert.ok(Math.abs(p.lateral - (start ? YARD.start.l : 0)) < 0.05);
     assert.ok(Math.abs(pos.y - track.heightAt(pos.x, pos.z)) < 1e-6);
     assert.ok(Math.abs(yaw - track.yawAt(p.dist)) < 1e-3);
   });

@@ -33,9 +33,10 @@ const LOOK = {
  * @param {{ species: string, shape: number, x: number, y: number, z: number, yaw: number, scale: number, tall?: number,
  *   tone?: [number, number, number] }[]} trees
  * @param {{ at: number[], cast?: boolean, beam?: boolean }} o at: outer limit in m of near, mid, far and dot;
+ *   dress: last change to the material of a species;
  *   cast: near trees throw a shadow in the sun; beam: near and mid ones do in the headlights
  */
-export function createTreeField(parent, trees, { at, cast = false, beam = false }) {
+export function createTreeField(parent, trees, { at, cast = false, beam = false, dress = (m) => m }) {
   const n = trees.length, group = new THREE.Group();
   group.name = 'trees';
   const x = new Float32Array(n), z = new Float32Array(n), detail = new Int8Array(n).fill(-1), shapeOf = new Uint8Array(n);
@@ -53,7 +54,7 @@ export function createTreeField(parent, trees, { at, cast = false, beam = false 
   const materials = new Map(), meshes = [], slots = [];
   for (const o of shapes) {
     if (!o.count) { slots.push(null); continue; }
-    if (!materials.has(o.species)) materials.set(o.species, foliageMaterial(LOOK[o.species]));
+    if (!materials.has(o.species)) materials.set(o.species, dress(foliageMaterial(LOOK[o.species])));
     slots.push(DETAILS.map((name, k) => {
       const mesh = new THREE.InstancedMesh(growTree(o.species, o.shape, name).geometry, materials.get(o.species), o.count);
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(o.count * 3), 3);

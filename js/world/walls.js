@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { scatter, extrudeProfile, bakeCells } from './instances.js';
 import { concreteTexture, noiseTexture } from './textures.js';
+import { depthIn } from './expressway/tubeLight.js';
 import { seeded, noise2, fbm2, smooth, clamp01 } from './noise.js';
 import { rockMaterial, ribbon } from './ground.js';
 import { matteMaterial } from './matte.js';
@@ -91,7 +92,9 @@ export function createWalls(scene, track, concrete = null) {
 
   for (const w of track.walls) {
     const len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1);
-    if (len < 0.05) continue;
+    if (len < 0.05 || w.solid) continue; // solid: whatever stands there is drawn by its owner (track/stations.js)
+    // In a tunnel the barrier is part of its walls (expressway/tunnel.js).
+    if (track.def?.tunnels && depthIn(track.def.tunnels, track.project((w.x1 + w.x2) / 2, (w.z1 + w.z2) / 2).dist) > len) continue;
     const at = (u) => {
       const x = w.x1 + (w.x2 - w.x1) * u, z = w.z1 + (w.z2 - w.z1) * u;
       return { x, y: track.heightAt(x, z), z };
@@ -134,7 +137,7 @@ export function createWalls(scene, track, concrete = null) {
   const sets = [];
   // A pass is long and narrow: bigger cells (fewer draw calls), nothing drawn deep in the fog.
   const pass = track.def?.kind === 'pass';
-  const opts = pass ? { cell: 220, hideAt: 480 } : {};
+  const opts = pass ? { cell: 220, hideAt: 480 } : {}, long = track.def?.lanes ? { cell: 300, hideAt: 900 } : {};
   if (rails.length) {
     const steel = keep(new THREE.MeshStandardMaterial({ color: '#aab0b4', metalness: 0.85, roughness: 0.42 }));
     const post = keep(matteMaterial({ color: '#5c6165' }));
@@ -149,7 +152,7 @@ export function createWalls(scene, track, concrete = null) {
     const prof = [[0.29, 0], [0.29, 0.09], [0.15, 0.36], [0.1, 0.97], [0.07, 1], [-0.07, 1], [-0.1, 0.97], [-0.15, 0.36], [-0.29, 0.09], [-0.29, 0]];
     const g = keep(extrudeProfile(prof));
     for (let i = 0; i < g.attributes.uv.count; i++) g.attributes.uv.setXY(i, g.attributes.uv.getX(i) * 1.5, g.attributes.uv.getY(i));
-    sets.push(scatter(group, [{ geometry: g, material: mat }], blocks));
+    sets.push(scatter(group, [{ geometry: g, material: mat }], blocks, long));
   }
   if (stacks.length) {
     const rubber = keep(matteMaterial({}));

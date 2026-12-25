@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { skyLight, skyRadiance } from './matte.js';
 import { PHOTOS } from './photos.js';
+import { LANE } from '../track/trackDefs.js';
 
 const SHOULDER = 5;        // m beyond the paved edge
 const CURB_LIFT = 0.035;   // curb crown above the ground
@@ -85,8 +86,9 @@ export function fieldNormals(g, track) {
  * where lateral and dist are the distances to the nearest pad edges instead.
  * Photos are laid in world metres and read in the shader (7 textures with noise, sky and shadow map): the grain at its
  * own size without its blotches, which would repeat every 4 m, and the blotches once more over 17 m.
+ * lanes: an expressway with so many lanes (TrackDef.lanes): lines beside and dashes between them, no start line and grid.
  */
-export function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
+export function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0, lanes = 0) {
   const m = new THREE.MeshStandardMaterial({ roughness: 1 });
   m.onBeforeCompile = (s) => {
     s.uniforms.tRoad = { value: tex.map };
@@ -283,7 +285,30 @@ export function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
         if (uWetMarks > 0.5) gl_FragColor.a = 1.0 + clamp(max(wetness, puddle), 0.0, 1.0) * (1.0 - roughnessFactor);`);
   };
-  m.customProgramCacheKey = () => 'driftline-asphalt';
+  if (lanes) {
+    const plain = m.onBeforeCompile, reach = f(lanes * LANE / 2);
+    m.onBeforeCompile = (s) => {
+      plain(s);
+      const cut = (from, to, by) => {
+        const a = s.fragmentShader.indexOf(from), b = s.fragmentShader.indexOf(to, a);
+        if (a < 0 || b < 0) throw new Error('road.js: the lane lines have lost their place in the shader');
+        s.fragmentShader = s.fragmentShader.slice(0, a) + by + s.fragmentShader.slice(b);
+      };
+      cut('float groove = exp(', 'rough -= 0.05 * groove', `float inLane = abs(fract((lat + ${reach}) / ${f(LANE)}) - 0.5) * ${f(LANE)};
+          float side = (inLane - 0.78) / 0.3;
+          float tracks = exp(-side * side) * (0.6 + 0.4 * nA.a) * step(abs(lat), ${reach});
+          float groove = 0.0;
+          diffuseColor.rgb *= 1.0 - 0.17 * tracks;
+          `);
+      cut('paint = bar(abs(lat) - (hw - 0.42), 0.075);', 'if (uCenter > 0.5)', `paint = bar(abs(lat) - ${reach}, 0.09);
+          // Dashes of 8 m with gaps of 12 m between the lanes.
+          float line = abs(fract(lat / ${f(LANE)} + ${lanes % 2 ? '0.0' : '0.5'}) - 0.5) * ${f(LANE)};
+          paint = max(paint, bar(line, 0.075) * step(fract(d / 20.0), 0.4) * step(abs(lat), ${f(lanes * LANE / 2 - LANE / 2)}));
+          `);
+      cut('// Start line: three rows', '} else if (vRoad.z < 2000.0) {', '');
+    };
+  }
+  m.customProgramCacheKey = () => (lanes ? `driftline-asphalt-${lanes}` : 'driftline-asphalt');
   return m;
 }
 

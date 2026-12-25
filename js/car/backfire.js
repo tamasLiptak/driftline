@@ -23,6 +23,10 @@ const CHARACTER = {
   default: { rate: 14, limiter: 5.4, train: 0.55, level: 0.8, most: 12 },
 };
 
+/** Pops of a lift are this much harder than those of the limiter and a shift. */
+const LIFT_BOOST = 1.3;
+/** The strongest a pop behind the first bang gets: the bang stays the biggest. */
+const LIFT_MOST = 0.9;
 /** The first bang right at the lift is the one the player notices: this much stronger. */
 const FIRST_BOOST = 1.3;
 /** Chance that a lift opens with that bang. */
@@ -88,7 +92,7 @@ export function createBackfire(spec, seed = 1) {
     slot = (slot + 1) % c.most;
     const quiet = 1 - (1 - ROW.level) * tired() * (first ? 0.4 : 1); // the bang of a lift stays a bang
     row += 1;
-    out.push({ kind: 'pop', intensity: Math.min(1, Math.max(0.05, power * c.level * quiet * (first ? FIRST_BOOST : 1))), first, cause });
+    out.push({ kind: 'pop', intensity: Math.min(first || cause !== 'lift' ? 1 : LIFT_MOST, Math.max(0.05, power * c.level * quiet * (first ? FIRST_BOOST : 1) * (cause === 'lift' ? LIFT_BOOST : 1))), first, cause });
     return true;
   }
 
