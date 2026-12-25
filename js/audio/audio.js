@@ -8,6 +8,7 @@
 import { createEngineVoice, createTakes, engineProfile } from './engine.js';
 import { loadSamples, SAMPLES } from './samples.js';
 import { createOthers } from './others.js';
+import { createNature } from './nature.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clamp01 = (v) => clamp(Number.isFinite(v) ? v : 0, 0, 1);
@@ -277,6 +278,8 @@ export function createAudio(opts = {}) {
   let preview = null;    // garage preview: { voice, bus, end }
   const previewVoices = new Set(); // preview voices not stopped yet (one at most)
   let others = null;     // voices of the other cars in a room, built on first use
+  let nature = null;     // waterfall, creek and birds, built on first use
+  let surroundings = null; // setNature(), remembered before unlock()
   const weather = { rain: 0, wet: false }; // setWeather(), remembered before unlock()
   let rainVoice = null;  // { out, srcs, recorded, light, heavy } while rain plays
   const splashes = [];   // the last few splash recordings played
@@ -400,6 +403,14 @@ export function createAudio(opts = {}) {
     g.others = gain(0, master);                     // other cars of an online room, see updateOthers()
     g.view.others = filter('lowpass', open, -3, g.others);
     g.others.connect(gain(0.5, verbIn));
+    // Nature along the road (updateNature): water and birds have their own cockpit filter, the birds also ring in the valley.
+    g.nature = gain(0, master);
+    g.view.water = gain(1, g.nature);
+    g.view.waterLp = filter('lowpass', open, -3, g.view.water);
+    g.view.birds = gain(1, g.nature);
+    g.view.birdsLp = filter('lowpass', open, -3, g.view.birds);
+    g.natureEcho = gain(0, verbIn);
+    g.view.birdsLp.connect(g.natureEcho);
     // Rain bed (setWeather): its own bus, independent of driving; the cockpit roof takes the highs off.
     g.rain = gain(1, master);
     g.view.rainLp = filter('lowpass', open, -3, g.rain);
@@ -473,6 +484,10 @@ export function createAudio(opts = {}) {
       [g.view.tiresLp.frequency, c ? 2600 : g.open, true],
       [g.view.windLp.frequency, c ? 800 : g.open, true],
       [g.view.others.frequency, c ? 1300 : g.open, true],
+      [g.view.waterLp.frequency, c ? 1200 : g.open, true],
+      [g.view.water.gain, c ? 0.7 : 1],
+      [g.view.birdsLp.frequency, c ? 2800 : g.open, true], // higher than the water, or nothing would be left of them
+      [g.view.birds.gain, c ? 0.75 : 1],
       [g.view.rainLp.frequency, c ? 1100 : g.open, true], // drumming on the roof
       [g.view.rain.gain, c ? 1.4 : 1],
       [g.verbView.gain, c ? 0.5 : 1],
@@ -496,6 +511,13 @@ export function createAudio(opts = {}) {
 
   const set = (param, value, tau = 0.05) => param.setTargetAtTime(value, ac.currentTime, tau);
 
+  /** Bus level that falls to nothing by itself when the calls stop coming. */
+  function keepUp(param, v, t) {
+    param.cancelScheduledValues(t);
+    param.setTargetAtTime(v, t, 0.05);
+    param.setTargetAtTime(0, t + LOOP_TIMEOUT, 0.06);
+  }
+
   /** Silence everything that loops; the next update() brings it back. */
   function muteLoops() {
     const t = ac.currentTime;
@@ -504,6 +526,7 @@ export function createAudio(opts = {}) {
     for (const level of g.layers) set(level.gain, 0, 0.02);
     g.others.gain.cancelScheduledValues(t);
     g.others.gain.setTargetAtTime(0, t, 0.015);
+    for (const p of [g.nature.gain, g.natureEcho.gain]) { p.cancelScheduledValues(t); p.setTargetAtTime(0, t, 0.015); }
   }
 
   // --- weather -------------------------------------------------------------------------------
@@ -1216,7 +1239,7 @@ export function createAudio(opts = {}) {
      */
     get debug() {
       const previewing = !!preview && ac.currentTime < preview.end;
-      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0, recorded: !!rainVoice?.recorded, splashes: [...splashes] }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
+      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0, recorded: !!rainVoice?.recorded, splashes: [...splashes] }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, nature: nature?.debug ?? null, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
     },
 
     /**
@@ -1252,6 +1275,7 @@ export function createAudio(opts = {}) {
       if (g) stopPreview();
       wantedSpec = null;
       others?.stop();
+      nature?.stop();
       engine?.stop();
       engine = null;
       if (ac) { muteLoops(); cutNitro(); }
@@ -1294,6 +1318,31 @@ export function createAudio(opts = {}) {
       g.others.gain.setTargetAtTime(1, t, 0.05);
       g.others.gain.setTargetAtTime(0, t + LOOP_TIMEOUT, 0.06);
       others.update(cars, ear, clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1));
+    },
+
+    /**
+     * What sounds along the loaded track: { water: [{ kind: 'waterfall'|'creek', points: [{ x, y, z }] }], birds 0..1, time }, or null for
+     * nothing. Remembered if called before unlock().
+     */
+    setNature(what) {
+      surroundings = what ?? null;
+      nature?.set(surroundings);
+    },
+
+    /**
+     * Waterfall, creek and birds, once per frame while driving (js/audio/nature.js). Without calls they fade out.
+     * @param {{ x, y, z, rx, rz, vx, vz }} ear as in updateOthers; @param {{ x, y, z }|null} kite the soaring kite while it is in the sky
+     */
+    updateNature(ear, kite = null) {
+      if (!running() || !wantedSpec || !surroundings) return;
+      if (!nature) {
+        nature = createNature(ac, { noise: g.noise, water: g.view.waterLp, birds: g.view.birdsLp, samples: () => samples, random: seededRandom(Math.floor(Math.random() * 1e6) + 1) });
+        nature.set(surroundings);
+      }
+      const t = ac.currentTime;
+      keepUp(g.nature.gain, 1, t);
+      keepUp(g.natureEcho.gain, 0.35, t);
+      nature.update(ear, kite);
     },
 
     /** Leave the room: the other cars fall silent. */

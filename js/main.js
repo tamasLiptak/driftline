@@ -239,6 +239,7 @@ function loadTrack(id, force = false) {
   post?.setSun(world.look.sunDir, world.look.sky.disc);
   post?.setAir(world);
   audio.setEnvironment(SOUND_ENVIRONMENT[def.id] ?? 'open');
+  audio.setNature(world.nature);
   race = createRace(track);
   zones = trackZones(track);
   zoneJudge = createZoneJudge(track, zones);
@@ -740,14 +741,18 @@ function sessionOthers() {
   return out;
 }
 
-/** The other cars' engines and tires, heard from the camera. */
+/** Where the player hears from: the camera, moving with the car. */
 const ear = { x: 0, y: 0, z: 0, rx: 1, rz: 0, vx: 0, vz: 0 };
+function placeEar() {
+  const e = camera.matrixWorld.elements, v = cars[0].vel;
+  ear.x = e[12]; ear.y = e[13]; ear.z = e[14]; ear.rx = e[0]; ear.rz = e[2]; ear.vx = v.x; ear.vz = v.z;
+}
+
+/** The other cars' engines and tires. */
 function hearOthers(dt) {
   for (const b of bodies.list) {
     if (b.heardLook !== b.look) { b.heardLook = b.look; b.parts = audioParts(cleanBuild(b.spec.id, b.look)); }
   }
-  const e = camera.matrixWorld.elements, v = cars[0].vel;
-  ear.x = e[12]; ear.y = e[13]; ear.z = e[14]; ear.rx = e[0]; ear.rz = e[2]; ear.vx = v.x; ear.vz = v.z;
   audio.updateOthers(bodies.list, ear, dt);
 }
 
@@ -1362,6 +1367,8 @@ function frame(now) {
       if (online.active && online.net) roomBefore(dt);
       while (game.acc >= DT) { game.acc -= DT; step(controls); game.stepInFrame++; }
       audio.update(cars[0], dt);
+      placeEar();
+      audio.updateNature(ear, world.kite);
       if (online.active) sessionFrame(dt);
       if (game.finished && (game.finishTimer -= dt) <= 0) showResult();
     }

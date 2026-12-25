@@ -149,3 +149,16 @@ test('vista: ridges by tier; heavy weather hides them', () => {
     assert.equal(ridges('high', time, 'storm'), 0, `${time} storm`);
   }
 });
+
+test('life: the kite says where it is while it is in the sky, and only then', () => {
+  const at = (conditions) => {
+    const life = createLife(new THREE.Scene(), track, 'medium', conditions), p = track.pointAt(1000), seen = [];
+    for (let i = 0; i < 1300; i++) { life.update(0.1, p); seen.push(life.kite ? { ...life.kite } : null); }
+    life.dispose();
+    return seen;
+  };
+  const day = at(DAY), up = day.filter(Boolean);
+  assert.ok(up.length > 400 && up.length < day.length - 200, `${up.length} of ${day.length}`);
+  for (const k of up) assert.ok(k.y > track.heightAt(k.x, k.z) + 5, 'above the ground');
+  for (const c of [NIGHT, { time: 'noon', weather: 'drizzle' }, { time: 'noon', weather: 'storm' }]) assert.ok(at(c).every((k) => k === null));
+});

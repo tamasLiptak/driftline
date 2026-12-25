@@ -91,6 +91,21 @@ export const SAMPLES = {
   splash1: { url: 'audio/splash-1.wav' },
   splash2: { url: 'audio/splash-2.wav', gain: 1.25 },
   splash3: { url: 'audio/splash-3.wav' },
+  // Nature of the pass (js/audio/nature.js). Water at 32 kHz, seamless between `loop` like the engines; birds at 22 kHz, `cuts` as above.
+  /** Small waterfall from close by, 5 s; the gains bring both waters to the same RMS. */
+  waterfall: { url: 'audio/waterfall.wav', gain: 1.16, loop: [0.02, 5.02] },
+  /** Small quiet brook, 5 s. */
+  creek: { url: 'audio/creek.wav', gain: 0.87, loop: [0.02, 5.02] },
+  /** Japanese bush warbler: a long whistle and a quick turn, three songs. The gains bring all birds to the same loudness. */
+  birdWarbler: { url: 'audio/bird-warbler.wav', gain: 1.19, cuts: [[0, 1.45], [1.462, 1.2], [2.674, 1.5]] },
+  /** Wren: one whole song and the trill of another. */
+  birdWren: { url: 'audio/bird-wren.wav', gain: 0.91, cuts: [[0, 3.95], [3.962, 1.4]] },
+  /** Great tit, three double notes. */
+  birdTit: { url: 'audio/bird-tit.wav', gain: 0.5, cuts: [[0, 1.48]] },
+  /** Crow, one hoarse call, and four of the big ravens and crows of Sapporo. */
+  birdCrow: { url: 'audio/bird-crow.wav', gain: 0.8, cuts: [[0, 0.8446], [0.8566, 0.97], [1.8386, 0.87], [2.7206, 0.6], [3.3326, 0.68]] },
+  /** Black kite, two thin falling whistles. */
+  birdKite: { url: 'audio/bird-kite.wav', gain: 1.16, cuts: [[0, 1.48], [1.492, 1.2]] },
 };
 
 /**

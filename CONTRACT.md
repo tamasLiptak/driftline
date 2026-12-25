@@ -280,7 +280,7 @@ An entry with `loop: [start, end]` (seconds) is already seamless between these p
 
 Recordings (`js/audio/samples.js`, files in `audio/`, credits in `audio/CREDITS.md`):
 `loadSamples(ac)` fetches and decodes `SAMPLES` (four per engine as above, `fourCoast`, `tireSqueal`, `tireSqueal2`, `tireSqueal3`, `tireChirp`, `nitroIgnite`, `nitroGas`, `nitroFlame`, `nitroBang`, `nitroEnd`,
-`handbrake`, `shifter`, `thud`, `fireRoar`, `exhaustBang`, `exhaustCrack`, `exhaustCrackle`, `turboBeat`, `turboBeatBig`, `turboBeatSmall`, `turboPhew`, `turboDump`, `twinMid`, `twinHigh`, `twinBang`, `twinCrackle`, `rainLight`, `rainHeavy`, `thunder`, `splash1`-`splash3`) once after unlock; a file
+`handbrake`, `shifter`, `thud`, `fireRoar`, `exhaustBang`, `exhaustCrack`, `exhaustCrackle`, `turboBeat`, `turboBeatBig`, `turboBeatSmall`, `turboPhew`, `turboDump`, `twinMid`, `twinHigh`, `twinBang`, `twinCrackle`, `rainLight`, `rainHeavy`, `thunder`, `splash1`-`splash3`, `waterfall`, `creek`, `birdWarbler`, `birdWren`, `birdTit`, `birdCrow`, `birdKite`) once after unlock; a file
 that fails to load is just missing and the synthesized sound plays alone. The engine gets them through
 `createEngineVoice(ac, dest, noise, spec, samples)` and, when loading finishes later, `voice.setSamples(samples)`.
 
@@ -301,6 +301,13 @@ Weather: `setWeather` mixes `rainLight` and `rainHeavy` by `rainMix(rain)` (equa
 speeds; if one is missing, or until they arrive, three noise bands play. `thunder` plays its recording slower and duller with distance over
 a synthesized rumble, near strikes crack first. `splash` picks one of three recordings, never the last one again. Wipers are synthesized:
 `wipe(sweep)` is called by the glass drops at the start of every sweep and is heard only in the cockpit view.
+
+Nature (`js/audio/nature.js`, user, 2026-12-25): `audio.setNature(world.nature)` on every track load, `{ water: [{ kind, points }], birds: 0..1, time }` or null
+(archived tracks); `audio.updateNature(ear, world.kite)` once per frame while driving. `stopEngine`, `suspend` or missing calls silence it.
+Water (`WATER`): one looping voice per kind inside its range, at the point nearest to the camera. Birds (`BIRDS`): single calls from a perch around the
+car with 3-9 s between visits (longer in drizzle), chosen by `pickBird` and never the same bird twice in a row; none at night, in heavy rain and in a
+storm (`lifeFor` of `js/world/life.js`). The kite calls only while the drawn one is in the sky near the car. Water and birds have separate cockpit filters.
+Missing recordings: noise bands and whistled notes. `debug.nature` = { water, recorded, birds, counts }.
 
 Reverb: one ConvolverNode fed by the loops (0.6) and sfx (1.0) buses through a 180 Hz highpass, returning
 into the volume stage. Impulses are generated in code (stereo, 1.0-1.6 s) and swapped on change with a short

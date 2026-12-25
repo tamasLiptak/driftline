@@ -13,7 +13,6 @@ Not answered yet (asked 2026-12-24). Ask again when the user has played; remove 
 
 ## Ideas and small points
 
-- Kurogane Pass: sounds for the waterfall, the creek and the birds (recordings need the user's yes to download).
 - Photo mode: pause, free camera, background blur, save the picture (user, 2026-12-23: later).
 - Car sound (reworked 2026-12-24): `audio/engine-four.wav` is not used any more and can go.
 - Small open points of the car work (2026-12-24), none of them stops the game:

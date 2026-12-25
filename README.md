@@ -114,4 +114,4 @@ Fonts: Barlow and Barlow Condensed by The Barlow Project Authors, SIL Open Font 
 [`fonts/LICENSE-barlow.txt`](fonts/LICENSE-barlow.txt) and [`fonts/LICENSE-barlow-condensed.txt`](fonts/LICENSE-barlow-condensed.txt).
 
 Sound: Recordings from OpenGameArt and Freesound under CC0, CC-BY 3.0 and CC-BY 4.0 (engine loops at four speeds for every car, tire squeals and chirps, nitro ignition and hisses, handbrake, shifter,
-thud, fire roar, rain, thunder, puddle splashes), see [`audio/CREDITS.md`](audio/CREDITS.md). Every other sound is synthesized in code.
+thud, fire roar, rain, thunder, puddle splashes, waterfall, creek, birds), see [`audio/CREDITS.md`](audio/CREDITS.md). Every other sound is synthesized in code.

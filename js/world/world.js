@@ -12,7 +12,7 @@ import { createScenery } from './scenery.js';
 import { createRoadside } from './roadside.js';
 import { createVista } from './vista.js';
 import { createPlaces } from './places.js';
-import { createLife } from './life.js';
+import { createLife, lifeFor } from './life.js';
 import { sceneryQuality, tierSettings } from './quality.js';
 import { bakeSunShadow } from './sunShadow.js';
 import { loadPhotos } from './photos.js';
@@ -102,6 +102,10 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
     get flashLevel() { return sky.flashLevel; },
     /** Lamps that are lit, for the light in the air (js/fx/air.js): { x, y, z, street?, power? }. */
     lamps: [...(scenery.lampHeads ?? []).map(({ x, y, z }) => ({ x, y, z, street: true })), ...(places?.lamps ?? [])],
+    /** What can be heard along the pass (js/audio/audio.js setNature), or null: its water, how many birds are about 0..1, the time. */
+    nature: pass ? { water: places.water, birds: lifeFor(conditions).birds / lifeFor({ time: 'noon', weather: 'clear' }).birds, time: conditions.time } : null,
+    /** The soaring kite { x, y, z } while it is in the sky, else null. */
+    get kite() { return life?.kite ?? null; },
     /** Light streaks on a wet road, or null when dry: update(camera, lamps, wet). */
     streaks,
     /** Real street lamp lights (for their streaks). */

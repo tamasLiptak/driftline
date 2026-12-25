@@ -429,6 +429,11 @@ export function createPlaces(scene, track, terrain, quality, mood = {}) {
     plan,
     /** Lit lanterns and door lamps, world space (js/fx/air.js). */
     lamps,
+    /** Water that can be heard, world space (js/audio/nature.js): the waterfall as one point, the creek as its line. */
+    water: plan.filter((it) => it.kind === 'waterfall' || it.kind === 'creek').map((it) => ({
+      kind: it.kind,
+      points: it.line ? [{ x: it.x, y: it.y - 1.5, z: it.z }, ...it.line.map(([x, z]) => ({ x, y: heightAt(x, z), z }))] : [{ x: it.x, y: it.y + it.shape.pool, z: it.z }],
+    })),
     taken: keepFree(track, plan),
     /** Clock of the moving water, s. */
     get waterTime() { return water.time.value; },

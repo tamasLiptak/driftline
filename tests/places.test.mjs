@@ -97,6 +97,18 @@ for (const [time, weather, quality] of [['noon', 'clear', 'medium'], ['night', '
     }
   });
   assert.deepEqual([...low], [], 'solid parts in front of the wall line');
+  // The sound sits where the water is: a fall on one side of the road, a creek that starts beside it and runs away downhill.
+  assert.deepEqual(places.water.map((w) => w.kind).sort(), ['creek', 'waterfall']);
+  const side = {};
+  for (const { kind, points } of places.water) {
+    track.project(points[0].x, points[0].z, undefined, proj);
+    side[kind] = Math.sign(proj.lateral);
+    assert.ok(Math.abs(proj.dist - 1664) < 6 && Math.abs(proj.lateral) < 14, `${kind} at ${proj.dist.toFixed(0)} m, ${proj.lateral.toFixed(1)} m beside`);
+    for (const p of points) assert.ok(Number.isFinite(p.x + p.y + p.z));
+  }
+  assert.equal(side.creek, -side.waterfall);
+  const creek = places.water.find((w) => w.kind === 'creek').points;
+  assert.ok(creek.length > 5 && creek[creek.length - 1].y < creek[0].y);
   places.update(0.5, { x: 0, y: 0, z: 0 });
   const t = places.waterTime;
   assert.ok(t > 0);

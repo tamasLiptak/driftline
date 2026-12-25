@@ -34,10 +34,13 @@ export function lifeFor({ time, weather } = {}) {
 export function createLife(scene, track, quality, conditions) {
   const { birds, fireflies } = lifeFor(conditions), k = TIER[quality] ?? 1;
   const parts = [];
-  if (birds) parts.push(createBirds(track, Math.max(FLOCK[0], Math.round(birds * k)), conditions.weather !== 'drizzle'));
+  let flying = null;
+  if (birds) parts.push(flying = createBirds(track, Math.max(FLOCK[0], Math.round(birds * k)), conditions.weather !== 'drizzle'));
   if (fireflies) parts.push(createFireflies(track, Math.round(fireflies * k)));
   for (const p of parts) scene.add(p.mesh);
   return {
+    /** The soaring kite { x, y, z } while it is in the sky, else null. */
+    get kite() { return flying?.kite ?? null; },
     update(dt, focus) { if (dt > 0) for (let i = 0; i < parts.length; i++) parts[i].update(dt, focus); },
     dispose() {
       for (const { mesh } of parts) {
@@ -145,8 +148,10 @@ function createBirds(track, count, withKite) {
     return to.set(f.x + dx, f.base + SLOPE * (ta * dx + tb * dz) + 4 + m.up + 1.8 * Math.sin(t * 0.39 + m.a) + 2 * Math.sin(u * 0.17), f.z + dz);
   }
 
+  const soaring = { x: 0, y: 0, z: 0, seen: false };
   return {
     mesh,
+    get kite() { return soaring.seen ? soaring : null; },
     update(dt, focus) {
       const t = time.value += dt;
       track.project(focus.x, focus.z, undefined, proj);
@@ -174,6 +179,7 @@ function createBirds(track, count, withKite) {
           up.crossVectors(front, left);
           const s = m.size * grow;
           at.y += rise;
+          if (f === kite) { soaring.x = at.x; soaring.y = at.y; soaring.z = at.z; soaring.seen = grow > 0.5; }
           m4.makeBasis(left.multiplyScalar(s), up.multiplyScalar(s), front.multiplyScalar(s)).setPosition(at).toArray(mesh.instanceMatrix.array, i * 16);
         }
       }
