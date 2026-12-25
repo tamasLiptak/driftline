@@ -7,8 +7,11 @@ import { passGroundMaterial, coverAt } from './ground.js';
 
 const MAX_VERTS = 110000;
 
-/** Ground material of a circuit (a pass has its own, ground.js). aGround = (gravel, bare asphalt, forest, steep). */
-function groundMaterial(tex) {
+/** Colour of bare paving: asphalt pads, or the concrete of a port. */
+const PAVING = { asphalt: 'vec3(0.062, 0.062, 0.06)', concrete: 'vec3(0.15, 0.145, 0.135)' };
+
+/** Ground material of a circuit (a pass has its own, ground.js). aGround = (gravel, bare paving, forest, steep). */
+function groundMaterial(tex, paving = 'asphalt') {
   return matteMaterial({ map: tex.grass }, (s) => {
     s.uniforms.uGravel = { value: tex.gravel };
     s.uniforms.uNoise = { value: tex.noise };
@@ -38,20 +41,21 @@ function groundMaterial(tex) {
         vec3 gravel = texture2D(uGravel, w * 0.4).rgb * (0.72 + 0.5 * nC.r);
         float g = smoothstep(0.35, 0.65, vGround.x + (nC.g - 0.5) * 0.7);
         vec3 ground = mix(grass, gravel, g);
-        ground = mix(ground, vec3(0.062, 0.062, 0.06) * (0.7 + 0.6 * nC.r), vGround.y);
+        ground = mix(ground, ${PAVING[paving]} * (0.7 + 0.6 * nC.r), vGround.y);
         // Distant forest: dark mottled crowns.
         float crown = texture2D(uNoise, w * 0.028).g * 0.55 + nC.a * 0.45;
         vec3 forest = mix(vec3(0.018, 0.030, 0.012), vec3(0.095, 0.115, 0.042), smoothstep(0.25, 0.8, crown));
         ground = mix(ground, forest, smoothstep(0.35, 0.65, vGround.z + (nB.b - 0.5) * 0.5));
         ground = mix(vec3(dot(ground, vec3(0.3, 0.6, 0.1))), ground, 0.74) * 1.12;
         diffuseColor.rgb *= ground;`);
-  }, 'ground');
+  }, paving === 'asphalt' ? 'ground' : `ground-${paving}`);
 }
 
 /** Build terrain; also returns the material and attribute filler shared with the road shoulders. */
 export function createTerrain(scene, track, tex) {
   const pass = track.def?.kind === 'pass';
-  const material = pass ? passGroundMaterial(tex) : groundMaterial(tex);
+  const paved = !!track.def?.paved; // concrete everywhere, level to the horizon
+  const material = pass ? passGroundMaterial(tex) : groundMaterial(tex, paved ? 'concrete' : 'asphalt');
   /** What lies on the ground, for the material of a pass. */
   const cover = (g) => {
     if (!pass) return;
@@ -99,6 +103,7 @@ export function createTerrain(scene, track, tex) {
     o.y = track.heightAt(o.x, o.z);
     if (near < 1.5) o.y -= isPaved(s) ? 0.4 : 0.25;
     else if (isPaved(s)) ground[k * 4 + 1] = 1;
+    if (paved) ground[k * 4 + 1] = 1;
     if (s === 'gravel') ground[k * 4] = 1;
   });
   // Normals from the true height field, not from the lowered mesh.
@@ -162,6 +167,7 @@ export function createTerrain(scene, track, tex) {
     return d > 0 ? Math.min(d, 260) : -40 * (1 - Math.exp(d / 40));
   };
   const hillAt = (x, z, dist, base, plane = 0) => {
+    if (paved) return base;
     if (tilt) {
       const big = fbm2(x * 0.0042 + 40, z * 0.0042 + 40, 4, 0, 3);
       const small = fbm2(x * 0.03 + 9, z * 0.03 + 9, 3, 0, 8);
@@ -181,7 +187,8 @@ export function createTerrain(scene, track, tex) {
     const qx = Math.min(b.maxX, Math.max(b.minX, out.x)), qz = Math.min(b.maxZ, Math.max(b.minZ, out.z));
     const base = track.heightAt(qx, qz);
     out.y = dist <= 0 ? base - 0.6 : hillAt(out.x, out.z, dist, base, tilt ? planeBeyond(out.x, out.z, qx, qz) : 0);
-    forest[(i * RINGS.length + j) * 4 + 2] = clamp01((tilt ? 0.45 : 0.08) + smooth(60, 240, dist) * 0.5 + (fbm2(out.x * 0.009, out.z * 0.009, 3, 0, 12) - 0.5) * 2.6);
+    if (paved) forest[(i * RINGS.length + j) * 4 + 1] = 1;
+    else forest[(i * RINGS.length + j) * 4 + 2] = clamp01((tilt ? 0.45 : 0.08) + smooth(60, 240, dist) * 0.5 + (fbm2(out.x * 0.009, out.z * 0.009, 3, 0, 12) - 0.5) * 2.6);
   });
   hills.computeVertexNormals();
   hills.setAttribute('aGround', new THREE.BufferAttribute(forest, 4));
@@ -198,7 +205,8 @@ export function createTerrain(scene, track, tex) {
       const q = g.attributes.position, a = new Float32Array(q.count * 4), n = { x: 0, y: 1, z: 0 };
       for (let i = 0; i < q.count; i++) {
         const x = q.getX(i), z = q.getZ(i);
-        if (track.surfaceAt(x, z) === 'gravel') a[i * 4] = 1;
+        if (paved) a[i * 4 + 1] = 1;
+        else if (track.surfaceAt(x, z) === 'gravel') a[i * 4] = 1;
         if (pass) { track.normalAt(x, z, n); a[i * 4 + 3] = steepness(n); }
       }
       g.setAttribute('aGround', new THREE.BufferAttribute(a, 4));

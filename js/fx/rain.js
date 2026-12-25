@@ -31,6 +31,7 @@ const VERT = /* glsl */`
   uniform vec3 uCam, uCamVel, uAhead;
   uniform vec2 uWind, uDrift;
   uniform float uFallen, uNear;
+  uniform vec4 uRoof, uRoofSize;   // a hall over the road: middle x z, direction of its long side; half length, half width, height
   varying vec2 vUv;
   varying float vFade, vLit;
   ${BEAM}
@@ -58,6 +59,8 @@ const VERT = /* glsl */`
     vLit = beamAt(p);
     vec4 mvPosition = viewMatrix * vec4(world, 1.0);
     gl_Position = projectionMatrix * mvPosition;
+    vec2 under = p.xz - uRoof.xy;
+    if (abs(dot(under, uRoof.zw)) < uRoofSize.x && abs(under.y * uRoof.z - under.x * uRoof.w) < uRoofSize.y && p.y < uRoofSize.z) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     #include <fog_vertex>
   }
 `;
@@ -135,13 +138,13 @@ const SPLASH_FRAG = /* glsl */`
 /**
  * @param {THREE.Scene} scene
  * @param {{tier?: 'low'|'medium'|'high', color?: THREE.ColorRepresentation, random?: () => number,
- *   groundAt?: (x: number, z: number) => number}} [opts] groundAt: ground height; without it there are no splashes
+ *   groundAt?: (x: number, z: number) => number}} [opts] groundAt: ground height; without it there are no splashes. roof: it is dry below { x, z, dx, dz (direction of its length), long, wide, high }
  * @returns {{update(dt: number, camera: THREE.Camera, intensity: number, wind: number): void, setVisible(on: boolean): void,
  *   setColor(c: THREE.ColorRepresentation): void, setInside(on: boolean): void,
  *   setBeam(pos: {x,y,z}, dir: {x,y,z}, power: number): void, dispose(): void,
  *   count: number, mesh: THREE.InstancedMesh, splashes: THREE.InstancedMesh|null}}
  */
-export function createRain(scene, { tier = 'medium', color = '#a9b3bf', random = Math.random, groundAt = null } = {}) {
+export function createRain(scene, { tier = 'medium', color = '#a9b3bf', random = Math.random, groundAt = null, roof = null } = {}) {
   const count = RAIN_COUNTS[tier] ?? RAIN_COUNTS.medium;
   // Shared by both materials: colour, strength and the headlight beam.
   const shared = {
@@ -155,6 +158,7 @@ export function createRain(scene, { tier = 'medium', color = '#a9b3bf', random =
   const uniforms = {
     uCam: { value: new THREE.Vector3() }, uCamVel: { value: new THREE.Vector3() }, uAhead: { value: new THREE.Vector3() },
     uWind: { value: new THREE.Vector2() }, uDrift: { value: new THREE.Vector2() }, uFallen: { value: 0 }, uNear: { value: 1.2 },
+    uRoof: { value: new THREE.Vector4(roof?.x ?? 0, roof?.z ?? 0, roof?.dx ?? 1, roof?.dz ?? 0) }, uRoofSize: { value: new THREE.Vector4(roof?.long / 2 || 0, roof?.wide / 2 || 0, roof?.high ?? 0, 0) },
   };
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));

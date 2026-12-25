@@ -64,8 +64,8 @@ test('grain plan: windows stay inside the buffer and crossfade into each other',
   assert.ok(plan.next().fadeIn < 0.05, 'after a gap the first grain fades in quickly');
 });
 
-test('environments: four kinds with finite values and unit-energy impulses', () => {
-  assert.deepEqual(Object.keys(ENVIRONMENTS).sort(), ['forest', 'open', 'rock', 'stands']);
+test('environments: five kinds with finite values and unit-energy impulses', () => {
+  assert.deepEqual(Object.keys(ENVIRONMENTS).sort(), ['forest', 'hall', 'open', 'rock', 'stands']);
   for (const [kind, e] of Object.entries(ENVIRONMENTS)) {
     for (const k of ['length', 'rt', 'predelay', 'damp', 'wet']) assert.ok(Number.isFinite(e[k]) && e[k] >= 0, `${kind}.${k}`);
     assert.ok(e.length <= 1.6 && e.wet <= 0.2, `${kind} stays light`);

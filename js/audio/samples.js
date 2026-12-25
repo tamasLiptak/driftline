@@ -106,17 +106,37 @@ export const SAMPLES = {
   birdCrow: { url: 'audio/bird-crow.wav', gain: 0.8, cuts: [[0, 0.8446], [0.8566, 0.97], [1.8386, 0.87], [2.7206, 0.6], [3.3326, 0.68]] },
   /** Black kite, two thin falling whistles. */
   birdKite: { url: 'audio/bird-kite.wav', gain: 1.16, cuts: [[0, 1.48], [1.492, 1.2]] },
+  // The harbour (js/audio/harbour.js), 22 kHz, `loop` and `cuts` as above. `place`: fetched only when that place is loaded.
+  /** Waves against a breakwater, 18 s with five swells. */
+  harborSurf: { url: 'audio/harbor-surf.wav', place: 'harbour', loop: [0.02, 18.02] },
+  /** Water lapping at a dock. */
+  harborLap: { url: 'audio/harbor-lap.wav', place: 'harbour', loop: [0.02, 7.02] },
+  /** Giant harbour crane: motors, and the warning beep every 1.68 s; the loop is five beeps long. */
+  harborCrane: { url: 'audio/harbor-crane.wav', place: 'harbour', gain: 1.35, loop: [0.02, 8.432834467120182] },
+  /** Freight train passing close by. */
+  harborFreight: { url: 'audio/harbor-freight.wav', place: 'harbour', loop: [0.02, 7.22] },
+  /** Helicopter overhead. */
+  harborHeli: { url: 'audio/harbor-heli.wav', place: 'harbour', loop: [0.02, 4.02] },
+  /** Ship's horn, a long and a shorter blast. */
+  harborHorn: { url: 'audio/harbor-horn.wav', place: 'harbour', cuts: [[0, 1.75], [1.762, 1.4]] },
+  /** Horn of a freight locomotive, short and long. */
+  harborTrainHorn: { url: 'audio/harbor-train-horn.wav', place: 'harbour', cuts: [[0, 0.8], [0.812, 1.15]] },
+  /** Steel hit hard, twice, and two wagons running together. */
+  harborClang: { url: 'audio/harbor-clang.wav', place: 'harbour', cuts: [[0, 1.7], [1.712, 1.7], [3.424, 1.5]] },
+  /** Gull, two phrases. */
+  harborGull: { url: 'audio/harbor-gull.wav', place: 'harbour', gain: 1.4, cuts: [[0, 1.75], [1.762, 2.6]] },
 };
 
 /**
  * Fetch and decode every recording.
  * @param {BaseAudioContext} ac
  * @param {(url: string) => Promise<ArrayBuffer>} [fetchBytes] override for tests
+ * @param {(sample: object) => boolean} [want] which of them
  * @returns {Promise<{[key: string]: AudioBuffer}>} only the ones that loaded
  */
-export async function loadSamples(ac, fetchBytes = defaultFetch) {
+export async function loadSamples(ac, fetchBytes = defaultFetch, want = () => true) {
   const out = {};
-  await Promise.all(Object.entries(SAMPLES).map(async ([key, { url }]) => {
+  await Promise.all(Object.entries(SAMPLES).filter(([, s]) => want(s)).map(async ([key, { url }]) => {
     try { out[key] = await ac.decodeAudioData(await fetchBytes(url)); } catch { /* stays synthesized */ }
   }));
   return out;

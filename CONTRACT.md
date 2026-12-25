@@ -36,7 +36,7 @@ Never edit a file you do not own. Put requests in your report.
 ## Track: `js/track/buildTrack.js`, `js/track/trackDefs.js`
 
 ```js
-export const TRACK_DEFS: TrackDef[];              // the tracks of the game: Kurogane Pass
+export const TRACK_DEFS: TrackDef[];              // the tracks of the game: Kurogane Pass (default), Hagane Harbor
 export const ARCHIVED_TRACKS: TrackDef[];         // Redline Circuit, Proving Ground: kept and tested, never loaded by the game
 export const ALL_TRACKS: TrackDef[];              // both lists, for tests and dev pages
 export function buildTrack(def: TrackDef): Track; // deterministic
@@ -250,7 +250,7 @@ export function createAudio(opts?: { context?: BaseAudioContext /* offline tests
   sfx(name: 'wall'|'contact'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click', intensity = 1),
   setVolume(v 0..1), suspend(), resume(),
   playMusic('menu'), stopMusic(), setMusicVolume(v 0..1), hushMusic(hidden), // js/audio/music.js: intro once, then the loop; remembered before unlock()
-  setEnvironment(kind: 'open'|'forest'|'rock'|'stands'),  // reverb surroundings; unknown -> 'open'; remembered before unlock()
+  setEnvironment(kind: 'open'|'forest'|'rock'|'stands'|'hall'),  // reverb surroundings; unknown -> 'open'; remembered before unlock()
   pop(intensity 0..1),              // one exhaust pop (from js/car/backfire.js); no-op before unlock or without an engine
   nitro(moment: 'start'|'resume'|'end'|'empty'),          // nitro sounds (from js/fx/nitro.js); the burn loop follows car.boosting
   setView(kind: 'outside'|'cockpit'),                     // interior sound, 150 ms crossfade; remembered before unlock()
@@ -261,7 +261,7 @@ export function createAudio(opts?: { context?: BaseAudioContext /* offline tests
 // Pure helpers, tested in tests/tires.test.mjs:
 export function createHabituation(opts?): { step(slip 0..1, slipAngle rad, dt), level /* 1..0.5 */, bright /* 1..0.55 */, amount };
 export function createGrainPlan({ duration, edge?, minLen?, maxLen?, maxRate? }, random?): { next(): Grain, restart() };
-export const ENVIRONMENTS: { open, forest, rock, stands };   // { length, rt, predelay, damp, wet, early: [[s, level]], slap? }
+export const ENVIRONMENTS: { open, forest, rock, stands, hall };   // { length, rt, predelay, damp, wet, early: [[s, level]], slap? }
 export function makeImpulse(kind, sampleRate, random?): [Float32Array, Float32Array];  // unit energy
 ```
 Everything is a safe no-op before `unlock()`.
@@ -314,9 +314,16 @@ car with 3-9 s between visits (longer in drizzle), chosen by `pickBird` and neve
 storm (`lifeFor` of `js/world/life.js`). The kite calls only while the drawn one is in the sky near the car. Water and birds have separate cockpit filters.
 Missing recordings: noise bands and whistled notes. `debug.nature` = { water, recorded, birds, counts }.
 
+Harbour (`js/audio/harbour.js`): in the port `world.nature` is `{ places: [{ kind, points, on 0..1 }], shots: [{ kind, x, y, z, power }] }`, live objects of
+`js/world/port/sounds.js` (pure logic on the clocks of plan.js, so a box is heard when it lands). `PLACES` are loops at the nearest point (surf, lap, crane,
+stacker, freight, railcar, heli, flare, steam, generator, city, vents, weld, roof), `SHOTS` single sounds that arrive after distance / 343 m/s (clang, land, horn,
+foghorn, trainhorn, gull, burst), at most `VOICES` at once. `shots` holds those of the last `port.update` only: read it once per frame. Recordings with
+`place: 'harbour'` in `SAMPLES` are fetched when the port is loaded, each has a synthesized stand-in. `audio.updateNature(ear, kite, inside)`: `inside` 1 in the
+hall switches the reverb to 'hall' and turns the rain down. `debug.harbour` = { loops, recorded, shots, counts }.
+
 Reverb: one ConvolverNode fed by the loops (0.6) and sfx (1.0) buses through a 180 Hz highpass, returning
 into the volume stage. Impulses are generated in code (stereo, 1.0-1.6 s) and swapped on change with a short
-duck. `js/main.js` sets it per track: proving-ground 'open', redline-circuit 'stands', kurogane-pass 'rock'.
+duck. `js/main.js` sets it per track: proving-ground 'open', redline-circuit 'stands', kurogane-pass 'rock', hagane-harbor 'open'.
 
 Car sounds (2026-12-17): cockpit view (exhaust lowpass and cabin boom at a pitch per engine, `CABIN`, which also tunes the gear change, quieter duller tires, louder mechanics), curb rumble
 (`CURB_STRIPE` = 1.5 m), gear whine (`whinePitch(car)`), handbrake pull and release (rate-limited), shifter clunk on `shift`,
@@ -364,7 +371,9 @@ The driving feel is approved: `js/physics/*` does not change in phase 3.
 { kind: 'circuit'|'pass', laps: number /* circuit 3, pass 1 */, mood: 'day'|'afternoon'|'dusk',
   blurb: string /* one line for the menu card */,
   finish?: {x, z} /* pass only: end of the road; corners then form an open polyline start -> finish */,
-  pad?: Rect|null /* the pass has none */ }
+  pad?: Rect|null /* the pass has none */,
+  place?: 'harbour' /* what stands around a circuit; none: grass, trees, stands. Scenery follows the graphics tier */,
+  roofed?: [from: number, to: number][] /* m along the road under a roof: always dry */, paved?: boolean /* paved up to concrete walls: no curbs, grass or gravel */, runoffOutside?: number /* m to the wall on corner outsides */ }
 
 /** Track: changes */
 { closed: boolean,          // false for a pass
@@ -579,7 +588,7 @@ Motion blur switch (`save.get().motionBlur`, default true).
 ### Pass scenery: `js/world/*`
 
 ```js
-sceneryQuality(kind /* 'pass' | 'circuit' */, tier) -> tier for a pass, always 'medium' otherwise   // js/world/quality.js
+sceneryKind(def) -> 'pass' for a pass and a port, else 'circuit'; sceneryQuality(kind /* 'pass' | 'circuit' */, tier) -> tier for a pass, always 'medium' otherwise   // js/world/quality.js
 planRoadside(track, quality, heightAt) -> Array<{ kind, x, y, z, yaw, scale, variant, side, dist }>  // js/world/roadsidePlan.js, pure
   // kind: 'rock' | 'retaining' | 'gutter' | 'undergrowth' | 'delineator' | 'chevron' | 'warning' | 'kmpost' | 'pole' | 'treeNear'
 SOLID_KINDS   // Set of kinds that look like hard obstacles: always behind the wall line
@@ -899,6 +908,12 @@ the choice is saved and used by the next run there. Rain and storm wet the road 
 // js/world/moods.js: MOODS + morning, night (sky.stars, edgeMarkers, headlights, lamps); conditionsMood(time, weather) -> frozen Mood with
 //   wet, rain, wind 0..1, lightning, fog cap, darkening; clear = the time's base mood
 // js/world/world.js: createWorld(scene, track, { quality, time, weather }) -> + look (Mood), conditions, flash(power), streaks, streetLights
+//   streetLights[i].userData.streak = [r, g, b, power per intensity], when a lamp is not a warm street lamp (main.js wetSpots)
+// js/world/port/look.js: portLook(mood) = the mood darkened for the port at night (moods.js stays as it is)
+// createWorld().roof / .rainAt: the hall over the port's road for createRain, else null
+// js/world/port/port.js (only def.place 'harbour'): createPort(scene, track, tex, mood, tierSettings(tier).port)
+//   -> { terrain, groundMaterial, wallMaterial(map), moving, lamps, streetLights, update(dt, focus), dispose() }; replaces terrain.js.
+//   plan.js: places and paths, no three.js (tests/port.test.mjs); light.js: lamp light baked into a map, read by every material of the port
 // js/world/sky.js: createSky(scene, quality, noise, look) (Mood or name) -> + flash(power), flashLevel; two cloud layers, stars, moon, rain shafts, rainbow
 // js/world/haze.js: replaces the fog chunks of three.js for every material: glow toward the sun and ground mist on top of the plain fog.
 //   attachHaze(scene, { sunDir, glow, mist, mistHeight }) -> { setBase(y), dispose }; only that scene gets it (set in onBeforeRender, zero
@@ -906,8 +921,17 @@ the choice is saved and used by the next run there. Rain and storm wet the road 
 //   Mood.haze { glow, mist, height } and Mood.sky.away/cirrus/moon/gap/veil/bow/meet feed both.
 // js/world/road.js: roadWet = { value }, wetMarks = { value } (shader uniforms); createRoad(...).setWet(w)
 // js/world/puddles.js: createPuddles(scene, track) -> { mesh, setVisible, dispose }
-// js/world/streaks.js: createStreaks(scene) -> update(camera, lights [{ x, y, z, h, r, g, b, power, fx, fz }], wet), STREAK_MAX
-// js/fx/rain.js: createRain(scene, { tier, color, random, groundAt }) -> update(dt, camera, intensity, wind), setVisible, setInside(on), setColor,
+// js/world/port/plan.js: ZONES (the seven parts of the lap: from, word on the sign, colour, lamp light), zoneAt(dist); planPort(track) says where
+//   everything stands (tests/port.test.mjs: nothing between the walls). Shapes: models.js, machines.js, town.js, plant.js (Steel, build.js);
+//   inland.js: hills, city, motorway, chimneys, flare, steam behind the port; sea.js: everything beyond the quay
+//   surfaces.js: portSurfaces() = { colour, relief }, two array textures shared by ground, walls and steel (LAYER: container, corrugated, steel, brick, concrete;
+//   photos of js/world/photos.js, plain grey until they are there); SURFACE_GLSL: surf(layer, metres), surfRelief, bump
+//   light.js openSky(blockers): share of the sky each place sees, GLSL portOpen(point); the foot of stacks and houses is darker, day and night
+//   horizon.js: createHorizon(mood, { time, glows, steel }) = { group, shapes, update(dt), dispose }: towers (TOWERS), big wheel (WHEEL), airship, airliners, helicopter, beams, fireworks
+//   sounds.js: createSounds(plan, bounds, { night, rain, wind, welds, weldOn, heli, inside }) = { places, shots, update(time, focus) }: what is heard where; world.nature in the port
+//   facade.js: parts that give a front its depth (front toward +z): wallAround (wall with holes), reveal, glazing, plate, cornice, upperFloors, groundFloor, dormer; used by town.js and the sheds
+// js/world/streaks.js: createStreaks(scene, { max, mirror, only }) -> update(camera, lights [{ x, y, z, h, r, g, b, power, fx, fz }], wet), STREAK_MAX
+// js/fx/rain.js: createRain(scene, { tier, color, random, groundAt, roof }) -> update(dt, camera, intensity, wind), setVisible, setInside(on), setColor,
 //   setBeam(pos, dir, power) (headlights light the drops), splashes (only with groundAt), dispose; RAIN_COUNTS. Streaks follow the
 //   speed of the drop relative to the camera; a camera cut (> 140 m/s) is ignored.
 // js/world/storm.js: createStorm({ random, onFlash(power), onThunder(power, delay) }) -> update(dt), reset(); a strike every 8-20 s

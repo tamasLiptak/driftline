@@ -334,7 +334,7 @@ export class AirPass extends Pass {
    * @param {object} world
    * @param {object} world.look its Mood (js/world/moods.js): sun, haze and air
    * @param {object | null} [world.sunShadow] its still shadow; without it the sun does not show in the air
-   * @param {{ x, y, z, street?: boolean, power?: number }[]} [world.lamps] places of the street lamps and lanterns that are lit
+   * @param {{ x, y, z, street?: boolean, power?: number, color?: number[] }[]} [world.lamps] places of the street lamps and lanterns that are lit
    */
   setWorld({ look, sunShadow = null, lamps = [] }) {
     this.thick = look.air + look.haze.mist;
@@ -342,9 +342,9 @@ export class AirPass extends Pass {
     const sun = this.sunLight.set(look.sunColor);
     sun.lerp(_color.setScalar(0.2126 * sun.r + 0.7152 * sun.g + 0.0722 * sun.b), PALE).multiplyScalar(sunShadow ? look.sunIntensity : 0);
     if (Math.max(sun.r, sun.g, sun.b) * this.thick < FAINT_SUN) sun.setScalar(0);
-    this.lamps.list = lamps.map(({ x, y, z, street = false, power = 1 }) => {
+    this.lamps.list = lamps.map(({ x, y, z, street = false, power = 1, color = null }) => {
       const kind = street ? STREET : LANTERN;
-      return { x, y, z, kind, light: kind.light * power };
+      return { x, y, z, kind, color: color ? new THREE.Color(...color) : kind.color, light: kind.light * power };
     });
   }
 
@@ -376,7 +376,7 @@ export class AirPass extends Pass {
     }
     const { lamps } = this, n = pickLamps(lamps, _eye, camera.getWorldDirection(_ahead));
     for (let i = 0; i < n; i++) {
-      const l = lamps.list[lamps.chosen[i]], c = _color.copy(l.kind.color).multiplyScalar(l.light * lamps.weight[i]);
+      const l = lamps.list[lamps.chosen[i]], c = _color.copy(l.color).multiplyScalar(l.light * lamps.weight[i]);
       u.uLampAt.value[i].set(l.x - _eye.x, l.y - _eye.y, l.z - _eye.z, l.kind.reach);
       u.uLampLight.value[i].set(c.r, c.g, c.b, l.kind.down);
       u.uLampCore.value[i] = l.kind.core;

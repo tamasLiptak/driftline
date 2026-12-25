@@ -7,11 +7,12 @@ import { buildTrack, trackOutline } from '../js/track/buildTrack.js';
 const TABLE = {
   'redline-circuit': { name: 'Redline Circuit', kind: 'circuit', laps: 3, mood: 'afternoon', length: [2000, 2400], width: [14, 16], widthAll: [14, 18] },
   'kurogane-pass': { name: 'Kurogane Pass', kind: 'pass', laps: 1, mood: 'dusk', length: [4800, 5300], width: [8, 9], widthAll: [8, 12.5] },
+  'hagane-harbor': { name: 'Hagane Harbor', kind: 'circuit', laps: 3, mood: 'night', length: [2600, 3000], width: [12, 14], widthAll: [12, 15] },
   'proving-ground': { name: 'Proving Ground', kind: 'circuit', laps: 3, mood: 'day', length: [1400, 1900], width: [12, 15], widthAll: [12, 15] },
 };
 
 test('track order and ids', () => {
-  assert.deepEqual(TRACK_DEFS.map((d) => d.id), ['kurogane-pass'], 'the tracks in the game');
+  assert.deepEqual(TRACK_DEFS.map((d) => d.id), ['kurogane-pass', 'hagane-harbor'], 'the tracks in the game');
   assert.deepEqual(ARCHIVED_TRACKS.map((d) => d.id), ['redline-circuit', 'proving-ground']);
   assert.deepEqual(ALL_TRACKS, [...TRACK_DEFS, ...ARCHIVED_TRACKS]);
   for (const d of ALL_TRACKS) {
@@ -202,6 +203,25 @@ for (const def of ALL_TRACKS) {
     });
   }
 
+  if (id === 'hagane-harbor') {
+    test('hagane-harbor: flat and paved up to concrete walls, mostly flowing corners, two hairpins', () => {
+      const corners = measureCorners();
+      assert.equal(corners.filter((c) => c.r <= 25 && c.angle > 100).length, 2, 'hairpins');
+      assert.ok(corners.filter((c) => c.r >= 40).length >= 6, 'flowing corners');
+      assert.ok(track.walls.every((w) => w.kind === 'concrete'));
+      for (let i = 0; i < N; i += 3) {
+        const p = points[i];
+        assert.ok(Math.abs(p.y) < 0.6 && !p.curbLeft && !p.curbRight && !p.gravelLeft && !p.gravelRight);
+        for (const side of [1, -1]) {
+          const d = rayToWall(track.walls, p.x, p.z, p.nx * side, p.nz * side);
+          assert.ok(d > p.width / 2 + 2 && d < p.width / 2 + 7, `wall ${d} at ${p.dist}`);
+          const q = offset(p, side * (d - 0.3));
+          assert.equal(track.surfaceAt(q.x, q.z), 'asphalt');
+        }
+      }
+    });
+  }
+
   if (id === 'kurogane-pass') {
     test('kurogane-pass: open, downhill, not too steep', () => {
       assert.equal(track.closed, false);
@@ -373,7 +393,7 @@ for (const def of ALL_TRACKS) {
 
   test(`${id}: surfaceAt: road, curbs and run-off`, () => {
     const seen = new Set();
-    const paved = (q) => inRect(track.entrance, q) || inRect(track.pad, q);
+    const paved = (q) => def.paved || inRect(track.entrance, q) || inRect(track.pad, q);
     for (const p of points) {
       assert.equal(track.surfaceAt(p.x, p.z), p.surface);
       for (const side of [1, -1]) {
@@ -394,6 +414,7 @@ for (const def of ALL_TRACKS) {
       assert.ok(seen.has('grass'));
       return;
     }
+    if (def.paved) return assert.deepEqual([...seen], ['asphalt'], 'paved up to the walls');
     for (const s of ['curb', 'grass', 'gravel']) assert.ok(seen.has(s), s);
     for (const c of track.corners) {
       const p = track.pointAt((c.from + c.to) / 2);
@@ -444,7 +465,7 @@ for (const def of ALL_TRACKS) {
         const p = track.project(x, z);
         assert.ok(Math.abs(p.lateral) > points[p.index].width / 2 + clear, `wall on road at ${p.dist}: ${p.lateral}`);
         const s = track.surfaceAt(x, z);
-        assert.ok(s === 'grass' || s === 'gravel', `wall on ${s} at ${x},${z}`);
+        assert.ok(def.paved ? s === 'asphalt' : s === 'grass' || s === 'gravel', `wall on ${s} at ${x},${z}`);
       }
     }
     for (const [k, c] of ends) assert.equal(c, 2, `open wall end at ${k}`);

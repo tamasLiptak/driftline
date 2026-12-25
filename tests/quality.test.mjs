@@ -1,7 +1,7 @@
 // What each graphics tier gets (js/world/quality.js), and that the lists of tiers agree everywhere.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TIERS, tierSettings, sceneryQuality } from '../js/world/quality.js';
+import { TIERS, tierSettings, sceneryKind, sceneryQuality } from '../js/world/quality.js';
 import { SAVE_GRAPHICS, createSave } from '../js/save.js';
 
 test('four tiers, known to the save as well', () => {
@@ -48,6 +48,7 @@ test('no tier is weaker than the one below it in any number, and the table canno
 test('the pass has its own scenery on every tier', () => {
   assert.deepEqual(TIERS.map((t) => sceneryQuality('pass', t)), [...TIERS]);
   assert.equal(sceneryQuality('pass', 'epic'), 'medium');
+  assert.deepEqual([{ kind: 'pass' }, { place: 'harbour' }, {}].map(sceneryKind), ['pass', 'pass', 'circuit']); // the port follows the tier too
   assert.equal(sceneryQuality('circuit', 'ultra'), 'medium');
 });
 

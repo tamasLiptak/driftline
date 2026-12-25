@@ -86,7 +86,7 @@ export function fieldNormals(g, track) {
  * Photos are laid in world metres and read in the shader (7 textures with noise, sky and shadow map): the grain at its
  * own size without its blotches, which would repeat every 4 m, and the blotches once more over 17 m.
  */
-function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
+export function asphaltMaterial(tex, noise, length, finish = -1e6, center = 0) {
   const m = new THREE.MeshStandardMaterial({ roughness: 1 });
   m.onBeforeCompile = (s) => {
     s.uniforms.tRoad = { value: tex.map };
@@ -320,14 +320,14 @@ function scanCurbs(track) {
   return sides;
 }
 
-/** Build all paved surfaces. Returns the meshes, disposables and helpers the terrain needs. */
-export function createRoad(scene, track, tex, shoulderMaterial, shoulderAttr) {
+/** Build all paved surfaces. Returns the meshes, disposables and helpers the terrain needs. surface: the road's own material (a port, port/materials.js). */
+export function createRoad(scene, track, tex, shoulderMaterial, shoulderAttr, surface = null) {
   const pts = track.points, n = pts.length, closed = track.closed;
   const group = new THREE.Group();
   const open = !closed;
-  const mat = open
+  const mat = surface ?? (open
     ? asphaltMaterial(tex.asphalt, tex.noise, 1e6, track.length - track.startDist, 1)
-    : asphaltMaterial(tex.asphalt, tex.noise, track.length);
+    : asphaltMaterial(tex.asphalt, tex.noise, track.length));
   const trash = [mat];
   const add = (g, m, order, shadow = true) => {
     const mesh = new THREE.Mesh(g, m);
@@ -435,11 +435,11 @@ export function createRoad(scene, track, tex, shoulderMaterial, shoulderAttr) {
   const OFF = [0, 0.5, 1.2, 2.2, 3.6, SHOULDER];
   const shoulderY = (x, z, j) => {
     const h = track.heightAt(x, z);
-    if (j > 0 && isPaved(track.surfaceAt(x, z))) return h - 0.1;
+    if (j > 0 && !track.def?.paved && isPaved(track.surfaceAt(x, z))) return h - 0.1; // a pad lies there
     return h + (j === 0 ? -0.03 : j === OFF.length - 1 ? -0.14 : 0.03);
   };
   const putAttr = (g) => { shoulderAttr(g); worldUv(g, 0.25); fieldNormals(g, track); return g; };
-  for (let s = 0; s < 2; s++) {
+  for (let s = 0; s < 2 && !surface; s++) { // a port: the yard goes right up to the road
     const dir = s ? -1 : 1;
     const g = strip(n, OFF.length, closed, (i, j, o) => {
       const p = pts[i], c = curbs[s][i];

@@ -40,7 +40,7 @@ const c3 = (r, g, b) => new THREE.Color(r, g, b);   // linear values, no colour-
  * @property {[number, number, number]} lift added to the shadows (small linear values)
  * @property {[number, number, number]} gain multiplier per channel (white balance)
  * @property {number} vignette 0..1, darkening toward the corners
- * @property {{ strength: number, radius: number, threshold: number }} bloom UnrealBloomPass values; threshold in linear luminance
+ * @property {{ strength: number, radius: number, threshold: number }} bloom UnrealBloomPass values; threshold in linear luminance; `round` (port): halos without corners
  */
 
 /** @type {Record<string, Mood>} */

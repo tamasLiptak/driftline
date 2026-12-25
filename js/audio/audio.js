@@ -9,6 +9,7 @@ import { createEngineVoice, createTakes, engineProfile } from './engine.js';
 import { loadSamples, SAMPLES } from './samples.js';
 import { createOthers } from './others.js';
 import { createNature } from './nature.js';
+import { createHarbour } from './harbour.js';
 import { createMusic } from './music.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -164,6 +165,7 @@ export const ENVIRONMENTS = {
   forest: { length: 1.4, rt: 1.1,  predelay: 0.009, damp: 0.85, wet: 0.11, early: [[0.017, 0.22], [0.029, 0.2], [0.046, 0.16], [0.071, 0.12]] },
   rock:   { length: 1.6, rt: 1.45, predelay: 0.006, damp: 0.35, wet: 0.15, early: [[0.011, 0.7], [0.019, 0.5], [0.032, 0.55], [0.047, 0.4], [0.066, 0.35], [0.093, 0.25]] },
   stands: { length: 1.3, rt: 0.95, predelay: 0.011, damp: 0.5,  wet: 0.12, early: [[0.024, 0.25]], slap: [0.112, 0.75] },
+  hall:   { length: 1.6, rt: 1.55, predelay: 0.008, damp: 0.3,  wet: 0.2,  early: [[0.013, 0.6], [0.027, 0.55], [0.044, 0.45], [0.069, 0.4]] },
 };
 
 /**
@@ -175,6 +177,7 @@ export const ECHOES = {
   forest: [[0.115, 0.13, 1100], [0.19, 0.09, 750]],
   rock:   [[0.068, 0.3, 3000], [0.145, 0.16, 1900], [0.26, 0.08, 1100]],
   stands: [[0.112, 0.26, 2200], [0.224, 0.1, 1300]],
+  hall:   [[0.055, 0.3, 2600], [0.11, 0.2, 1900], [0.19, 0.11, 1300]],
 };
 /** Share of the echo that gets into the cockpit. */
 const ECHO_INSIDE = 0.4;
@@ -281,6 +284,10 @@ export function createAudio(opts = {}) {
   let others = null;     // voices of the other cars in a room, built on first use
   let nature = null;     // waterfall, creek and birds, built on first use
   let surroundings = null; // setNature(), remembered before unlock()
+  let harbour = null;      // the sounds of the port, built on first use
+  const placeSamples = {}; // recordings of one place only (samples.js `place`), fetched when it is loaded
+  let placeLoading = null;
+  let inHall = false;      // under a roof: other reverb, less rain
   let music = null;      // js/audio/music.js, built on unlock()
   const tune = { song: null, volume: 0.7, hushed: false }; // remembered before unlock()
   const weather = { rain: 0, wet: false }; // setWeather(), remembered before unlock()
@@ -666,7 +673,7 @@ export function createAudio(opts = {}) {
   /** Echo of the own exhaust pops for the surroundings and the view. */
   function applyEcho() {
     const inside = view === 'cockpit' ? ECHO_INSIDE : 1;
-    engine?.setEcho?.(ECHOES[envKind].map(([delay, level, dull]) => [delay, level * inside, dull]));
+    engine?.setEcho?.(ECHOES[surround()].map(([delay, level, dull]) => [delay, level * inside, dull]));
   }
 
   // --- garage preview ----------------------------------------------------------------------------
@@ -731,7 +738,25 @@ export function createAudio(opts = {}) {
     const given = opts.samples;
     // Samples handed over as a plain object (tests, or {} for synth only) are in place at once.
     if (given && typeof given.then !== 'function') loading = Promise.resolve(apply(given));
-    else loading = Promise.resolve(given ?? loadSamples(ac)).then(apply).catch(() => samples);
+    else loading = Promise.resolve(given ?? loadSamples(ac, undefined, (s) => !s.place)).then(apply).catch(() => samples);
+  }
+
+  /** Recordings of the port, once, as soon as it is loaded; the reverb of its hall is computed here too and not on the way in. */
+  function loadPlace() {
+    if (placeLoading || !ac || !surroundings?.places) return;
+    placeLoading = opts.samples ? Promise.resolve() : loadSamples(ac, undefined, (s) => s.place === 'harbour').then((s) => {
+      Object.assign(placeSamples, s);
+      if (Object.keys(SAMPLES).some((k) => SAMPLES[k].place && !placeSamples[k])) placeLoading = null; // some failed: the next time the port is loaded they get another try
+    });
+    impulse('hall');
+  }
+
+  /** In or out of the hall over the road. */
+  function shelter(inside) {
+    if (!g) return;
+    if ((g.sheltered ?? 0) !== inside) { g.sheltered = inside; set(g.rain.gain, 1 - 0.75 * inside, 0.08); }
+    const hall = inside > (inHall ? 0.3 : 0.6);
+    if (hall !== inHall) { inHall = hall; applyEnvironment(); applyEcho(); }
   }
 
   /** Squeal recordings: grains -> highpass -> lowpass (brightness) -> level -> tire bus. */
@@ -809,9 +834,10 @@ export function createAudio(opts = {}) {
   }
 
   /** Swap the reverb impulse; a running reverb is ducked for the swap so it does not click. */
+  const surround = () => (inHall ? 'hall' : envKind);
   function applyEnvironment() {
-    if (!g || g.envKind === envKind) return;
-    g.envKind = envKind;
+    if (!g || g.envKind === surround()) return;
+    g.envKind = surround();
     const swap = () => {
       g.verb.buffer = impulse(g.envKind);
       set(g.verbOut.gain, ENVIRONMENTS[g.envKind].wet, 0.12);
@@ -1216,6 +1242,7 @@ export function createAudio(opts = {}) {
     unlock() {
       if (!ac && !build()) return;
       loadOnce();
+      loadPlace();
       if (!music) {
         music = createMusic(ac, g.master, opts.music);
         music.hush(tune.hushed);
@@ -1248,7 +1275,7 @@ export function createAudio(opts = {}) {
      */
     get debug() {
       const previewing = !!preview && ac.currentTime < preview.end;
-      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0, recorded: !!rainVoice?.recorded, splashes: [...splashes] }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, nature: nature?.debug ?? null, music: music?.playing ?? null, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
+      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0, recorded: !!rainVoice?.recorded, splashes: [...splashes] }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, nature: nature?.debug ?? null, harbour: harbour?.debug ?? null, music: music?.playing ?? null, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
     },
 
     /**
@@ -1285,6 +1312,8 @@ export function createAudio(opts = {}) {
       wantedSpec = null;
       others?.stop();
       nature?.stop();
+      harbour?.stop();
+      shelter(0);
       engine?.stop();
       engine = null;
       if (ac) { muteLoops(); cutNitro(); }
@@ -1331,18 +1360,22 @@ export function createAudio(opts = {}) {
 
     /**
      * What sounds along the loaded track: { water: [{ kind: 'waterfall'|'creek', points: [{ x, y, z }] }], birds 0..1, time }, or null for
-     * nothing. Remembered if called before unlock().
+     * nothing. In the port { places, shots } instead (js/world/port/sounds.js, js/audio/harbour.js). Remembered if called before unlock().
      */
     setNature(what) {
       surroundings = what ?? null;
       nature?.set(surroundings);
+      harbour?.set(surroundings);
+      shelter(0);
+      loadPlace();
     },
 
     /**
      * Waterfall, creek and birds, once per frame while driving (js/audio/nature.js). Without calls they fade out.
      * @param {{ x, y, z, rx, rz, vx, vz }} ear as in updateOthers; @param {{ x, y, z }|null} kite the soaring kite while it is in the sky
+     * @param {number} inside 1 under the roof of the hall, 0 outside
      */
-    updateNature(ear, kite = null) {
+    updateNature(ear, kite = null, inside = 0) {
       if (!running() || !wantedSpec || !surroundings) return;
       if (!nature) {
         nature = createNature(ac, { noise: g.noise, water: g.view.waterLp, birds: g.view.birdsLp, samples: () => samples, random: seededRandom(Math.floor(Math.random() * 1e6) + 1) });
@@ -1352,6 +1385,14 @@ export function createAudio(opts = {}) {
       keepUp(g.nature.gain, 1, t);
       keepUp(g.natureEcho.gain, 0.35, t);
       nature.update(ear, kite);
+      if (!surroundings.places) return;
+      if (!harbour) {
+        loadPlace();
+        harbour = createHarbour(ac, { noise: g.noise, loops: g.view.waterLp, calls: g.view.birdsLp, sample: (key) => samples[key] ?? placeSamples[key], random: seededRandom(Math.floor(Math.random() * 1e6) + 1) });
+        harbour.set(surroundings);
+      }
+      harbour.update(ear);
+      shelter(inside);
     },
 
     /** Leave the room: the other cars fall silent. */

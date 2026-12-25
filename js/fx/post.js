@@ -392,6 +392,11 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
     bloom.strength = b.strength;
     bloom.radius = b.radius;
     bloom.threshold = b.threshold;
+    // The stock blur ends where it is still bright: small lamps get square halos. `round` lets it run out.
+    bloom.separableBlurMaterials.forEach((m, i) => {
+      const r = 3 + 2 * i, sigma = b.round ? r / 2.6 : r;
+      m.uniforms.gaussianCoefficients.value = Array.from({ length: r }, (_, k) => 0.39894 * Math.exp(-0.5 * k * k / (sigma * sigma)) / sigma);
+    });
     // A soft knee instead of a hard cut: small lights fade in and out of the bloom without popping.
     bloom.highPassUniforms.smoothWidth.value = b.threshold * 0.6;
   }

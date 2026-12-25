@@ -151,7 +151,7 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
   const keep = (x) => { trash.push(x); return x; };
   const rnd = seeded(2024);
   const pts = track.points, b = track.bounds, pad = track.pad;
-  const pass = track.def?.kind === 'pass';
+  const pass = track.def?.kind === 'pass', port = track.def?.place === 'harbour';
   const runout = pass ? track.entrance : null;
   const q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
   const updaters = [];
@@ -179,7 +179,7 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
 
   // ---- trees (circuits; a pass plants its own forest, forest.js)
   const leafy = [], conifers = [];
-  const want = pass ? 0 : quality === 'low' ? 260 : (quality === 'high' || quality === 'ultra') ? 1100 : 750;
+  const want = pass || port ? 0 : quality === 'low' ? 260 : (quality === 'high' || quality === 'ultra') ? 1100 : 750;
   const spanX = b.maxX - b.minX + 260, spanZ = b.maxZ - b.minZ + 260;
   for (let tries = 0; tries < want * 14 && leafy.length + conifers.length < want; tries++) {
     const x = b.minX - 130 + rnd() * spanX, z = b.minZ - 130 + rnd() * spanZ;
@@ -209,7 +209,7 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
   // ---- light poles just behind the wall, alternating sides (circuits)
   const poles = [];
   let last = -100, side = 1;
-  for (let i = 0; i < pts.length && !pass; i += 4) {
+  for (let i = 0; i < pts.length && !pass && !port; i += 4) {
     if (pts[i].dist - last < 46) continue;
     for (const k of [side, -side]) {
       const a = pts[i];
@@ -271,10 +271,10 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
   if (pass) {
     gantry(track.startDist, 'KUROGANE', '#ffb347');
     gantry(track.length, 'FINISH', '#ffb347');
-  } else gantry(0, 'DRIFTLINE', '#ff5a1f');
+  } else gantry(0, port ? 'HAGANE' : 'DRIFTLINE', '#ff5a1f');
 
   // ---- grandstands along the main straight and at the slow corners (circuits without a practice pad)
-  if (!pass && !pad) {
+  if (!pass && !pad && !port) {
     const stands = [];
     // Longest straight: the main straight with the start line.
     let run = 0, bestRun = 0, bestEnd = 0;
@@ -325,10 +325,13 @@ export function createScenery(scene, track, terrain, quality, mood = {}) {
     for (let d = 0; d < track.length; d += 25) {
       const a = track.pointAt(d);
       for (const k of [1, -1]) {
-        const out = a.width / 2 + 1.1, x = a.x + a.nx * k * out, z = a.z + a.nz * k * out;
+        // On an open yard they stand on the wall, not in the way.
+        const out = port ? wallDistance(track.walls, a.x, a.z, a.nx * k, a.nz * k) : a.width / 2 + 1.1;
+        if (out > 40) continue;
+        const x = a.x + a.nx * k * out, z = a.z + a.nz * k * out;
         if (pad && x > pad.minX - 1 && x < pad.maxX + 1 && z > pad.minZ - 1 && z < pad.maxZ + 1) continue;
         q.setFromAxisAngle(Y, Math.atan2(a.tx, a.tz));
-        marks.push({ m: new THREE.Matrix4().compose(p.set(x, track.heightAt(x, z), z), q, s.set(1, 1, 1)) });
+        marks.push({ m: new THREE.Matrix4().compose(p.set(x, track.heightAt(x, z) + (port ? 0.9 : 0), z), q, s.set(1, port ? 0.4 : 1, 1)) });
       }
     }
     const post = keep(new THREE.BoxGeometry(0.1, 0.7, 0.1).translate(0, 0.35, 0));

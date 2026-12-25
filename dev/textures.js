@@ -19,6 +19,11 @@ const SURFACES = {
   concrete: ['concrete_floor_worn_001', [1024, 1024], [512, 512], [512, 512]],
   plaster: ['painted_plaster_wall', [1024, 1024], [512, 512]],
   shutter: ['painted_metal_shutter', [512, 512], [512, 512]],
+  // The port (js/world/port/surfaces.js).
+  container: ['container_side', [1024, 1024], [512, 512], 'pack'],
+  corrugated: ['worn_corrugated_iron', [640, 640], [512, 512], 'pack'],
+  'painted-steel': ['rusty_painted_metal', [1024, 1024], [512, 512], 'pack'],
+  brick: ['factory_brick', [640, 640], [512, 512], 'pack'],
 };
 /** Cabin materials: [original, size, relief]. The colour becomes grey with this mean, so each car can tint it; normal (made
     stronger by `relief`: these scans are nearly flat) and roughness are packed. */

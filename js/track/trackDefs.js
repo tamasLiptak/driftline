@@ -25,6 +25,10 @@
  * @property {Rect|null} [entrance] asphalt between road and pad
  * @property {Rect|null} [runout] pass only: flat asphalt after the finish
  * @property {number} [padHeight] height of the flat areas
+ * @property {'harbour'} [place] what stands around a circuit; without it: grass, trees, grandstands
+ * @property {number[][]} [roofed] stretches [from, to] in m under a roof: dry in any weather
+ * @property {boolean} [paved] everything between road and wall is paved: no curbs, no gravel, concrete walls
+ * @property {number} [runoffOutside] road edge to wall on corner outsides, m
  */
 
 /** Grand-prix style circuit on a sunny afternoon: wide corners to learn on, curbs, gravel, grandstands. */
@@ -127,6 +131,42 @@ const KUROGANE = {
   padHeight: 12,
 };
 
+/** Container port at night: a flat loop along the quay, between container stacks, through a hall, around a dry dock. */
+const HAGANE = {
+  id: 'hagane-harbor',
+  name: 'Hagane Harbor',
+  kind: 'circuit',
+  laps: 3,
+  mood: 'night',
+  blurb: 'Container port at night: wide concrete, flowing bends, two hairpins.',
+  place: 'harbour',
+  paved: true,
+  roofed: [[1836, 1922]],
+  width: 12,
+  runoff: 3,
+  runoffOutside: 5,
+  // The quay straight. The sea lies on the +z side.
+  start: { x: 0, z: 0 },
+  checkpoints: 12,
+  corners: [
+    { name: 'Quay end', x: 400, z: 0, r: 60, w: 13, y: 0 },
+    { name: 'Stack right', x: 340, z: -200, r: 55, y: 0 },
+    { name: 'Terminal hairpin', x: 520, z: -330, r: 22, w: 15, y: 0 },
+    { name: 'Container sweep', x: 270, z: -470, r: 80, y: 0 },
+    { name: 'Rail yard', x: 110, z: -330, r: 45, y: 0 },
+    { name: 'Warehouse left', x: -40, z: -470, r: 40, y: 0 },
+    { name: 'Tank farm', x: -260, z: -440, r: 70, y: 0 },
+    { name: 'Cold store', x: -300, z: -260, r: 38, y: 0 },
+    { name: 'Dry dock hairpin', x: -90, z: -170, r: 20, w: 15, y: 0 },
+    { name: 'Slipway', x: -420, z: -90, r: 45, y: 0 },
+    { name: 'Last corner', x: -400, z: 45, r: 42, w: 13, y: 0 },
+    { name: 'Crane right', x: -245, z: 45, r: 60, y: 0 },
+    { name: 'Crane left', x: -150, z: 0, r: 60, y: 0 },
+  ],
+  pad: null,
+  entrance: null,
+};
+
 /** Open test track by day: a wet bend and a flat practice pad beside the main straight. */
 const PROVING = {
   id: 'proving-ground',
@@ -162,6 +202,7 @@ const PROVING = {
 /** @type {TrackDef[]} The first one is the default. */
 export const TRACK_DEFS = [
   KUROGANE,
+  HAGANE,
 ];
 
 /** @type {TrackDef[]} */

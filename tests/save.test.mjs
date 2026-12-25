@@ -97,6 +97,7 @@ test('unknown track or car ids fall back to the defaults', () => {
     save.set({ trackId: id });
     assert.equal(save.get().trackId, id);
   }
+  save.set({ trackId: 'kurogane-pass' });
   for (const { id } of ARCHIVED_TRACKS) {
     save.set({ trackId: id });
     assert.equal(save.get().trackId, 'kurogane-pass', `${id} is archived`);

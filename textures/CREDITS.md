@@ -21,6 +21,10 @@ code. Each file has a drawn stand-in that is used if it fails to load.
 | `concrete.webp`, `concrete-n.webp`, `concrete-r.webp` | [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001), Poly Haven | Dimitrios Savva, Rico Cilliers | 1K JPG, normal map and roughness to 512 px |
 | `plaster.webp`, `plaster-n.webp` | [Painted Plaster Wall](https://polyhaven.com/a/painted_plaster_wall), Poly Haven | Amal Kumar | 1K JPG, normal map to 512 px |
 | `shutter.webp`, `shutter-n.webp` | [Painted Metal Shutter](https://polyhaven.com/a/painted_metal_shutter), Poly Haven | Dario Barresi, Rico Cilliers, Charlotte Baglioni | 1K JPG to 512 px |
+| `container.webp`, `container-n.webp` | [Container Side](https://polyhaven.com/a/container_side), Poly Haven | Dimitrios Savva | 1K JPG, normal map to 512 px with the roughness in blue |
+| `corrugated.webp`, `corrugated-n.webp` | [Worn Corrugated Iron](https://polyhaven.com/a/worn_corrugated_iron), Poly Haven | Jenelle van Heerden, Dimitrios Savva | 1K JPG to 640 px, normal map to 512 px with the roughness in blue |
+| `painted-steel.webp`, `painted-steel-n.webp` | [Rusty Painted Metal](https://polyhaven.com/a/rusty_painted_metal), Poly Haven | Amal Kumar | 1K JPG, normal map to 512 px with the roughness in blue |
+| `brick.webp`, `brick-n.webp` | [Factory Brick](https://polyhaven.com/a/factory_brick), Poly Haven | Rob Tuytel | 1K JPG to 640 px, normal map to 512 px with the roughness in blue |
 | `leather.webp`, `leather-n.webp` | [Leather White](https://polyhaven.com/a/leather_white), Poly Haven | Rob Tuytel | 1K JPG to 512 px, grey, relief 4 times as strong, roughness in the blue of the normal map |
 | `suede.webp`, `suede-n.webp` | [Scuba Suede](https://polyhaven.com/a/scuba_suede), Poly Haven | colormass, Rico Cilliers | the same, relief 2 times |
 | `cloth.webp`, `cloth-n.webp` | [Jersey Melange](https://polyhaven.com/a/jersey_melange), Poly Haven | colormass, Rico Cilliers | the same, relief 2 times |

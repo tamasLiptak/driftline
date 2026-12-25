@@ -40,6 +40,7 @@ One baked sun shadow covers the whole mountain on every tier.
 | Track | Kind | Length | Mood |
 |---|---|---|---|
 | Kurogane Pass | narrow mountain pass, one downhill run, 8 hairpins; cedar, blossom, bamboo, cherry and village sections, shrine, waterfall, tea house | 4.9 km | dusk, headlights on |
+| Hagane Harbor | container port, a flat loop of 3 laps with wide concrete and two hairpins | 2.8 km | night, headlights on |
 
 Two circuits, Redline Circuit and Proving Ground, are archived: `ARCHIVED_TRACKS` in `js/track/trackDefs.js`. The game does not load them; the
 tests and the `dev/` pages still do. Move one back into `TRACK_DEFS` to bring it back.

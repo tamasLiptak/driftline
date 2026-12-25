@@ -170,20 +170,21 @@ export function buildTrack(def) {
   }
   const curbL = new Uint8Array(n), curbR = new Uint8Array(n);
   const gravelL = new Uint8Array(n), gravelR = new Uint8Array(n);
-  const racing = !open; // a mountain road has neither curbs nor gravel traps
+  const racing = !open && !def.paved; // a mountain road and a paved yard have neither curbs nor gravel traps
+  const wideL = def.paved ? new Uint8Array(n) : gravelL, wideR = def.paved ? new Uint8Array(n) : gravelR; // more room to the wall
   corners.forEach((c, i) => {
     const left = c.side > 0;
     if (racing) {
       paint(left ? curbL : curbR, c.a, c.b);             // inside
       paint(left ? curbR : curbL, c.b - 12, c.b + 20);   // exit
-      paint(left ? gravelR : gravelL, c.a, c.b + 15);    // outside
     }
+    if (!open) paint(left ? wideR : wideL, c.a, c.b + 15); // outside: gravel on a race circuit
     const next = closed ? corners[(i + 1) % corners.length].a : corners[i + 1]?.a ?? n - 1;
     if (wrap(next - c.b) >= LONG_STRAIGHT || (open && next - c.b >= LONG_STRAIGHT)) paint(onStraight, c.b, next);
   });
   const baseRunoff = def.runoff ?? RUNOFF;
-  const runoff = (gravel) => smooth(Float64Array.from(gravel, (g) => (g ? RUNOFF_OUTSIDE : baseRunoff)), 10, 2);
-  const runL = runoff(gravelL), runR = runoff(gravelR);
+  const runoff = (gravel) => smooth(Float64Array.from(gravel, (g) => (g ? def.runoffOutside ?? RUNOFF_OUTSIDE : baseRunoff)), 10, 2);
+  const runL = runoff(wideL), runR = runoff(wideR);
 
   // ---- walls around the drivable area
   const pad = def.pad ?? null;
@@ -277,10 +278,12 @@ export function buildTrack(def) {
 
   // Road state (setRoad): the weather wets the paved road; puddles only on a wet road.
   let road = 'dry', puddlesOn = false, puddles = [];
+  const roofed = def.roofed ?? null;
   const paved = () => (road === 'dry' ? 'asphalt' : road);
   function surfaceAt(x, z) {
     locate(x, z);
     const over = Math.abs(locLateral) - width[locIndex] / 2;
+    if (roofed) for (const [from, to] of roofed) if (locDist > from && locDist < to) return 'asphalt';
     if (over <= 0) {
       if (puddlesOn) for (let i = 0; i < puddles.length; i++) {
         const q = puddles[i];
@@ -288,7 +291,7 @@ export function buildTrack(def) {
       }
       return wet[locIndex] ? 'wet' : paved();
     }
-    if (inside(pad, x, z) || inside(entrance, x, z)) return paved();
+    if (def.paved || inside(pad, x, z) || inside(entrance, x, z)) return paved();
     const left = locLateral > 0;
     if (over <= CURB && (left ? curbL : curbR)[locIndex]) return road === 'wet' ? 'wet' : 'curb';
     return over <= RUNOFF_OUTSIDE + 1 && (left ? gravelL : gravelR)[locIndex] ? 'gravel' : 'grass';
@@ -355,6 +358,7 @@ export function buildTrack(def) {
       const end = locDist <= 0 || locDist >= length;
       return !end && (locLateral > 0 ? hillL : hillR)[locIndex] > HILL_RISE ? 'rock' : 'rail';
     }
+    if (def.paved) return 'concrete';
     if ((locLateral > 0 ? gravelL : gravelR)[locIndex]) return 'tires';
     return onStraight[locIndex] ? 'concrete' : 'rail';
   };

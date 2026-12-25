@@ -13,6 +13,7 @@ const VERT = /* glsl */`
   uniform float uLift;
   varying vec2 vUv;
   varying vec4 vTint;
+  varying vec2 vAt;
   #include <fog_pars_vertex>
   void main() {
     vec2 toCam = cameraPosition.xz - aLamp.xz;
@@ -22,12 +23,14 @@ const VERT = /* glsl */`
     float camH = max(cameraPosition.y - aLamp.y, 0.3);
     // The mirror image sits where the road meets the line from the camera to the lamp's reflection.
     float hit = dist * aLamp.w / (aLamp.w + camH);
-    float len = 1.6 + aLamp.w * 4.5;              // rough water smears the image along the view
-    float wide = 0.22 + aLamp.w * 0.14;
+    float high = min(aLamp.w, 7.5), tall = smoothstep(8.0, 26.0, aLamp.w); // a flood lamp high up: a long narrow streak
+    float len = 1.6 + high * 4.5 * (1.0 + 0.5 * tall);              // rough water smears the image along the view
+    float wide = (0.22 + high * 0.14) * (1.0 - 0.35 * tall);
     float along = hit + (position.y - 0.35) * len;
     along = clamp(along, 0.0, dist - 0.3);
     vec3 world = vec3(aLamp.x, aLamp.y + uLift, aLamp.z) + vec3(dir.x, 0.0, dir.y) * along + vec3(side.x, 0.0, side.y) * position.x * wide;
     vUv = vec2(position.x, position.y);
+    vAt = world.xz;
     vTint = aTint;
     // A head or tail lamp seen from behind shows no reflection.
     float facing = dot(aFace, aFace) > 0.0 ? smoothstep(-0.05, 0.45, dot(normalize(aFace), dir)) : 1.0;
@@ -42,11 +45,19 @@ const FRAG = /* glsl */`
   uniform float uWet;
   varying vec2 vUv;
   varying vec4 vTint;
+  varying vec2 vAt;
+  #ifdef ONLY_ON
+    uniform sampler2D uOnly; uniform vec4 uOnlyAt; // min x, min z, 1 / width, 1 / depth
+  #endif
   #include <fog_pars_fragment>
   void main() {
     float across = exp(-vUv.x * vUv.x * 9.0);
     float along = exp(-pow((vUv.y - 0.35) * 2.6, 2.0));
     float k = across * along * vTint.a * uWet;
+    #ifdef ONLY_ON
+      k *= smoothstep(0.0, 0.3, vUv.y) * (1.0 - smoothstep(0.6, 1.0, vUv.y)) * (1.0 - smoothstep(0.75, 1.0, vUv.y)); // no edge at either end
+      k *= smoothstep(0.35, 0.75, texture2D(uOnly, (vAt - uOnlyAt.xy) * uOnlyAt.zw).r);
+    #endif
     gl_FragColor = vec4(vTint.rgb * k, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -60,12 +71,14 @@ const FRAG = /* glsl */`
 
 /**
  * @param {THREE.Scene} scene
- * @param {{max?: number}} [opts]
+ * @param {{max?: number, mirror?: boolean, only?: {map: THREE.Texture, at: THREE.Vector4}}} [opts] mirror: a streak also makes the road below it a mirror for the
+ *   reflection pass (it adds to alpha, js/fx/ssr.js); false leaves that to the ground.
+ *   only: a map seen from above (red = 1 where streaks may lie; at: min x, min z, 1 / width, 1 / depth)
  * @returns {{update(camera: THREE.Camera, lights: Array<{x, y, z, h, r, g, b, power, fx?, fz?}>, wet: number): void,
  *   setVisible(on: boolean): void, dispose(): void, mesh: THREE.InstancedMesh}}
  *   lights: y is the road height under the lamp, h the lamp's height above it; the nearest STREAK_MAX are drawn; (fx, fz) is the way a head or tail lamp faces.
  */
-export function createStreaks(scene, { max = STREAK_MAX } = {}) {
+export function createStreaks(scene, { max = STREAK_MAX, mirror = true, only = null } = {}) {
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
@@ -76,9 +89,11 @@ export function createStreaks(scene, { max = STREAK_MAX } = {}) {
   geometry.setAttribute('aLamp', lamp);
   geometry.setAttribute('aTint', tint);
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uWet: { value: 0 }, uLift: { value: 0.03 } }]);
+  if (only) { uniforms.uOnly = { value: only.map }; uniforms.uOnlyAt = { value: only.at }; }
   const material = new THREE.ShaderMaterial({
-    vertexShader: VERT, fragmentShader: FRAG, uniforms, fog: true,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: VERT, fragmentShader: FRAG, uniforms, fog: true, defines: only ? { ONLY_ON: 1 } : {},
+    transparent: true, depthWrite: false, ...(mirror ? { blending: THREE.AdditiveBlending }
+      : { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }),
     polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8,
   });
   const mesh = new THREE.InstancedMesh(geometry, material, max);
@@ -101,7 +116,7 @@ export function createStreaks(scene, { max = STREAK_MAX } = {}) {
       if (lights.length > max) order.sort((a, b) => ((lights[a].x - cx) ** 2 + (lights[a].z - cz) ** 2) - ((lights[b].x - cx) ** 2 + (lights[b].z - cz) ** 2));
       for (let i = 0; i < n; i++) {
         const l = lights[order[i]];
-        lamp.setXYZW(i, l.x, l.y, l.z, l.h);
+        lamp.setXYZW(i, l.x, only ? 0 : l.y, l.z, l.h); // a port is flat; beside its road l.y is not the ground
         tint.setXYZW(i, l.r, l.g, l.b, l.power);
         face.setXY(i, l.fx ?? 0, l.fz ?? 0);
       }

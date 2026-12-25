@@ -21,7 +21,7 @@ import { createNitro } from './fx/nitro.js';
 import { createWorld } from './world/world.js';
 import { loadPhotos, photosReady } from './world/photos.js';
 import { GPU_HINT, createGpuHint, maybeSlowChip } from './ui/gpuHint.js';
-import { sceneryQuality, tierSettings } from './world/quality.js';
+import { sceneryKind, sceneryQuality, tierSettings } from './world/quality.js';
 import { createPost, GRAPHICS } from './fx/post.js';
 import { carBox, carMatrix, nearestFirst } from './fx/motionBlur.js';
 import { createChaseCamera, FOV_MIN, FOV_MAX } from './fx/camera.js';
@@ -164,13 +164,17 @@ function carSpots(car, carId, headOn, brake) {
   }
 }
 const lampOf = Object.fromEntries(Object.keys(LAMPS).map((id) => [id, lampColor(id)]));
+const STREET_STREAK = [1, 0.76, 0.48, 1 / 55];
 /** Fill the streak lamps: the shown car, the other players' cars and the lit street lamps. */
 function wetSpots(car, filming) {
   spots.length = 0;
   const headOn = !!world.headlights;
   carSpots(car, car.spec.id, headOn, Math.min(1, Math.max(0, car.brake ?? 0)));
   if (online.remotes && !filming) for (const rec of online.remotes.cars.values()) if (rec.car && rec.shown) carSpots(rec.car, rec.carId, headOn, rec.brake ?? 0);
-  for (const light of world.streetLights) if (light.intensity > 0) addSpot(light.position.x, light.position.z, light.position.y - track.heightAt(light.position.x, light.position.z), 1, 0.76, 0.48, light.intensity / 55);
+  for (const light of world.streetLights) if (light.intensity > 0) {
+    const [r, g, b, k] = light.userData.streak ?? STREET_STREAK;
+    addSpot(light.position.x, light.position.z, light.position.y - track.heightAt(light.position.x, light.position.z), r, g, b, light.intensity * k);
+  }
   return spots;
 }
 /** Lamps that light the smoke (js/fx/fx.js smokeLamps), reused every frame. */
@@ -183,10 +187,9 @@ function lightSmoke() {
 }
 /** Paused, held and loading show a still frame: it is drawn once, then only again when this is set. */
 let redraw = true;
-const kindOf = (def) => def.kind ?? 'circuit';
 /** True if the loaded world was built for another scenery quality than the saved tier asks for. */
 function worldOutdated() {
-  const tier = save.get().graphics, kind = kindOf(track.def), c = conditionsOf(track.def.id);
+  const tier = save.get().graphics, kind = sceneryKind(track.def), c = conditionsOf(track.def.id);
   return sceneryQuality(kind, worldTier) !== sceneryQuality(kind, tier)
     || world?.conditions.time !== c.time || world?.conditions.weather !== c.weather;
 }
@@ -201,7 +204,7 @@ const roadNow = () => roadOf(world?.conditions.weather ?? 'clear');
 let roomConditions = null;
 
 /** Reverb surroundings per track (audio.setEnvironment). The pass runs between rock faces. */
-const SOUND_ENVIRONMENT = { 'proving-ground': 'open', 'redline-circuit': 'stands', 'kurogane-pass': 'rock' };
+const SOUND_ENVIRONMENT = { 'proving-ground': 'open', 'redline-circuit': 'stands', 'kurogane-pass': 'rock', 'hagane-harbor': 'open' };
 
 /** Build (or take from the cache) and show a track. Disposes the old world. force: rebuild the same track. */
 function loadTrack(id, force = false) {
@@ -222,7 +225,7 @@ function loadTrack(id, force = false) {
   if (look.rain > 0) {
     // Streaks a little lighter than the air behind them.
     rainTint.set(look.fog.color).lerp(WHITE, 0.22).multiplyScalar(1.15);
-    rain = createRain(scene, { tier: worldTier, groundAt: track.heightAt });
+    rain = createRain(scene, { tier: worldTier, groundAt: world.rainAt ?? track.heightAt, roof: world.roof });
     rain.setColor(rainTint);
   }
   leaves?.dispose();
@@ -1097,7 +1100,7 @@ async function loadRun(config, session) {
     await frames();          // let the note paint before the build blocks the page
     if (rebuild) loadTrack(config.trackId, !other);
     startRun(config);
-    if (track.def.kind === 'pass') await photosReady(6000); // its photo surfaces; the drawn stand-ins do if they are late
+    if (track.def.kind === 'pass' || track.def.place) await photosReady(6000); // its photo surfaces; the drawn stand-ins do if they are late
     await warmUp();          // every shader of the race, in parallel where the driver can
     menu.loading(null);
   } else startRun(config);
@@ -1377,7 +1380,7 @@ function frame(now) {
       while (game.acc >= DT) { game.acc -= DT; step(controls); game.stepInFrame++; }
       audio.update(cars[0], dt);
       placeEar();
-      audio.updateNature(ear, world.kite);
+      audio.updateNature(ear, world.kite, world.openAt ? 1 - world.openAt(ear.x, ear.z) : 0);
       if (online.active) sessionFrame(dt);
       if (game.finished && (game.finishTimer -= dt) <= 0) showResult();
     }
@@ -1433,11 +1436,12 @@ function present(dt) {
   rain?.update(dt, camera, world.look.rain, world.look.wind);
   storm?.update(dt);
   leaves?.update(dt, camera, car, online.active && !filming ? bodies.list : null, world.look);
-  game.view.rain = world.look.rain;
+  const open = world.openAt?.(car.pos.x, car.pos.z) ?? 1; // 0 under a roof
+  game.view.rain = world.look.rain * open;
   game.view.road = world.look;
   if (rain) game.view.setDropTint(rainTint);
   game.view.setGlassScene(glass ? post?.view ?? null : null);
-  world.streaks?.update(camera, wetSpots(car, filming), world.look.wet);
+  world.streaks?.update(camera, wetSpots(car, filming), world.look.wet * open);
   surroundings?.update(scene, car.pos, dt);
   if (inside) mirrors?.update(scene, car, dt);
   wetMarks.value = post?.ssr ? 1 : 0;
@@ -1514,7 +1518,7 @@ menu.showTitle();
 // Compile the scene's shaders behind the boot screen, in parallel where the driver can, so the first frames do not.
 boot?.step('Preparing shaders', 0.88);
 await nextPaint();
-if (track.def.kind === 'pass') await photosReady(2500);
+if (track.def.kind === 'pass' || track.def.place) await photosReady(2500);
 await warmUp(); // the title drive, and with it the race shaders of this track and car
 requestAnimationFrame((t) => { last = t; frame(t); });
 frames().then(() => boot?.done());

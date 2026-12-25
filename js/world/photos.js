@@ -19,6 +19,11 @@ export const PHOTOS = {
   concreteRough: { url: 'concrete-r.webp', size: [3, 3], data: true },
   plaster: { url: 'plaster.webp', normal: 'plaster-n.webp', size: [2, 2] },
   shutter: { url: 'shutter.webp', normal: 'shutter-n.webp', size: [2, 2] },
+  // The port (js/world/port/surfaces.js); normal: x, y and roughness in blue.
+  container: { url: 'container.webp', normal: 'container-n.webp', size: [1.94, 1.94] },
+  corrugated: { url: 'corrugated.webp', normal: 'corrugated-n.webp', size: [1.8, 1.8] },
+  paintedSteel: { url: 'painted-steel.webp', normal: 'painted-steel-n.webp', size: [2.2, 2.2] },
+  brick: { url: 'brick.webp', normal: 'brick-n.webp', size: [1.5, 1.5] },
   // Cabin materials (js/car/interiorTextures.js): grey with a mean of 200/255, tinted by the material; normal: x, y and roughness in blue.
   leather: { url: 'leather.webp', normal: 'leather-n.webp', size: [0.3, 0.3] },
   suede: { url: 'suede.webp', normal: 'suede-n.webp', size: [0.28, 0.28] },
@@ -95,6 +100,8 @@ export function createPhotoStore(load = loadImage) {
       textures.set(id, t);
       return t;
     },
+    /** The decoded picture of a key (`key:n` its normal map), or undefined while it is not there. */
+    picture: (id) => pictures.get(id),
     /** Resolves when all pictures are there or have failed, at the latest after maxMs. Waits in vain only once per length: a request that hangs does not hold up every start. */
     photosReady(maxMs) {
       if (maxMs <= waited) return Promise.resolve();
@@ -107,6 +114,7 @@ export function createPhotoStore(load = loadImage) {
 const page = createPhotoStore();
 export const loadPhotos = () => page.loadPhotos();
 export const photo = (key, o) => page.photo(key, o);
+export const picture = (id) => page.picture(id);
 export const photosReady = (maxMs) => page.photosReady(maxMs);
 
 /** Stand-in of one colour, 2 x 2 px. */

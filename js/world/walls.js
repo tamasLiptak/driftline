@@ -72,8 +72,8 @@ function rockFaces(track, segments) {
   return pieces;
 }
 
-/** Build all walls with instancing. */
-export function createWalls(scene, track) {
+/** Build all walls with instancing. concrete(map): another material for the concrete blocks (port/materials.js). */
+export function createWalls(scene, track, concrete = null) {
   const group = new THREE.Group();
   const trash = [];
   const keep = (x) => { trash.push(x); return x; };
@@ -144,7 +144,7 @@ export function createWalls(scene, track) {
   }
   if (blocks.length) {
     const tex = keep(concreteTexture());
-    const mat = keep(matteMaterial({ map: tex }));
+    const mat = keep(concrete?.(tex) ?? matteMaterial({ map: tex }));
     // Jersey barrier of height 1, so the instance scale sets the real height.
     const prof = [[0.29, 0], [0.29, 0.09], [0.15, 0.36], [0.1, 0.97], [0.07, 1], [-0.07, 1], [-0.1, 0.97], [-0.15, 0.36], [-0.29, 0.09], [-0.29, 0]];
     const g = keep(extrudeProfile(prof));
