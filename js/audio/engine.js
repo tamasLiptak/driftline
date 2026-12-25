@@ -14,7 +14,7 @@
 //   in a row, with a thump under the big ones and an echo from the surroundings; the engine steps back for a moment.
 //   Shifts and the limiter by themselves only give a quiet crackle tick;
 // - nitro (car.boosting): more intake roar, a saturated copy mixed in, about 2.5 dB louder;
-// - prepared parts, off by default: turbo (spool whine, flutter on a lift and at a shift) and a cold-air intake.
+// - prepared parts, off by default: turbo (whistle, whine, and a flutter or a blow-off valve on a lift and at a shift) and a cold-air intake.
 // Every engine has recordings at four engine speeds and plays them over the whole range (see `engineLayers` and
 // `engineMix`); the four has one more for the closed throttle.
 // Three outputs, so the view can balance them: exhaust (`dest`), intake (honk at the firing rate, roar, turbo) and the
@@ -25,8 +25,7 @@ import { SAMPLES } from './samples.js';
  * Engine characters. `coast`: level with a closed throttle at speed against full load. `bite`: dB of extra highs under load.
  * `answer`: s until a pressed throttle is heard. `honk`: intake resonances [Hz, Q] twice and their level; `gulp`: air drawn in when
  * the throttle snaps open. `valves`: valve gear [Hz, level]. `shift`: `cut` s without power on an upshift, `blip` throttle of a downshift,
- * `kick` when the power comes back. `limiter`: cuts per second, level while cut. `turbo`: spool-up s, whine Hz at no and full spool,
- * whine and air rush level, pitch factor of the flutter. `firing`: pulses over one 720 degree cycle as [position 0..1, level, delay s].
+ * `kick` when the power comes back. `limiter`: cuts per second, level while cut. `turbo`: see TURBO. `firing`: pulses over one 720 degree cycle as [position 0..1, level, delay s].
  * The V8 is a cross-plane one: its two banks fire unevenly, which makes the rumble.
  * `pop`: the drawn stand-in, and for the recordings `speed` they play at, `air` lowpass in Hz, `low` thump [Hz, level], and if given `gain`,
  * `duck` (POP.duck), `crackle`, the level of a dry crack on top of a bang, and `bangs`/`trains`, recordings of its own (else the shared ones).
@@ -36,10 +35,11 @@ import { SAMPLES } from './samples.js';
 const PROFILES = {
   four: {
     name: 'four',
-    // Light and raspy: a loud honking intake, quick throttle, short shifts, a fast hard limiter, a small eager turbo.
+    // Light and raspy: a loud honking intake, quick throttle, short shifts, a fast hard limiter, a small eager turbo that chirps "tschi-ti-ti".
     coast: 0.66, bite: 6, answer: 0.03, honk: [[430, 2.2], [1050, 2.6], 0.42], gulp: 0.2, valves: [4300, 0.05],
     shift: { cut: 0.12, blip: 0.75, kick: 0.25 }, limiter: { hz: 17, floor: 0.35 },
-    turbo: { up: 0.75, pitch: [2300, 11000], level: 0.062, rush: 0.08, tune: 1.12 },
+    turbo: { up: 0.4, pitch: [3000, 10500], whistle: 0.055, hold: 0.5, tones: [1], whine: 0.012, rush: 0.035, air: [2400, 5000],
+      flutter: { rate: [31, 7, 25, 27], beats: [5, 3], tune: 1.75, body: 0.6, takes: [['turboBeatSmall', 1.05, 0.75]] } },
     cylinders: 4,
     idle: 950, renderRpm: 4200, seconds: 1.7, scatter: 0.08, pulse: 0.030, loadEdge: 0.14,
     firing: [[0, 1, 0], [0.25, 0.93, 0], [0.5, 1.02, 0], [0.75, 0.9, 0]],
@@ -56,10 +56,11 @@ const PROFILES = {
   // Straight six: a pulse every 120 degrees and little spread between cylinders, so it sings instead of rumbling.
   six: {
     name: 'six',
-    // Smooth: it sings under load, shifts quickly, a big single turbo that takes its time.
+    // Smooth: it sings under load, shifts quickly, a big single turbo that takes its time and lets go with a long "stu-tu-tu".
     coast: 0.68, bite: 5, answer: 0.045, honk: [[310, 2], [820, 2.2], 0.34], gulp: 0.1, valves: [3500, 0.04],
     shift: { cut: 0.1, blip: 0.6, kick: 0.2 }, limiter: { hz: 13, floor: 0.45 },
-    turbo: { up: 0.95, pitch: [1500, 8200], level: 0.07, rush: 0.11, tune: 0.95 },
+    turbo: { up: 1.05, pitch: [1300, 7400], whistle: 0.05, hold: 0.6, tones: [1], whine: 0.018, rush: 0.07, air: [1000, 2900],
+      flutter: { rate: [22.5, 8, 14, 20], beats: [8, 5.4], tune: 0.95, body: 1.05, takes: [['turboBeat', 0.75, 0.5, 3000], ['turboBeatBig', 0.85, 0.42]] } },
     cylinders: 6,
     idle: 850, renderRpm: 3900, seconds: 1.7, scatter: 0.03, pulse: 0.032, loadEdge: 0.15,
     firing: [[0, 1, 0], [1 / 6, 0.96, 0], [2 / 6, 1.01, 0], [3 / 6, 0.97, 0], [4 / 6, 1.02, 0], [5 / 6, 0.95, 0]],
@@ -76,7 +77,9 @@ const PROFILES = {
     name: 'twin',
     coast: 0.9, bite: 10, answer: 0.028, honk: [[260, 1.8], [760, 2.4], 0.36], gulp: 0.16, valves: [3300, 0.035],
     shift: { cut: 0.085, blip: 1, kick: 0.8 }, limiter: { hz: 15, floor: 0.18 }, grind: [0.72, 0.6],
-    turbo: { up: 0.6, pitch: [1700, 9000], level: 0.075, rush: 0.14, tune: 0.9, stock: 0.45 },
+    // Two turbos a little apart in pitch, and a valve that lets the pressure out with a clean "phew".
+    turbo: { up: 0.5, pitch: [2100, 8600], whistle: 0.08, hold: 0.55, tones: [1, 1.013], whine: 0.07, rush: 0.16, air: [1500, 3600], stock: 0.45,
+      valve: { take: 'turboPhew', speed: 0.86, level: 2.4, dull: [11000, 2200], length: 0.55, short: 0.27, howl: [2900, 850, 2.6, 1.3] } },
     cylinders: 6,
     idle: 850, renderRpm: 3700, seconds: 1.7, scatter: 0.07, pulse: 0.034, loadEdge: 0.09,
     firing: [[0, 1.04, 0], [1 / 6, 0.7, 0.0011], [2 / 6, 1, 0], [3 / 6, 0.74, 0.0011], [4 / 6, 1.02, 0], [5 / 6, 0.68, 0.0011]],
@@ -89,10 +92,12 @@ const PROFILES = {
   },
   v8: {
     name: 'v8',
-    // Deep and uneven: exhaust before intake, heavy shifts with a kick, a slow stuttering limiter, a low turbo.
+    // Deep and uneven: exhaust before intake, heavy shifts with a kick, a slow stuttering limiter, a low howling turbo with a
+    // big valve, "pschhh".
     coast: 0.72, bite: 5, answer: 0.055, honk: [[190, 1.6], [520, 2], 0.3], gulp: 0.14, valves: [2300, 0.045],
     shift: { cut: 0.15, blip: 0.65, kick: 0.4 }, limiter: { hz: 9, floor: 0.3 },
-    turbo: { up: 0.8, pitch: [1100, 6200], level: 0.065, rush: 0.1, tune: 0.8 },
+    turbo: { up: 0.75, pitch: [700, 3600], whistle: 0.04, hold: 0.6, tones: [1], whine: 0.08, rush: 0.22, air: [500, 1500],
+      valve: { take: 'turboDump', speed: 0.7, level: 1.5, dull: [7500, 900], length: 1.5, short: 0.6, howl: [950, 300, 1.1, 1.3] } },
     cylinders: 8,
     idle: 750, renderRpm: 3200, seconds: 1.7, scatter: 0.11, pulse: 0.038, loadEdge: 0.18,
     // Left bank at 0, 270, 450, 540 degrees, right bank at 90, 180, 360, 630.
@@ -122,15 +127,24 @@ const TICK_GAP = 0.15;
 /** Recorded pops: level; the engine steps back to `duck` for a full pop and comes back over `back` s; louder ones get a thump and an echo. */
 const POP = { level: 1.7, duck: 0.4, back: 0.06, thump: 0.45, echo: 0.3 };
 /**
- * Turbo flutter: closing the throttle under boost sends the pressure back through the compressor wheel, which chops it into beats.
- * `from` boost it needs; below it only a hiss. `gap` s between two of them.
+ * What a closing throttle does with the boost. Without a valve the pressure runs back through the compressor wheel, which chops it into
+ * beats: the flutter. `from` boost it needs; below it only a hiss. `gap` s between two of them. A blow-off valve lets it out in one breath,
+ * at any boost above `least`.
  */
-const FLUTTER = { from: 0.35, gap: 0.2, level: 1.15 };
+const FLUTTER = { from: 0.35, gap: 0.2, level: 1.15, least: 0.12 };
 /** Nitro layer: drive of the saturated copy, its level, the dry level while boosting, extra intake roar. */
 const SAT_DRIVE = 2.5;
 const BOOST = { sat: 0.35, dry: 0.75, intake: 0.6 };
-/** Turbo: spool-down lag in s; the rest is per engine (`turbo` in PROFILES). */
-const TURBO = { spoolDown: 0.35 };
+/**
+ * Turbo: spool-down lag in s. Per engine (`turbo` in PROFILES): `up` spool-up lag s.
+ * Whistle: `pitch` Hz at no and full spool, level, `tones` pitch factors (two turbos are a little apart), `hold` the share that is left once the
+ * wheel is up to speed. Whine: a steady, rougher tone at `TURBO.whine` of that pitch, and `rush`, the level of the air, around `air` Hz.
+ * Then `flutter`: `rate` beats per second at the start, more with boost, at the end, at the end of a shift; `beats` count, more with boost;
+ * `tune` pitch factor, `body` level of the chopped air, `takes` recorded beats that go with it, [name, speed, level, lowpass Hz]. Or `valve`: recorded `take` with `speed` and
+ * `level`, `dull` lowpass Hz start and end, `length` s on a lift and `short` at a shift, `howl` [Hz from, to, Q, level] of the air in the pipe.
+ * `stock`: share of all this that the car has without the part.
+ */
+const TURBO = { spoolDown: 0.35, whine: 0.5 };
 /** Cold-air intake against stock: induction level, pitch factor, filter Q (lower = brighter, wider). */
 const COLD_AIR = { level: 1.9, freq: 1.35, q: 0.6 };
 
@@ -275,17 +289,17 @@ export function createTakes(n, random = Math.random) {
 /**
  * The beats of one turbo flutter, "stu-tu-tu": they slow down, fade and sink, no two alike.
  * @param {number} boost 0..1
- * @param {{ shift?: boolean, random?: () => number }} [o] shift: the short one of a gear change
+ * @param {{ shift?: boolean, random?: () => number, style?: object }} [o] shift: the short one of a gear change; style: `turbo.flutter` of a profile
  * @returns {Array<{ at: number, length: number, level: number, freq: number }>} s, s to the next beat, 0..1, Hz
  */
-export function flutterPlan(boost, { shift = false, random = Math.random } = {}) {
+export function flutterPlan(boost, { shift = false, random = Math.random, style = PROFILES.six.turbo.flutter } = {}) {
   if (!(boost >= FLUTTER.from)) return [];
   const x = clamp01((boost - FLUTTER.from) / (1 - FLUTTER.from)), beats = [];
-  const n = Math.round(shift ? 3 + 2 * x * (0.7 + 0.3 * random()) : 8 + 5.4 * x + random() * 0.9);
-  const fast = 22.5 + 8 * x + random() * 1.5, tune = 0.92 + 0.16 * random();
+  const n = Math.round(shift ? 3 + 2 * x * (0.7 + 0.3 * random()) : style.beats[0] + style.beats[1] * x + random() * 0.9);
+  const [start, more, end, shiftEnd] = style.rate, fast = start + more * x + random() * 1.5, tune = 0.92 + 0.16 * random();
   for (let i = 0, at = 0; i < n; i++) {
     const k = i / (n - 1);
-    const length = 1 / lerp(fast, shift ? 20 : 14, k ** 0.8) * (1 + (random() - 0.5) * 0.08);
+    const length = 1 / lerp(fast, shift ? shiftEnd : end, k ** 0.8) * (1 + (random() - 0.5) * 0.08);
     // The first beat is the "s-tu", the loudest; every beat a little different.
     beats.push({ at, length, level: (0.55 + 0.45 * x) * (1 - 0.8 * k ** 0.9) * (0.88 + 0.24 * random()), freq: lerp(980, 520, k) * tune * (0.94 + 0.12 * random()) });
     at += length;
@@ -401,11 +415,12 @@ function cached(key, make) {
  * @param {AudioBuffer} noise shared white noise loop
  * @param {object} spec CarSpec
  * @param {{ [key: string]: AudioBuffer }} [samples] <four|six|v8><Idle|Low|Mid|High>, fourCoast, nitroEnd (hiss of the turbo), exhaustBang/exhaustCrack/
- *   exhaustCrackle, turboBeat, for the twin turbo twin<Mid|High|Bang|Crackle> and the six's Idle and Low; from loadSamples(); may also come later via setSamples(). Any may be missing.
+ *   exhaustCrackle, the takes named in `turbo` of the profile, for the twin turbo twin<Mid|High|Bang|Crackle> and the six's Idle and Low; from loadSamples(); may also come later via setSamples(). Any may be missing.
  * spec.parts (optional): { turbo?: boolean, intake?: 'stock' | 'cold-air' }, see setParts().
- * @param {{ intake?: AudioNode, valves?: AudioNode, spoolUp?: number, whine?: number }} [opts] intake: output of intake and turbo
- *   (default dest); valves: output of the valve gear (left out: not built). For the garage preview: spoolUp, turbo spool lag in s, shorter so a short rev blip already reaches the whine and the flutter; whine,
- *   a factor on the turbo whine level (default 1), so the part is heard in a showroom.
+ * @param {{ intake?: AudioNode, valves?: AudioNode, turbo?: AudioNode, spoolUp?: number, whine?: number }} [opts] intake: output of the intake
+ *   (default dest); turbo: output of the turbo (default: intake); valves: output of the valve gear (left out: not built). For the garage preview: spoolUp, a factor on the spool-up lag,
+ *   shorter so a rev in neutral already brings the turbo up; whine,
+ *   a factor on the whistle and whine level (default 1), so the part is heard in a showroom.
  * @returns {{ update(car, dt, at?), pop(intensity, when?, first?), setEcho(taps), setParts(parts), setSamples(samples), stop() }}
  */
 export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}) {
@@ -415,16 +430,19 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
   const sources = [], nodes = [];
 
   const gain = (v) => { const g = ac.createGain(); g.gain.value = v; nodes.push(g); return g; };
+  /** Moving filters work out their curve once per block (3 ms), not per sample: that halves the load of a voice. */
+  const slow = (f) => {
+    for (const param of [f.frequency, f.Q, f.gain, f.detune]) if (param?.automationRate) param.automationRate = 'k-rate';
+    return f;
+  };
   const filter = (type, freq, q, db = 0) => {
     const f = ac.createBiquadFilter();
     f.type = type;
     f.frequency.value = freq;
     f.Q.value = q;
     f.gain.value = db;
-    // Moving filters work out their curve once per block (3 ms), not per sample: that halves the load of a voice.
-    for (const param of [f.frequency, f.Q, f.gain, f.detune]) if (param?.automationRate) param.automationRate = 'k-rate';
     nodes.push(f);
-    return f;
+    return slow(f);
   };
   const shaper = (fn, n = 1025) => {
     const s = ac.createWaveShaper();
@@ -472,8 +490,10 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
   const power = gain(LOUD);  // the throttle as loudness, the gap of a shift, the limiter
   const duck = gain(1);      // steps back for a loud pop
   const fade = gain(0);      // start and stop
-  const air = gain(0);       // intake and turbo, with the same start and stop
+  const air = gain(0);       // intake, with the same start and stop
   air.connect(opts?.intake ?? dest);
+  const boostOut = gain(0);  // turbo, the same
+  boostOut.connect(opts?.turbo ?? opts?.intake ?? dest);
   const loadSrc = pulseLoop(true, loadGain);
   const coastSrc = pulseLoop(false, coastGain);
   loadGain.connect(jitter);
@@ -549,13 +569,13 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
   let parts = { turbo: false, intake: 'stock' };
   let blown = p.turbo.stock ?? 0;   // how much of the turbo sound is there: 1 with the part
   let turbo = null, spool = 0, intakeLevel = 1, intakeFreq = 1, lastThrottle = 0, closed = 1;
-  let fluttering = null, lastFlutter = -1; // running flutter { out, end }, time of the last one
-  const spoolUp = opts?.spoolUp > 0 ? opts.spoolUp : p.turbo.up;
-  const whineLevel = p.turbo.level * (opts?.whine > 0 ? opts.whine : 1);
+  let venting = null, lastVent = -1; // running flutter or valve { out, end, shift }, time of the last one
+  const spoolUp = p.turbo.up * (opts?.spoolUp > 0 ? opts.spoolUp : 1);
+  const toneLevel = opts?.whine > 0 ? opts.whine : 1;
   // Time of the update() being run: the audio clock, or a later time when update() is scheduled ahead.
   let clock = null;
   const now = () => clock ?? ac.currentTime;
-  for (const g of [fade, air]) g.gain.setTargetAtTime(1, ac.currentTime, 0.08);
+  for (const g of [fade, air, boostOut]) g.gain.setTargetAtTime(1, ac.currentTime, 0.08);
 
   function firePop(strength, when = 0, rate = 0.85 + Math.random() * 0.35) {
     if (stopped) return;
@@ -620,7 +640,7 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
   };
 
   /** One-shot through `fade`: a buffer (or looped noise) through a filter with an envelope. */
-  function shot({ buffer = noise, rate = 1, offset = 0, type = 'lowpass', freq = 2000, to = freq, q = 0.7, level = 0.3, attack = 0.005, length = 0.3, out: bus = fade }) {
+  function shot({ buffer = noise, rate = 1, offset = 0, type = 'lowpass', freq = 2000, to = freq, q = 0.7, level = 0.3, attack = 0.005, length = 0.3, out: bus = fade, done }) {
     if (stopped) return null;
     const t = now();
     const s = ac.createBufferSource();
@@ -639,26 +659,47 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
     s.connect(f).connect(env).connect(bus);
     s.start(t, offset);
     s.stop(t + length + 0.15);
-    s.onended = () => { s.disconnect(); f.disconnect(); env.disconnect(); };
+    s.onended = () => { s.disconnect(); f.disconnect(); env.disconnect(); done?.(); };
     return env;
   }
 
   /** Air let off: the nitro-end hiss pitched down and darker; synthesized if the recording is missing. */
   function hiss(strength) {
-    if (hissBuffer) shot({ buffer: hissBuffer, rate: 0.72, freq: 2600, to: 1500, q: 0.5, level: 0.8 * strength, attack: 0.004, length: hissBuffer.duration / 0.72 });
-    else shot({ offset: Math.random() * 2, type: 'bandpass', freq: 2400, to: 800, q: 1.1, level: 1.4 * strength, attack: 0.008, length: 0.4 });
+    if (hissBuffer) shot({ out: boostOut, buffer: hissBuffer, rate: 0.72, freq: 2600, to: 1500, q: 0.5, level: 0.8 * strength, attack: 0.004, length: hissBuffer.duration / 0.72 });
+    else shot({ out: boostOut, offset: Math.random() * 2, type: 'bandpass', freq: 2400, to: 800, q: 1.1, level: 1.4 * strength, attack: 0.008, length: 0.4 });
+  }
+
+  /** Lifting (or shifting) under boost: the pressure goes back through the wheel or out through the valve. */
+  function letGo(boost, shift) {
+    const t = now();
+    if (stopped || t - lastVent < FLUTTER.gap) return;
+    lastVent = t;
+    endVent(t);
+    if (p.turbo.valve) blowOff(boost, shift);
+    else flutter(boost, shift);
+  }
+
+  /** The blow-off valve: one breath of air that sinks and dies away. A recording, and the air howling in the pipe behind it. */
+  function blowOff(boost, shift) {
+    const v = p.turbo.valve, take = takes[v.take], t = now();
+    if (boost < FLUTTER.least) return;
+    const level = v.level * boost ** 1.2 * (shift ? 0.75 : 1), length = (shift ? v.short : v.length) * (0.75 + 0.25 * boost) * (0.94 + 0.12 * Math.random());
+    const tune = 0.95 + 0.1 * Math.random(), all = ac.createGain(), [from, to, q, howl] = v.howl;
+    all.connect(boostOut);
+    if (take) shot({ out: all, buffer: take.buffer, rate: v.speed * tune, freq: v.dull[0], to: v.dull[1], q: 0.5, level, attack: 0.003, length });
+    // Without the recording the noise does it alone.
+    shot({ out: all, offset: Math.random() * 2, type: 'bandpass', freq: from * tune, to: to * tune, q, level: level * howl * (take ? 1 : 1.8), attack: 0.006, length: length * 1.05,
+      done: () => all.disconnect() });
+    venting = { out: all, end: t + length, shift };
   }
 
   /**
-   * Lifting (or shifting) under boost: beats of chopped air. One noise through a low and a high band whose level is cut into
-   * beats, each sinking in pitch ("tu"), and on every beat a recorded wing beat, which is the same thing: air against a blade.
+   * No valve: beats of chopped air. One noise through a low and a high band whose level is cut into
+   * beats, each sinking in pitch ("tu"), and on every beat a recorded one.
    */
   function flutter(boost, shift) {
-    const t = now();
-    if (stopped || t - lastFlutter < FLUTTER.gap) return;
-    lastFlutter = t;
-    endFlutter(t);
-    const beats = flutterPlan(boost, { shift });
+    const t = now(), style = p.turbo.flutter;
+    const beats = flutterPlan(boost, { shift, style });
     if (!beats.length) {
       if (!shift) hiss(0.3 * boost / FLUTTER.from);
       return;
@@ -672,75 +713,81 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
     low.type = high.type = 'bandpass';
     low.Q.value = 1.5;
     high.Q.value = 0.8;
-    high.frequency.value = 3300;
-    lowLevel.gain.value = 2.6;
+    high.frequency.value = 3300 * Math.sqrt(style.tune);
+    lowLevel.gain.value = 2.6 * style.body;
     highLevel.gain.value = 0.3;
     chop.gain.value = 0;
     all.gain.value = FLUTTER.level;
     s.connect(low).connect(lowLevel).connect(chop);
     s.connect(high).connect(highLevel).connect(chop);
-    chop.connect(all).connect(fade);
-    const wings = takes.turboBeat;
+    chop.connect(all).connect(boostOut);
+    const own = style.takes.filter(([name]) => takes[name]);
     for (const b of beats) {
       const at = t + b.at;
       chop.gain.setTargetAtTime(b.level, at, 0.0022);
       chop.gain.setTargetAtTime(b.level * 0.07, at + 0.011, b.length * 0.17);
-      const freq = b.freq * p.turbo.tune;
+      const freq = b.freq * style.tune;
       low.frequency.setValueAtTime(freq * 1.35, at);
       low.frequency.setTargetAtTime(freq * 0.7, at + 0.004, b.length * 0.3);
-      if (wings) playTake(wings.buffer, wings.cuts[wings.next()], all, at, freq / 1250, b.level * 0.55, 3000);
+      for (const [name, speed, level, dull] of own) {
+        const rec = takes[name];
+        playTake(rec.buffer, rec.cuts[rec.next()], all, at, speed * b.freq / 750, b.level * level, dull);
+      }
     }
     chop.gain.setTargetAtTime(0, t + length, 0.02);
     s.start(t, Math.random() * 2);
     s.stop(t + length + 0.15);
     s.onended = () => { for (const n of [s, low, high, lowLevel, highLevel, chop, all]) n.disconnect(); };
-    fluttering = { out: all, end: t + length, shift };
+    venting = { out: all, end: t + length, shift };
   }
 
-  /** The throttle opens again: the wheel bites, the flutter stops within a few hundredths. */
-  function endFlutter(t) {
-    if (fluttering && fluttering.end > t) fluttering.out.gain.setTargetAtTime(0, t, 0.018);
-    fluttering = null;
+  /** The throttle opens again: the wheel bites, the valve shuts, it is over within a few hundredths. */
+  function endVent(t) {
+    if (venting && venting.end > t) venting.out.gain.setTargetAtTime(0, t, 0.018);
+    venting = null;
   }
 
   /** Turbo nodes exist only while the part is fitted, so a stock engine is untouched. */
   function fitTurbo(on) {
     if (on && !turbo) {
-      const level = ac.createGain(), sawLevel = ac.createGain(), sawTone = ac.createBiquadFilter();
-      level.gain.value = 0;
-      sawLevel.gain.value = 0.3;
-      sawTone.type = 'lowpass';
-      sawTone.frequency.value = 3000;
-      const sine = ac.createOscillator(), saw = ac.createOscillator();
+      const t = ac.currentTime, nodes = [], sources = [];
+      const add = (n) => { nodes.push(n); return n; };
+      const silent = () => { const n = add(ac.createGain()); n.gain.value = 0; n.connect(boostOut); return n; };
+      const whistle = silent(), whine = silent(), rushLevel = silent();
+      const tones = p.turbo.tones.map((factor) => {
+        const osc = ac.createOscillator();
+        osc.frequency.value = p.turbo.pitch[0] * factor;
+        osc.connect(whistle);
+        sources.push(osc);
+        return { osc, factor };
+      });
+      const saw = ac.createOscillator(), sawTone = slow(add(ac.createBiquadFilter()));
       saw.type = 'sawtooth';
-      sine.connect(level);
-      saw.connect(sawLevel).connect(sawTone).connect(level);
-      level.connect(air);
-      // The air the wheel moves: a wide rush under the whine.
-      const rush = ac.createBufferSource(), rushBand = ac.createBiquadFilter(), rushLevel = ac.createGain();
+      saw.frequency.value = p.turbo.pitch[0] * TURBO.whine;
+      sawTone.type = 'lowpass';
+      sawTone.frequency.value = p.turbo.pitch[0];
+      saw.connect(sawTone).connect(whine);
+      // The air the wheel moves: a wide rush under the tones.
+      const rush = ac.createBufferSource(), rushBand = slow(add(ac.createBiquadFilter()));
       rush.buffer = noise;
       rush.loop = true;
       rushBand.type = 'bandpass';
       rushBand.Q.value = 1.1;
-      rushLevel.gain.value = 0;
-      rush.connect(rushBand).connect(rushLevel).connect(air);
-      const t = ac.currentTime;
-      sine.start(t);
-      saw.start(t);
-      rush.start(t, 1.1);
-      turbo = { level, sawTone, sine, saw, rush, rushBand, rushLevel, nodes: [level, sawLevel, sawTone, rush, rushBand, rushLevel] };
+      rushBand.frequency.value = p.turbo.air[0];
+      rush.connect(rushBand).connect(rushLevel);
+      sources.push(saw, rush);
+      for (const src of sources) src === rush ? src.start(t, 1.1) : src.start(t);
+      turbo = { whistle, whine, rushLevel, tones, saw, sawTone, rushBand, sources, nodes };
     } else if (!on && turbo) {
       const old = turbo, t = ac.currentTime;
-      endFlutter(t);
+      endVent(t);
       turbo = null;
-      old.level.gain.cancelScheduledValues(t);
-      old.level.gain.setTargetAtTime(0, t, 0.03);
-      old.rushLevel.gain.cancelScheduledValues(t);
-      old.rushLevel.gain.setTargetAtTime(0, t, 0.03);
-      old.rush.stop(t + 0.2);
-      old.sine.stop(t + 0.2);
-      old.saw.stop(t + 0.2);
-      old.sine.onended = () => { old.sine.disconnect(); old.saw.disconnect(); for (const n of old.nodes) n.disconnect(); };
+      for (const g of [old.whistle, old.whine, old.rushLevel]) {
+        g.gain.cancelScheduledValues(t);
+        g.gain.setTargetAtTime(0, t, 0.03);
+      }
+      for (const src of old.sources) src.stop(t + 0.2);
+      old.sources[0].onended = () => { for (const n of [...old.sources, ...old.nodes]) n.disconnect(); };
       spool = 0;
     }
   }
@@ -749,8 +796,8 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
     /** Hand over the recordings once loaded; the engine keeps running. */
     setSamples(s) {
       if (s?.nitroEnd?.getChannelData) hissBuffer = s.nitroEnd;
-      for (const key of ['exhaustBang', 'exhaustCrack', 'exhaustCrackle', 'turboBeat', p.pop.bangs, p.pop.trains]) {
-        if (s?.[key]?.getChannelData && !takes[key]) takes[key] = { buffer: s[key], cuts: SAMPLES[key].cuts, next: createTakes(SAMPLES[key].cuts.length) };
+      for (const key of ['exhaustBang', 'exhaustCrack', 'exhaustCrackle', p.turbo.valve?.take, ...(p.turbo.flutter?.takes ?? []).map(([name]) => name), p.pop.bangs, p.pop.trains]) {
+        if (s?.[key]?.getChannelData && !takes[key]) takes[key] = { buffer: s[key], cuts: SAMPLES[key].cuts, next: createTakes(SAMPLES[key].cuts?.length ?? 1) };
       }
       const keys = recorded.coast ? [...recorded.keys, recorded.coast.key] : recorded.keys;
       const recs = keys.map((key) => s?.[key]);
@@ -903,21 +950,24 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
         synthMix.gain.setTargetAtTime(mix.synth, t, 0.03);
       }
 
-      // Turbo: spool lags behind load and rpm; whine pitch follows the spool; lifting and shifting under boost flutter.
+      // Turbo: the spool lags behind load and rpm, the pitch follows it. The whistle is loudest while the wheel speeds up, the whine and the rush
+      // stay as long as there is boost.
       if (turbo) {
-        const want = load * smoothstep(0.25, 0.85, rev);
+        const q = p.turbo, want = load * smoothstep(0.25, 0.85, rev), felt = 0.4 + 0.6 * blown;
         const lifted = throttle < 0.2 && lastThrottle >= 0.2;
-        if (lifted && spool > 0.1) { flutter(spool * (0.4 + 0.6 * blown), false); spool *= 0.5; }
-        else if (shifted && throttle > 0.5 && spool >= FLUTTER.from) { flutter(spool * (0.4 + 0.6 * blown), true); spool *= 0.8; }
-        else if (throttle > 0.4 && fluttering && !fluttering.shift) endFlutter(t);
+        if (lifted && spool > 0.1) { letGo(spool * felt, false); spool *= 0.5; }
+        else if (shifted && throttle > 0.5 && spool >= FLUTTER.from) { letGo(spool * felt, true); spool *= 0.8; }
+        else if (throttle > 0.4 && venting && !venting.shift) endVent(t);
+        const rising = clamp01((want - spool) * 3);
         spool += (want - spool) * (1 - Math.exp(-dt / (want > spool ? spoolUp : TURBO.spoolDown)));
-        const f = lerp(p.turbo.pitch[0], p.turbo.pitch[1], spool);
-        turbo.sine.frequency.setTargetAtTime(f, t, 0.03);
-        turbo.saw.frequency.setTargetAtTime(f, t, 0.03);
-        turbo.sawTone.frequency.setTargetAtTime(f * 1.6, t, 0.03);
-        turbo.level.gain.setTargetAtTime(blown * whineLevel * spool ** 1.5 * (0.3 + 0.7 * load), t, 0.04);
-        turbo.rushBand.frequency.setTargetAtTime(700 + 0.3 * f, t, 0.05);
-        turbo.rushLevel.gain.setTargetAtTime(blown * p.turbo.rush * (whineLevel / p.turbo.level) * spool ** 2 * (0.2 + 0.8 * load), t, 0.05);
+        const f = lerp(q.pitch[0], q.pitch[1], spool), pull = blown * toneLevel * (0.25 + 0.75 * load);
+        for (const { osc, factor } of turbo.tones) osc.frequency.setTargetAtTime(f * factor, t, 0.03);
+        turbo.saw.frequency.setTargetAtTime(f * TURBO.whine, t, 0.03);
+        turbo.sawTone.frequency.setTargetAtTime(f * TURBO.whine * 2.2, t, 0.03);
+        turbo.whistle.gain.setTargetAtTime(q.whistle * pull * spool ** 1.2 * (q.hold + (1 - q.hold) * rising), t, 0.05);
+        turbo.whine.gain.setTargetAtTime(q.whine * pull * spool ** 2, t, 0.05);
+        turbo.rushBand.frequency.setTargetAtTime(lerp(q.air[0], q.air[1], spool), t, 0.05);
+        turbo.rushLevel.gain.setTargetAtTime(q.rush * pull * spool ** 2, t, 0.05);
       }
       // A short gulp of air when the throttle snaps open; a cold-air intake lets much more of it out.
       closed = throttle < 0.25 ? 0 : closed + dt;
@@ -934,7 +984,7 @@ export function createEngineVoice(ac, dest, noise, spec, samples = {}, opts = {}
       fitTurbo(false);
       stopped = true;
       const t = ac.currentTime;
-      for (const g of [fade, air]) {
+      for (const g of [fade, air, boostOut]) {
         g.gain.cancelScheduledValues(t);
         g.gain.setTargetAtTime(0, t, 0.05);
       }

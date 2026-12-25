@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { CAR_SPECS } from '../js/physics/car.js';
-import { createAudio, whinePitch, CURB_STRIPE, squealSources, rainMix, ENVIRONMENTS, ECHOES } from '../js/audio/audio.js';
+import { createAudio, whinePitch, CURB_STRIPE, squealSources, rainMix, ENVIRONMENTS, ECHOES, PREVIEW } from '../js/audio/audio.js';
 import { createOthers } from '../js/audio/others.js';
 import { SAMPLES, loadSamples } from '../js/audio/samples.js';
 import { TestAudioContext, seeded, withRandom, diff, rms, peak, db, nanCount, onsets, levels, bandPower, peakFrequency } from './helpers/webaudio.mjs';
@@ -276,15 +276,15 @@ test('samples missing: every new sound still plays through its synth fallback', 
   assert.equal(nanCount(busy), 0);
 });
 
-test('recordings: all new files load, mono 44.1 kHz, under 1.3 MB together, and are used', async () => {
+test('recordings: all new files load, mono 44.1 kHz, under 1.5 MB together, and are used', async () => {
   const keys = ['nitroIgnite', 'nitroGas', 'nitroFlame', 'nitroBang', 'nitroEnd', 'handbrake', 'shifter', 'tireSqueal2', 'thud', 'fireRoar',
-    'exhaustBang', 'exhaustCrack', 'exhaustCrackle', 'turboBeat', 'tireSqueal3', 'tireChirp'];
+    'exhaustBang', 'exhaustCrack', 'exhaustCrackle', 'turboBeat', 'turboBeatBig', 'turboBeatSmall', 'turboPhew', 'turboDump', 'tireSqueal3', 'tireChirp'];
   let bytes = 0;
   for (const k of keys) {
     assert.ok(SAMPLES[k]?.url, k);
     bytes += statSync(new URL(`../${SAMPLES[k].url}`, import.meta.url)).size;
   }
-  assert.ok(bytes < 1.3 * 1024 * 1024, `${bytes} bytes`);
+  assert.ok(bytes < 1.5 * 1024 * 1024, `${bytes} bytes`);
   const samples = await realSamples();
   for (const k of keys) {
     assert.ok(samples[k], `${k} decoded`);
@@ -447,12 +447,12 @@ test('preview: stopPreview(), startEngine(), stopEngine() and suspend() silence 
 
 test('preview: never touches the race engine', () => {
   const car = () => makeCar({ rpm: 0.5, throttle: 0.5, gear: 0 });
-  const race = render({ car: car(), seconds: 3 }).out;
-  const both = render({ car: car(), seconds: 3, script: (t, c, a) => { if (Math.abs(t - 0.2) < FRAME / 2) a.preview(CAR_SPECS.brawlerV8, TURBO); } });
+  const race = render({ car: car(), seconds: 3.7 }).out;
+  const both = render({ car: car(), seconds: 3.7, script: (t, c, a) => { if (Math.abs(t - 0.2) < FRAME / 2) a.preview(CAR_SPECS.brawlerV8, TURBO); } });
   assert.ok(both.audio.debug.graph.engineIn, 'graph is there');
   const d = diff(both.out, race);
   assert.ok(db(rms(d, at(0.3), at(1))) > -50, 'the preview plays over a running engine');
-  assert.ok(db(rms(d, at(2.2), at(3))) < db(rms(race, at(2.2), at(3))) - 40, 'afterwards the race engine is as before');
+  assert.ok(db(rms(d, at(2.9), at(3.7))) < db(rms(race, at(2.9), at(3.7))) - 40, 'afterwards the race engine is as before');
   // The race engine keeps following update() after the preview.
   const louder = render({ car: car(), seconds: 3, script: (t, c, a) => {
     if (Math.abs(t - 0.2) < FRAME / 2) a.preview(SPEC, STOCK);
@@ -461,22 +461,28 @@ test('preview: never touches the race engine', () => {
   assert.ok(db(rms(louder, at(2.6), at(3))) > db(rms(race, at(2.6), at(3))) + 1, 'engine still driven by update()');
 });
 
-test('preview: turbo parts are heard (spool whine, blow-off); cold air differs too', () => {
-  const play = (parts) => previewRun(1.8, [[0, (a) => a.preview(SPEC, parts)]]).out;
+test('preview: turbo parts are heard (whistle, flutter) over a longer rev; cold air differs too', () => {
+  const play = (parts) => previewRun(2.7, [[0, (a) => a.preview(SPEC, parts)]]).out;
   const stock = play(STOCK), turbo = play(TURBO), cold = play({ turbo: false, intake: 'cold-air' });
-  const level = db(rms(stock, 0, at(1.2)));
-  const spool = db(rms(diff(turbo, stock), at(0.3), at(0.55)));
-  const blow = db(rms(diff(turbo, stock), at(0.55), at(0.8)));
-  assert.ok(spool > level - 25, `spool ${spool.toFixed(1)} dB against ${level.toFixed(1)} dB`);
-  assert.ok(blow > level - 12, `blow-off ${blow.toFixed(1)} dB against ${level.toFixed(1)} dB`);
-  // Before the lift the difference is the spool whine: a high tone in the turbo's pitch range.
-  const f = peakFrequency(diff(turbo, stock), SR, 1000, 12000, at(0.35), 8192);
-  assert.ok(f > 1500 && f < 8500, `whine at ${f.toFixed(0)} Hz`);
+  const level = db(rms(stock, 0, at(1.2))), { lift } = PREVIEW.turbo;
+  // While it pulls a tone stands out high above the engine's own; the lift comes with a burst.
+  const [tone, below] = bandPower(turbo, SR, [[7000, 11000], [11500, 15500]], at(lift - 0.25), 8192), [stockTone, stockBelow] = bandPower(stock, SR, [[7000, 11000], [11500, 15500]], at(0.35), 8192);
+  assert.ok(tone / below > 4 * stockTone / stockBelow, `whistle ${(tone / below).toFixed(1)} against ${(stockTone / stockBelow).toFixed(1)}`);
+  const blow = db(rms(turbo, at(lift + 0.01), at(lift + 0.2)));
+  assert.ok(blow > level - 6, `flutter ${blow.toFixed(1)} dB against ${level.toFixed(1)} dB`);
   assert.ok(db(rms(diff(cold, stock), 0, at(1.2))) > level - 30, 'cold-air intake is heard');
-  for (const o of [turbo, cold]) {
+  for (const [o, end] of [[turbo, PREVIEW.turbo.length + 0.4], [cold, 1.6]]) {
     assert.equal(nanCount(o), 0);
-    assert.ok(db(rms(o, at(1.6), at(1.8))) < -80, 'over within 1.6 s');
+    assert.ok(db(rms(o, at(end), at(end + 0.2))) < -80, `over within ${end} s`);
   }
+});
+
+test('turbo: the whistle stays clear in the cockpit, where the exhaust is dull', () => {
+  const pull = (view, turbo) => render({ engine: CAR_SPECS.raijinGt, view, seconds: 2, parts: { turbo, intake: 'stock' }, volume: 0.3, car: makeCar({ rpm: 0.7, throttle: 1 }) }).out;
+  const d = diff(pull('cockpit', true), pull('cockpit', false)), f = peakFrequency(d, SR, 2500, 12000, at(1.6), 8192);
+  const inBand = (x) => bandPower(x, SR, [[f * 0.94, f * 1.06]], at(1.6), 8192)[0];
+  assert.ok(inBand(d) > 2 * inBand(pull('cockpit', false)), `whistle at ${f.toFixed(0)} Hz`);
+  assert.ok(inBand(d) > 0.3 * inBand(diff(pull('outside', true), pull('outside', false))), 'nearly as loud as outside');
 });
 
 test('preview: does nothing before unlock()', () => {

@@ -63,8 +63,16 @@ export const SAMPLES = {
   twinBang: { url: 'audio/exhaust-twin-bang.wav', cuts: [[0, 0.13], [0.142, 0.12], [0.274, 0.18], [0.466, 0.13], [0.608, 0.16], [0.78, 0.1], [0.892, 0.18], [1.084, 0.12]] },
   /** Trains of the same two, two or three shots each. */
   twinCrackle: { url: 'audio/exhaust-twin-crackle.wav', cuts: [[0, 0.3], [0.312, 0.24], [0.564, 0.26], [0.836, 0.28]] },
-  /** Air chopped by single wing beats of a bird, high-passed. Played slower they are the beats of the turbo flutter. */
+  /** Air chopped by single wing beats of a bird, high-passed. Played slower they are the soft body of the Raijin's flutter. */
   turboBeat: { url: 'audio/turbo-beat.wav', cuts: [[0, 0.075], [0.087, 0.075], [0.174, 0.075], [0.261, 0.075], [0.348, 0.075], [0.435, 0.075]] },
+  /** Hard single beats out of a passing car, on top of the wing beats. */
+  turboBeatBig: { url: 'audio/turbo-beat-big.wav', cuts: [[0, 0.031], [0.043, 0.031], [0.086, 0.031], [0.129, 0.031], [0.1721, 0.031], [0.2151, 0.031], [0.2581, 0.031], [0.3011, 0.031]] },
+  /** Bright, thin beats of a turbo letting go, from another passing car: the Kaido's flutter. */
+  turboBeatSmall: { url: 'audio/turbo-beat-small.wav', cuts: [[0, 0.026], [0.038, 0.026], [0.0761, 0.026], [0.1141, 0.026], [0.1521, 0.026], [0.1901, 0.026], [0.2282, 0.026], [0.2662, 0.026]] },
+  /** Compressed air let out of a line, 0.33 s, even and bright: the Valkor's valve. */
+  turboPhew: { url: 'audio/turbo-phew.wav' },
+  /** Air brakes of a truck, 1.15 s, dying away: the Brawler's valve. */
+  turboDump: { url: 'audio/turbo-dump.wav' },
   /** Handbrake recorded inside a car: ratchet pull in [start s, length s], then a softer release click. */
   handbrake: { url: 'audio/handbrake.wav', pull: [0, 0.34], release: [0.36, 0.24] },
   /** Gear lever clunk recorded inside a car, 0.39 s, low (centroid about 250 Hz). */

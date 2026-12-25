@@ -144,7 +144,7 @@ test('valve gear: finite, zero mean, whole cycles, ticks that differ', () => {
 
 // ---- Offline renders of the voice (tests/helpers/webaudio.mjs stands in for OfflineAudioContext) ----
 import { createEngineVoice } from '../js/audio/engine.js';
-import { TestAudioContext, seeded, withRandom, diff, peak, db, nanCount, onsets, peakFrequency, levels } from './helpers/webaudio.mjs';
+import { TestAudioContext, seeded, withRandom, diff, peak, db, nanCount, onsets, peakFrequency, bandPower, levels } from './helpers/webaudio.mjs';
 
 const FRAME = 768 / SR; // six render blocks, about one 60 Hz frame
 const FOUR_SPEC = { id: 'kaido86', redline: 7600, powerKw: 125 };
@@ -406,9 +406,9 @@ test('flutter plan: 8-14 beats from about 30 down to 14 per second, falling; mor
   assert.notDeepEqual(many(1, false)[0], many(1, false)[1], 'never the same twice');
 });
 
-/** What the turbo adds to the engine: spool up at `throttle`, then `script`. */
-const turboOnly = (script, seconds, samples = {}) => {
-  const run = (turbo) => renderVoice({ script, seconds, samples, random: seeded(5), setup: (v) => v.setParts({ turbo }) });
+/** What the turbo adds to the engine: spool up at `throttle`, then `script`. The six has the long flutter. */
+const turboOnly = (script, seconds, samples = {}, spec = SIX_SPEC) => {
+  const run = (turbo) => renderVoice({ spec, script, seconds, samples, random: seeded(5), setup: (v) => v.setParts({ turbo }) });
   return diff(run(true), run(false));
 };
 /** Swing of the level, 14-34 Hz, against its mean: high for a flutter, low for a steady hiss. */
@@ -440,6 +440,35 @@ test('turbo: a gear change under boost gives a short flutter; opening the thrott
   assert.ok(part(d, 1.9, 2.1) < 0.35 * part(d, 1.51, 1.65), 'over soon');
   const lift = turboOnly(spoolThen(1, (t, c) => { c.throttle = 0; }), 2.4), back = turboOnly(spoolThen(1, (t, c) => { c.throttle = t < 1.65 ? 0 : 1; }), 2.4);
   assert.ok(part(back, 1.75, 1.9) < 0.5 * part(lift, 1.75, 1.9));
+});
+
+test('turbo: every car lets go in its own way: short bright beats, long ones, a short breath, a long deep one', async () => {
+  const samples = await loadSamples(new TestAudioContext({ sampleRate: SR }), async (url) => readFileSync(new URL(`../${url}`, import.meta.url)));
+  const lift = Object.fromEntries(['kaido86', 'raijinGt', 'valkor', 'brawlerV8'].map((id) => [id, turboOnly(spoolThen(1, (t, c) => { c.throttle = 0; }), 4, samples, CAR_SPECS[id])]));
+  const part = (x, a, b) => rms(x, Math.round(a * SR), Math.round(b * SR));
+  /** Seconds after the lift until it stays 20 dB under its loudest 50 ms. */
+  const lasts = (x) => { const e = []; for (let t = 1.5; t < 3.9; t += 0.05) e.push(part(x, t, t + 0.05)); const top = Math.max(...e); return 0.05 * (e.findLastIndex((v) => v > top / 10) + 1); };
+  /** Share of the sound above 2.5 kHz in the first 0.2 s. */
+  const bright = (x) => { const [all, high] = bandPower(x, SR, [[100, 16000], [2500, 16000]], Math.round(1.505 * SR), 8192); return high / all; };
+  const seen = Object.fromEntries(Object.entries(lift).map(([id, x]) => [id, { lasts: lasts(x), bright: bright(x), chop: chop(x, 1.54, 1.7) }]));
+  const { kaido86: k, raijinGt: r, valkor: v, brawlerV8: b } = seen, what = JSON.stringify(seen);
+  assert.ok(k.chop > 2 * Math.max(v.chop, b.chop) && r.chop > 2 * Math.max(v.chop, b.chop), `beats against one breath: ${what}`);
+  assert.ok(r.lasts > 1.5 * k.lasts && b.lasts > 1.5 * v.lasts, `long against short: ${what}`);
+  assert.ok(k.bright > 1.5 * r.bright && v.bright > 1.5 * b.bright, `bright against deep: ${what}`);
+  for (const [id, x] of Object.entries(lift)) {
+    assert.equal(nanCount(x), 0, id);
+    assert.ok(db(part(x, 3.7, 3.95)) < -65, `${id}: something hangs, ${db(part(x, 3.7, 3.95)).toFixed(0)} dB`);
+  }
+});
+
+test('turbo: the whistle has its own height per car, and the Valkor keeps a quiet turbo without the part', () => {
+  const height = (id) => peakFrequency(turboOnly((t, c) => { c.gear = 3; c.rpm = 0.85; c.throttle = 1; }, 2.4, {}, CAR_SPECS[id]), SR, 300, 14000, Math.round(1.9 * SR), 16384);
+  const hz = Object.fromEntries(['kaido86', 'valkor', 'raijinGt', 'brawlerV8'].map((id) => [id, height(id)])), what = JSON.stringify(hz);
+  assert.ok(new Set(Object.values(hz).map((f) => Math.round(Math.log2(f) * 6))).size === 4, `apart by a tone or more: ${what}`);
+  const valkor = (turbo) => renderVoice({ spec: TWIN_SPEC, random: seeded(5), seconds: 2.2, script: spoolThen(1, (t, c) => { c.throttle = 0; }), setup: turbo === null ? undefined : (v) => v.setParts({ turbo }) });
+  const stock = valkor(null), off = valkor(false), on = valkor(true);
+  assert.ok(stock.every((x, i) => x === off[i]), 'the stock turbo is there from the start');
+  assert.ok(db(rms(diff(on, stock), Math.round(1.51 * SR), Math.round(1.7 * SR))) > -40, 'the part is heard');
 });
 
 test('pops: recordings vary from pop to pop, a big one gets a thump and an echo, the engine makes room and comes back', async () => {

@@ -261,11 +261,13 @@ export function makeImpulse(kind, sampleRate, random?): [Float32Array, Float32Ar
 ```
 Everything is a safe no-op before `unlock()`.
 
-Engine voice (`js/audio/engine.js`, used by audio.js): `createEngineVoice(ac, dest, noise, spec /* .parts optional */, samples = {}, { intake?, valves? }) -> { update(car, dt), stop(), setSamples(samples), pop(intensity), setParts(parts) }`.
+Engine voice (`js/audio/engine.js`, used by audio.js): `createEngineVoice(ac, dest, noise, spec /* .parts optional */, samples = {}, { intake?, turbo?, valves? }) -> { update(car, dt), stop(), setSamples(samples), pop(intensity), setParts(parts) }`.
 It no longer schedules lift-off pops itself: they come from `js/car/backfire.js` through `audio.pop`. Shifts and the limiter only tick quietly.
-While `car.boosting` the engine is 2-3 dB louder and rougher. Turbo (spool whine, blow-off, flutter on a lift and at an upshift) and cold-air intake are built only when fitted.
-Three outputs: exhaust into `dest`, intake (honk, roar, turbo) into `intake` (default `dest`), valve gear into `valves` (not built without it; other cars and
-the garage preview leave it out). audio.js balances them per view: the exhaust is dull in the cockpit, the intake steps forward.
+While `car.boosting` the engine is 2-3 dB louder and rougher. Turbo and cold-air intake are built only when fitted.
+Turbo, per car in `PROFILES.<name>.turbo` (fields at `TURBO` in the file): whistle (loudest while it spools up), whine and rush (steady under boost), and what a lift or an upshift does:
+`flutter` (Kaido short and bright, Raijin long "stu-tu-tu") or `valve`, a blow-off valve (Valkor "phew", Brawler long and deep). `flutterPlan(boost, { shift, style })` gives the beats.
+Four outputs: exhaust into `dest`, intake (honk, roar) into `intake` (default `dest`), turbo into `turbo` (default `intake`), valve gear into `valves` (not built without it; other cars and
+the garage preview leave it out). audio.js balances them per view: the exhaust is dull in the cockpit, the intake steps forward, the turbo keeps its highs.
 The throttle is heard as level (`coast`), brightness (`bite`, a high shelf over synth and recordings) and intake. All numbers that make a car
 itself are in `PROFILES`: `coast`, `bite`, `answer`, `honk`, `gulp`, `valves`, `shift { cut, blip, kick }`, `limiter { hz, floor }`, `turbo`.
 Optional: `grind` [level, dry level] (a hoarse, saturated exhaust under load), `turbo.stock` (share of the turbo sound without the part),
@@ -278,7 +280,7 @@ An entry with `loop: [start, end]` (seconds) is already seamless between these p
 
 Recordings (`js/audio/samples.js`, files in `audio/`, credits in `audio/CREDITS.md`):
 `loadSamples(ac)` fetches and decodes `SAMPLES` (four per engine as above, `fourCoast`, `tireSqueal`, `tireSqueal2`, `tireSqueal3`, `tireChirp`, `nitroIgnite`, `nitroGas`, `nitroFlame`, `nitroBang`, `nitroEnd`,
-`handbrake`, `shifter`, `thud`, `fireRoar`, `exhaustBang`, `exhaustCrack`, `exhaustCrackle`, `turboBeat`, `twinMid`, `twinHigh`, `twinBang`, `twinCrackle`, `rainLight`, `rainHeavy`, `thunder`, `splash1`-`splash3`) once after unlock; a file
+`handbrake`, `shifter`, `thud`, `fireRoar`, `exhaustBang`, `exhaustCrack`, `exhaustCrackle`, `turboBeat`, `turboBeatBig`, `turboBeatSmall`, `turboPhew`, `turboDump`, `twinMid`, `twinHigh`, `twinBang`, `twinCrackle`, `rainLight`, `rainHeavy`, `thunder`, `splash1`-`splash3`) once after unlock; a file
 that fails to load is just missing and the synthesized sound plays alone. The engine gets them through
 `createEngineVoice(ac, dest, noise, spec, samples)` and, when loading finishes later, `voice.setSamples(samples)`.
 

@@ -223,22 +223,25 @@ export function makeImpulse(kind, sampleRate, random = seededRandom(7)) {
 /**
  * Garage preview: one rev blip of `length` s, its level against the race engine (about -4.5 dB, it is a menu),
  * scheduled in steps of `step` s; `release` is the fade at its end, `cut` the fade of stopPreview() (gone
- * in 50 ms); `spoolUp` (faster turbo spool lag) and `whine` (+6 dB turbo whine) make the turbo heard in a
- * short blip; `top` is the highest rpm (share of the redline), reached at `peak` s and held until `lift` s.
+ * in 50 ms); `spoolUp` (factor on the turbo's spool-up lag) and `whine` (+6 dB whistle and whine) make the turbo heard in
+ * a short rev; `top` is the highest rpm (share of the redline), reached at `peak` s and held until `lift` s.
+ * `turbo`: the same with the turbo fitted, a longer pull so it can be told by its spool-up, and time for the flutter or the valve.
  */
 export const PREVIEW = Object.freeze({
   length: 1.2, level: 0.5, step: 1 / 60, fadeAt: 1.1, release: 0.04, cut: 0.006,
-  spoolUp: 0.1, whine: 2, top: 0.72, press: 0.08, peak: 0.38, lift: 0.55,
+  spoolUp: 0.3, whine: 2, top: 0.72, press: 0.08, peak: 0.38, lift: 0.55,
+  turbo: Object.freeze({ length: 2.1, fadeAt: 1.95, top: 0.8, peak: 0.75, lift: 0.95 }),
 });
 
 /**
  * The scripted rev of the preview at `t` s: blip from idle to about 70 % and back.
  * @param {number} t
  * @param {number} idle01 idle as a share of the redline
+ * @param {boolean} [turbo] the turbo part is fitted
  * @returns {{ rpm: number, throttle: number }} rpm as 0..1 of the redline, like CarState.rpm
  */
-export function previewRev(t, idle01) {
-  const { top, press, peak, lift } = PREVIEW;
+export function previewRev(t, idle01, turbo = false) {
+  const { top, press, peak, lift } = turbo ? { ...PREVIEW, ...PREVIEW.turbo } : PREVIEW;
   if (t < press) return { rpm: idle01, throttle: 0 };
   if (t < lift) {
     const x = clamp01((t - press) / (peak - press));
@@ -380,8 +383,11 @@ export function createAudio(opts = {}) {
     g.view.engineLp = filter('lowpass', open, -3, g.view.engineLp2);
     g.engineIn = g.view.engineLp;                  // the exhaust of the engine voice plays into this
     // Intake, turbo and valve gear sit in front of the driver: they stay clear in the cockpit, where the exhaust is dull.
+    // The turbo keeps the most highs, or its whistle would be gone.
     g.view.intake = gain(1, loops);
     g.view.intakeLp = filter('lowpass', open, -3, g.view.intake);
+    g.view.turbo = gain(1, loops);
+    g.view.turboLp = filter('lowpass', open, -3, g.view.turbo);
     g.view.valves = gain(1, loops);
     g.view.tires = gain(1, loops);
     g.view.tiresLp = filter('lowpass', open, -3, g.view.tires);
@@ -460,6 +466,8 @@ export function createAudio(opts = {}) {
       [g.view.engine.gain, c ? 0.85 : 1],
       [g.view.intake.gain, c ? 1.6 : 0.7],
       [g.view.intakeLp.frequency, c ? 2000 : g.open, true],
+      [g.view.turbo.gain, c ? 1.2 : 1],
+      [g.view.turboLp.frequency, c ? 5200 : g.open, true],
       [g.view.valves.gain, c ? 0.3 : 0.25],
       [g.view.tires.gain, c ? 0.5 : 1],       // -6 dB
       [g.view.tiresLp.frequency, c ? 2600 : g.open, true],
@@ -622,7 +630,7 @@ export function createAudio(opts = {}) {
 
   function ensureEngine() {
     if (wantedSpec && !engine && running()) {
-      engine = createEngineVoice(ac, g.engineIn, g.noise, wantedSpec, samples, { intake: g.view.intakeLp, valves: g.view.valves });
+      engine = createEngineVoice(ac, g.engineIn, g.noise, wantedSpec, samples, { intake: g.view.intakeLp, turbo: g.view.turboLp, valves: g.view.valves });
       g.view.boom.frequency.value = cabin().boom;
       engine.setParts?.(parts);
       applyEcho();
@@ -661,24 +669,24 @@ export function createAudio(opts = {}) {
   /** One scripted rev blip through its own engine voice; replaces a running preview. */
   function startPreview(spec, want) {
     stopPreview();
-    const t0 = ac.currentTime;
+    const t0 = ac.currentTime, turbo = !!want?.turbo, { length, fadeAt } = turbo ? PREVIEW.turbo : PREVIEW;
     const bus = gain(0, g.master);
     bus.gain.setValueAtTime(PREVIEW.level, t0);
-    bus.gain.setTargetAtTime(0, t0 + PREVIEW.fadeAt, PREVIEW.release);
+    bus.gain.setTargetAtTime(0, t0 + fadeAt, PREVIEW.release);
     const voice = createEngineVoice(ac, bus, g.noise, spec, samples, { spoolUp: PREVIEW.spoolUp, whine: PREVIEW.whine });
-    voice.setParts({ turbo: !!want?.turbo, intake: want?.intake === 'cold-air' ? 'cold-air' : 'stock' });
+    voice.setParts({ turbo, intake: want?.intake === 'cold-air' ? 'cold-air' : 'stock' });
     // Engine state the voice reads; gear stays put (neutral), so no shift cut.
     const idle01 = engineProfile(spec).idle / (spec?.redline || 7000);
     const car = { rpm: idle01, throttle: 0, gear: 0, boosting: 0 };
-    for (let k = 0, t = 0; t <= PREVIEW.length + 1e-9; k++, t = k * PREVIEW.step) {
-      Object.assign(car, previewRev(t, idle01));
+    for (let k = 0, t = 0; t <= length + 1e-9; k++, t = k * PREVIEW.step) {
+      Object.assign(car, previewRev(t, idle01, turbo));
       voice.update(car, PREVIEW.step, t0 + t);
     }
-    const p = { voice, bus, end: t0 + PREVIEW.length, timer: 0 };
+    const p = { voice, bus, end: t0 + length, timer: 0 };
     preview = p;
     previewVoices.add(p);
     if (ac !== opts.context) {
-      p.timer = setTimeout(() => { if (preview === p) preview = null; dropPreview(p); }, (PREVIEW.length + 0.4) * 1000);
+      p.timer = setTimeout(() => { if (preview === p) preview = null; dropPreview(p); }, (length + 0.4) * 1000);
     }
   }
 
@@ -1225,7 +1233,7 @@ export function createAudio(opts = {}) {
     },
 
     /**
-     * Garage preview: one rev blip idle -> about 70 % -> idle in about 1.2 s, through its own engine voice
+     * Garage preview: one rev blip idle -> about 70 % -> idle in about 1.2 s (2.1 s with a turbo), through its own engine voice
      * at a menu level, with the given parts ({ turbo, intake }, as audioParts(build)). Replaces a running
      * preview; never touches the race engine. Does nothing before unlock() or while suspended.
      */
