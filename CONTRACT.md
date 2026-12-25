@@ -249,6 +249,7 @@ export function createAudio(opts?: { context?: BaseAudioContext /* offline tests
   update(car, dt),                  // engine, tires, wind, boost from CarState
   sfx(name: 'wall'|'contact'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click', intensity = 1),
   setVolume(v 0..1), suspend(), resume(),
+  playMusic('menu'), stopMusic(), setMusicVolume(v 0..1), hushMusic(hidden), // js/audio/music.js: intro once, then the loop; remembered before unlock()
   setEnvironment(kind: 'open'|'forest'|'rock'|'stands'),  // reverb surroundings; unknown -> 'open'; remembered before unlock()
   pop(intensity 0..1),              // one exhaust pop (from js/car/backfire.js); no-op before unlock or without an engine
   nitro(moment: 'start'|'resume'|'end'|'empty'),          // nitro sounds (from js/fx/nitro.js); the burn loop follows car.boosting
@@ -733,6 +734,7 @@ showroom.focus(part)   // 'overview' | 'paint' | 'wheel' | 'suspension' | 'engin
 showroom.focused       // the current part
 view.lookSpeed() -> 0.2..3, view.onLookSpeed(v)   // Settings "Look around sensitivity", 20-300 % in 10 % steps; save.get().lookSpeed, default 1
 save.get().volume      // 0..1, default 0.8; main.js applies it with audio.setVolume
+view.music() -> 0..1, view.onMusic(v)             // Settings "Music", 0 = off; save.get().music, default 0.7; applied with audio.setMusicVolume
 save.get().hudMap, .hudGauge  // 0.8..1.5, default 1; main.js sets the CSS variables --hud-map / --hud-gauge on <html>
 ```
 

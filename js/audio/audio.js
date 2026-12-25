@@ -9,6 +9,7 @@ import { createEngineVoice, createTakes, engineProfile } from './engine.js';
 import { loadSamples, SAMPLES } from './samples.js';
 import { createOthers } from './others.js';
 import { createNature } from './nature.js';
+import { createMusic } from './music.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clamp01 = (v) => clamp(Number.isFinite(v) ? v : 0, 0, 1);
@@ -280,6 +281,8 @@ export function createAudio(opts = {}) {
   let others = null;     // voices of the other cars in a room, built on first use
   let nature = null;     // waterfall, creek and birds, built on first use
   let surroundings = null; // setNature(), remembered before unlock()
+  let music = null;      // js/audio/music.js, built on unlock()
+  const tune = { song: null, volume: 0.7, hushed: false }; // remembered before unlock()
   const weather = { rain: 0, wet: false }; // setWeather(), remembered before unlock()
   let rainVoice = null;  // { out, srcs, recorded, light, heavy } while rain plays
   const splashes = [];   // the last few splash recordings played
@@ -1213,6 +1216,12 @@ export function createAudio(opts = {}) {
     unlock() {
       if (!ac && !build()) return;
       loadOnce();
+      if (!music) {
+        music = createMusic(ac, g.master, opts.music);
+        music.hush(tune.hushed);
+        music.setVolume(tune.volume);
+        if (tune.song) music.play(tune.song);
+      }
       applyWeather();
       audio.resume();
     },
@@ -1239,7 +1248,7 @@ export function createAudio(opts = {}) {
      */
     get debug() {
       const previewing = !!preview && ac.currentTime < preview.end;
-      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0, recorded: !!rainVoice?.recorded, splashes: [...splashes] }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, nature: nature?.debug ?? null, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
+      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0, recorded: !!rainVoice?.recorded, splashes: [...splashes] }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, nature: nature?.debug ?? null, music: music?.playing ?? null, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
     },
 
     /**
@@ -1425,6 +1434,30 @@ export function createAudio(opts = {}) {
       if (!running()) return;
       counts.splash++;
       playSplash(clamp01(power));
+    },
+
+    /** Song of js/audio/music.js from its intro; goes on if it already plays. Remembered if called before unlock(). */
+    playMusic(song) {
+      tune.song = song;
+      music?.play(song);
+    },
+
+    /** Fade the music out. */
+    stopMusic() {
+      tune.song = null;
+      music?.stop();
+    },
+
+    /** Music volume 0..1 under the master volume; 0 is off. */
+    setMusicVolume(v) {
+      tune.volume = clamp01(v);
+      music?.setVolume(tune.volume);
+    },
+
+    /** Music silent while the tab is hidden. */
+    hushMusic(on) {
+      tune.hushed = !!on;
+      music?.hush(tune.hushed);
     },
 
     /** Master volume 0..1. */

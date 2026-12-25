@@ -195,6 +195,7 @@ function outlineSvg(track) {
  *   stats(carId, build), recordClass(build), focus?(part) } for the garage screen (no garage without it),
  *   view.lookSpeed() -> 0.2..3 and view.onLookSpeed(v) for the Look around sensitivity row (hidden without onLookSpeed);
  *   view.volume() -> 0..1 and view.onVolume(v) for the Volume row (hidden without onVolume);
+ *   view.music() -> 0..1 and view.onMusic(v) for the Music row (0 = off, hidden without onMusic);
  *   view.ghost() -> boolean and view.onGhost(on) for the Ghost toggle (hidden without onGhost);
  *   view.hud() -> { map, gauge } (0.8..1.5) and view.onHud({ map?, gauge? }) for the HUD size rows (hidden without onHud);
  *   online = { name() -> string, setName(n), create({ name, trackId }) -> Promise<{ code, link }>,
@@ -654,6 +655,23 @@ export function createMenu(root, o) {
     view.onVolume?.(Number(volumeInput.value) / 100);
   }
   volumeInput._lr = (dir) => { const was = volumeInput.value; volumeInput.stepUp(dir); if (volumeInput.value !== was) changeVolume(); };
+  // Music, 0..100 % in steps of 5 (view.music() / view.onMusic(v)); 0 is off. Hidden without onMusic.
+  const musicNow = () => Math.round(Math.min(1, Math.max(0, Number(view.music?.() ?? 0.7))) * 20) * 5;
+  const musicText = () => (Number(musicInput.value) === 0 ? 'Off' : `${musicInput.value} %`);
+  const musicInput = h('input.range.music-range', {
+    type: 'range', min: 0, max: 100, step: 5, value: musicNow(),
+    'aria-label': 'Music volume in percent', on: { input: () => changeMusic() },
+  });
+  const musicValue = h('output.volume-value', null, musicText());
+  function changeMusic() {
+    musicValue.textContent = musicText();
+    fillRange(musicInput);
+    view.onMusic?.(Number(musicInput.value) / 100);
+  }
+  musicInput._lr = (dir) => { const was = musicInput.value; musicInput.stepUp(dir); if (musicInput.value !== was) changeMusic(); };
+  const musicSetting = h('div.setting.setting-music', { hidden: !view.onMusic },
+    h('div.setting-head', null, h('span.setting-label', null, 'Music'), musicValue),
+    musicInput);
   // Sensitivity of looking around, 20..300 % in steps of 10 (view.lookSpeed() / view.onLookSpeed(v)); hidden without onLookSpeed.
   const lookNow = () => Math.round(Math.min(3, Math.max(0.2, Number(view.lookSpeed?.() ?? 1))) * 10) * 10;
   const lookValue = h('output.volume-value', null, `${lookNow()} %`);
@@ -706,7 +724,7 @@ export function createMenu(root, o) {
   const volumeSetting = h('div.setting.setting-volume', { hidden: !view.onVolume },
     h('div.setting-head', null, h('span.setting-label', null, 'Volume'), volumeValue),
     volumeInput,
-    h('p.setting-note', null, 'Master volume for engine, effects and menus.'));
+    h('p.setting-note', null, 'Master volume for engine, effects, menus and music.'));
   const settingsEl = h('section.screen.screen-panel.screen-settings', { 'aria-label': 'Settings' },
     heading(null, 'Settings'),
     h('div.side-panel.panel', null,
@@ -721,6 +739,7 @@ export function createMenu(root, o) {
         h('p.setting-note', null, 'Effects change at once. Shadows, reflections and roadside detail change at the next start.')),
       blurSetting,
       volumeSetting,
+      musicSetting,
       ghostSetting,
       mapSize.el,
       gaugeSize.el));
@@ -981,12 +1000,13 @@ export function createMenu(root, o) {
     },
     settings: {
       el: settingsEl,
-      rows: () => [[fovInput], ...(view.onLookSpeed ? [[lookInput]] : []), graphicsToggle.buttons, ...(view.onMotionBlur ? [blurToggle.buttons] : []), [volumeInput], ...(view.onGhost ? [ghostToggle.buttons] : []), [mapSize.input], [gaugeSize.input]],
+      rows: () => [[fovInput], ...(view.onLookSpeed ? [[lookInput]] : []), graphicsToggle.buttons, ...(view.onMotionBlur ? [blurToggle.buttons] : []), [volumeInput], ...(view.onMusic ? [[musicInput]] : []), ...(view.onGhost ? [ghostToggle.buttons] : []), [mapSize.input], [gaugeSize.input]],
       first: () => fovInput,
       enter: () => {
         fovInput.value = fovNow(); fovValue.textContent = `${fovInput.value}°`; fillRange(fovInput);
         lookInput.value = lookNow(); lookValue.textContent = `${lookInput.value} %`; fillRange(lookInput);
         volumeInput.value = volumeNow(); volumeValue.textContent = `${volumeInput.value} %`; fillRange(volumeInput);
+        musicInput.value = musicNow(); musicValue.textContent = musicText(); fillRange(musicInput);
         mapSize.refresh(); gaugeSize.refresh();
         graphicsToggle.refresh();
         ghostToggle.refresh();

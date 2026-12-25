@@ -33,7 +33,7 @@ const layoutOf = (trackId) => TRACK_LAYOUTS[trackId] ?? 1;
 /** Record classes (js/car/build.js recordClass): a tuned time never replaces a stock one. */
 export const RECORD_CLASSES = Object.freeze(['stock', 'tuned']);
 
-const DEFAULTS = Object.freeze({ trackId: TRACK_DEFS[0].id, carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, gpuHint: true, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, nick: '' });
+const DEFAULTS = Object.freeze({ trackId: TRACK_DEFS[0].id, carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, music: 0.7, gpuHint: true, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, nick: '' });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
@@ -55,6 +55,7 @@ const VALID = {
   lookSpeed: (v) => typeof v === 'number' && Number.isFinite(v) && v >= LOOK_SPEED.min && v <= LOOK_SPEED.max,
   graphics: (v) => SAVE_GRAPHICS.includes(v),
   volume: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
+  music: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1, // 0 = off
   hudMap: (v) => hudScale(v),
   hudGauge: (v) => hudScale(v),
   ghost: (v) => typeof v === 'boolean',
@@ -68,7 +69,7 @@ const VALID = {
 function merge(into, patch) {
   if (!isObject(patch)) return into;
   for (const key of Object.keys(VALID)) {
-    if (key in patch && VALID[key](patch[key])) into[key] = key === 'fov' ? Math.round(patch[key]) : key === 'volume' || key === 'lookSpeed' || key === 'hudMap' || key === 'hudGauge' ? Math.round(patch[key] * 100) / 100 : patch[key];
+    if (key in patch && VALID[key](patch[key])) into[key] = key === 'fov' ? Math.round(patch[key]) : key === 'volume' || key === 'music' || key === 'lookSpeed' || key === 'hudMap' || key === 'hudGauge' ? Math.round(patch[key] * 100) / 100 : patch[key];
   }
   return into;
 }

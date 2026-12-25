@@ -5,6 +5,8 @@ The recordings in this folder come from OpenGameArt and Freesound and are used u
 [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) or
 [CC0](https://creativecommons.org/publicdomain/zero/1.0/) as listed.
 
+The music (`music-menu.mp3`) was composed for DRIFTLINE by its author.
+
 All other sounds in DRIFTLINE are synthesized in code. Every recording has a synthesized stand-in that
 plays if the file fails to load.
 

@@ -114,6 +114,7 @@ const input = createInput(window);
 input.lookSpeed = saved.lookSpeed;
 const audio = createAudio();
 audio.setVolume(save.get().volume);
+audio.setMusicVolume(save.get().music);
 /** Map and gauge size from the save, as CSS variables the HUD reads (css/hud.css). */
 function applyHudScale() {
   const { hudMap, hudGauge } = save.get(), st = document.documentElement.style;
@@ -233,7 +234,7 @@ function loadTrack(id, force = false) {
   mirrors = createMirrors(renderer, tierSettings(worldTier).mirror);
   if (game.view) showMirrors(game.view.group, game.viewMode === 'cockpit' ? mirrors : null);
   weatherSound();
-  if (look.lightning) storm = createStorm({ onFlash: (p) => world?.flash(p), onThunder: (p, delay) => audio.thunder?.(p, delay) });
+  if (look.lightning) storm = createStorm({ onFlash: (p) => world?.flash(p), onThunder: (p, delay) => { if (raceHeard()) audio.thunder?.(p, delay); } });
   shareShadowDepth(scene);
   post?.setGrade(world.look.grade);
   post?.setSun(world.look.sunDir, world.look.sky.disc);
@@ -885,9 +886,11 @@ async function connectOrFail(code) {
 }
 
 // --- menu flow ----------------------------------------------------------------------------------
-/** Rain bed of the loaded world; the garage turntable is indoors, so silent there. */
+/** Only a race is heard; the drive behind the menus is silent, there the music plays. */
+function raceHeard() { return game.state === 'run' || game.state === 'paused' || game.state === 'result'; }
+/** Rain bed of the loaded world. */
 function weatherSound() {
-  const look = game.state === 'showroom' ? null : world?.look;
+  const look = raceHeard() ? world?.look : null;
   audio.setWeather({ rain: look?.rain ?? 0, wet: (look?.wet ?? 0) > 0 });
 }
 
@@ -899,6 +902,7 @@ function enterAttract() {
   hud.setVisible(false);
   audio.stopEngine();
   audio.resume();              // menu clicks after a pause
+  audio.playMusic('menu');
   weatherSound();
   if (from === 'showroom' && game.attractReady) return; // the drive just went on hold behind the turntable
   setupCar({});
@@ -941,11 +945,13 @@ function toRun() {
   input.release();             // buttons used in the menu must not act in the game
   audio.unlock();
   audio.resume();
+  audio.stopMusic();
   hud.setVisible(true);
   game.acc = 0;
   game.shift = 0;
   poseBeforeStep();
   game.state = 'run';
+  weatherSound();
 }
 
 const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -1020,6 +1026,9 @@ const menu = createMenu(ui, {
     /** Master volume 0..1, saved. */
     volume: () => save.get().volume,
     onVolume(v) { save.set({ volume: v }); audio.setVolume(save.get().volume); },
+    /** Music volume 0..1 (0 = off), saved. */
+    music: () => save.get().music,
+    onMusic(v) { save.set({ music: v }); audio.setMusicVolume(save.get().music); },
     /** HUD map and gauge size, 0.8..1.5 each, saved. */
     hud: () => ({ map: save.get().hudMap, gauge: save.get().hudGauge }),
     onHud(patch) {
@@ -1335,7 +1344,7 @@ const unlockAudio = () => { audio.unlock(); window.removeEventListener('pointerd
 window.addEventListener('pointerdown', unlockAudio, true);
 window.addEventListener('keydown', unlockAudio, true);
 
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); audio.hushMusic(document.hidden); });
 window.addEventListener('blur', pause);
 
 let last = performance.now();
