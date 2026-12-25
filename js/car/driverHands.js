@@ -4,14 +4,18 @@
 //
 // A closed hand cannot leave a rim: the fingers open first (steeringHands.js), and half open they only let it go straight off the
 // back of the hand, that is outward. So every way starts and ends like that and only then turns to where it leads; clear of the
-// rim the fingers straighten. In the air the wrist leads: the hand trails behind its own speed and has caught up when it arrives.
+// rim the fingers straighten, but not in a regrip: straight they would reach into the dash. In the air the wrist leads: the hand trails behind its own speed and has caught up when it arrives.
 import * as THREE from 'three';
 import { createArm } from './arm.js';
 import { LEVER_AT } from './steeringHands.js';
 
 const RIM = 0.17;            // m, rim radius (to the tube centre)
-/** A regrip: m off the rim outward, then toward the driver, and rad the hand tips up. TIGHT: beside the handbrake it slides along the rim. */
-const OFF = { out: 0.028, back: 0.02, tip: 0 }, TIGHT = { out: 0.005, back: 0.0065, tip: 0.22 };
+/** A regrip: m off the rim outward, then toward the driver, and rad the hand tips up. tight: beside the handbrake it slides along the rim. */
+const HAND = { off: { out: 0.033, back: 0, tip: 0 }, tight: { out: 0.004, back: 0, tip: 0.26 } };
+const FIST = { off: { out: 0.028, back: 0.02, tip: 0 }, tight: { out: 0.005, back: 0.0065, tip: 0.22 } }; // one that never opens, as seen from outside
+/** m a hand that steers comes toward the driver while its fingers open: half open they reach 1 cm farther forward, and the dash is that close. */
+const BACK = { left: 0.0115, right: 0.007 }, BACK_FROM = 0.3; // `open` from which on it does: a hand that is still closed has no room for it
+const YIELD_RATE = 60;       // 1/s, how fast a hand that sets out for a lever gives that up
 const GRIP_SHIFT = 0.2;      // rad, hands sit this much above their grip angle: just over the spokes at 9 and 3
 /** rad a hand is at least tipped toward the driver. With less, the heel of a low hand lies in the rim; the right wrist has to pass the handbrake, too. */
 const LEAST_TIP = { left: 0.13, right: 0.5 };
@@ -48,10 +52,11 @@ export const pullOf = (lever) => Math.max(0, (lever - LEVER_AT) / (1 - LEVER_AT)
  * @param {object} o { seat, carId, light, shade, mount, brake, brakeGrip, stick, button, makeArm, shoulders }: measurements of buildModel, cabinLight,
  *   the groups of steering wheel and handbrake lever, the middle of its grip (its space), the gear lever { knob, pivot, pose }
  *   (js/car/cockpitGt.js) and the face of the left nitro button in the space of the turning wheel. For another figure than the arms seen
- *   from the seat (js/car/driverFigure.js): makeArm, who draws them, with the pose() of js/car/arm.js; shoulders: [left, right] at rest
+ *   from the seat (js/car/driverFigure.js): makeArm, who draws them, with the pose() of js/car/arm.js; shoulders: [left, right] at rest;
+ *   opens: false for fists that never open
  * @returns {{ arms: object[], update(hands: object, motion: object, turn: number, dt: number): void, reset(): void }}
  */
-export function createDriverHands({ seat, carId, light, shade, mount, brake, brakeGrip, stick, button, makeArm = createArm, shoulders }) {
+export function createDriverHands({ seat, carId, light, shade, mount, brake, brakeGrip, stick, button, makeArm = createArm, shoulders, opens = true }) {
   const P = new THREE.Vector3(), Q = new THREE.Vector3(), N = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3();
   const V = new THREE.Vector3(), W = new THREE.Vector3(), basis = new THREE.Matrix4(), turnTo = new THREE.Quaternion(), swung = new THREE.Quaternion();
   const goal = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
@@ -60,10 +65,13 @@ export function createDriverHands({ seat, carId, light, shade, mount, brake, bra
     return {
       side, arm, base, shoulder: base.clone(), frame: { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
       toKnob: { t: 0, roll: 0 }, // share of that way, and the turn it takes, rad
+      steers: 1, // 1: at the wheel, 0: on its way to a lever or there
       rim: new THREE.Vector3(), last: new THREE.Vector3(), pace: new THREE.Vector3(), trail: new THREE.Vector3(), fresh: true,
       grasp: { pose: 'lever', amount: 0, under: { pose: stick.pose, amount: 0 }, turn: 0, swing: 0, play: new Float32Array(5), press: 0, at: new THREE.Vector3() },
     };
   });
+
+  const regrip = opens ? HAND : FIST;
 
   /** Hand on a bar at P with axis X; the wrist lies toward Z, as far as the bar lets it. */
   function onBar(out) {
@@ -79,8 +87,8 @@ export function createDriverHands({ seat, carId, light, shade, mount, brake, bra
     Z.y -= 0.45;
   }
 
-  /** On the rim at rim angle g (0 = top, + = clockwise), or `lift` (0..1) of the way off it: first outward, off the back of the hand, then toward the driver. */
-  function onRim(a, g, lift) {
+  /** On the rim at rim angle g (0 = top, + = clockwise), or `lift` (0..1) of the way off it: outward, off the back of the hand; `back`: m toward the driver. */
+  function onRim(a, g, lift, back) {
     // near: 1 where the handbrake stands beside the rim. There the hand keeps close to the rim.
     const s = Math.sin(g), c = Math.cos(g), { lerp, euclideanModulo } = THREE.MathUtils, round = euclideanModulo(g, 2 * Math.PI), near = smooth(0.35, 1.05, round) * (1 - smooth(1.9, 2.9, round));
     P.set(-s * RIM, c * RIM, 0).applyMatrix4(mount.matrix);
@@ -90,11 +98,11 @@ export function createDriverHands({ seat, carId, light, shade, mount, brake, bra
     onBar(a.frame);
     // Tip against the plane of the wheel, + = the middle of the wheel comes toward the wrist.
     const tip = Math.atan2(N.dot(Y), N.dot(Z)), over = tip - (a.side > 0 ? LEAST_TIP.left : LEAST_TIP.right), more = (Math.sqrt(over * over + 0.004) - over) / 2; // a soft limit
-    const late = smooth(0.25, 1, lift), swing = lerp(OFF.tip, TIGHT.tip, near) * late;
-    a.rim.copy(P);
+    const { off, tight } = regrip, late = smooth(0.25, 1, lift), swing = lerp(off.tip, tight.tip, near) * late;
+    a.rim.copy(P).addScaledVector(N, back); // the fingers open by the way from here: coming back does not count
     a.frame.quaternion.multiply(turnTo.setFromAxisAngle(V.set(1, 0, 0), more));
     a.grasp.turn = tip + more;
-    a.frame.position.addScaledVector(V.set(0, 1, 0).applyQuaternion(a.frame.quaternion), lerp(OFF.out, TIGHT.out, near) * lift * (2 - lift)).addScaledVector(N, lerp(OFF.back, TIGHT.back, near) * late);
+    a.frame.position.addScaledVector(V.set(0, 1, 0).applyQuaternion(a.frame.quaternion), lerp(off.out, tight.out, near) * lift * (2 - lift)).addScaledVector(N, back + lerp(off.back, tight.back, near) * late);
     a.frame.quaternion.multiply(turnTo.setFromAxisAngle(V.set(1, 0, 0), swing));
   }
 
@@ -184,13 +192,15 @@ export function createDriverHands({ seat, carId, light, shade, mount, brake, bra
       for (const a of arms) {
         const left = a.side > 0, h = left ? hands.left : hands.right, { grasp } = a;
         const knob = h.knob, there = reachOf(h.lever), away = 1 - (1 - knob) * (1 - there), { frame } = a;
-        onRim(a, h.grip + a.side * GRIP_SHIFT, h.lift);
+        const steers = h.mode === 'shift' || h.mode === 'lever' ? 0 : 1;
+        a.steers = a.fresh ? steers : a.steers + (steers - a.steers) * (1 - Math.exp(-YIELD_RATE * dt));
+        onRim(a, h.grip + a.side * GRIP_SHIFT, h.lift, (opens ? (left ? BACK.left : BACK.right) : 0) * a.steers * smooth(BACK_FROM, HALF_OPEN, h.open));
         if (a.fresh) a.toKnob.t = 0;
         if (knob > 0) { onKnob(); along(frame, a.toKnob, KNOB, knob); } else a.toKnob.t = 0;
         if (there > 0) { onBrake(a); along(frame, null, BRAKE, there, 1 - knob); }
         // The fingers follow the way: clear of both bars they straighten; and whatever `open` says, near the rim they are half open.
         const way = frame.position.distanceTo(a.rim), free = away > 0 ? Math.min(way, frame.position.distanceTo(goal.position)) : way;
-        const open = Math.max(h.open * (1 + HALF_OPEN * smooth(CLEAR[0], CLEAR[1], free)), HALF_OPEN * smooth(0, 0.006, way) * (1 - smooth(0.05, 0.08, way)));
+        const open = Math.max(h.open * (1 + HALF_OPEN * smooth(CLEAR[0], CLEAR[1], free) * (1 - a.steers * smooth(0, 0.3, h.lift))), HALF_OPEN * smooth(0, 0.006, way) * (1 - smooth(0.05, 0.08, way)));
         const closed = Math.max(0, 1 - h.open / HALF_OPEN);
         grasp.under.amount = smooth(0.45, 1, knob) * closed;
         grasp.amount = smooth(0.85, 1, there) * closed;

@@ -39,7 +39,7 @@ export function createDriverFigure(carId, seat, spec, { wheel = false, controls:
   const shoulders = [rest.left.shoulder, rest.right.shoulder], now = { dt: 0, fresh: true }; // of this frame, for the limbs
   let asleep = true;
   const driver = createDriverHands({
-    seat, carId, light, mount, brake, brakeGrip: brakeGrip(), button: NITRO_AT, stick, shoulders,
+    seat, carId, light, mount, brake, brakeGrip: brakeGrip(), button: NITRO_AT, stick, shoulders, opens: false,
     makeArm: (side) => createLimbs(side, side > 0 ? bones.left : bones.right, rest, seat.side - DOOR, now),
   });
   const [left, right] = driver.arms, middle = shoulders[0].clone().add(shoulders[1]).multiplyScalar(0.5);

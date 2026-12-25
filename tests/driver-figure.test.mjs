@@ -149,6 +149,51 @@ test('no hand flicks round: on its way to a lever it keeps the way round it has 
   }
 });
 
+/** Half height and half width of the glove at z (hand space) from its opening down to the back of the hand, and its outline in shares of them, as js/car/driverShape.js draws it. */
+const GLOVE = [[0.148, 0.034, 0.037], [0.142, 0.042, 0.0455], [0.112, 0.036, 0.0405], [0.09, 0.0225, 0.032], [0.062, 0.0205, 0.0405]];
+const OUTLINE = [[-1, 0.1], [-0.76, 0.95], [-0.5, 1], [-0.25, 1.04], [0, 1], [0.25, 1.08], [0.5, 1], [0.76, 1], [1, 0.1], [0.72, -0.9], [0, -1], [-0.72, -0.9]];
+/** m a point beside the glove lies outside of it, else 0. */
+function besideGlove({ x, y, z }) {
+  const i = GLOVE.findIndex(([at], k) => k && z >= at);
+  if (z > GLOVE[0][0] || i < 0) return 0;
+  const [z0, h0, w0] = GLOVE[i - 1], [z1, h1, w1] = GLOVE[i], s = (z0 - z) / (z0 - z1), a = x / (w0 + (w1 - w0) * s), b = (y - 0.03) / (h0 + (h1 - h0) * s);
+  const far = Math.max(...OUTLINE.map((p, k) => { const n = OUTLINE[(k + 1) % OUTLINE.length], u = p[1] - n[1], v = n[0] - p[0]; return (a * u + b * v) / (u * p[0] + v * p[1]); }));
+  return far > 1 ? (1 - 1 / far) * Math.hypot(x, y - 0.03) : 0;
+}
+
+test('the dark end of the sleeve stays in the glove while he steers, changes gear and pulls the handbrake', () => {
+  const N = 6, DARK = (0.5 + 0.9 * 127) / 288; // from here on down the sleeve is dark in the picture of the driver
+  for (const id of CARS) {
+    const d = sit(id), car = still(id), { mesh } = d.figure, { index, attributes: { uv, position, skinIndex } } = mesh.geometry, ends = { left: [], right: [] }, p = new THREE.Vector3(), seen = new Set();
+    for (let t = 0; t < index.count; t += 3) {
+      const at = [0, 1, 2].map((k) => index.getX(t + k));
+      if (at.every((i) => uv.getX(i) >= 0.75 && uv.getY(i) < 128 / 288) && at.some((i) => uv.getY(i) > DARK)) ends[mesh.skeleton.bones[skinIndex.getX(at[0])].name.endsWith('L') ? 'left' : 'right'].push(at);
+    }
+    assert.ok(ends.left.length > 20 && ends.right.length > 20, id);
+    for (let i = 0; i < 7 * FPS; i++) {
+      const t = i / FPS;
+      car.steerAngle = t < 3 ? 0.87 * Math.sin(t * 2 * Math.PI / 3) : t > 5 && t < 6 ? 0.5 : 0;
+      car.handbrake = (t > 3.5 && t < 4.2) || (t > 5.2 && t < 5.9) ? 1 : 0;
+      car.gear = t > 6 ? 3 : 2;
+      d.step(car);
+      if (i % 3) continue;
+      mesh.updateMatrixWorld(true); mesh.skeleton.update();
+      if (d.controls.hands.right.lever > 0.9) seen.add('lever');
+      for (const side of ['left', 'right']) {
+        const toHand = d.bones[side].hand.matrixWorld.clone().invert(), points = new Map();
+        const at = (v) => { if (!points.has(v)) points.set(v, mesh.applyBoneTransform(v, new THREE.Vector3().fromBufferAttribute(position, v)).applyMatrix4(mesh.matrixWorld).applyMatrix4(toHand)); return points.get(v); };
+        for (const [a, b, c] of ends[side]) for (let j = 0; j < N; j++) for (let k = 0; k < N - j; k++) {
+          const u = (j + 1 / 3) / N, w = (k + 1 / 3) / N;
+          if (uv.getY(a) * (1 - u - w) + uv.getY(b) * u + uv.getY(c) * w < DARK) continue;
+          const out = besideGlove(p.copy(at(a)).multiplyScalar(1 - u - w).addScaledVector(at(b), u).addScaledVector(at(c), w));
+          assert.ok(out < 0.004, `${id}, ${t.toFixed(2)} s, ${side}: ${(out * 1000).toFixed(1)} mm beside the glove`);
+        }
+      }
+    }
+    assert.ok(seen.has('lever'), id);
+  }
+});
+
 test('nothing of him goes through the roof, the door or the windscreen', () => {
   const v = new THREE.Vector3();
   for (const id of CARS) {

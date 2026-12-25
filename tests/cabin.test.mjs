@@ -315,6 +315,44 @@ test('no body colour shows inside of the glass at the foot of the windscreen', (
   }
 });
 
+/** How much body colour a camera outside sees through the glass around the dash: pixels of a small software picture, and where they are. */
+function bodyColour(id, eye, W = 640, H = 400) {
+  const { model, seat, meshes } = cars[id], { open: o } = seat, near = new Float32Array(W * H), glass = new Float32Array(W * H), paint = new Array(W * H).fill(null), named = [], cam = new THREE.PerspectiveCamera(30, W / H);
+  cam.position.set(...eye); cam.lookAt(0, 0.95, 0.7); cam.updateMatrixWorld(true);
+  const f = H / 2 / Math.tan(Math.PI / 12), w = [0, 0, 0].map(() => new THREE.Vector3()), q = new THREE.Vector3();
+  const cut = ({ x, y, z }) => Math.abs(x) < o.x && y > o.y0 && y < o.y1 && z > o.z0 && z < o.z1 && Math.abs(x) + o.slant[0] * z < o.slant[1]; // as js/car/carPaint.js does it
+  model.group.updateMatrixWorld(true);
+  model.group.traverse((m) => { if (m.isMesh && m.geometry.attributes.position) named.push([m, m.material === model.paint ? 'paint' : m.material.transparent ? 'glass' : 'other']); });
+  for (const m of meshes) if (!m.isSkinnedMesh && !m.material.transparent) named.push([m, 'other']);
+  for (const [m, kind] of named) {
+    const a = m.geometry.attributes.position, idx = m.geometry.index;
+    for (let t = 0; t < idx.count; t += 3) {
+      w.forEach((v, k) => v.fromBufferAttribute(a, idx.getX(t + k)).applyMatrix4(m.matrixWorld).applyMatrix4(cam.matrixWorldInverse));
+      if (w.some((v) => v.z > -0.1)) continue;
+      const [A, B, C] = w.map((v) => [W / 2 - f * v.x / v.z - 0.5, H / 2 + f * v.y / v.z - 0.5, -1 / v.z]), area = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+      if (Math.abs(area) < 1e-9 || (kind === 'paint' && area > 0)) continue; // paint: only what faces the camera
+      for (let y = Math.max(0, Math.ceil(Math.min(A[1], B[1], C[1]))); y <= Math.min(H - 1, Math.max(A[1], B[1], C[1])); y++) for (let x = Math.max(0, Math.ceil(Math.min(A[0], B[0], C[0]))); x <= Math.min(W - 1, Math.max(A[0], B[0], C[0])); x++) {
+        const w1 = ((x - A[0]) * (C[1] - A[1]) - (y - A[1]) * (C[0] - A[0])) / area, w2 = ((B[0] - A[0]) * (y - A[1]) - (B[1] - A[1]) * (x - A[0])) / area;
+        if (w1 < 0 || w2 < 0 || w1 + w2 > 1) continue;
+        const inv = A[2] + (B[2] - A[2]) * w1 + (C[2] - A[2]) * w2, i = y * W + x;
+        if (kind === 'glass') { glass[i] = Math.max(glass[i], inv); continue; }
+        if (inv <= near[i]) continue;
+        if (kind === 'paint' && cut(q.set((x + 0.5 - W / 2) / f, (H / 2 - y - 0.5) / f, -1).divideScalar(inv).applyMatrix4(cam.matrixWorld))) continue;
+        near[i] = inv; paint[i] = kind === 'paint' ? q.clone() : null;
+      }
+    }
+  }
+  return paint.filter((p, i) => p && glass[i] > near[i] + 1e-4 && p.z > seat.dashRear - 0.1 && p.y < seat.dashTop + 0.15);
+}
+
+test('seen from outside, no strip of body colour lies between the dash and the foot of the windscreen', () => {
+  for (const id of IDS) for (const eye of [[1.6, 1.7, 3.2], [0, 1.9, 3.2], [0.5, 1.2, 3.6], [0.6, 2.6, 2.2]]) {
+    const bad = bodyColour(id, eye), box = new THREE.Box3().setFromPoints(bad);
+    if (process.env.SHOW) console.log(id, eye.join(' '), bad.length, bad.length ? [...box.min.toArray(), ...box.max.toArray()].map((v) => v.toFixed(3)).join(' ') : '');
+    assert.ok(bad.length < 150, `${id} from ${eye}: ${bad.length} pixels, ${[...box.min.toArray(), ...box.max.toArray()].map((v) => v.toFixed(3)).join(' ')}`); // a sliver at the feet of the pillars stays
+  }
+});
+
 test('the dash of the Kaido hides no more of the road than the plain one before it did', () => {
   const { what } = look('kaido86', [-1.1, 0.6, -0.33, 0.1], 1100, 420), covered = what.filter((w) => w?.[0] === 'cabin').length;
   assert.ok(covered <= 222700, `${covered} of 462000 pixels`); // 222683 before the extra dials came in

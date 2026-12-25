@@ -410,9 +410,12 @@ function belts(S, M, rings, seat, harness, bones) {
 /** Sleeve: m along the arm, radius. The first rings close the ball of the shoulder, the last ones go into the glove. */
 const SLEEVE = [[-0.057, 0.022], [-0.046, 0.041], [-0.026, 0.056], [0.002, 0.0625], [0.035, 0.0625], [0.075, 0.0595], [0.13, 0.0555], [0.19, 0.0535], [0.238, 0.0555], [0.272, 0.0545], [0.306, 0.0545], [0.342, 0.0535], [0.4, 0.049], [0.455, 0.0415], [0.496, 0.037], [0.53, 0.0315], [0.56, 0.027]];
 const TURN = 0.055; // m before and after the elbow over which the sleeve turns
-/** One sleeve, its elbow bent by `bend` in the rest pose; `rest`: place of the upper arm. */
-function sleeve(S, side, bend, rest, bones) {
+/** How far a ring goes with the hand. The end lies in the glove and stays there: on the forearm it would come out at the side as soon as the wrist bends. */
+const withHand = (d) => (d > 0.52 ? 1 : d > 0.48 ? 0.85 : d > 0.45 ? 0.4 : 0);
+/** One sleeve, its elbow bent by `bend` in the rest pose; `rest`, `hand`: places of the upper arm and the hand. */
+function sleeve(S, side, bend, rest, hand, bones) {
   const m = 12, uv = area('sleeve'), q = new THREE.Vector3(), fx = Math.sin(bend), fy = Math.cos(bend);
+  const wrist = WRIST.clone().applyMatrix4(hand), straight = new THREE.Vector3(), tip = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(side * fx, fy, 0).transformDirection(rest), new THREE.Vector3(0, 0, -1).transformDirection(hand));
   S.loft(SLEEVE.length, m, (i, j) => {
     const [d, r] = SLEEVE[i], t = clamp((d - UPPER + TURN) / (2 * TURN), 0, 1), a = j / m * 2 * Math.PI;
     let x = 0, y = d;
@@ -421,9 +424,10 @@ function sleeve(S, side, bend, rest, bones) {
     // The elbow is pointed outside; on its inner side the cloth is pushed into rolls.
     const near = bump(d, UPPER, 0.045), fold = i % 2 ? 0.08 : -0.06, k = r * (1 + near * (inner > 0 ? fold * inner : -0.12 * inner) + (d > 0.1 ? 0.02 * (i % 2 ? 1 : -1) : 0));
     q.set(side * (x + nx * inner * k), y + ny * inner * k, out * k * 0.97).applyMatrix4(rest);
+    q.lerp(straight.copy(q).sub(wrist).applyQuaternion(tip).add(wrist), withHand(d));
     return [q.x, q.y, q.z];
   }, (i, j) => uv(1 - Math.abs(1 - j / m * 2), (SLEEVE[i][0] + 0.057) / 0.623),
-  (i) => { const d = SLEEVE[i][0]; return d > 0.52 ? [bones.fore, bones.hand, d > 0.55 ? 0.6 : 0.2] : [bones.upper, bones.fore, smooth(UPPER - 0.075, UPPER + 0.075, d)]; },
+  (i) => { const d = SLEEVE[i][0]; return withHand(d) ? [bones.fore, bones.hand, withHand(d)] : [bones.upper, bones.fore, smooth(UPPER - 0.075, UPPER + 0.075, d)]; },
   (i) => (i < 3 ? 0.4 : 0.12 * bump(SLEEVE[i][0], UPPER, 0.06)));
 }
 
@@ -596,7 +600,7 @@ function modelOf(id, seat, wheel) {
   torso(S, M, rings, bone);
   belts(S, M, rings, seat, LOOK[id].harness, bone);
   for (const [k, side] of [['L', 1], ['R', -1]]) {
-    sleeve(S, side, bend[k], pose[`upper${k}`], { upper: bone[`upper${k}`], fore: bone[`fore${k}`], hand: bone[`hand${k}`] });
+    sleeve(S, side, bend[k], pose[`upper${k}`], pose[`hand${k}`], { upper: bone[`upper${k}`], fore: bone[`fore${k}`], hand: bone[`hand${k}`] });
     fist(S, side, pose[`hand${k}`], bone[`hand${k}`]);
   }
   if (wheel) { steeringWheel(S, pose.wheel, bone.wheel); dashboard(S, id, seat, pose.wheel, bone.seat); }

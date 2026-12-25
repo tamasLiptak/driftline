@@ -420,6 +420,53 @@ test('in no frame of a real drive either; and the wrists never move by jerks', (
   }
 });
 
+/**
+ * How far (m) a point lies behind the first thing in front of the steering wheel: dash, dials, vents. The still parts of the cabin as
+ * heights over the plane of the wheel, one for every 2 mm.
+ */
+function dashOf({ cockpit, seat, brake }) {
+  const HALF = 0.3, CELL = 0.002, N = Math.round(2 * HALF / CELL) + 1, front = new Float32Array(N * N).fill(9), p = new THREE.Vector3(), tri = [0, 0, 0].map(() => new THREE.Vector3());
+  const toWheel = new THREE.Matrix4().makeRotationX(0.38).setPosition(seat.wheel).invert(), cell = (x, y) => (Math.abs(x) < HALF && Math.abs(y) < HALF ? Math.round((y + HALF) / CELL) * N + Math.round((x + HALF) / CELL) : -1);
+  const spin = cockpit.group.getObjectByName('wheel rim').parent;
+  cockpit.group.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || o.parent === spin || o.parent === brake) return;
+    const { attributes: { position, aMove }, index } = o.geometry, all = position.clone().applyMatrix4(toWheel.clone().multiply(o.matrixWorld));
+    for (let t = 0; t < (index ?? all).count; t += 3) {
+      const at = [0, 1, 2].map((k) => (index ? index.getX(t + k) : t + k));
+      if (aMove && at.some((k) => aMove.getX(k) > 0)) continue; // the gear lever
+      at.forEach((k, i) => tri[i].fromBufferAttribute(all, k));
+      const [A, B, C] = tri;
+      if (Math.min(A.x, B.x, C.x) > HALF || Math.max(A.x, B.x, C.x) < -HALF || Math.min(A.y, B.y, C.y) > HALF || Math.max(A.y, B.y, C.y) < -HALF) continue;
+      const n = Math.ceil(Math.max(A.distanceTo(B), B.distanceTo(C), C.distanceTo(A)) / CELL * 1.4) || 1;
+      for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) {
+        p.copy(A).multiplyScalar(1 - (i + j) / n).addScaledVector(B, i / n).addScaledVector(C, j / n);
+        const c = cell(p.x, p.y);
+        if (c >= 0 && p.z > 0 && p.z < front[c]) front[c] = p.z;
+      }
+    }
+  });
+  return (v) => { p.copy(v).applyMatrix4(toWheel); const c = cell(p.x, p.y); return c < 0 ? -1 : p.z - front[c]; };
+}
+
+test('no glove goes into the dash: from lock to lock, quick and slow, while the hands change their grip and while they hold', () => {
+  for (const id of IDS) {
+    const d = drive(id), { cockpit, car, step, gloves, deepest } = d, inDash = dashOf(d), max = CAR_SPECS[id].maxSteer, seen = { left: 0, right: 0 };
+    for (const dir of [1, -1]) for (const T of [0.35, 0.6, 1, 2]) for (const share of [1, 0.6]) {
+      cockpit.reset();
+      for (let t = 0; t < 2 * T + 1.2; t += 1 / 60) {
+        car.steerAngle = dir * share * max * Math.max(0, Math.min(1, t / T, 1 - (t - T - 0.7) / T)); // to the side, hold, back
+        step();
+        for (const side of ['left', 'right']) {
+          const h = cockpit.hands[side], deep = deepest(gloves[side], inDash, 11);
+          if (h.mode === 'move') seen[side]++;
+          assert.ok(deep < 0, `${id}, ${dir * share} of the lock in ${T} s, at ${t.toFixed(2)} s: ${side} ${h.mode} ${h.lift.toFixed(2)}, ${(deep * 1000).toFixed(1)} mm in the dash`);
+        }
+      }
+    }
+    assert.ok(seen.left > 100 && seen.right > 100, `${id}: ${JSON.stringify(seen)}`);
+  }
+});
+
 /*
  * What the eye sees as a jerk is a step: the speed changes at once, by the same amount however short the frame is. A quick but
  * smooth movement changes by a quarter as much in a quarter of the time. So the frames here are a quarter as long (240 fps):

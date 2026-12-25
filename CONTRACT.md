@@ -448,7 +448,7 @@ export function createControls(spec): { hands /* createSteeringHands */, motion 
 export function stickOf(carId, seat): { knob, pivot, pose }   // gear lever of a car without a cockpit (at most 4 mm beside the drawn one)
 export function stickAt({ foot, knob, pose }), leanStick(stick, at, out), brakePivot(seat), brakeGrip();   // TILT, BRAKE_LEN
 // cockpit.controls: these of the own car. cockpit.update(car, dt) always turns the wheel, levers and shake; arms, dials and trim only in the cockpit view.
-// js/car/driverHands.js: options makeArm (default createArm) and shoulders ([left, right] at rest), so that it also moves the limbs of the figure.
+// js/car/driverHands.js: options makeArm (default createArm), shoulders ([left, right] at rest) and opens (default true; false: fists that never open), so that it also moves the limbs of the figure.
 
 /** Driver seen from outside: js/car/driverFigure.js */
 export function createDriverFigure(carId, seat, spec, { wheel = false /* a plain steering wheel, for cars without a cockpit */, controls /* default: its own */ } = {}):

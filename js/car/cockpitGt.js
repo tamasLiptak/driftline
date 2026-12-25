@@ -109,6 +109,9 @@ export function gtCabin({ B, seat, gauge, faceW, faceH, wide, uv, surface, glass
   const top = (x) => T - 0.018 + 0.014 * cowl(x);
   const topAt = (x, v) => { const z0 = R + plan(x) + 0.02; return [x, top(x) + 0.016 * Math.sin(Math.PI * Math.min(1, v * 1.1)) - 0.02 * v * v, z0 + (glassZ(Math.abs(x)) - z0) * v]; };
   B.dash.add(uv(surface(64, 16, (u, v, o) => o.set(...topAt((u * 2 - 1) * (wide + 0.005), v)), (n) => n.y > 0)));
+  // From its front edge down along the glass and through the skin of the body: seen from outside, that lay open as a strip of body colour.
+  const sill = seat.cabin.point(0, 0, V(0, 0, 0)), pane = seat.cabin.point(0, 0.2, V(0, 0, 0)), rake = (sill.z - pane.z) / (pane.y - sill.y);
+  B.dash.add(uv(surface(64, 3, (u, v, o) => { const [x, y, z] = topAt((u * 2 - 1) * (wide + 0.005), 1), y1 = y + (T - 0.07 - y) * v; o.set(x, y1, z + rake * (y - y1 + (T - y) * v)); }, (n) => n.y > 0)));
   /** Smooth curve through profile points [z, y] at v = 0..1. */
   const curve = (pts, v) => {
     const f = v * (pts.length - 1), i = Math.min(pts.length - 2, Math.floor(f)), t = f - i, P = (k) => pts[Math.min(pts.length - 1, Math.max(0, k))];
