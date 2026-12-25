@@ -52,7 +52,7 @@ export function createInland(mood, { detail, time, glows }) {
     }, arc(900, 160, 0.98, 3.35), -6, 0.85);
     wall(4096, 256, (g, W, H) => {
       const crowd = (x) => Math.exp(-(((x / W - 0.3) / 0.09) ** 2)) + 0.75 * Math.exp(-(((x / W - 0.66) / 0.07) ** 2)), tower = (x, w, h, tone) => {
-        g.fillStyle = `rgb(0,0,${tone})`; g.fillRect(x, H - h, w, h); if (h > 90 && rnd() < 0.5) g.fillRect(x + w / 2 - 1, H - h - 16, 2, 16);
+        g.fillStyle = `rgb(0,0,${tone})`; g.fillRect(x, H - h, w, h); g.fillStyle = `rgb(0,0,${tone + 60})`; g.fillRect(x + (w * 0.64 | 0), H - h, w - (w * 0.64 | 0), h); if (h > 60) g.fillRect(x + (w * 0.2 | 0), H - h - 6, w * 0.4 | 0, 6); if (h > 90 && rnd() < 0.5) g.fillRect(x + w / 2 - 1, H - h - 16, 2, 16);
         const warm = rnd() < 0.68, dense = 0.16 + rnd() * 0.4;
         for (let y = H - h + 3; y < H - 3; y += 4) for (let u = x + 1; u < x + w - 1; u += 3) if (rnd() < dense) { const p = 80 + rnd() * 160; g.fillStyle = rnd() < (warm ? 0.86 : 0.22) ? `rgb(${p | 0},${p * 0.64 | 0},${tone})` : `rgb(${p * 0.66 | 0},${p | 0},${tone})`; g.fillRect(u, y, 2, 2); }
         if (h > 110 && rnd() < 0.6) { g.fillStyle = `rgb(${warm ? 250 : 90},${warm ? 120 : 250},${tone})`; g.fillRect(x, H - h, w, 3); }

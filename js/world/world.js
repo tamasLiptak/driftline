@@ -78,7 +78,7 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
   road.setWet(mood.wet ?? 0);
   const parts = [sky, terrain, road, walls, scenery];
   // Wet weather: puddle patches where the physics has them, and light streaks fed each frame (streaks.update).
-  const puddles = hasPuddles(conditions.weather) && track.puddles?.length ? createPuddles(scene, track) : null;
+  const puddles = hasPuddles(conditions.weather) && track.puddles?.length ? createPuddles(scene, track, { lean: !!port }) : null;
   const streaks = mood.wet > 0 ? createStreaks(scene, { mirror: !port, only: port?.wetMap ?? null }) : null;
   if (puddles) parts.push(puddles);
   if (streaks) parts.push(streaks);

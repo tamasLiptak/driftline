@@ -316,8 +316,8 @@ Missing recordings: noise bands and whistled notes. `debug.nature` = { water, re
 
 Harbour (`js/audio/harbour.js`): in the port `world.nature` is `{ places: [{ kind, points, on 0..1 }], shots: [{ kind, x, y, z, power }] }`, live objects of
 `js/world/port/sounds.js` (pure logic on the clocks of plan.js, so a box is heard when it lands). `PLACES` are loops at the nearest point (surf, lap, crane,
-stacker, freight, railcar, heli, flare, steam, generator, city, vents, weld, roof), `SHOTS` single sounds that arrive after distance / 343 m/s (clang, land, horn,
-foghorn, trainhorn, gull, burst), at most `VOICES` at once. `shots` holds those of the last `port.update` only: read it once per frame. Recordings with
+stacker, freight, railcar, heli, flare, steam, generator, city, vents, weld, works and grind in the dock hall, roof, beat: the music of the meet, `beatBuffer(ac)`), `SHOTS` single sounds that arrive after distance / 343 m/s (clang, land, horn,
+foghorn, trainhorn, gull, burst, breaker: a sea over the wall), at most `VOICES` at once. `shots` holds those of the last `port.update` only: read it once per frame. Recordings with
 `place: 'harbour'` in `SAMPLES` are fetched when the port is loaded, each has a synthesized stand-in. `audio.updateNature(ear, kite, inside)`: `inside` 1 in the
 hall switches the reverb to 'hall' and turns the rain down. `debug.harbour` = { loops, recorded, shots, counts }.
 
@@ -920,17 +920,29 @@ the choice is saved and used by the next run there. Rain and storm wet the road 
 //   after), HAZE_GLSL hazeColor(base, dir) keeps sky and land in one colour. Import it before anything compiles (sky.js does).
 //   Mood.haze { glow, mist, height } and Mood.sky.away/cirrus/moon/gap/veil/bow/meet feed both.
 // js/world/road.js: roadWet = { value }, wetMarks = { value } (shader uniforms); createRoad(...).setWet(w)
-// js/world/puddles.js: createPuddles(scene, track) -> { mesh, setVisible, dispose }
-// js/world/port/plan.js: ZONES (the seven parts of the lap: from, word on the sign, colour, lamp light), zoneAt(dist); planPort(track) says where
+// js/world/puddles.js: createPuddles(scene, track, { lean }) (lean, for the port: tilted with the road, soft edge) -> { mesh, setVisible, dispose }
+// js/world/port/plan.js: ZONES (the seven parts of the lap: from, colour, lamp light), zoneAt(dist); planPort(track) says where
 //   everything stands (tests/port.test.mjs: nothing between the walls). Shapes: models.js, machines.js, town.js, plant.js (Steel, build.js);
 //   inland.js: hills, city, motorway, chimneys, flare, steam behind the port; sea.js: everything beyond the quay
 //   surfaces.js: portSurfaces() = { colour, relief }, two array textures shared by ground, walls and steel (LAYER: container, corrugated, steel, brick, concrete;
 //   photos of js/world/photos.js, plain grey until they are there); SURFACE_GLSL: surf(layer, metres), surfRelief, bump
 //   light.js openSky(blockers): share of the sky each place sees, GLSL portOpen(point); the foot of stacks and houses is darker, day and night
 //   horizon.js: createHorizon(mood, { time, glows, steel }) = { group, shapes, update(dt), dispose }: towers (TOWERS), big wheel (WHEEL), airship, airliners, helicopter, beams, fireworks
-//   sounds.js: createSounds(plan, bounds, { night, rain, wind, welds, weldOn, heli, inside }) = { places, shots, update(time, focus) }: what is heard where; world.nature in the port
-//   facade.js: parts that give a front its depth (front toward +z): wallAround (wall with holes), reveal, glazing, plate, cornice, upperFloors, groundFloor, dormer; used by town.js and the sheds
-// js/world/streaks.js: createStreaks(scene, { max, mirror, only }) -> update(camera, lights [{ x, y, z, h, r, g, b, power, fx, fz }], wet), STREAK_MAX
+//   sounds.js: createSounds(plan, bounds, { night, rain, wind, welds, weldOn, heli, rider, slams, inside }) = { places, shots, update(time, focus) }: what is heard where; world.nature in the port
+//   facade.js: parts that give a front its depth (front toward +z): wallAround (wall with holes), reveal, glazing, plate, cornice, upperFloors, groundFloor, dormer, gables, lantern, scroll; used by town.js and the sheds
+//   brands.js: every logo, shop sign, wall painting and part name on one drawn sheet: markSheet(), markUv(name), COMPANIES; put up with Steel.mark / Steel.band (SKIN.mark, SKIN.wall).
+//   vehicles.js: civilCar(s, type, far) (CAR_TYPES), van, truckGeometry(kind) (TRUCKS), transporter; SKIN.car: smooth lacquer, only its white parts take the instance colour; SKIN.decal: a picture without rust
+//   dock.js: the dry dock hall over the road (plan.hall: middle, long, wide, high, row = posts between road and dock; HALL in plan.js) with the submarine SUB,
+//     hanging stages on the slipway ship, dockWelds(hall), dockCraneAt(time). weld.js: weldOn(k, t), createWelding(places, time, { sparks, arcs }) -> { group, update(focus), dispose }
+//     (bouncing sparks; the three nearest arcs light everything through uArc in light.js), createSmoke(list, time, { puffs, wind }) -> { mesh, dispose }
+//   units.js: works of the refinery, unit(s, kind, i, lamp) (plan.units, WORKS in plan.js: frame, control, heater, cooler); tankGeometry(r, h, look) at true size
+//   sea.js createSea(mood, { detail, time, glows, lights, heightAt }): in a storm also breakers along the wall; at OVER one comes over onto the road when the car
+//     (focus) is near, seen and heard only (.slams of the last update). quality.js port: waves, spray, frames, props, puffs, sparks per tier
+//   train.js: locoGeometry, wagonGeometry(kind) (WAGONS, wagonKind(i)), railcarGeometry
+//   meet.js: the drift meet at MEET (plan.js): meetGeometry(night, glows), createCrowd(material, night, rain) -> { group, update(time, x, z), dispose }; parkedCar(s, id): a car of the game
+//     as a still thing (buildModel, then coarsen). A change of js/car/model.js shows here too. RIDE, rideAt(time): the crane that rolls over the road
+//     A container's owner travels in its instance colour: ownedColor(rgb, company) in materials.js. No real brands; new names only
+// js/world/streaks.js: createStreaks(scene, { max, mirror, only }) (only: map with red = road, green = its height) -> update(camera, lights [{ x, y, z, h, r, g, b, power, fx, fz }], wet), STREAK_MAX
 // js/fx/rain.js: createRain(scene, { tier, color, random, groundAt, roof }) -> update(dt, camera, intensity, wind), setVisible, setInside(on), setColor,
 //   setBeam(pos, dir, power) (headlights light the drops), splashes (only with groundAt), dispose; RAIN_COUNTS. Streaks follow the
 //   speed of the drop relative to the camera; a camera cut (> 140 m/s) is ignored.

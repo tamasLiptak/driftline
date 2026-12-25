@@ -3,9 +3,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { TRACK_DEFS } from '../js/track/trackDefs.js';
-import { planPort, isSea, liftAt, truckAt, CRANES, CRANE, LIFT, SHIP, QUAY, HALL, SHEDS, RAIL, YARD_SHIP } from '../js/world/port/plan.js';
+import { planPort, isSea, liftAt, truckAt, MEET, RIDE, rideAt, CRANES, CRANE, LIFT, SHIP, QUAY, HALL, SHEDS, RAIL, YARD_SHIP } from '../js/world/port/plan.js';
 import { addLamps, blockers, openSky } from '../js/world/port/light.js';
 import { TOWERS, WHEEL } from '../js/world/port/horizon.js';
+import { COMPANIES, SHOPS, WALLS, markUv } from '../js/world/port/brands.js';
+import { ownedColor } from '../js/world/port/materials.js';
+import { BOX_COLORS, BOX_OWNERS } from '../js/world/port/models.js';
+import { lanternsOf } from '../js/world/port/town.js';
+import { OVER } from '../js/world/port/sea.js';
+import { SUB, dockWelds } from '../js/world/port/dock.js';
+import { SHOTS } from '../js/audio/harbour.js';
 
 const track = buildTrack(TRACK_DEFS.find((d) => d.id === 'hagane-harbor')), plan = planPort(track);
 /** m from a point to the nearest wall, negative inside the walls (where cars drive). */
@@ -39,6 +46,7 @@ test('nothing stands between the walls', () => {
   assert.ok(plan.stacks.length > 5000);
   for (const s of plan.stacks) if (s.y === 0) clear(s, 12.2, 2.44, 0.9, 'containers');
   for (const s of plan.sheds) clear(s, ...SHEDS[s.size], 1, 'shed');
+  assert.ok(plan.units.length >= 6, `${plan.units.length} works`); for (const o of plan.units) clear(o, o.w, o.d, 2, o.kind);
   for (const t of [...plan.tanks, ...plan.spheres, ...plan.columns]) clear(t, t.r * 2, t.r * 2, 1, 'tank');
   assert.ok(plan.houses.length > 15 && plan.silo && plan.racks.length > 1 && plan.rtgs.length > 8);
   for (const o of plan.houses) clear(o, o.w, o.d + 2.6, 0.3, 'house'); // with its shop front
@@ -48,13 +56,25 @@ test('nothing stands between the walls', () => {
   for (const l of plan.racks) for (const [x, z, yaw] of l) clear({ x, z, yaw }, 1, 4, 1, 'pipes');
   for (const { a, b } of [...plan.gates, ...plan.crossings]) for (const [x, z] of [a, b]) assert.ok(outside(x, z) > 0.6, 'post beside the road');
   for (const l of plan.fences) for (const [x, z] of l) assert.ok(outside(x, z) > 0.35, `fence at ${x.toFixed(0)}, ${z.toFixed(0)}`);
-  for (const o of plan.props) if (o.kind !== 'boat') clear(o, ...({ truck: [16, 2.5], reach: [11.6, 3.4], van: [5, 2], car: [4.3, 1.8], section: [13, 11], turbine: [4, 4] }[o.kind] ?? [2, 1.4]), 0.2, o.kind);
+  for (const o of plan.props) if (o.kind !== 'boat') clear(o, ...({ truck: [16, 2.5], reach: [11.6, 3.4], van: [5, 2], car: [4.3, 1.8], parked: [4.9, 1.9], section: [13, 11], turbine: [4, 4] }[o.kind] ?? [2, 1.4]), 0.2, o.kind);
   const h = plan.hall; // its side walls stand outside the walls of the road
   for (let u = -h.long / 2; u <= h.long / 2; u += 4) for (const v of [-h.wide / 2, h.wide / 2]) assert.ok(outside(h.x + u * Math.cos(h.yaw) + v * Math.sin(h.yaw), h.z - u * Math.sin(h.yaw) + v * Math.cos(h.yaw)) > 0.5, 'hall');
   for (let x = RAIL.shed; x > -470; x -= 5) assert.ok(outside(x, RAIL.z + 2) > 5, 'railway');
   const k = YARD_SHIP.scale; for (const x of [SHIP.x0, 0, SHIP.x1]) for (const z of [SHIP.z0, SHIP.z1]) assert.ok(outside(YARD_SHIP.x + k * x, YARD_SHIP.z + k * z) > 3, 'hull on the slipway');
   for (const c of CRANES) for (const z of [CRANE.land, CRANE.sea]) for (const x of [-12.7, -9, 0, 9, 12.7]) for (const dz of [-0.9, 0.9]) assert.ok(outside(c.x + x, z + dz) > 0.2, `crane ${c.no}`);
   assert.ok(outside(SHIP.x0, SHIP.z0) > 5 && outside(SHIP.x1, SHIP.z0) > 5);
+});
+
+test('the crane over the road stands with its legs beside it and rolls without a jerk; the meet has its place', () => {
+  const { a, b, yaw } = plan.ride, long = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = Math.sin(yaw), nz = Math.cos(yaw), seen = new Set(); assert.ok(RIDE.box > 7);
+  for (let t = 0; t < RIDE.round; t += 0.1) {
+    const u = rideAt(t); assert.ok(u >= 0 && u <= 1 && Math.abs(rideAt(t + 0.1) - u) * long < 1.2, `${t}`); if (u === 0 || u === 1) seen.add(u);
+    for (const e of [-5.6, 0, 5.6]) for (const s of [-1, 1]) for (const o of [10.6, 12.6]) { const x = a[0] + (b[0] - a[0]) * u + Math.cos(yaw) * e + nx * s * o, z = a[1] + (b[1] - a[1]) * u - Math.sin(yaw) * e + nz * s * o; assert.ok(outside(x, z) > 0.9, `leg ${t}`); }
+  }
+  assert.equal(seen.size, 2);
+  const m = plan.meet, c = Math.cos(m.yaw), n = Math.sin(m.yaw), at = (x, z) => [m.x + x * c + z * n, m.z - x * n + z * c], [x0, x1, z0, z1] = MEET.deck;
+  for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], ...MEET.cars, MEET.show, ...MEET.fires, ...MEET.people.map((p) => [p[0], p[2]])]) assert.ok(outside(...at(x, z)) > 0.8 && !isSea(...at(x, z)), `${x}, ${z}`);
+  for (const [x, , z] of MEET.people) assert.ok(Math.abs(x) < MEET.w / 2 && z < MEET.o);
 });
 
 test('the load of the crane never comes down over the road', () => {
@@ -100,4 +120,31 @@ test('beside a high stack the ground sees less of the sky than in the open', () 
   const b = blockers([{ x: 0, z: 0, w: 12, d: 30, top: 12 }], { minX: -60, maxX: 60, minZ: -60, maxZ: 60 }), sky = openSky(b);
   const at = (x, z) => sky[(Math.floor((z + 60) / 1.6) * b.nx + Math.floor((x + 60) / 1.6)) * 2];
   assert.ok(at(8, 0) < 0.8, `beside: ${at(8, 0)}`); assert.ok(at(8, 0) < at(20, 0) && at(20, 0) < at(50, 50)); assert.ok(at(55, 55) > 0.97);
+});
+
+test('the parts of the lap write their names on things that stand free, the arch and the lanterns hang above the cars', () => {
+  const { yard, refinery, sea } = plan.titles;
+  for (const [t, w, d] of [[yard, 12.2, 2.44], [refinery, 14.8, 14.8], [sea, 15.4, 5]]) { assert.ok(t); const c = Math.cos(t.yaw), n = Math.sin(t.yaw); for (const u of [-w / 2, 0, w / 2]) for (const v of [-d / 2, d / 2]) assert.ok(outside(t.x + u * c + v * n, t.z - u * n + v * c) > 1); }
+  assert.deepEqual(plan.stacks.filter((s) => s.name >= 0).map((s) => [s.name, s.y]), [[2, 1.6], [1, 1.6 + 2.6], [0, 1.6 + 5.2]]);
+  assert.ok(plan.strings.length > 9);
+  for (const { a, b, y } of plan.strings) { for (const [x, z] of [a, b]) assert.ok(outside(x, z) > 0.6); for (const l of lanternsOf(Math.hypot(b[0] - a[0], b[1] - a[1]))) assert.ok(y + l.y - 1.15 > 4.2, 'lantern above the road'); }
+});
+
+test('pictures of the companies: apart on their sheet, and a container knows its owner', () => {
+  const names = [...COMPANIES, 'codes', 'port', 'grain', 'clock', 'quay', 'yard', 'town', 'rail', 'refinery', 'dock', 'dock3', 'sub', 'safety', 'sea', 'neon', 'graf0', 'graf1', 'graf2', ...Array.from({ length: SHOPS }, (_, i) => [`shop${i}`, `arm${i}`]).flat(), ...Array.from({ length: WALLS }, (_, i) => `wall${i}`)], at = names.map(markUv);
+  at.forEach((a, i) => { assert.ok(a.every((v) => v > 0 && v < 1) && a[0] < a[2] && a[1] < a[3], names[i]); at.slice(i + 1).forEach((b, k) => assert.ok(a[2] < b[0] || b[2] < a[0] || a[3] < b[1] || b[3] < a[1], `${names[i]} over ${names[i + 1 + k]}`)); });
+  for (const h of plan.houses) assert.ok(h.sign < SHOPS && (h.wall ?? 0) < WALLS);
+  assert.equal(BOX_OWNERS.length, BOX_COLORS.length);
+  BOX_COLORS.forEach((c, i) => { const r = Math.fround(ownedColor(c, BOX_OWNERS[i]).r); assert.ok(Math.abs(r - c[0]) < 0.005); assert.equal(Math.floor((r * 256 % 1) * 16 + 0.5) - 1, BOX_OWNERS[i]); }); // as the shader reads it
+});
+
+test('seas come over the wall only where the road runs close to the edge', () => {
+  for (const [x, z] of OVER) { const d = Math.min(...QUAY.slice(1).map(([bx, bz], i) => { const [ax, az] = QUAY[i], l = (bx - ax) ** 2 + (bz - az) ** 2, k = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l)); return Math.hypot(x - ax - k * (bx - ax), z - az - k * (bz - az)); })); assert.ok(d < 1.5, `${x}, ${z}: ${d.toFixed(1)} m off the edge`); assert.ok(outside(x, z) < 26, `${x}, ${z}: the road is too far`); }
+  assert.ok(SHOTS.breaker);
+});
+
+test('submarine and welders lie in the dock, clear of the road', () => {
+  const h = plan.hall, at = (x, z) => outside(h.x + x * Math.cos(h.yaw) + z * Math.sin(h.yaw), h.z - x * Math.sin(h.yaw) + z * Math.cos(h.yaw));
+  const zc = (h.row + h.wide / 2) / 2; for (let x = -34; x <= 34; x += 4) assert.ok(at(x, zc - 4) > 2, `hull at ${x}`);
+  for (const w of dockWelds(h)) assert.ok(at(w.x, w.z) > 1.5 && w.z < h.wide / 2, `welder at ${w.x}`); assert.ok(SUB.y > 0);
 });

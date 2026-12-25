@@ -21,6 +21,28 @@ export const TOWERS = [];
     }
   }
 }
+/** A tower of one of five makes, each with parts that stand out and parts that lie back, so that light and shade move over it. */
+function towerBlock(s, x, z, w, d, h, i) {
+  const make = i % 5, W = SKIN.windows, tone = [[0.3, 0.28, 0.25], [0.14, 0.18, 0.21], [0.33, 0.25, 0.19], [0.22, 0.24, 0.26], [0.36, 0.35, 0.33], [0.2, 0.15, 0.13]][(i * 7) % 6], pale = tone.map((v) => Math.min(0.5, v * 1.5)), deep = tone.map((v) => v * 0.45), F = 2.9, block = (u, y, v, a, b, c, col, skin) => s.block(x + u, y, z + v, a, b, c, col, skin), top = [0.14, 0.14, 0.15];
+  const crown = (y, a, c) => { block(0, y, 0, a, 1.1, c, pale); block(a * 0.14, y + 1.1, -c * 0.1, a * 0.4, 3.4, c * 0.46, top); block(-a * 0.27, y + 1.1, c * 0.16, a * 0.2, 1.9, c * 0.24, [0.24, 0.25, 0.26], SKIN.ribs); };
+  block(0, 0, 0, w + 6, Math.min(9, h * 0.2), d + 6, pale, W); block(0, Math.min(9, h * 0.2), 0, w + 6.6, 0.7, d + 6.6, deep);
+  if (make === 0) { // flats: a balcony round every floor, walls between neighbours, a core that rises above
+    block(0, 0, 0, w, h, d, deep, W); for (let y = 9 + F; y < h - 1; y += F) { block(0, y, 0, w + 3, 0.34, d + 3, pale); for (const f of [1, -1]) { block(0, y + 0.34, f * (d / 2 + 1.42), w + 3, 0.85, 0.12, tone); block(f * (w / 2 + 1.42), y + 0.34, 0, 0.12, 0.85, d + 3, tone); } }
+    const n = Math.max(2, Math.round(w / 6.5)); for (let k = 0; k <= n; k++) for (const f of [1, -1]) block((k / n - 0.5) * (w + 2.4), 9, f * (d / 2 + 0.7), 0.4, h - 9, 1.5, pale); block(0, 0, 0, w * 0.34, h + 3, d + 2.2, pale); crown(h, w * 0.8, d * 0.8);
+  } else if (make === 1) { // offices: two slabs of glass, one higher, with a dark joint between them
+    const l = h * 0.84; block(-w * 0.27, 0, d * 0.1, w * 0.46, h, d, tone, W); block(w * 0.27, 0, -d * 0.1, w * 0.46, l, d, tone, W); block(0, 0, 0, w * 0.1, h * 0.9, d * 0.7, [0.03, 0.035, 0.04]);
+    for (const [u, v, t] of [[-w * 0.27, d * 0.1, h], [w * 0.27, -d * 0.1, l]]) { for (let k = 0; k <= 5; k++) for (const f of [1, -1]) block(u + (k / 5 - 0.5) * w * 0.46, 9, v + f * (d / 2 + 0.4), 0.5, t - 7.4, 0.9, pale); for (let y = 24; y < t - 6; y += F * 8) block(u, y, v, w * 0.46 + 1, F * 0.9, d + 1.2, deep); block(u, t, v, w * 0.46 + 1.4, 1, d + 1.4, pale); } block(-w * 0.27, h + 1, d * 0.1, w * 0.24, 3.4, d * 0.5, top);
+  } else if (make === 2) { // steps: every third the building draws back and leaves a terrace
+    let y = 0; for (const [k, e] of [[1, 0.36], [0.8, 0.66], [0.58, 0.88], [0.34, 1]]) { block(0, y, 0, w * k, h * e - y, d * k, tone, W); for (const f of [1, -1]) for (const g of [1, -1]) block(f * w * k * 0.5, y, g * d * k * 0.5, 1.5, h * e - y + 1.4, 1.5, pale); for (let t = y + F * 3; t < h * e - 2; t += F * 3) block(0, t, 0, w * k + 0.8, 0.5, d * k + 0.8, pale); block(0, h * e, 0, w * k + 1.2, 0.8, d * k + 1.2, pale); y = h * e; } block(0, h, 0, w * 0.18, 4, d * 0.18, top);
+  } else if (make === 3) { // bays: glazed oriels stand before a wall, in the middle and at the corners
+    block(0, 0, 0, w, h, d, tone, W); for (const u of [-0.36, 0, 0.36]) for (const f of [1, -1]) { block(u * w, 12, f * (d / 2 + 0.9), w * 0.17, h - 17, 1.9, pale, W); block(u * w, h - 5, f * (d / 2 + 0.9), w * 0.17 + 0.5, 0.6, 2.3, deep); } for (const f of [1, -1]) block(f * (w / 2 + 0.9), 12, 0, 1.9, h - 17, d * 0.36, pale, W);
+    for (let y = 9 + F * 4; y < h; y += F * 4) block(0, y, 0, w + 0.9, 0.4, d + 0.9, deep); crown(h, w * 0.86, d * 0.86);
+  } else { // a round tower, eight faces, with bands of shade at every other floor
+    const n = 10, R = Math.min(w, d) * 0.56, p = (k, q, y) => [x + Math.cos(k / n * 6.2832 + 0.3) * q, y, z + Math.sin(k / n * 6.2832 + 0.3) * q], long = 2 * R * Math.sin(Math.PI / n);
+    for (let k = 0; k < n; k++) { s.quad(p(k + 1, R, 0), p(k, R, 0), p(k, R, h), p(k + 1, R, h), tone, W, [k * long, 0, (k + 1) * long, 0, (k + 1) * long, h, k * long, h]); s.beam(p(k, R + 0.2, 9), p(k, R + 0.2, h + 2), 0.7, 0.7, pale); }
+    for (let y = 9 + F * 2; y <= h + 0.1; y += F * 2) for (let k = 0; k < n; k++) { const a = [R, y], b = [R + 1.1, y]; s.quad(p(k + 1, b[0], y), p(k, b[0], y), p(k, b[0], y + 0.5), p(k + 1, b[0], y + 0.5), pale); s.quad(p(k + 1, a[0], y + 0.5), p(k + 1, b[0], y + 0.5), p(k, b[0], y + 0.5), p(k, a[0], y + 0.5), pale); s.quad(p(k + 1, b[0], y), p(k + 1, a[0], y), p(k, a[0], y), p(k, b[0], y), deep); } for (let k = 0; k < n; k++) s.quad(p(k, R, h), p(k + 1, R, h), p(k + 1, 0.01, h + 1.5), p(k, 0.01, h + 1.5), top); block(0, h, 0, R * 0.7, 4, R * 0.7, top);
+  }
+}
 const ADD = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
 const SHOW = FIREWORKS.every, ROCKETS = FIREWORKS.rockets, SPARKS = 84; // sparks of a rocket
 
@@ -37,14 +59,11 @@ export function createHorizon(mood, { time, glows, steel }) {
 
   // ---- towers
   TOWERS.forEach(([x, z, w, d, h], i) => {
-    const c = [[0.2, 0.2, 0.21], [0.15, 0.17, 0.19], [0.24, 0.21, 0.18], [0.11, 0.12, 0.14]][i % 4];
-    // A foot, a shaft with fins, and a head that steps back.
-    const h1 = h * (0.62 + 0.05 * (i % 4)), fin = c.map((v) => v * 1.25), n = Math.max(2, Math.round(w / 5.7));
-    s.block(x, 0, z, w + 5, Math.min(9, h * 0.2), d + 5, c, SKIN.windows); s.block(x, 0, z, w, h1, d, c, SKIN.windows); s.block(x, h1, z, w * 0.76, h - h1, d * 0.76, c, SKIN.windows); s.block(x, h1, z, w + 0.7, 0.9, d + 0.7, fin); s.block(x, h, z, w * 0.8, 0.9, d * 0.8, fin); s.block(x, h, z, w * 0.42, 4, d * 0.5, [0.14, 0.14, 0.15]);
-    for (let k = 0; k <= n; k++) for (const f of [1, -1]) s.block(x + (k / n - 0.5) * w, 0, z + f * (d / 2 + 0.35), 0.8, h1, 0.7, fin); for (const u of [1, -1]) for (const f of [-0.5, 0, 0.5]) s.block(x + u * (w / 2 + 0.35), 0, z + f * d, 0.7, h1, 0.8, fin);
+    towerBlock(s, x, z, w, d, h, i);
     if (h > 50) { s.block(x, h + 4, z, 0.6, 13, 0.6, [0.3, 0.05, 0.03]); if (night) glows.push({ x, y: h + 18, z, color: [1.9, 0.07, 0.03], size: 3, blink: i % 2 }); }
-    if (night && i % 3 === 0) { const t = [[0.25, 1.3, 1.9], [1.8, 0.5, 1.2], [1.8, 1.1, 0.35]][(i / 3) % 3]; for (let k = 0; k <= 5; k++) glows.push({ x: x + (k / 5 - 0.5) * w, y: h + 0.6, z: z + d / 2 + 0.4, color: t.map((v) => v * 0.7), size: 2.6 }); }
+    if (night && i % 3 === 0) { const t = [[0.25, 1.3, 1.9], [1.8, 0.5, 1.2], [1.8, 1.1, 0.35]][(i / 3) % 3]; for (let k = 0; k <= 5; k++) glows.push({ x: x + (k / 5 - 0.5) * w * 0.7, y: h + 0.6, z: z + d * 0.36 + 0.4, color: t.map((v) => v * 0.7), size: 2.6 }); }
   });
+
 
   // ---- the big wheel: it turns, its lights run around it
   const { r: R, spokes } = WHEEL, white = [0.42, 0.42, 0.42];
@@ -71,7 +90,7 @@ export function createHorizon(mood, { time, glows, steel }) {
   b.tube(hull.map(([x]) => [x, 0, 0]), hull.map(([, r]) => r), skin, 20);
   for (const [y, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const a = [-26, y * 1.4, z * 1.4], c = [-17, y * 5, z * 5], d = [-20, y * 10, z * 10], e = [-27, y * 9, z * 9]; b.quad(a, c, d, e, [0.3, 0.04, 0.025]).quad(e, d, c, a, [0.3, 0.04, 0.025]); }
   b.block(2, -9.4, 0, 9, 2.4, 3, [0.2, 0.2, 0.21], SKIN.windows);
-  for (const f of [1, -1]) b.sign(0, 0, 0.6, f * 7.9, [f, 0, 0], 26, night ? [6, 4.2, 2.4] : [0.3, 0.04, 0.03], 5);
+  for (const f of [1, -1]) b.mark('hagane', 0, 0.6, f * 7.9, [f, 0, 0], 26, night ? [4, 4, 4] : [1, 1, 1]);
   part(b.geometry(), ship); group.add(ship);
   if (night) lights([{ x: 2, y: -10, z: 0, color: [1.6, 0.08, 0.04], size: 1.6, blink: 1 }, { x: 28, y: 0, z: 0, color: [1.4, 1.4, 1.3], size: 1.4 }, { x: 0, y: 7.8, z: 0, color: [1.4, 1.4, 1.5], size: 1.8, blink: 1 }], ship);
 

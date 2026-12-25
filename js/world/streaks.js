@@ -11,6 +11,9 @@ const VERT = /* glsl */`
   attribute vec4 aTint;    // rgb, power
   attribute vec2 aFace;    // where the lamp shines (xz), or 0 for a lamp that shines all round
   uniform float uLift;
+  #ifdef ONLY_ON
+    uniform sampler2D uOnly; uniform vec4 uOnlyAt; // min x, min z, 1 / width, 1 / depth; green: height of the road, -1 .. 2 m
+  #endif
   varying vec2 vUv;
   varying vec4 vTint;
   varying vec2 vAt;
@@ -31,6 +34,9 @@ const VERT = /* glsl */`
     vec3 world = vec3(aLamp.x, aLamp.y + uLift, aLamp.z) + vec3(dir.x, 0.0, dir.y) * along + vec3(side.x, 0.0, side.y) * position.x * wide;
     vUv = vec2(position.x, position.y);
     vAt = world.xz;
+    #ifdef ONLY_ON
+      world.y += texture2D(uOnly, (vAt - uOnlyAt.xy) * uOnlyAt.zw).g * 3.0 - 1.0; // the road leans in its corners
+    #endif
     vTint = aTint;
     // A head or tail lamp seen from behind shows no reflection.
     float facing = dot(aFace, aFace) > 0.0 ? smoothstep(-0.05, 0.45, dot(normalize(aFace), dir)) : 1.0;
@@ -47,7 +53,7 @@ const FRAG = /* glsl */`
   varying vec4 vTint;
   varying vec2 vAt;
   #ifdef ONLY_ON
-    uniform sampler2D uOnly; uniform vec4 uOnlyAt; // min x, min z, 1 / width, 1 / depth
+    uniform sampler2D uOnly; uniform vec4 uOnlyAt;
   #endif
   #include <fog_pars_fragment>
   void main() {
@@ -73,15 +79,19 @@ const FRAG = /* glsl */`
  * @param {THREE.Scene} scene
  * @param {{max?: number, mirror?: boolean, only?: {map: THREE.Texture, at: THREE.Vector4}}} [opts] mirror: a streak also makes the road below it a mirror for the
  *   reflection pass (it adds to alpha, js/fx/ssr.js); false leaves that to the ground.
- *   only: a map seen from above (red = 1 where streaks may lie; at: min x, min z, 1 / width, 1 / depth)
+ *   only: a map seen from above (red = 1 where streaks may lie, green: the ground from -1 to 2 m; at: min x, min z, 1 / width, 1 / depth)
  * @returns {{update(camera: THREE.Camera, lights: Array<{x, y, z, h, r, g, b, power, fx?, fz?}>, wet: number): void,
  *   setVisible(on: boolean): void, dispose(): void, mesh: THREE.InstancedMesh}}
  *   lights: y is the road height under the lamp, h the lamp's height above it; the nearest STREAK_MAX are drawn; (fx, fz) is the way a head or tail lamp faces.
  */
 export function createStreaks(scene, { max = STREAK_MAX, mirror = true, only = null } = {}) {
   const geometry = new THREE.InstancedBufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
-  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  // One quad; over ground that is not flat a strip that follows it.
+  const rows = only ? 14 : 1, at = [], index = [];
+  for (let j = 0; j <= rows; j++) for (const x of [-1, 1]) at.push(x, j / rows, 0);
+  for (let k = 0; k < rows * 2; k += 2) index.push(k, k + 1, k + 3, k, k + 3, k + 2);
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  geometry.setIndex(index);
   const lamp = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage);
   const tint = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage);
   const face = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2).setUsage(THREE.DynamicDrawUsage);
@@ -116,7 +126,7 @@ export function createStreaks(scene, { max = STREAK_MAX, mirror = true, only = n
       if (lights.length > max) order.sort((a, b) => ((lights[a].x - cx) ** 2 + (lights[a].z - cz) ** 2) - ((lights[b].x - cx) ** 2 + (lights[b].z - cz) ** 2));
       for (let i = 0; i < n; i++) {
         const l = lights[order[i]];
-        lamp.setXYZW(i, l.x, only ? 0 : l.y, l.z, l.h); // a port is flat; beside its road l.y is not the ground
+        lamp.setXYZW(i, l.x, only ? 0 : l.y, l.z, l.h); // the map knows the ground
         tint.setXYZW(i, l.r, l.g, l.b, l.power);
         face.setXY(i, l.fx ?? 0, l.fz ?? 0);
       }

@@ -2,6 +2,7 @@
 import { Steel } from './build.js';
 import { SKIN } from './materials.js';
 import { FLARE } from './plan.js';
+import { unit } from './units.js';
 
 const DARK = [0.03, 0.032, 0.036], GREY = [0.24, 0.25, 0.25], SILVER = [0.42, 0.43, 0.42], GREEN = [0.05, 0.17, 0.11], YELLOW = [0.62, 0.36, 0.02], RUST = [0.26, 0.12, 0.06];
 const LAMP = [[1, 0.95, 0.72], [0.8, 1, 0.8], [1, 0.72, 0.38]];
@@ -55,6 +56,7 @@ export function plantGeometry(plan, glows) {
   const s = new Steel(), lamp = (x, y, z, color, size, blink = 0) => glows.push({ x, y, z, color, size, blink });
   plan.columns.forEach((c, i) => s.place(c.x, 0, c.z, 0, () => column(s, c, i, (x, y, z, ...o) => lamp(c.x + x, y, c.z + z, ...o))));
   plan.spheres.forEach((c, i) => s.place(c.x, 0, c.z, 0, () => sphere(s, c, i, (x, y, z, ...o) => lamp(c.x + x, y, c.z + z, ...o))));
+  plan.units.forEach((o, i) => { const c = Math.cos(o.yaw), n = Math.sin(o.yaw); s.place(o.x, 0, o.z, o.yaw, () => unit(s, o.kind, i, (x, y, z, ...a) => lamp(o.x + x * c + z * n, y, o.z - x * n + z * c, ...a))); });
   for (const r of plan.racks) rack(s, r, lamp);
   for (const c of plan.crossings) crossing(s, c, lamp);
   const { x, z, h } = FLARE;

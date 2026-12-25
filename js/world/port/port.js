@@ -4,21 +4,35 @@
 import * as THREE from 'three';
 import { scatter } from '../instances.js';
 import { seeded } from '../noise.js';
-import { groundMaterial, steelMaterial, wallMaterial, restShared } from './materials.js';
+import { SKIN, groundMaterial, steelMaterial, wallMaterial, restShared, ownedColor } from './materials.js';
 import { bakeLamps, createNearLights, blockers, lampArea } from './light.js';
-import { createGlows, createWelding, weldOn } from './glow.js';
+import { createGlows } from './glow.js';
+import { createSmoke, createWelding, weldOn } from './weld.js';
+import { tankGeometry } from './units.js';
+import { hallGeometry, submarineGeometry, dockCraneGeometry, dockCraneAt, dockWelds, stagesGeometry } from './dock.js';
 import { createSea } from './sea.js';
 import { createSounds } from './sounds.js';
 import { createInland } from './inland.js';
 import { createHorizon } from './horizon.js';
 import { Steel } from './build.js';
-import { house, siloGeometry, bridgeGeometry, railcarGeometry, lanternGeometry } from './town.js';
+import { COMPANIES } from './brands.js';
+import { house, siloGeometry, bridgeGeometry, lanternGeometry, lanternsOf, ropeEnds, oldLampGeometry, archGeometry } from './town.js';
 import { plantGeometry } from './plant.js';
-import { PROPS, propGeometry, rtgGeometry, goliathGeometry, turbineGeometry, rotorGeometry, gateGeometry, fenceGeometry } from './machines.js';
-import { planPort, isSea, liftAt, truckAt, railcarAt, zoneAt, ZONES, BRIDGE, QUAY, CRANES, CRANE, SHIP, PASSING, LIFT, LIGHTHOUSE, SEA_LEVEL, SODIUM, WHITE, RAIL, YARD_SHIP, SHEDS, trainAt, wallAt } from './plan.js';
-import { BOX_COLORS, containerGeometry, craneGeometry, trolleyGeometry, spreaderGeometry, shipGeometry, mastGeometry, highMastGeometry, quayGeometry, truckGeometry, lighthouseGeometry, shedGeometry, tankGeometry, hallGeometry, wagonGeometry, locoGeometry, railGeometry, slipwayGeometry } from './models.js';
+import { PROPS, propGeometry, rtgGeometry, goliathGeometry, turbineGeometry, rotorGeometry, stationSignGeometry, titleGeometry, boardGeometry, fenceGeometry } from './machines.js';
+import { CAR_TYPES, civilCar, van, truckGeometry, transporter } from './vehicles.js';
+import { WAGONS, wagonKind, wagonGeometry, locoGeometry, railcarGeometry } from './train.js';
+import { meetGeometry, createCrowd, parkedCar } from './meet.js';
+import { MEET, RIDE, rideAt, planPort, isSea, liftAt, truckAt, railcarAt, zoneAt, ZONES, BRIDGE, QUAY, CRANES, CRANE, SHIP, PASSING, LIFT, LIGHTHOUSE, SEA_LEVEL, SODIUM, WHITE, RAIL, YARD_SHIP, SHEDS, trainAt, wallAt } from './plan.js';
+import { BOX_COLORS, BOX_OWNERS, containerGeometry, floorGeometry, craneGeometry, trolleyGeometry, spreaderGeometry, shipGeometry, shipSide, mastGeometry, highMastGeometry, quayGeometry, lighthouseGeometry, shedGeometry, railGeometry, slipwayGeometry } from './models.js';
 
-const CAR_PAINT = [[0.5, 0.5, 0.48], [0.5, 0.5, 0.48], [0.3, 0.31, 0.33], [0.04, 0.04, 0.045], [0.04, 0.04, 0.045], [0.3, 0.02, 0.015], [0.02, 0.06, 0.2], [0.1, 0.14, 0.12]].map((c) => new THREE.Color(...c));
+const CAR_PAINT = [[0.4, 0.4, 0.385], [0.36, 0.365, 0.37], [0.2, 0.205, 0.215], [0.03, 0.03, 0.034], [0.03, 0.03, 0.034], [0.3, 0.02, 0.015], [0.02, 0.06, 0.2], [0.1, 0.14, 0.12], [0.16, 0.17, 0.18], [0.36, 0.31, 0.22]].map((c) => new THREE.Color(...c));
+
+/** Cars beside the road: one of the game or a plain one, and the shape it has from afar. */
+const PARKED = [['kaido86', 'saloon'], [null, 'hatch'], ['valkor', 'saloon'], [null, 'tall'], ['raijinGt', 'saloon'], ['brawlerV8', 'saloon']];
+/** Vans of three companies, trucks of four kinds; every second truck carries a container. */
+const VANS = [[[0.4, 0.4, 0.38], 'tessaro'], [[0.02, 0.09, 0.16], 'kitebay'], [[0.05, 0.05, 0.055], 'brunnvik']], TRUCK_LINE = ['box', 'tanker', 'box', 'cold', 'box', 'coils'];
+/** One shape from a function that draws it. */
+const made = (fn, ...a) => { const s = new Steel(); fn(s, ...a); return s.geometry(); };
 
 /** Concrete of the whole land, from the horizon to the edge of the quay. */
 function yardGeometry() {
@@ -50,17 +64,17 @@ export function createPort(scene, track, tex, mood, detail) {
     ...plan.stacks.map((s) => ({ ...s, w: 12.2, d: 2.44, top: s.y + 2.59 })), ...plan.sheds.map((s) => ({ ...s, w: SHEDS[s.size][0], d: SHEDS[s.size][1], top: s.size ? 7.5 : 11 })),
     ...plan.tanks.map((t) => ({ ...t, w: t.r * 1.7, d: t.r * 1.7, top: t.h })), { ...h, w: h.long, d: h.wide, top: h.high + 2 },
     ...plan.houses.map((o) => ({ ...o, top: 3.6 + (o.floors - 1) * 3.3 })), { ...plan.silo, w: 44, d: 21, top: 36 }, { ...plan.station, top: BRIDGE.y + 7 },
-    ...plan.columns.map((o) => ({ ...o, w: o.r * 1.6, d: o.r * 1.6, top: o.h })),
+    ...plan.units.map((o) => ({ ...o, top: o.kind === 'heater' ? 17 : o.h })), ...plan.columns.map((o) => ({ ...o, w: o.r * 1.6, d: o.r * 1.6, top: o.h })),
   ], lampArea(track.bounds)), block = night ? solid : null;
-  const light = keep(bakeLamps(plan.lamps, track.bounds, night, solid));
-  const hall = { uHall: { value: new THREE.Vector4(h.x, h.z, Math.cos(h.yaw), -Math.sin(h.yaw)) }, uHallHalf: { value: new THREE.Vector2(h.long / 2, h.wide / 2) } };
+  const light = keep(bakeLamps(night ? plan.lamps : plan.tubes.filter((l) => !l.gate), track.bounds, night, solid));
+  const hall = { uHall: { value: new THREE.Vector4(h.x, h.z, Math.cos(h.yaw), -Math.sin(h.yaw)) }, uHallHalf: { value: new THREE.Vector3(h.long / 2, h.wide / 2, h.high) } };
   const ground = keep(groundMaterial(tex, light, track.length, hall)), edge = keep(edgeGround(track)), yardFloor = keep(groundMaterial(tex, light, track.length, hall, edge)), steel = keep(steelMaterial(tex, light, hall));
   const add = (parent, g, { cast = true, order = -2, material = steel } = {}) => {
     const mesh = new THREE.Mesh(g, material); mesh.castShadow = cast; mesh.receiveShadow = true; mesh.renderOrder = order; parent.add(mesh); return mesh;
   };
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), Y = new THREE.Vector3(0, 1, 0), tint = BOX_COLORS.map((c) => new THREE.Color(...c));
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), Y = new THREE.Vector3(0, 1, 0), tint = BOX_COLORS.map((c, i) => ownedColor(c, BOX_OWNERS[i])), named = [0, 1, 2].map((k) => ownedColor([0.05, 0.075, 0.1], COMPANIES.length + k));
   const item = (x, y, z, yaw = 0) => ({ m: new THREE.Matrix4().compose(p.set(x, y, z), q.setFromAxisAngle(Y, yaw), one) });
-  const box = (b) => { const it = item(b.x, b.y, b.z, b.yaw ?? (rnd() < 0.5 ? 0 : Math.PI)); it.color = tint[(b.tone ?? -1) >= 0 ? b.tone % tint.length : Math.floor(rnd() * tint.length)]; return it; };
+  const box = (b) => { const it = item(b.x, b.y, b.z, b.yaw ?? (rnd() < 0.5 ? 0 : Math.PI)); it.color = b.name >= 0 ? named[b.name] : tint[(b.tone ?? -1) >= 0 ? b.tone % tint.length : Math.floor(rnd() * tint.length)]; return it; };
 
   const yard = add(still, keep(yardGeometry()), { cast: false, order: 0, material: yardFloor }); yard.name = 'yard';
   // Under the road, or the two would flicker through each other.
@@ -71,7 +85,7 @@ export function createPort(scene, track, tex, mood, detail) {
   // ---- lamp posts
   for (const color of new Set(plan.masts.map((m) => m.color))) {
     const list = plan.masts.filter((m) => m.color === color);
-    if (list.length) sets.push(scatter(still, [{ geometry: keep(mastGeometry(list[0].h, list[0].arm, color)), material: steel }], list.map((m) => item(m.x, 0, m.z, m.yaw)), { cell: 260 }));
+    if (list.length) sets.push(scatter(still, [{ geometry: keep(color === ZONES[2].lamp ? oldLampGeometry(list[0].h, list[0].arm) : mastGeometry(list[0].h, list[0].arm, color)), material: steel }], list.map((m) => item(m.x, 0, m.z, m.yaw)), { cell: 260 }));
   }
   const high = plan.floods.filter((f) => f.mast);
   for (const color of [SODIUM, WHITE]) sets.push(scatter(still, [{ geometry: keep(highMastGeometry(28, color)), material: steel }], high.filter((f) => f.color === color).map((f) => item(f.x, 0, f.z)), { cell: 400 }));
@@ -86,21 +100,34 @@ export function createPort(scene, track, tex, mood, detail) {
   // ---- sheds, tanks, the hall over the road, the hull on the slipway
   const coat = [[0.2, 0.22, 0.22], [0.24, 0.16, 0.1], [0.11, 0.17, 0.2], [0.28, 0.26, 0.22]].map((c) => new THREE.Color(...c));
   SHEDS.forEach((size, k) => { const list = plan.sheds.filter((s) => s.size === k).map((s, i) => ({ ...item(s.x, 0, s.z, s.yaw), color: coat[(i * 3 + k) % 4] })); if (list.length) sets.push(scatter(still, [{ geometry: keep(shedGeometry(size, k ? 7.5 : 11)), material: steel }], list, { cell: 260 })); });
-  sets.push(scatter(still, [{ geometry: keep(tankGeometry()), material: steel }], plan.tanks.map((t) => ({ m: new THREE.Matrix4().compose(p.set(t.x, 0, t.z), q.setFromAxisAngle(Y, t.x), new THREE.Vector3(t.r, t.h, t.r)) })), { cell: 260 }));
-  const roof = add(still, keep(hallGeometry(h))); roof.position.set(h.x, 0, h.z); roof.rotation.y = h.yaw; roof.name = 'hall';
+  { const kinds = new Map(); for (const t of plan.tanks) { const k = `${t.r}/${t.h}/${t.look}`; if (!kinds.has(k)) kinds.set(k, []); kinds.get(k).push(t); } for (const list of kinds.values()) { const { r, h, look } = list[0]; sets.push(scatter(still, [{ geometry: keep(tankGeometry(r, h, look)), material: steel }], list.map((t) => item(t.x, 0, t.z, t.yaw ?? t.x)), { cell: 260 })); } }
+  const dockAt = new THREE.Group(); dockAt.position.set(h.x, 0, h.z); dockAt.rotation.y = h.yaw; const inDock = ({ x, y, z, yaw = 0, ...o }) => ({ ...o, x: h.x + x * Math.cos(h.yaw) + z * Math.sin(h.yaw), y, z: h.z - x * Math.sin(h.yaw) + z * Math.cos(h.yaw), yaw: yaw + h.yaw });
+  for (const [g, name] of [[hallGeometry(h, night), 'hall'], [submarineGeometry((h.row + h.wide / 2) / 2, night), 'submarine']]) { const mesh = add(still, keep(g)); mesh.position.copy(dockAt.position); mesh.rotation.y = h.yaw; mesh.name = name; }
+  const dockCrane = add(dockAt, keep(dockCraneGeometry(h))); moving.add(dockAt);
   add(still, keep(railGeometry(RAIL)), { cast: false }).name = 'rails';
 
   // ---- the old town, the station and its bridge
   const turned2 = (o) => (g) => { const c = Math.cos(o.yaw), n = Math.sin(o.yaw); return { ...g, x: o.x + g.x * c + g.z * n, z: o.z - g.x * n + g.z * c }; };
   const put = (g, o) => { const mesh = add(still, keep(g)); mesh.position.set(o.x, 0, o.z); mesh.rotation.y = o.yaw; return mesh; };
-  const street = new Steel(); plan.houses.forEach((o, i) => street.place(o.x, 0, o.z, o.yaw, () => house(street, o, i)));
-  add(still, keep(street.geometry())).name = 'old town'; add(still, keep(lanternGeometry(plan.strings, glows)), { cast: false });
+  const street = new Steel(); plan.houses.forEach((o, i) => { const at = turned2(o); street.place(o.x, 0, o.z, o.yaw, () => house(street, o, i, (x, y, z, size) => glows.push(at({ x, y, z, color: [0.62, 0.32, 0.11], size })))); });
+  add(still, keep(street.geometry())).name = 'old town';
+  // Lanterns on ropes: each rope swings around the line between its ends, the more the wind blows.
+  const ropes2 = plan.strings.map(({ a, b, y }) => { const long = Math.hypot(b[0] - a[0], b[1] - a[1]), mesh = add(moving, keep(lanternGeometry(long)), { cast: false }), yaw = Math.atan2(-(b[1] - a[1]), b[0] - a[0]); mesh.position.set(a[0], y, a[1]); mesh.rotation.set(0, yaw, 0, 'YXZ'); return { mesh, yaw, hang: lanternsOf(long) }; });
+  const flames = ropes2.flatMap((r) => r.hang.map(({ x, y }) => ({ r, x, y: y - 0.7 }))), halo = night ? keep(createGlows(flames.map(({ r, x, y }) => ({ x: r.mesh.position.x + x * Math.cos(r.yaw), y: r.mesh.position.y + y, z: r.mesh.position.z - x * Math.sin(r.yaw), color: [0.95, 0.48, 0.17], size: 1 })), time)) : null;
+  if (halo) moving.add(halo.points);
+  const sway = (t) => {
+    ropes2.forEach((r, i) => { r.mesh.rotation.x = (0.035 + 0.2 * (mood.wind ?? 0)) * (Math.sin(t * 1.55 + i * 1.9) + 0.45 * Math.sin(t * 2.7 + i * 4.1) + 0.5 * (mood.wind ?? 0)); });
+    if (!halo) return; const at = halo.points.geometry.attributes.position;
+    flames.forEach(({ r, x, y }, i) => { const a = r.mesh.rotation.x, z = y * Math.sin(a), c = Math.cos(r.yaw), n = Math.sin(r.yaw), p = r.mesh.position; at.setXYZ(i, p.x + x * c + z * n, p.y + y * Math.cos(a), p.z - x * n + z * c); }); at.needsUpdate = true;
+  };
+  add(still, keep(ropeEnds(plan.strings.flatMap(({ a, b, y, posts }) => [a, b].map(([x, z], k) => ({ x, z, y, post: posts[k] })))))).name = 'rope ends';
   put(siloGeometry(glows, turned2(plan.silo)), plan.silo).name = 'silo';
   const rail = { x: BRIDGE.x, z: BRIDGE.z, yaw: plan.station.yaw }; put(bridgeGeometry(plan.piers, glows, turned2(rail)), rail).name = 'railway bridge';
 
   // ---- the refinery, signs, fences
   add(still, keep(plantGeometry(plan, glows))).name = 'refinery';
-  add(still, keep(gateGeometry(plan.gates, ZONES, glows))).name = 'signs'; add(still, keep(fenceGeometry(plan.fences)), { cast: false }).name = 'fences';
+  for (const g of plan.gates) add(still, keep(g.zone === 2 ? archGeometry(g, glows) : stationSignGeometry(g, glows))).name = 'sign';
+  add(still, keep(titleGeometry(plan.titles, glows))).name = 'names'; add(still, keep(boardGeometry(plan.boards))).name = 'company signs'; add(still, keep(fenceGeometry(plan.fences)), { cast: false }).name = 'fences';
 
   // ---- machines and small things
   const own = [], rtg = keep(rtgGeometry(own)); sets.push(scatter(still, [{ geometry: rtg, material: steel }], plan.rtgs.map((o) => item(o.x, 0, o.z, o.yaw)), { cell: 200 }));
@@ -108,15 +135,30 @@ export function createPort(scene, track, tex, mood, detail) {
   add(still, keep(goliathGeometry(glows))).name = 'gantry crane';
   for (const kind of PROPS) {
     const list = plan.props.filter((o) => o.kind === kind); if (!list.length) continue;
-    const it = list.map((o) => ({ ...item(o.x, 0, o.z, o.yaw), ...(kind === 'car' ? { color: CAR_PAINT[Math.floor(rnd() * CAR_PAINT.length)] } : {}) }));
-    sets.push(scatter(still, [{ geometry: keep(propGeometry(kind)), material: steel, ...(kind === 'car' ? { far: keep(propGeometry(kind, true)), farAt: 40 } : {}) }], it, { cell: 70, hideAt: kind === 'boat' || kind === 'section' ? Infinity : detail.props }));
+    sets.push(scatter(still, [{ geometry: keep(propGeometry(kind)), material: steel }], list.map((o) => item(o.x, 0, o.z, o.yaw)), { cell: 70, hideAt: kind === 'boat' || kind === 'section' ? Infinity : detail.props }));
   }
-  const trucks = plan.props.filter((o) => o.kind === 'truck'), tractorShape = keep(truckGeometry());
-  sets.push(scatter(still, [{ geometry: tractorShape, material: steel }], trucks.map((o) => item(o.x, 0, o.z, o.yaw)), { cell: 90, hideAt: detail.props }));
-  const loads = trucks.filter((_, i) => i % 3 !== 2).map((o) => ({ ...item(o.x, LIFT.low, o.z, o.yaw), color: tint[Math.floor(rnd() * tint.length)] })); if (loads.length) sets.push(scatter(still, [{ geometry: near, material: steel }], loads, { cell: 90, hideAt: detail.props }));
+  const all = (kind) => plan.props.filter((o) => o.kind === kind);
+  CAR_TYPES.forEach((type, k) => sets.push(scatter(still, [{ geometry: keep(made(civilCar, type)), far: keep(made(civilCar, type, true)), farAt: 45, material: steel }],
+    all('car').filter((_, i) => (i * 7 + (i >> 2)) % CAR_TYPES.length === k).map((o) => ({ ...item(o.x, 0, o.z, o.yaw), color: CAR_PAINT[Math.floor(rnd() * CAR_PAINT.length)] })), { cell: 70, hideAt: detail.props })));
+  PARKED.forEach(([shape, type], k) => { const list = all('parked').filter((_, i) => i % PARKED.length === k); if (list.length) sets.push(scatter(still, [{ geometry: keep(made(shape ? parkedCar : civilCar, shape ?? type)), far: keep(made(civilCar, type, true)), farAt: 60, material: steel }], list.map((o) => ({ ...item(o.x, 0, o.z, o.yaw), color: CAR_PAINT[Math.floor(rnd() * CAR_PAINT.length)] })), { cell: 30, hideAt: detail.props })); });
+  VANS.forEach((look, k) => { const list = all('van').filter((_, i) => i % VANS.length === k); if (list.length) sets.push(scatter(still, [{ geometry: keep(made(van, ...look)), material: steel }], list.map((o) => item(o.x, 0, o.z, o.yaw)), { cell: 70, hideAt: detail.props })); });
+  if (plan.titles.yard) put(made(transporter), plan.titles.yard).name = 'transporter';
+  const trucks = all('truck').map((o, i) => ({ ...o, load: TRUCK_LINE[i % TRUCK_LINE.length] })), tractorShape = keep(truckGeometry());
+  for (const kind of new Set(TRUCK_LINE)) { const list = trucks.filter((o) => o.load === kind); if (list.length) sets.push(scatter(still, [{ geometry: kind === 'box' ? tractorShape : keep(truckGeometry(kind)), material: steel }], list.map((o) => item(o.x, 0, o.z, o.yaw)), { cell: 90, hideAt: detail.props })); }
+  const loads = trucks.filter((o) => o.load === 'box').map((o) => ({ ...item(o.x, LIFT.low, o.z, o.yaw), color: tint[Math.floor(rnd() * tint.length)] })); if (loads.length) sets.push(scatter(still, [{ geometry: near, material: steel }], loads, { cell: 90, hideAt: detail.props }));
   const mills = plan.props.filter((o) => o.kind === 'turbine'), rotors = [], rotor = keep(rotorGeometry(34));
   if (mills.length) sets.push(scatter(still, [{ geometry: keep(turbineGeometry(72)), material: steel }], mills.map((o) => item(o.x, 0, o.z, o.yaw)), { cell: 400 }));
   for (const o of mills) { const r = add(moving, rotor, { cast: false }), c = Math.cos(o.yaw), n = Math.sin(o.yaw); r.position.set(o.x + 3 * c, 72, o.z - 3 * n); r.rotation.y = o.yaw; rotors.push(r); glows.push({ x: o.x, y: 74.5, z: o.z, color: [1.9, 0.07, 0.03], size: 2.4, blink: 1 }); }
+
+  // ---- the meet in the container yard; the crane that rides over the road with a box
+  const lot = plan.meet, party = [], turn = turned2(lot); const meet = put(meetGeometry(night, party), lot); meet.name = 'meet'; if (night) glows.push(...party.map(turn));
+  const crowd = keep(createCrowd(steel, night, mood.rain ?? 0)); crowd.group.position.set(lot.x, 0, lot.z); crowd.group.rotation.y = lot.yaw; moving.add(crowd.group);
+  const lane = new Steel(); for (const o of plan.ride.posts) lane.place(o.x, 0, o.z, o.yaw, () => { lane.beam([0, 0, 0], [0, 4.1, 0], 0.09, 0.09, [0.2, 0.21, 0.22]); lane.beam([0, 4.1, 0], [0, 4.3, 0.75], 0.07, 0.07, [0.2, 0.21, 0.22]); lane.block(0, 4.22, 0.8, 0.7, 0.14, 0.34, [0.03, 0.032, 0.036]); lane.quad([-0.3, 4.21, 0.65], [0.3, 4.21, 0.65], [0.3, 4.21, 0.95], [-0.3, 4.21, 0.95], [8, 8.8, 9.6], SKIN.glow); });
+  for (const f of [1, -1]) for (const x of [-5.9, 5.9]) own.push({ x, y: 2.4, z: f * 11.4, color: [1.5, 0.55, 0.05], size: 1, blink: 1 });
+  for (const o of plan.ride.posts) glows.push({ x: o.x + Math.sin(o.yaw) * 0.8, y: 4.1, z: o.z + Math.cos(o.yaw) * 0.8, color: [0.6, 0.68, 0.76], size: 0.9 });
+  add(still, keep(lane.geometry())).name = 'low lamps';
+  const floor = keep(floorGeometry()), rider = new THREE.Group(), riderAt = { x: 0, y: 12, z: 0 }; rider.rotation.y = plan.ride.yaw; add(rider, rtg); moving.add(rider); if (night) rider.add(keep(createGlows(own, time)).points);
+  { const held = new THREE.InstancedMesh(near, steel, 1), it = box({ x: 0, y: RIDE.box, z: 4.4, yaw: 0, tone: 1 }); held.setMatrixAt(0, it.m); held.setColorAt(0, it.color); held.castShadow = held.receiveShadow = true; held.frustumCulled = false; rider.add(held); trash.push(held); add(rider, floor).position.set(0, RIDE.box, 4.4); }
 
   // ---- cranes
   for (const c of CRANES) {
@@ -154,17 +196,24 @@ export function createPort(scene, track, tex, mood, detail) {
   const works = CRANES.find((c) => c.works), car = add(moving, trolley()), grip = add(moving, spreader()), ropes = cables(), lift = {}, truck = {}, tractor = add(moving, tractorShape);
   for (const r of ropes) { r.position.x += works.x; r.userData.dz = r.position.z; moving.add(r); }
   const carried = new THREE.InstancedMesh(near, steel, 1); // one instance: its colour is the instance colour
-  carried.setMatrixAt(0, m4.identity()); carried.setColorAt(0, tint[0]); carried.castShadow = carried.receiveShadow = true; carried.frustumCulled = false; moving.add(carried); trash.push(carried);
+  carried.setMatrixAt(0, m4.identity()); carried.setColorAt(0, tint[0]); carried.castShadow = carried.receiveShadow = true; carried.frustumCulled = false; moving.add(carried); trash.push(carried); add(carried, floor);
   tractor.position.z = LIFT.leave; let round = -1;
 
   // ---- the freight train
-  const train = new THREE.Group(), wagon = keep(wagonGeometry()), wagons = new THREE.InstancedMesh(wagon, steel, RAIL.wagons), freight = new THREE.InstancedMesh(plain, steel, RAIL.wagons), loco = add(train, keep(locoGeometry()));
-  for (let i = 0; i < RAIL.wagons; i++) { const it = box({ x: 14.6 + i * RAIL.pitch, y: 1.25, z: 0 }); wagons.setMatrixAt(i, item(14.6 + i * RAIL.pitch, 0, 0).m); freight.setMatrixAt(i, it.m); freight.setColorAt(i, it.color); }
-  for (const m of [wagons, freight]) { m.renderOrder = -2; m.receiveShadow = true; m.computeBoundingSphere(); train.add(m); trash.push(m); }
+  const train = new THREE.Group(), loco = add(train, keep(locoGeometry())), line = Array.from({ length: RAIL.wagons }, (_, i) => ({ kind: wagonKind(i), x: 14.6 + i * RAIL.pitch })), some = (geometry, list) => { const m = new THREE.InstancedMesh(geometry, steel, list.length); list.forEach((it, i) => { m.setMatrixAt(i, it.m); if (it.color) m.setColorAt(i, it.color); }); return m; };
+  loco.position.x = -0.6;
+  for (const m of [...WAGONS.map((kind) => some(keep(wagonGeometry(kind)), line.filter((w) => w.kind === kind).map((w) => item(w.x, 0, 0)))), some(near, line.filter((w) => w.kind === 'flat').map((w) => box({ x: w.x, y: 1.3, z: 0 })))]) { m.renderOrder = -2; m.receiveShadow = true; m.computeBoundingSphere(); train.add(m); trash.push(m); }
   train.position.z = RAIL.z; train.name = 'train'; loco.receiveShadow = true; moving.add(train);
-  if (night) train.add(keep(createGlows([-0.8, 0.8].map((z) => ({ x: -8.2, y: 1.65, z, color: [2, 1.8, 1.4], size: 2.4 })), time)).points);
-  const welds = [{ x: -84, y: 6, z: yz + yw * 0.72 }, { x: -58, y: 9, z: yz - yw - 0.4 }, { x: -20, y: 5.4, z: yz + yw + 0.3 }, { x: -99, y: 8.4, z: yz + 1 }], weld = night ? keep(createWelding(welds, time)) : null;
-  if (weld) moving.add(weld.group);
+  if (night) train.add(keep(createGlows([-0.8, 0.8].map((z) => ({ x: -8.5, y: 1.65, z, color: [2, 1.8, 1.4], size: 2.4 })), time)).points);
+  // Welders on stages along the hull: the arc touches the plates, the man looks at them.
+  const onHull = [[-91, 8.2, -1], [-89, 6, 1], [-72, 8.8, 1], [-66, 7.4, -1], [-28, 7.6, 1]].map(([x, y, side]) => { const at = (u) => ys.z + ys.scale * shipSide((u - ys.x) / ys.scale, (y - ys.y) / ys.scale, side), slope = (at(x + 0.6) - at(x - 0.6)) / 1.2; return { x, y, z: at(x) + side * 0.05, yaw: Math.atan2(slope * side, -side), floor: 0.03 }; });
+  add(still, keep(stagesGeometry(onHull, ys.y + (SHIP.deck + 1.6) * ys.scale, night))).name = 'welders';
+  const welds = [...onHull, ...dockWelds(h).map(inDock)], weld = keep(createWelding(welds, time, { sparks: detail.sparks, arcs: light.uniforms.uArc.value }));
+  moving.add(weld.group);
+  // Vapour over the cooling cells, steam from valves of the works and in the dock.
+  const vapour = plan.units.flatMap((o) => { const at = (x, y, z, more) => ({ x: o.x + x * Math.cos(o.yaw) + z * Math.sin(o.yaw), y, z: o.z - x * Math.sin(o.yaw) + z * Math.cos(o.yaw), ...more }), c = night ? [0.11, 0.13, 0.115] : [0.62, 0.63, 0.64]; return o.kind === 'cooler' ? [-9.8, 0, 9.8].map((x) => at(x, 12.4, 0, { size: 6.5, rise: 2.6, life: 6, color: c })) : o.kind === 'frame' ? [at(7.5, 3.4, 4.6, { size: 1.8, rise: 1.5, life: 3, color: c })] : []; });
+  for (const [x, y, z] of [[-31.5, 0.3, 5.5], [11.8, 0.3, 6.5], [30, 0.3, 18]]) vapour.push({ ...inDock({ x, y, z }), size: 2.1, rise: 1.1, life: 3.6, color: [0.2, 0.22, 0.215] });
+  const steam = keep(createSmoke(vapour, time, { puffs: detail.puffs, wind: 0.5 + 2.5 * (mood.wind ?? 0) })); moving.add(steam.mesh);
 
   const railcar = new THREE.Group(); railcar.rotation.y = rail.yaw; add(railcar, keep(railcarGeometry())); moving.add(railcar);
 
@@ -178,7 +227,7 @@ export function createPort(scene, track, tex, mood, detail) {
   const onWater = [...CRANES.filter((c) => !c.up).map((c) => ({ x: c.x, y: CRANE.girder, z: 52, color: [0.8, 0.9, 1] })), ...high.map((f) => ({ x: f.x, y: f.y, z: f.z, color: SODIUM })),
     { x: LIGHTHOUSE.x, y: LIGHTHOUSE.h, z: LIGHTHOUSE.z, color: [1.2, 1.1, 0.85] }].slice(0, 13);
   onWater.push({ x: 0, y: SHIP.deck + 26, z: PASSING.z, color: [0.9, 0.8, 0.6] });
-  const sea = keep(createSea(mood, { detail, time, glows, lights: onWater }));
+  const sea = keep(createSea(mood, { detail, time, glows, lights: onWater, heightAt: (x, z) => track.heightAt(x, z) }));
   still.add(sea.group);
   if (night) still.add(keep(createGlows(glows, time)).points);
 
@@ -190,7 +239,7 @@ export function createPort(scene, track, tex, mood, detail) {
   if (sea.beam) sea.beam.matrixAutoUpdate = true;
   scene.add(still);
 
-  const sounds = createSounds(plan, track.bounds, { night, rain: mood.rain ?? 0, wind: mood.wind ?? 0, welds: night ? welds : [], weldOn, heli: horizon.heli, inside: (x, z) => 1 - under(x, z, 6) });
+  const sounds = createSounds(plan, track.bounds, { night, rain: mood.rain ?? 0, wind: mood.wind ?? 0, welds, weldOn, heli: horizon.heli, rider: riderAt, slams: sea.slams, inside: (x, z) => 1 - under(x, z, 6) });
   const wetMap = night ? keep(roadMap(track)) : null, zones = keep(zoneMap(track));
 
   const port = {
@@ -211,14 +260,16 @@ export function createPort(scene, track, tex, mood, detail) {
       time.value += dt;
       const t = time.value + 6;
       for (const s of sets) s.update(focus);
-      lights.update(focus, under(focus.x, focus.z, 12)); sea.update();
+      lights.update(focus, under(focus.x, focus.z, 12)); sea.update(focus);
       liftAt(t, lift); truckAt(t, truck);
       car.position.set(works.x, CRANE.girder, lift.z); grip.position.set(works.x, lift.y + 2.59, lift.z);
       for (const r of ropes) { r.position.y = lift.y + 3.9; r.position.z = lift.z + r.userData.dz; r.scale.y = CRANE.girder - lift.y - 3.9; }
       tractor.position.x = truck.x;
       carried.visible = lift.loaded || truck.box;
       if (lift.loaded) carried.position.set(works.x, lift.y, lift.z); else carried.position.set(truck.x, LIFT.low, LIFT.leave);
-      train.position.x = trainAt(t); weld?.update(); inland.update(dt); horizon.update(dt);
+      const w = rideAt(t), { a, b } = plan.ride; rider.position.set(riderAt.x = a[0] + (b[0] - a[0]) * w, 0, riderAt.z = a[1] + (b[1] - a[1]) * w);
+      { const dx = focus.x - lot.x, dz = focus.z - lot.z, near = Math.hypot(dx, dz) < 230; meet.visible = crowd.group.visible = near; const c = Math.cos(lot.yaw), n = Math.sin(lot.yaw); if (near) crowd.update(t, dx * c - dz * n, dx * n + dz * c); }
+      train.position.x = trainAt(t); weld.update(focus); dockCrane.position.x = dockCraneAt(t); sway(t); inland.update(dt); horizon.update(dt);
       const v = railcarAt(t); railcar.position.set(BRIDGE.x + BRIDGE.dx * v, BRIDGE.y + 0.05, BRIDGE.z + BRIDGE.dz * v);
       for (const [i, r] of rotors.entries()) r.rotation.x = t * (0.9 + 0.1 * i) + i;
       const n = Math.floor(t / LIFT.round);
@@ -236,14 +287,18 @@ export function createPort(scene, track, tex, mood, detail) {
   return port;
 }
 
-/** Map of the ground between the walls, 1 m a texel. */
+/** Map of the ground between the walls, 1 m a texel: red where the road is, green how high it lies (streaks.js `only`). */
 function roadMap(track) {
-  const b = track.bounds, x0 = b.minX - 20, z0 = b.minZ - 20, nx = Math.ceil(b.maxX - x0 + 20), nz = Math.ceil(b.maxZ - z0 + 20), data = new Uint8Array(nx * nz);
+  const b = track.bounds, x0 = b.minX - 20, z0 = b.minZ - 20, nx = Math.ceil(b.maxX - x0 + 20), nz = Math.ceil(b.maxZ - z0 + 20), data = new Uint8Array(nx * nz * 2).fill(85);
+  for (let k = 0; k < data.length; k += 2) data[k] = 0;
   for (const p of track.points) for (const s of [1, -1]) {
     const far = wallAt(track.walls, p.x, p.z, p.nx * s, p.nz * s) - 0.5;
-    for (let o = 0; o < far; o += 0.6) { const i = Math.floor(p.x + p.nx * s * o - x0), j = Math.floor(p.z + p.nz * s * o - z0); data[j * nx + i] = 255; }
+    for (let o = 0; o < far + 3; o += 0.6) {
+      const i = Math.floor(p.x + p.nx * s * o - x0), j = Math.floor(p.z + p.nz * s * o - z0), k = (j * nx + i) * 2;
+      if (o < far) data[k] = 255; data[k + 1] = Math.min(255, Math.max(0, Math.round((track.heightAt(x0 + i + 0.5, z0 + j + 0.5) + 1) * 85)));
+    }
   }
-  const map = new THREE.DataTexture(data, nx, nz, THREE.RedFormat); map.unpackAlignment = 1; map.magFilter = map.minFilter = THREE.LinearFilter; map.needsUpdate = true;
+  const map = new THREE.DataTexture(data, nx, nz, THREE.RGFormat); map.unpackAlignment = 1; map.magFilter = map.minFilter = THREE.LinearFilter; map.needsUpdate = true;
   return { map, at: new THREE.Vector4(x0, z0, 1 / nx, 1 / nz), dispose() { map.dispose(); } };
 }
 

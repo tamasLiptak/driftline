@@ -1,7 +1,8 @@
 // Shapes of the port, all made in code: container, quay crane with trolley and spreader, cargo ship, lamp posts, quay furniture.
 // Lights that glow from afar are collected in `glows` { x, y, z, color, size, blink? } (glow.js draws them).
 import { Steel } from './build.js';
-import { SKIN, wordUv } from './materials.js';
+import { SKIN, WORD, wordUv } from './materials.js';
+import { COMPANIES, markShape } from './brands.js';
 import { CRANE, SHIP, SEA_LEVEL } from './plan.js';
 import { seeded } from '../noise.js';
 import { wallAround, reveal, plate, glazing } from './facade.js';
@@ -10,8 +11,17 @@ const C = {
   crane: [0.33, 0.06, 0.022], craneDark: [0.16, 0.035, 0.015], grey: [0.2, 0.21, 0.22], dark: [0.03, 0.032, 0.036], white: [0.6, 0.6, 0.57], cream: [0.55, 0.53, 0.47],
   navy: [0.012, 0.03, 0.065], red: [0.27, 0.03, 0.018], yellow: [0.62, 0.36, 0.02], orange: [0.75, 0.16, 0.015], rope: [0.3, 0.25, 0.17], deck: [0.12, 0.05, 0.035], rubber: [0.012, 0.012, 0.013], teal: [0.02, 0.16, 0.17],
 };
-/** Paint of containers, linear. */
+/** Paint of containers, linear, and whose it is (index of brands.js COMPANIES, -1: a lessor without a name). */
+const firm = (k) => COMPANIES.indexOf(k);
+export const BOX_OWNERS = ['hagane', 'kitebay', 'tessaro', 'ostrell', 'sorane', 'miruka', 'norvant', 'brunnvik', 'kitebay', '', 'tessaro', 'norvant'].map(firm);
 export const BOX_COLORS = [[0.30, 0.035, 0.02], [0.02, 0.07, 0.2], [0.42, 0.13, 0.02], [0.03, 0.15, 0.09], [0.38, 0.38, 0.36], [0.2, 0.022, 0.03], [0.015, 0.03, 0.07], [0.35, 0.24, 0.05], [0.02, 0.17, 0.2], [0.13, 0.13, 0.135], [0.3, 0.06, 0.02], [0.025, 0.09, 0.16]];
+
+/** The underside of a container that hangs in the air: joists between two rails, the plywood above them. */
+export function floorGeometry() {
+  const s = new Steel(); s.quad([-6.05, 0.14, -1.18], [6.05, 0.14, -1.18], [6.05, 0.14, 1.18], [-6.05, 0.14, 1.18], [0.12, 0.075, 0.04]);
+  for (let x = -5.7; x <= 5.71; x += 0.57) s.box(x - 0.05, 0.02, -1.15, x + 0.05, 0.14, 1.15, C.craneDark); for (const z of [-1.2, 1.08]) s.box(-6.05, 0, z, 6.05, 0.15, z + 0.12, C.craneDark);
+  return s.geometry();
+}
 
 /** 40-foot container, 12.19 x 2.59 x 2.44 m, long side along x, standing on y = 0; `plain`: only its six faces, for far away. */
 export function containerGeometry(plain = false) {
@@ -47,6 +57,13 @@ export function craneGeometry(glows, no, up = false) {
     s.beam([-half, girder + 3.4, z], [half, girder + 3.4, z], 1.2, 1.6, c); // above the girder: the load passes between the legs
     s.beam([-half, 4, z], [half, portal, z], 0.55, 0.55, c); // bracing in the plane of the quay
   }
+  // Plates where the legs meet the beams, bracing between the legs above the road, the lift in one of the legs on land.
+  for (const x of [-half, half]) for (const z of [land, sea]) { for (const [y, h] of [[2, 2.6], [portal - 0.6, 3.2], [girder + 1.6, 3.4]]) s.block(x, y, z, 1.72, h, 1.94, c); for (let y = 6; y < girder; y += 6.2) s.block(x, y, z, 1.6, 0.14, 1.82, C.craneDark); s.block(x, 0.9, z + Math.sign(z) * 0.62, 1.4, 0.34, 0.1, [2.6, 0.9, 0.05], SKIN.glow); }
+  for (const x of [-half, half]) { const m = (portal + girder) / 2 + 1; s.beam([x, m, land], [x, m, sea], 0.6, 0.9, c); s.beam([x, portal + 2, sea], [x, m, (land + sea) / 2], 0.5, 0.5, c); s.beam([x, girder - 1, land], [x, m, (land + sea) / 2], 0.5, 0.5, c); }
+  for (const [y0, y1] of [[portal + 2, 27], [27.6, girder - 1]]) for (const f of [1, -1]) s.beam([-half * f, y0, land], [half * f, y1, land], 0.42, 0.42, c); s.beam([-half, 27.3, land], [half, 27.3, land], 0.6, 0.8, c);
+  s.box(-half - 2.5, 1.2, land - 1, -half - 0.9, girder + 6, land + 1, C.grey, SKIN.mesh); for (let y = 5; y < girder + 6; y += 5.4) s.box(-half - 2.56, y, land - 1.06, -half - 0.85, y + 0.16, land + 1.06, C.yellow); s.box(-half - 2.4, 16.5, land - 0.9, -half - 1, 18.8, land + 0.9, C.cream); s.box(-half - 2.42, 17.4, land - 0.6, -half - 0.98, 18.4, land + 0.6, [1.7, 1.2, 0.6], SKIN.glow);
+  // Reel with the power cable, switch house, both on the sill on land.
+  s.tube([[half - 2.6, 5.4, land + 1.0], [half - 2.6, 5.4, land + 1.02], [half - 2.6, 5.4, land + 1.4], [half - 2.6, 5.4, land + 1.42]], [0.3, 1.5, 1.5, 0.3], C.yellow, 20); s.tube([[half - 2.6, 5.4, land + 0.9], [half - 2.6, 5.4, land + 1.5]], 1.15, C.dark, 18); s.box(-half + 1.2, 4.05, land - 0.9, -half + 5.4, 6.5, land + 0.9, C.cream, SKIN.ribs); s.box(-half + 2, 4.1, land + 0.88, -half + 2.9, 6.1, land + 0.95, C.navy);
   for (const x of [-half, half]) {
     s.beam([x, portal + 1, land], [x, portal + 1, sea], 1.2, 2, c); // portal beam above the road
     s.beam([x, portal + 2, land], [x, girder - 2, sea], 0.8, 0.8, c);
@@ -59,24 +76,40 @@ export function craneGeometry(glows, no, up = false) {
   for (let z = back + 2; z < hinge; z += 7.5) s.beam([-3.2, girder + 2, z], [3.2, girder + 2, z], 0.5, 0.6, c);
   s.box(-5, girder + 2.4, back + 1, 5, girder + 7.6, back + 14, C.cream, SKIN.ribs); // machinery house
   s.box(-5.06, girder + 3.4, back + 5, 5.06, girder + 4.6, back + 10, C.dark);
-  s.sign(8, 5.09, girder + 6, back + 7.5, [0, 0, -1], 6, C.dark, 1.5, (no - 1) / 4, no / 4);
-  s.sign(8, -5.09, girder + 6, back + 7.5, [0, 0, 1], 6, C.dark, 1.5, (no - 1) / 4, no / 4);
+  for (const f of [1, -1]) { s.sign(WORD.cranes, f * 5.09, girder + 6.1, back + 3.6, [0, 0, -f], 3, C.dark, 2, (no - 1) / 4, no / 4); s.box(Math.min(f * 5.02, f * 5.1), girder + 5, back + 5.4, Math.max(f * 5.02, f * 5.1), girder + 7.2, back + 13.6, C.navy); s.mark('port', f * 5.13, girder + 6.1, back + 9.5, [0, 0, -f], 7.6, [1.3, 1.25, 1.15]); }
   const boom = (z, x) => (up ? [x, girder + 1.2 + (z - hinge) * 0.985, hinge + (z - hinge) * 0.17] : [x, girder + 1.2, z]);
   for (const x of [-3.2, 3.2]) {
     s.beam(boom(hinge, x), boom(reach, x), up ? 1.1 : 1.1, 2.2, c);
     if (!up) for (const z of [36, reach - 3]) s.beam([x * 0.9, girder + 24.6, sea + 1], [x, girder + 2.3, z], 0.32, 0.32, c); // forestays
     s.beam([x * 0.9, girder + 24.6, sea + 1], [x, girder + 2.3, back + 3], 0.3, 0.3, c);
   }
-  for (let z = hinge + 4; z < reach; z += 7) s.beam(boom(z, -3.2), boom(z, 3.2), 0.45, 0.45, c);
+  for (let z = hinge + 4, k = 0; z < reach; z += 7, k++) { s.beam(boom(z, -3.2), boom(z, 3.2), 0.45, 0.45, c); if (z + 7 < reach) s.beam(boom(z, k % 2 ? -3.2 : 3.2), boom(z + 7, k % 2 ? 3.2 : -3.2), 0.24, 0.24, c); }
+  // Walkways along girder and boom with their railings, the cable of the trolley in loops below one of them.
+  const above = (p, y) => (up ? [p[0], p[1] + y * 0.17, p[2] - y] : [p[0], p[1] + y, p[2]]), walk = (at, z0, z1, f) => { const X = f * 4.45, n = Math.round((z1 - z0) / 3), p = (z, x = X) => at(z, x); s.beam(p(z0, f * 4.1), p(z1, f * 4.1), 0.9, 0.08, g, SKIN.mesh); for (const y of [0.55, 1.1]) s.beam(above(p(z0), y), above(p(z1), y), 0.05, 0.05, C.yellow); for (let k = 0; k <= n; k++) { const z = z0 + (z1 - z0) * k / n; s.beam(p(z), above(p(z), 1.1), 0.05, 0.05, C.yellow); } };
+  const straight = (z, x) => [x, girder + 0.5, z]; for (const f of [1, -1]) { walk(straight, back + 2, hinge, f); walk(boom, hinge + 0.5, reach - 1, f); }
+  for (let z = back + 3; z < hinge - 2; z += 2.6) { const y = girder + 0.2; s.tube([[4.6, y, z], [4.6, y - 0.9, z + 0.5], [4.6, y - 1.25, z + 1.3], [4.6, y - 0.9, z + 2.1], [4.6, y, z + 2.6]], 0.05, C.dark, 4); }
+  // Top of the mast: platform, sheaves, ropes to the winches and to the boom. Two pairs of stays, thin ones beside the thick.
+  s.box(-half * 0.35 - 1.2, girder + 25.5, sea - 0.4, half * 0.35 + 1.2, girder + 25.6, sea + 2.4, g, SKIN.mesh); for (const z of [sea - 0.4, sea + 2.4]) { for (const y of [26.1, 26.6]) s.beam([-half * 0.35 - 1.2, girder + y, z], [half * 0.35 + 1.2, girder + y, z], 0.05, 0.05, C.yellow); for (let x = -4; x <= 4; x += 2) s.beam([x, girder + 25.6, z], [x, girder + 26.6, z], 0.05, 0.05, C.yellow); }
+  for (const x of [-1.6, -0.6, 0.6, 1.6]) { s.tube([[x - 0.07, girder + 26.1, sea + 1], [x + 0.07, girder + 26.1, sea + 1]], 0.62, C.dark, 14); s.beam([x, girder + 26.6, sea + 0.8], [x, girder + 7.4, back + 12], 0.045, 0.045, C.dark); s.beam([x, girder + 26.6, sea + 1.3], above(boom(up ? reach - 8 : 44, x), 0.9), 0.045, 0.045, C.dark); }
+  for (const f of [1, -1]) { s.beam([f * half * 0.7, girder + 14, sea + 0.5], [-f * half * 0.36, girder + 24.6, sea + 1], 0.4, 0.4, c); s.beam([f * half * 0.68, girder + 14.5, sea + 0.5], [-f * half * 0.68, girder + 14.5, sea + 0.5], 0.5, 0.5, c); for (let y = girder + 5; y < girder + 25; y += 0.9) { const k = 1 - 0.65 * (y - girder - 4) / 21; s.beam([f * half * k - 0.25, y, sea - 0.55], [f * half * k + 0.25, y, sea - 0.55], 0.05, 0.05, C.yellow); } }
+  // The house of the winches: roof with vents and a hoist, lit windows, a door, a gallery around it.
+  s.box(-5.2, girder + 7.6, back + 0.8, 5.2, girder + 7.8, back + 14.2, g); for (const z of [back + 3, back + 6.5, back + 10]) { s.tube([[-2, girder + 7.8, z], [-2, girder + 8.6, z], [-2, girder + 8.61, z]], [0.6, 0.7, 0.1], g, 10); s.block(2, girder + 7.8, z, 2, 0.8, 1.6, g, SKIN.ribs); }
+  s.box(-3.4, girder + 5, back + 13.96, -2.4, girder + 7.1, back + 14.06, C.navy); for (const x of [-0.9, 1, 2.9]) { s.box(x - 0.7, girder + 5.5, back + 13.98, x + 0.7, girder + 6.8, back + 14.05, C.dark); s.quad([x - 0.6, girder + 5.6, back + 14.07], [x + 0.6, girder + 5.6, back + 14.07], [x + 0.6, girder + 6.7, back + 14.07], [x - 0.6, girder + 6.7, back + 14.07], [1.9, 1.35, 0.7], SKIN.glow); }
+  for (const f of [1, -1]) { s.box(f > 0 ? 5.05 : -6.1, girder + 2.4, back + 0.6, f > 0 ? 6.1 : -5.05, girder + 2.5, back + 15, g, SKIN.mesh); for (const y of [3, 3.55]) s.beam([f * 6.05, girder + y, back + 0.6], [f * 6.05, girder + y, back + 15], 0.05, 0.05, C.yellow); for (let k = 0; k < 7; k++) s.beam([f * 6.05, girder + 2.5, back + 0.6 + k * 2.4], [f * 6.05, girder + 3.55, back + 0.6 + k * 2.4], 0.05, 0.05, C.yellow); }
   // Stairs up the land-side leg, with landings.
   for (let k = 0; k < 9; k++) {
     const y = 2.4 + k * 4.5, a = k % 2 ? 2.6 : -2.6, x = half + 1.6;
     s.beam([x, y, land + a], [x, y + 4.5, land - a], 0.9, 0.16, g);
-    s.beam([x + 0.45, y + 1, land + a], [x + 0.45, y + 5.5, land - a], 0.06, 0.06, C.yellow);
-    s.block(x, y + 4.45, land - a, 1.2, 0.1, 1.4, g);
+    for (const o of [0.45, -0.45]) for (const u of [0.55, 1.05]) s.beam([x + o, y + u, land + a], [x + o, y + 4.5 + u, land - a], 0.05, 0.05, C.yellow); for (let n = 1; n < 5; n++) { const t = n / 5; s.beam([x + 0.45, y + 4.5 * t, land + a - 2 * a * t], [x + 0.45, y + 4.5 * t + 1.05, land + a - 2 * a * t], 0.045, 0.045, C.yellow); }
+    const e = land - a - Math.sign(a) * 0.7; s.block(x, y + 4.45, land - a, 1.3, 0.1, 1.5, g); for (const u of [0.55, 1.05]) s.beam([x - 0.6, y + 4.5 + u, e], [x + 0.6, y + 4.5 + u, e], 0.05, 0.05, C.yellow); for (const o of [-0.6, 0.6]) s.beam([x + o, y + 4.5, e], [x + o, y + 5.55, e], 0.05, 0.05, C.yellow); s.beam([x - 0.6, y + 4.4, land - a], [half, y + 4.2, land], 0.12, 0.12, c);
   }
   // Signs on the portal beams, read from the road in both directions.
-  for (const [x, r] of [[-half - 0.63, 1], [half + 0.63, -1]]) { s.sign(6, x, portal + 1, 1, [0, 0, r], 17, [2.3, 2.05, 1.7], 1.9); }
+  for (const [x, r] of [[-half - 0.63, 1], [half + 0.63, -1]]) {
+    if (no % 2) { // the name of the quay: letters full of bulbs on a frame before the beam
+      const u = x - r * 0.5; for (const y of [portal + 0.1, portal + 2.3]) s.beam([u + r * 0.1, y, -8], [u + r * 0.1, y, 10], 0.12, 0.12, C.dark); for (let z = -7; z < 10; z += 4) s.beam([x + r * 0.3, portal + 1, z], [u + r * 0.1, portal + 1, z], 0.1, 0.1, C.dark);
+      s.mark('quay', u, portal + 1.3, 1, [0, 0, r], 18.6, [2.7, 2.5, 2.2]); s.mark('quay', u + r * 0.05, portal + 1.3, 1, [0, 0, -r], 18.6, [0.05, 0.05, 0.05]);
+    } else s.mark('port', x, portal + 1, 1, [0, 0, r], 10.6, [1.35, 1.3, 1.2]);
+  }
   // Floodlights under the portal and along the girder.
   for (const e of [-1, 1]) {
     s.block(e * 7.5, portal - 0.55, -4 + e * 5, 1.1, 0.3, 0.8, C.dark); s.quad([e * 7.5 - 0.5, portal - 0.57, -4.35 + e * 5], [e * 7.5 + 0.5, portal - 0.57, -4.35 + e * 5], [e * 7.5 + 0.5, portal - 0.57, -3.65 + e * 5], [e * 7.5 - 0.5, portal - 0.57, -3.65 + e * 5], [9, 10, 11], SKIN.glow);
@@ -95,8 +128,10 @@ export function trolleyGeometry() {
   const s = new Steel();
   s.box(-3.8, 0.1, -3, 3.8, 1, 3, C.craneDark);
   s.box(-2.6, -0.7, -2.2, 2.6, 0.1, 2.2, C.dark);
-  s.box(3.9, -3.4, -1.5, 6, -0.6, 1.4, C.cream, SKIN.paint);
-  s.box(3.86, -2.9, -1.54, 6.04, -1.5, 1.44, [0.03, 0.045, 0.05]);
+  for (const x of [-3.2, 3.2]) for (const z of [-2.3, 2.3]) s.tube([[x - 0.12, 0.45, z], [x + 0.12, 0.45, z]], 0.45, C.dark, 12); for (const z of [-1.2, 1.2]) s.tube([[-2, 1.3, z], [2, 1.3, z]], 0.42, C.grey, 12); s.box(-0.8, 0.9, -0.7, 0.8, 1.8, 0.7, C.yellow);
+  // The driver sits over a floor of glass; the screen leans out toward the ship.
+  s.box(3.9, -0.95, -1.5, 6, -0.6, 1.4, C.cream); s.box(3.9, -3.4, -1.5, 6, -0.95, -0.5, C.cream); s.quad([3.9, -3.4, 0.9], [6, -3.4, 0.9], [6, -0.95, 1.4], [3.9, -0.95, 1.4], [0.03, 0.045, 0.05], SKIN.car); s.quad([3.9, -3.4, -0.5], [6, -3.4, -0.5], [6, -3.4, 0.9], [3.9, -3.4, 0.9], [0.3, 0.26, 0.18], SKIN.glow);
+  for (const x of [3.9, 6]) { const q = [[x, -3.4, 0.9], [x, -3.4, -0.5], [x, -0.95, -0.5], [x, -0.95, 1.4]]; s.quad(...(x > 5 ? q : [q[1], q[0], q[3], q[2]]), [0.04, 0.05, 0.055], SKIN.car); s.beam([x, -3.4, 0.9], [x, -0.95, 1.4], 0.1, 0.1, C.cream); s.beam([x, -3.4, -0.5], [x, -3.4, 0.9], 0.1, 0.1, C.cream); } s.block(4.95, -2.9, -0.2, 0.6, 1.3, 0.5, [0.05, 0.045, 0.05]);
   s.quad([4.2, -1.2, 1.46], [5.7, -1.2, 1.46], [5.7, -0.95, 1.46], [4.2, -0.95, 1.46], [2.4, 1.9, 1.1], SKIN.glow);
   return s.geometry();
 }
@@ -106,7 +141,7 @@ export function spreaderGeometry() {
   s.box(-5.9, 0.12, -0.35, 5.9, 0.55, 0.35, C.yellow);
   for (const x of [-5.9, 5.55]) s.box(x, 0.05, -1.2, x + 0.35, 0.5, 1.2, C.yellow);
   s.box(-1.7, 0.5, -0.9, 1.7, 1.15, 0.9, C.dark);
-  for (const x of [-1.4, 1.4]) s.tube([[x, 1.35, -0.6], [x, 1.35, 0.6]], 0.4, C.grey, 10);
+  for (const x of [-1.4, 1.4]) s.tube([[x, 1.35, -0.6], [x, 1.35, 0.6]], 0.4, C.grey, 10); for (const x of [-5.72, 5.72]) for (const z of [-1.2, 1.2]) { s.block(x, 0.02, z * 1.02, 0.5, 0.5, 0.12, C.dark); s.beam([x, 0.3, z * 1.06], [x, -0.3, z * 1.18], 0.4, 0.05, C.yellow); } for (const x of [-3.6, 3.6]) { s.block(x, 0.55, 0, 1.6, 0.3, 0.5, C.dark); s.block(x, 0.85, 0, 0.18, 0.16, 0.18, [0.2, 3.2, 0.7], SKIN.glow); } s.box(-0.9, 1.15, -0.5, 0.9, 1.5, 0.5, C.yellow);
   return s.geometry();
 }
 
@@ -119,6 +154,12 @@ function hullWidth(t, h) {
  * Cargo ship of plan.js SHIP, in world coordinates: hull, deck, lashing bridges, tower, funnel. The containers on it are instanced:
  * `boxes` receives { x, y, z }.
  */
+/** z of the ship's side at x and height y, in her own axes; side: 1 or -1. */
+export function shipSide(x, y, side) {
+  const { x0, x1, z0, z1, deck } = SHIP, h = Math.min(1, Math.max(0, (y - SEA_LEVEL) / (deck - SEA_LEVEL))); let t = 0;
+  for (let i = 0; i < 8; i++) { const rake = (1 - h) * 9 * Math.max(0, 1 - t / 0.12); t = Math.max(0, (x - x0 - rake) / (x1 - x0 - rake)); }
+  return (z0 + z1) / 2 + side * (z1 - z0) / 2 * hullWidth(t, h);
+}
 export function shipGeometry(glows, boxes) {
   const s = new Steel(), { x0, x1, z0, z1, deck } = SHIP, L = x1 - x0, mid = (z0 + z1) / 2, beam = (z1 - z0) / 2, rnd = seeded(404);
   const low = SEA_LEVEL - 2, rows = [low, SEA_LEVEL + 1.4, SEA_LEVEL + 1.45, 4, 9, deck, deck + 0.05, deck + 1.3], cols = 64;
@@ -136,11 +177,11 @@ export function shipGeometry(glows, boxes) {
   // Names on bow, side and stern.
   for (const side of [-1, 1]) for (let k = 0; k < 16; k++) { // the bow name follows the curve of the hull
     const at = (u, y) => { const x = x0 + 27 + (side < 0 ? 1 - u : u) * 24, h = (y - SEA_LEVEL) / (deck - SEA_LEVEL); let t = 0.1; for (let n = 0; n < 12; n++) { const rake = (1 - h) * 9 * Math.max(0, 1 - t / 0.12); t = (x - x0 - rake) / (L - rake); } return [x, y, mid + side * (beam * hullWidth(t, h) + 0.12)]; };
-    const a = k / 16, b = (k + 1) / 16, [u0, v0, u1, v1] = wordUv(1, a, b);
+    const a = k / 16, b = (k + 1) / 16, [u0, v0, u1, v1] = wordUv(WORD.ship, a, b);
     s.quad(at(a, deck - 4), at(b, deck - 4), at(b, deck - 1.4), at(a, deck - 1.4), C.white, SKIN.text, [u0, v0, u1, v0, u1, v1, u0, v1]);
   }
-  s.sign(0, x0 + L * 0.52, deck - 6.2, z0 - 0.08, [-1, 0, 0], 112, C.white, 7.4);
-  s.sign(1, x1 + 0.12, deck - 3, mid, [0, 0, -1], 16, C.white, 1.8);
+  s.mark('hagane', x0 + L * 0.52, deck - 6.4, z0 - 0.08, [-1, 0, 0], 48);
+  s.sign(WORD.ship, x1 + 0.12, deck - 3, mid, [0, 0, -1], 16, C.white, 1.8);
   // Tower near the stern: windows in rows, the bridge with its wings on top.
   const tx = x0 + L * 0.735, tw = 13;
   s.box(tx, deck, mid - 15, tx + tw, deck + 29, mid + 15, C.white, SKIN.windows);
@@ -221,16 +262,6 @@ export function quayGeometry(line) {
   return s.geometry();
 }
 
-/** Tractor with a chassis for one container, driving toward +x; the bed is 1.55 m high. */
-export function truckGeometry() {
-  const s = new Steel();
-  s.box(-6.4, 1.1, -0.5, 7, 1.55, 0.5, C.dark); s.box(-6.3, 1.35, -1.2, -5.6, 1.55, 1.2, C.yellow); s.box(5.6, 1.35, -1.2, 6.3, 1.55, 1.2, C.yellow);
-  s.box(7.1, 0.7, -1.2, 9.3, 1.5, 1.2, C.dark); s.box(7.4, 1.4, -1.2, 9.1, 3, 0.2, C.yellow); s.box(7.36, 2, -1.16, 9.14, 2.75, 0.16, [0.02, 0.03, 0.035]);
-  for (const x of [-5.4, -4.1, 6.6, 8.6]) for (const z of [-1, 1]) s.tube([[x, 0.5, z - 0.2], [x, 0.5, z + 0.2]], 0.5, C.rubber, 12);
-  for (const z of [-0.9, 0.9]) { s.quad([9.32, 0.95, z + 0.14], [9.32, 0.95, z - 0.14], [9.32, 1.2, z - 0.14], [9.32, 1.2, z + 0.14], [7, 6.4, 5.2], SKIN.glow); s.quad([-6.42, 1.15, z - 0.12], [-6.42, 1.15, z + 0.12], [-6.42, 1.32, z + 0.12], [-6.42, 1.32, z - 0.12], [2.6, 0.06, 0.02], SKIN.glow); }
-  return s.geometry();
-}
-
 /** Lighthouse on its mole, origin at the water line. */
 export function lighthouseGeometry(h) {
   const s = new Steel();
@@ -276,63 +307,8 @@ export function shedGeometry([w, d], high) {
   return s.geometry();
 }
 
-/** Oil tank of radius 1 and height 1: scaled per instance, so only round things and thin rails. */
-export function tankGeometry() {
-  const s = new Steel(), c = [0.52, 0.51, 0.47];
-  for (let k = 0; k < 4; k++) s.tube([[0, k / 4, 0], [0, (k + 0.97) / 4, 0], [0, (k + 0.985) / 4, 0], [0, (k + 1) / 4, 0]], [1, 1, 0.985, 0.985], c, 28);
-  s.tube([[0, 1, 0], [0, 1.03, 0], [0, 1.07, 0]], [1, 0.72, 0.01], [0.4, 0.4, 0.38], 28);
-  s.tube([[0, 0, 0], [0, 0.03, 0], [0, 0.031, 0]], [1.09, 1.09, 1], [0.2, 0.19, 0.17], 28, SKIN.stone);
-  const st = 26; // stairs winding up the wall, rail around the top
-  for (let i = 0; i < st; i++) { const p = (k, r, y) => [Math.cos(k * 0.11) * r, y + k / st * 0.98, Math.sin(k * 0.11) * r]; s.beam(p(i, 1.045, 0.01), p(i + 1, 1.045, 0.01), 0.07, 0.008, C.grey); s.beam(p(i, 1.08, 0.08), p(i + 1, 1.08, 0.08), 0.008, 0.006, C.yellow); }
-  for (let i = 0; i < 28; i++) { const p = (k, y) => [Math.cos(k / 28 * 6.2832), y, Math.sin(k / 28 * 6.2832)]; s.beam(p(i, 1.08), p(i + 1, 1.08), 0.006, 0.005, C.grey); s.beam(p(i, 1), p(i, 1.08), 0.006, 0.006, C.grey); }
-  return s.geometry();
-}
 
-/** The hall the road runs through, long along x, open at both ends. */
-export function hallGeometry({ long, wide, high }) {
-  const s = new Steel(), a = long / 2, b = wide / 2, ridge = high + 3.2, bays = Math.round(long / 9), sheet = [0.2, 0.23, 0.24], iron = [0.1, 0.13, 0.14];
-  for (const f of [1, -1]) {
-    const z = f * b, out = (x0, x1, y0, y1, o, c, skin) => { // both faces, apart by the thickness of the wall: the sun must not leak through
-      const u = z + (f > 0 ? o + 0.3 : -o), v = z + (f > 0 ? o : -o - 0.3); s.quad([x0, y0, u], [x1, y0, u], [x1, y1, u], [x0, y1, u], c, skin); s.quad([x1, y0, v], [x0, y0, v], [x0, y1, v], [x1, y1, v], c, skin); };
-    out(-a, a, 0, 1.4, 0.3, [0.2, 0.19, 0.17], SKIN.stone); out(-a, a, 1.4, high, 0.3, sheet, SKIN.ribs); out(-a, a, high - 2.4, high - 1.1, 0.24, [0.1, 0.13, 0.15], SKIN.paint);
-    s.quad(...[[-a - 0.6, high, z + f * 0.8], [a + 0.6, high, z + f * 0.8], [a + 0.6, ridge, 0], [-a - 0.6, ridge, 0]].map((p, i, l) => (f > 0 ? p : l[[1, 0, 3, 2][i]])), sheet, SKIN.ribs);
-    s.quad(...[[a + 0.6, high - 0.12, z + f * 0.8], [-a - 0.6, high - 0.12, z + f * 0.8], [-a - 0.6, ridge - 0.12, 0], [a + 0.6, ridge - 0.12, 0]].map((p, i, l) => (f > 0 ? p : l[[1, 0, 3, 2][i]])), sheet, SKIN.ribs);
-  }
-  for (let k = 0; k <= bays; k++) { // portal frames with lattice
-    const x = -a + (long * k) / bays;
-    for (const f of [1, -1]) { s.beam([x, 0, f * b], [x, high, f * b], 0.4, 0.5, iron); s.beam([x, high - 0.2, f * b], [x, ridge - 0.3, 0], 0.3, 0.4, iron); s.box(x - 0.3, 0, f * b - 0.36, x + 0.3, 1.6, f * b + 0.36, C.yellow); }
-    s.beam([x, high - 0.5, -b], [x, high - 0.5, b], 0.22, 0.22, iron);
-    for (let i = -3; i <= 3; i++) s.beam([x, high - 0.5, (i / 4) * b], [x, high + 3 * (1 - Math.abs(i / 4)), (i / 4) * b], 0.12, 0.12, iron);
-  }
-  for (let k = 0; k < bays; k++) for (const f of [1, -1]) { // tubes of light in two rows, some of them dead
-    const x = -a + (long * (k + 0.5)) / bays, z = f * b * 0.42, dead = (k * 7 + (f > 0 ? 3 : 0)) % 9 === 4;
-    s.box(x - 1.5, high - 0.4, z - 0.16, x + 1.5, high - 0.28, z + 0.16, C.dark);
-    s.quad([x - 1.4, high - 0.42, z - 0.1], [x + 1.4, high - 0.42, z - 0.1], [x + 1.4, high - 0.42, z + 0.1], [x - 1.4, high - 0.42, z + 0.1], dead ? [0.08, 0.08, 0.08] : [3, 3.5, 3.3], SKIN.glow);
-  }
-  for (const [x, r] of [[-a - 0.62, 1], [a + 0.62, -1]]) { // gables with the word above the opening
-    s.quad([x, high - 0.2, -b - 0.8], [x, high - 0.2, b + 0.8], [x, ridge, 0], [x, ridge, 0], sheet, SKIN.ribs); s.quad([x, high - 0.2, b + 0.8], [x, high - 0.2, -b - 0.8], [x, ridge, 0], [x, ridge, 0], sheet, SKIN.ribs);
-    s.box(x - 0.1, high - 1.3, -b, x + 0.1, high - 0.2, b, C.dark); s.sign(9, x - r * 0.13, high - 0.75, 0, [0, 0, r], 6, [2, 1.8, 1.4], 0.9);
-  }
-  return s.geometry();
-}
 
-/** Flat wagon, 13.4 m long, and the locomotive running toward -x; both stand on the rails, y = 0 the yard. */
-export function wagonGeometry() {
-  const s = new Steel();
-  s.box(-6.6, 0.95, -1.25, 6.6, 1.25, 1.25, C.craneDark); s.box(-6.7, 0.7, -0.5, 6.7, 0.95, 0.5, C.dark); s.box(-7.1, 0.85, -0.12, 7.1, 1.05, 0.12, C.dark);
-  for (const x of [-5.4, -3.6, 3.6, 5.4]) for (const z of [-0.72, 0.72]) s.tube([[x, 0.6, z - 0.08], [x, 0.6, z + 0.08]], 0.45, C.dark, 10);
-  return s.geometry();
-}
-export function locoGeometry() {
-  const s = new Steel(), b = [0.05, 0.13, 0.2];
-  s.box(-8, 0.8, -1.45, 8, 1.4, 1.45, C.dark); s.box(-3.5, 1.4, -0.95, 7.6, 3.6, 0.95, b); s.box(-6.4, 1.4, -1.45, -3.5, 4.4, 1.45, b); s.box(-7.6, 1.4, -0.95, -6.4, 3, 0.95, b);
-  s.box(-6.46, 2.9, -1.2, -3.44, 3.9, 1.2, [0.02, 0.03, 0.035]); s.box(-6.2, 2.9, -1.5, -3.7, 3.9, 1.5, [0.02, 0.03, 0.035]);
-  for (const z of [-1.46, 1.46]) s.box(-8, 1, Math.min(z, z * 1.01), 8, 1.2, Math.max(z, z * 1.01), C.yellow);
-  for (let k = 0; k < 6; k++) s.box(-1 + k * 1.3, 2.2, -0.98, -0.4 + k * 1.3, 3.3, 0.98, C.dark);
-  for (const x of [-6, -4.2, 4.2, 6]) for (const z of [-0.72, 0.72]) s.tube([[x, 0.6, z - 0.08], [x, 0.6, z + 0.08]], 0.5, C.dark, 10);
-  for (const z of [-0.8, 0.8]) s.quad([-8.02, 1.5, z - 0.16], [-8.02, 1.5, z + 0.16], [-8.02, 1.8, z + 0.16], [-8.02, 1.8, z - 0.16], [9, 8, 6], SKIN.glow);
-  return s.geometry();
-}
 /** Two rails on their bed, and the shed the train comes out of. */
 export function railGeometry({ z, shed, end }) {
   const s = new Steel();

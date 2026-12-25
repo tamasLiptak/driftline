@@ -46,6 +46,16 @@ test('wet: puddle patches sit on the track puddles, one draw call, no light', ()
   assert.equal(scene.children.length, 0);
 });
 
+test('wet: on a road that leans, a puddle leans along and nowhere sinks below it', () => {
+  const track = buildTrack(ALL_TRACKS.find((d) => d.id === 'hagane-harbor')), p = createPuddles(new THREE.Scene(), track, { lean: true }), m = new THREE.Matrix4(), v = new THREE.Vector3();
+  let flat = 0;
+  track.puddles.forEach((q, i) => {
+    p.mesh.getMatrixAt(i, m);
+    for (let a = 0; a < 6.28; a += 0.4) { v.set(Math.cos(a) * 0.9, 0, Math.sin(a) * 0.9).applyMatrix4(m); const h = track.heightAt(v.x, v.z); assert.ok(v.y > h - 0.005 && v.y < h + 0.06, `puddle ${i}: ${(v.y - h).toFixed(3)} m`); flat = Math.max(flat, Math.abs(h - track.heightAt(q.x, q.z))); }
+  });
+  assert.ok(flat > 0.08, 'some of them do lean'); p.dispose();
+});
+
 test('wet: light streaks, one draw call, at most STREAK_MAX, no light', () => {
   assert.equal(STREAK_MAX, 48);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();

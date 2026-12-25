@@ -1,6 +1,7 @@
 // Builder for steel things: boxes, beams, tubes, panels in one geometry with colour and skin per vertex (materials.js SKIN).
 import * as THREE from 'three';
 import { SKIN, wordUv } from './materials.js';
+import { markUv, markShape } from './brands.js';
 
 const A = new THREE.Vector3(), B = new THREE.Vector3(), D = new THREE.Vector3(), S = new THREE.Vector3(), U = new THREE.Vector3(), N = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
@@ -70,6 +71,17 @@ export class Steel {
   sign(word, x, y, z, right, w, color, h = w * 0.094 * 1.6, from = 0, to = 1) {
     const [u0, v0, u1, v1] = wordUv(word, from, to), [rx, ry, rz] = right, a = w / 2, b = h / 2;
     return this.quad([x - rx * a, y - b - ry * a, z - rz * a], [x + rx * a, y - b + ry * a, z + rz * a], [x + rx * a, y + b + ry * a, z + rz * a], [x - rx * a, y + b - ry * a, z - rz * a], color, SKIN.text, [u0, v0, u1, v0, u1, v1, u0, v1]);
+  }
+  /** Picture of brands.js: its middle, direction of reading, width; `up` leans it (default straight up). */
+  mark(name, x, y, z, right, w, color = [1, 1, 1], { skin = SKIN.mark, up = [0, 1, 0], h = w / markShape(name) } = {}) {
+    const [u0, v0, u1, v1] = markUv(name), p = (i, j) => [x + right[0] * i * w / 2 + up[0] * j * h / 2, y + right[1] * i * w / 2 + up[1] * j * h / 2, z + right[2] * i * w / 2 + up[2] * j * h / 2];
+    return this.quad(p(-1, -1), p(1, -1), p(1, 1), p(-1, 1), color, skin, [u0, v0, u1, v0, u1, v1, u0, v1]);
+  }
+  /** Picture of brands.js laid over a curve in n strips and `rows` rows; at(u, v) with u, v 0..1 from its lower left corner. */
+  band(name, n, at, color = [1, 1, 1], rows = 1, skin = SKIN.mark) {
+    const [u0, v0, u1, v1] = markUv(name);
+    for (let k = 0; k < n; k++) { const a = k / n, b = (k + 1) / n, l = u0 + (u1 - u0) * a, r = u0 + (u1 - u0) * b; for (let j = 0; j < rows; j++) { const c = j / rows, d = (j + 1) / rows, lo = v0 + (v1 - v0) * c, hi = v0 + (v1 - v0) * d; this.quad(at(a, c), at(b, c), at(b, d), at(a, d), color, skin, [l, lo, r, lo, r, hi, l, hi]); } }
+    return this;
   }
   /** Surface over a grid of points at(i, j) -> [x, y, z], colour per row; smooth normals. */
   sheet(nu, nv, at, colorOf, flip = false, skin = SKIN.paint) {

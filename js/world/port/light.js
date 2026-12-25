@@ -5,7 +5,7 @@ import * as THREE from 'three';
 
 const CELL = 1.6; // m per texel
 /** Brightness of the map, and of the real lights beside it: they shine on paint and water, which show a lamp far brighter than concrete does. */
-const GAIN = 1.9, REAL = 0.2;
+const GAIN = 1.9, REAL = 0.2, DAY = 1.9; // DAY: how much stronger the lamps of the hall burn by day, when the eye is used to the sun
 /** Light of a lamp at a distance: the formula of three.js point lights. */
 export const falloff = (d, reach, decay = 1.6) => (d >= reach ? 0 : (1 - (d / reach) ** 4) ** 2 / Math.max(0.01, d ** decay));
 
@@ -88,7 +88,7 @@ export function addLamps(lamps, area, block = null) {
 export const PORT_LIGHT_GLSL = /* glsl */`
   uniform sampler2D uPortFlux, uPortColor;
   uniform vec4 uPortAt; // min x, min z, 1 / width, 1 / depth
-  uniform float uPortOn, uPortGain;
+  uniform float uPortOn, uPortGain; uniform vec4 uArc[3]; // the welders at work nearest to the car: x, y, z, strength (weld.js)
   /** Stacks throw shadows on the ground and on what stands low; higher up the lamps reach over them. */
   uniform sampler2D uPortSky;
   /** Share of the sky light that reaches a point: little at the foot of the stacks, all of it above them. */
@@ -99,13 +99,18 @@ export const PORT_LIGHT_GLSL = /* glsl */`
   float portSeen(vec3 p) { return mix(texture2D(uPortColor, (p.xz - uPortAt.xy) * uPortAt.zw).a, 1.0, smoothstep(1.5, 9.0, p.y)); }
   vec4 portFlux(vec3 p) {
     vec2 uv = (p.xz - uPortAt.xy) * uPortAt.zw, rim = min(uv, 1.0 - uv);
-    if (uPortOn <= 0.0 || min(rim.x, rim.y) <= 0.0) return vec4(0.0);
+    if (min(rim.x, rim.y) <= 0.0) return vec4(0.0);
     // High above the yard the lamps hang below or beside: less light, and more of it from the side.
     float up = max(0.0, p.y - 13.0);
-    return texture2D(uPortFlux, uv) * vec4(1.0, 1.0 - min(1.0, up * 0.07), 1.0, 1.0) * exp(-up * 0.045) * portSeen(p) * uPortOn * uPortGain;
+    return texture2D(uPortFlux, uv) * vec4(1.0, 1.0 - min(1.0, up * 0.07), 1.0, 1.0) * exp(-up * 0.045) * portSeen(p) * uPortGain;
   }
   vec3 portColor(vec3 p) { return texture2D(uPortColor, (p.xz - uPortAt.xy) * uPortAt.zw).rgb; }
-  vec3 portLight(vec4 flux, vec3 p, vec3 n) { return portColor(p) * max(0.0, 0.9 * dot(n, flux.xyz) + 0.1 * flux.w); }
+  vec3 arcLight(vec3 p, vec3 n) {
+    float e = 0.0;
+    for (int i = 0; i < 3; i++) if (uArc[i].w > 0.0) { vec3 l = uArc[i].xyz - p; float d2 = dot(l, l); e += uArc[i].w * max(0.0, dot(n, l) / sqrt(d2 + 0.01) + 0.12) / (0.6 + d2) * max(0.0, 1.0 - d2 / 1600.0); }
+    return vec3(0.62, 0.8, 1.15) * e * 34.0;
+  }
+  vec3 portLight(vec4 flux, vec3 p, vec3 n) { return portColor(p) * max(0.0, 0.9 * dot(n, flux.xyz) + 0.1 * flux.w) + arcLight(p, n); }
   vec3 portShine(vec4 flux, vec3 p, vec3 n, vec3 toEye, float sharp) {
     float s = max(0.0, dot(reflect(-toEye, n), flux.xyz / max(flux.w, 1e-4)));
     return portColor(p) * flux.w * pow(s, sharp);
@@ -115,9 +120,9 @@ export const PORT_LIGHT_GLSL = /* glsl */`
 const half = (list) => { const out = new Uint16Array(list.length); for (let i = 0; i < list.length; i++) out[i] = THREE.DataUtils.toHalfFloat(list[i]); return out; };
 
 /** The light map as uniforms of the port's materials. on: 0 by day. */
-export function bakeLamps(lamps, bounds, on, block = null) {
+export function bakeLamps(lamps, bounds, night, block = null) {
   const area = lampArea(bounds);
-  const { nx, nz, flux, color } = on ? addLamps(lamps, area, block) : { nx: 1, nz: 1, flux: new Float32Array(4), color: new Float32Array(4) };
+  const { nx, nz, flux, color } = addLamps(lamps, area, block);
   const tex = (data) => {
     const t = new THREE.DataTexture(half(data), nx, nz, THREE.RGBAFormat, THREE.HalfFloatType);
     t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
@@ -127,7 +132,7 @@ export function bakeLamps(lamps, bounds, on, block = null) {
   if (block) { const o = openSky(block); for (let i = 0; i < n; i++) { sky[i * 2] = o[i * 2] * 255; sky[i * 2 + 1] = Math.min(255, o[i * 2 + 1] * 5.1); } }
   const c = new THREE.DataTexture(sky, block?.nx ?? 1, block?.nz ?? 1, THREE.RGFormat); c.unpackAlignment = 1; c.magFilter = c.minFilter = THREE.LinearFilter; c.needsUpdate = true;
   return {
-    uniforms: { uPortFlux: { value: a }, uPortColor: { value: b }, uPortSky: { value: c }, uPortAt: { value: new THREE.Vector4(area.minX, area.minZ, 1 / (nx * CELL), 1 / (nz * CELL)) }, uPortOn: { value: on ? 1 : 0 }, uPortGain: { value: GAIN } },
+    uniforms: { uPortFlux: { value: a }, uPortColor: { value: b }, uPortSky: { value: c }, uPortAt: { value: new THREE.Vector4(area.minX, area.minZ, 1 / (nx * CELL), 1 / (nz * CELL)) }, uPortOn: { value: night ? 1 : 0 }, uPortGain: { value: night ? GAIN : GAIN * DAY }, uArc: { value: [0, 1, 2].map(() => new THREE.Vector4()) } },
     dispose() { a.dispose(); b.dispose(); c.dispose(); },
   };
 }

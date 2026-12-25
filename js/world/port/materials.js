@@ -5,15 +5,15 @@ import { asphaltMaterial, roadWet } from '../road.js';
 import { matteMaterial, skyRadiance } from '../matte.js';
 import { photo, flatStandIn, flatNormal } from '../photos.js';
 import { PORT_LIGHT_GLSL, lightsWithoutLamps, lightsGlossOnly } from './light.js';
+import { COMPANIES, markSheet, markUv, restMarks } from './brands.js';
 import { restSurfaces, portSurfaces, SURFACE_GLSL } from './surfaces.js';
 
-/** paint: painted steel. ribs: corrugated sheet, uv.x across the ribs in m. glow: a lamp, its colour is its light. windows: rows of panes, uv in m. text: a cut-out from the lettering sheet. stone: concrete, no rust. brick. house: brick with rows of windows, uv in cells of 2.6 x 3.3. mesh: wire fence. shop: a lit room behind glass, uv in m from its middle, colour: its light. pane: glass of a house window, uv the same, colour.r: a number 0..1 for what is behind it. */
-export const SKIN = { paint: 0, ribs: 1, glow: 2, windows: 3, text: 4, box: 5, stone: 6, brick: 7, house: 8, mesh: 9, shop: 10, pane: 11 };
+/** paint: painted steel. ribs: corrugated sheet, uv.x across the ribs in m. glow: a lamp, its colour is its light. windows: rows of panes, uv in m. text: a cut-out from the lettering sheet. stone: concrete, no rust. brick. house: brick with rows of windows, uv in cells of 2.6 x 3.3. mesh: wire fence. shop: a lit room behind glass, uv in m from its middle, colour: its light. pane: glass of a house window, uv the same, colour.r: a number 0..1 for what is behind it.
+ *  mark: a picture of brands.js, cut out; brighter than white it shines. wall: the same as old paint on brick. flame: glass around a small flame, uv -1..1. */
+export const SKIN = { paint: 0, ribs: 1, glow: 2, windows: 3, text: 4, box: 5, stone: 6, brick: 7, house: 8, mesh: 9, shop: 10, pane: 11, mark: 12, wall: 13, flame: 14, car: 15, decal: 16 };
 
-/** Lines of the lettering sheet. All names are made up. */
-export const WORDS = ['HAGANE LINE', 'AOKAGE MARU', 'SORANE', 'KITEBAY', 'NORVANT', 'TESSARO', 'HAGANE PORT', 'MIRUKA', '1  2  3  4', 'BERTH 7', 'OSTRELL', 'NO SMOKING',
-  'HAGANE QUAY', 'CONTAINER YARD', 'OLD HARBOR TOWN', 'FREIGHT STATION', 'REFINERY ROW', 'DRY DOCK HALL', 'OPEN SEA ROAD', // the parts of the lap
-  'NOODLES MOKU', 'HOTEL KAMOME', 'BAR NAGISA', 'FISH + TEA', 'KARAOKE 88', 'HAGANE GRAIN', 'HAGANE PORT STATION', ['1', '2', '3', '4', '5', '6', '7']];
+/** Plain lettering; everything with a face of its own is in brands.js. */
+export const WORDS = ['AOKAGE MARU', '1  2  3  4', 'BERTH 7'], WORD = { ship: 0, cranes: 1, berth: 2 };
 const ROWS = WORDS.length;
 /** Share of a row's width its text fills, for the size of a sign: [u0, v0, u1, v1]. */
 export function wordUv(i, from = 0, to = 1) { return [from, 1 - (i + 0.94) / ROWS, to, 1 - (i + 0.06) / ROWS]; }
@@ -29,11 +29,6 @@ function lettering() {
   g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.filter = 'blur(1.6px)'; // soft edges make a smooth outline when the picture is enlarged
   WORDS.forEach((t, i) => {
-    if (Array.isArray(t)) { // one square each
-      g.font = '800 112px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
-      t.forEach((n, k) => { g.save(); g.translate((k + 0.5) * W / t.length, (i + 0.53) * 128); g.scale(2.5, 1); g.fillText(n, 0, 0); g.restore(); });
-      return;
-    }
     g.font = `${i % 3 === 1 ? 'italic ' : ''}800 112px "Barlow Condensed", "Arial Narrow", Arial, sans-serif`;
     const w = g.measureText(t).width, k = Math.min(2.8, (W * 0.94) / Math.max(1, w));
     g.save(); g.translate(W / 2, (i + 0.53) * 128); g.scale(k, 1); g.fillText(t, 0, 0); g.restore();
@@ -43,14 +38,22 @@ function lettering() {
   return sheet;
 }
 /** The port is gone: what its worlds share leaves the graphics memory and stays ready to come back. */
-export function restShared() { sheet?.dispose(); restSurfaces(); }
+export function restShared() { sheet?.dispose(); restMarks(); restSurfaces(); }
 
-/** Inside the hall over the road: dry floor, little daylight. uHall: middle x, z, direction x, z of its long side; uHallHalf: half length, half width. */
+/**
+ * Colour of a container as an instance colour that also says whose it is: company (COMPANIES), or three more for the rows of the
+ * yard's name, or -1 for nobody. It hides in steps of the red channel far too small to see.
+ */
+export function ownedColor([r, g, b], company = -1) { return new THREE.Color((Math.floor(r * 256) + (company + 1) / 16) / 256, g, b); }
+const YARD = markUv('yard'), rows = [0, 1, 2].map((k) => { const [a, b, c, d] = YARD, h = (d - b) / 3; return [a, d - (k + 1) * h, c, d - k * h]; });
+const LOGOS = [...COMPANIES.map(markUv), ...rows].map((v) => new THREE.Vector4(...v)), CODES = new THREE.Vector4(...markUv('codes'));
+
+/** Inside the hall over the road: dry floor, little daylight. uHall: middle x, z, direction x, z of its long side; uHallHalf: half length, half width, height of the eave (dock.js ROOF). */
 export const HALL_GLSL = /* glsl */`
-  uniform vec4 uHall; uniform vec2 uHallHalf;
+  uniform vec4 uHall; uniform vec3 uHallHalf;
   float indoors(vec3 p) {
-    vec2 d = p.xz - uHall.xy, q = abs(vec2(dot(d, uHall.zw), dot(d, vec2(-uHall.w, uHall.z)))) - uHallHalf;
-    return p.y > 10.5 ? 0.0 : (1.0 - smoothstep(-7.0, 2.0, q.x)) * step(q.y, 0.45);
+    vec2 d = p.xz - uHall.xy, a = abs(vec2(dot(d, uHall.zw), dot(d, vec2(-uHall.w, uHall.z)))), q = a - uHallHalf.xy;
+    return p.y > uHallHalf.z + 3.4 * (1.0 - a.y / (uHallHalf.y + 0.8)) - 0.07 ? 0.0 : (1.0 - smoothstep(-7.0, 2.0, q.x)) * step(q.y, 0.45);
   }`;
 
 const oldAsphalt = (normal) => photo('asphaltOld', { normal, standIn: normal ? flatNormal : flatStandIn('#5c5c5c') });
@@ -189,13 +192,20 @@ export function wallMaterial(map, light, zones) {
  */
 export function steelMaterial(tex, light, hall, { side = THREE.FrontSide } = {}) {
   return matteMaterial({ color: '#ffffff', vertexColors: true, side }, (s) => {
-    Object.assign(s.uniforms, light.uniforms, hall, surfaces(), { uNoise: { value: tex.noise }, uSheet: { value: lettering() }, uWet: roadWet, uSkyRad: skyRadiance });
+    Object.assign(s.uniforms, light.uniforms, hall, surfaces(), { uNoise: { value: tex.noise }, uSheet: { value: lettering() }, uMarks: { value: markSheet() }, uLogos: { value: LOGOS }, uCodes: { value: CODES }, uWet: roadWet, uSkyRad: skyRadiance });
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
         attribute float aSkin;
-        varying float vSkin, vOwn; varying vec2 vM; varying vec3 vWPos, vOwnPos;`)
+        varying float vSkin, vOwn, vFirm; varying vec2 vM; varying vec3 vWPos, vOwnPos;`)
+      .replace('#include <color_vertex>', `#include <color_vertex>
+        #ifdef USE_INSTANCING_COLOR
+          if (aSkin > 14.5 && min(color.r, min(color.g, color.b)) < 0.99) vColor.rgb = color.rgb; // only the white parts of a car take the paint of its place
+        #endif`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vSkin = aSkin; vM = uv; vOwn = 0.0;
+        vSkin = aSkin; vM = uv; vOwn = 0.0; vFirm = 0.0;
+        #ifdef USE_INSTANCING_COLOR
+          vFirm = floor(fract(instanceColor.r * 256.0) * 16.0 + 0.5); // ownedColor()
+        #endif
         #ifdef USE_INSTANCING
           vOwnPos = (instanceMatrix * vec4(position, 1.0)).xyz; // dirt moves along with a ship
           vWPos = (modelMatrix * vec4(vOwnPos, 1.0)).xyz;
@@ -207,10 +217,12 @@ export function steelMaterial(tex, light, hall, { side = THREE.FrontSide } = {})
         #endif`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform sampler2D uNoise, uSheet; uniform float uWet; uniform vec3 uSkyRad;
-        varying float vSkin, vOwn; varying vec2 vM; varying vec3 vWPos, vOwnPos;
+        uniform sampler2D uNoise, uSheet, uMarks; uniform vec4 uLogos[${COMPANIES.length + 3}], uCodes; uniform float uWet; uniform vec3 uSkyRad;
+        varying float vSkin, vOwn, vFirm; varying vec2 vM; varying vec3 vWPos, vOwnPos;
+        /** Paint of the sheet of pictures at t (0..1) of a part of it. */
+        vec4 markAt(vec2 at) { vec4 c = texture2D(uMarks, at); return vec4(pow(c.rgb / max(c.a, 0.02), vec3(2.2)), c.a); }
         ${SURFACE_GLSL}${PORT_LIGHT_GLSL}${HALL_GLSL}
-        float gloss = 1.0, pane = 0.0; vec3 lit = vec3(0.0), relief = vec3(0.0); // relief: tilt along m, strength
+        float gloss = 1.0, pane = 0.0, lacquer = 0.0; vec3 lit = vec3(0.0), relief = vec3(0.0); // relief: tilt along m, strength
         vec2 m = vec2(0.0); vec3 faceN = vec3(0.0, 0.0, 1.0);
         float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         /** A room behind a window: f in m from the middle of the pane, half its half size, h its own number. */
@@ -223,6 +235,22 @@ export function steelMaterial(tex, light, hall, { side = THREE.FrontSide } = {})
           float shelf = at.z > deep - 0.03 ? 0.55 + 0.45 * step(0.42, hash(floor(vec2(at.x * 2.2, at.y * 1.7) + h * 91.0))) : 1.0;
           return lamp * (0.04 + 0.85 * bright) * floorIt * shelf;
         }
+        /** A pub or shop behind its window: shelves of bottles and tins on the back wall, wood below, lamps over the counter. */
+        vec3 parlour(vec2 f, float h, vec3 lamp) {
+          vec3 N = faceN, e = normalize(vWPos - cameraPosition), T = normalize(cross(vec3(0.0, 1.0, 0.0), N) + 1e-5), v = vec3(dot(e, T), e.y, max(0.03, abs(dot(e, N))));
+          vec2 size = vec2(2.4, 1.15), side = (sign(v.xy) * size - f) / (abs(v.xy) + 1e-4) * sign(v.xy); float t = min(min(side.x, side.y), 3.0 / v.z); vec3 at = vec3(f, 0.0) + v * t;
+          vec3 l = at - vec3((h - 0.5) * 2.0, 0.55, 1.9), wood = vec3(0.5, 0.27, 0.12); float glow = 0.5 / (0.3 + dot(l, l));
+          vec3 wall = wood * (0.75 + 0.25 * sin(at.x * 22.0 + at.z * 22.0)) * (at.y < -size.y + 0.02 ? 0.5 : 1.0);
+          if (at.z > 2.97 && at.y > -0.35) {
+            vec2 c = vec2(at.x / 0.15, (at.y + 0.35) / 0.42), i = floor(c), g = fract(c); float k = hash(i + h * 57.0), tall = 0.45 + 0.4 * k, neck = step(tall * 0.62, g.y) * step(0.5, fract(k * 7.0));
+            float thing = step(abs(g.x - 0.5), mix(0.36, 0.13, neck)) * step(g.y, tall) * step(0.12, k); vec3 tint = k < 0.4 ? vec3(0.9, 0.42, 0.1) : k < 0.62 ? vec3(0.16, 0.4, 0.14) : k < 0.8 ? vec3(0.75, 0.6, 0.4) : vec3(0.5, 0.12, 0.07);
+            wall = mix(wall * 0.55, tint * (0.55 + 0.9 * smoothstep(0.2, 0.0, abs(g.x - 0.4))), thing); wall = mix(wall, wood * 0.9, step(0.93, g.y));
+          }
+          // The counter and what stands in the window, dark before the light; two lamps on their cords.
+          float z1 = 1.3 / v.z; vec2 a = f + v.xy * z1; if (z1 < t && a.y < -0.42 - 0.03 * step(0.5, fract(a.x * 0.7 + h))) wall = wood * 0.3;
+          vec2 b = a - vec2((h - 0.5) * 1.2, 0.42); b.x = abs(b.x) - 0.75; float shade = step(abs(b.x), 0.05 + 0.5 * (0.1 - b.y)) * step(abs(b.y - 0.02), 0.08); if (z1 < t) wall = mix(wall, vec3(0.06, 0.12, 0.09), shade);
+          return lamp * (wall * (0.16 + 1.5 * glow) + (z1 < t ? vec3(2.4, 1.5, 0.7) * exp(-dot(b + vec2(0.0, 0.1), b + vec2(0.0, 0.1)) * 90.0) : vec3(0.0)));
+        }
         /** Whether the curtain of window h is drawn, and the light behind it at f. */
         float drawnAt(float h) { return step(0.55, fract(h * 29.0)); }
         vec3 behind(vec2 f, float h) {
@@ -234,18 +262,25 @@ export function steelMaterial(tex, light, hall, { side = THREE.FrontSide } = {})
         vec2 inward(vec2 f, float deep) { vec3 e = normalize(vWPos - cameraPosition), T = normalize(cross(vec3(0.0, 1.0, 0.0), faceN) + 1e-5); return f + vec2(dot(e, T), e.y) / max(0.12, abs(dot(e, faceN))) * deep; }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         int skin = int(vSkin + 0.5);
-        if (skin == 2) { lit = diffuseColor.rgb * uPortOn; diffuseColor.rgb = min(diffuseColor.rgb, vec3(0.4)) * (1.0 - uPortOn); gloss = 0.0; }
+        if (skin == 2) { float on = max(uPortOn, indoors(vWPos)); lit = diffuseColor.rgb * on; diffuseColor.rgb = min(diffuseColor.rgb, vec3(0.4)) * (1.0 - on); gloss = 0.0; }
         else if (skin == 4) {
           if (texture2D(uSheet, vM).r < 0.45) discard;
           lit = max(diffuseColor.rgb - 1.0, 0.0) * uPortOn; diffuseColor.rgb = min(diffuseColor.rgb, vec3(0.6)); // brighter than white: letters of light
+        } else if (skin == 14) {
+          float f2 = dot(vM * vec2(1.0, 0.8), vM * vec2(1.0, 0.8)); lit = diffuseColor.rgb * uPortOn * (0.22 + 1.5 * exp(-f2 * 5.0)); diffuseColor.rgb = vec3(0.16, 0.13, 0.08); gloss = 1.6;
+        } else if (skin >= 15) { // lacquer and glass of vehicles, pictures on them (16): smooth, only dust and spray at the bottom
+          if (skin == 16) { vec4 pic = markAt(vM); if (pic.a < 0.5) discard; diffuseColor.rgb = pic.rgb * diffuseColor.rgb; }
+          vec4 nC = texture2D(uNoise, vOwnPos.xz * 0.31 + vOwnPos.yy * vec2(0.17, 0.4)); float low = smoothstep(1.0, 0.1, vOwnPos.y + 0.35 * nC.g);
+          lacquer = 1.0 - 0.5 * low; gloss = lacquer * (0.8 + 0.5 * uWet); float road = 0.18 + 0.32 * nC.b; diffuseColor.rgb = mix(diffuseColor.rgb * (0.72 + 0.22 * nC.r), vec3(0.045, 0.04, 0.034), low * road);
         } else {
           faceN = facing(vWPos);
+          if (skin == 12) { vec4 pic = markAt(vM); if (pic.a < 0.5) discard; lit = pic.rgb * max(diffuseColor.rgb - 1.0, 0.0) * uPortOn; diffuseColor.rgb = pic.rgb * min(diffuseColor.rgb, vec3(1.0)); }
           vec3 N0 = abs(facing(vOwnPos));
           vec2 q = N0.y > 0.7 ? vOwnPos.xz : vec2(N0.z > N0.x ? vOwnPos.x : vOwnPos.z, vOwnPos.y); m = q;
           vec4 nA = texture2D(uNoise, q * 0.021 + vOwn), nB = texture2D(uNoise, q * vec2(0.33, 0.05) + vOwn * 3.0), nC = texture2D(uNoise, q * 0.47);
           // The photo of this face: its colour around 1, and its relief.
-          int face = skin == 1 ? 1 : skin == 5 ? 0 : skin == 6 ? 4 : skin == 7 || skin == 8 ? 3 : 2;
-          if (face != 2 && face != 4) m = vM;
+          int face = skin == 1 ? 1 : skin == 5 ? 0 : skin == 6 ? 4 : skin == 7 || skin == 8 || skin == 13 ? 3 : 2;
+          if (face != 2 && face != 4 && skin != 13) m = vM;
           vec4 pic = surf(face, m); float tone = dot(pic.rgb, vec3(0.3333)), bare = 0.0;
           relief = vec3(surfRelief(face, m), face == 2 ? 0.45 : face == 0 ? 1.1 : 0.9);
           if (face == 1) { bare = smoothstep(0.85, 0.35, tone) * 0.5; diffuseColor.rgb *= mix(0.55, 1.12, smoothstep(0.35, 1.3, tone)) * mix(vec3(1.0), pic.rgb / max(tone, 0.05), 0.5); }
@@ -258,14 +293,21 @@ export function steelMaterial(tex, light, hall, { side = THREE.FrontSide } = {})
           else if (face == 2) { bare = smoothstep(0.55, 0.28, tone) * smoothstep(0.35, 0.6, nA.b + 0.4 * (nB.g - 0.5)); diffuseColor.rgb *= mix(1.0, 0.45 + 0.55 * tone, 0.85); }
           else if (face == 4) diffuseColor.rgb *= pow(max(pic.g * mix(1.0, surf(4, m * 3.7).g, 0.6), 0.0), 1.7);
           if (skin == 5) {
-            // Lettering on the long sides of a container: 12.2 x 2.6 m.
-            float word = floor(fract(vOwn * 7.31) * 9.0);
-            int row = word < 1.0 ? 0 : word < 2.0 ? 2 : word < 3.0 ? 3 : word < 4.0 ? 4 : word < 5.0 ? 5 : word < 6.0 ? 7 : word < 7.0 ? 10 : -1;
-            vec2 t = vec2((vM.x - 3.2) / 5.8, (vM.y - 0.95) / 0.85);
-            if (row >= 0 && t.x > 0.0 && t.x < 1.0 && t.y > 0.0 && t.y < 1.0) {
-              float ink = texture2D(uSheet, vec2(t.x, 1.0 - (float(row) + 0.94 - 0.88 * t.y) / ${ROWS}.0)).r;
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.61, 0.58), smoothstep(0.35, 0.65, ink) * 0.9);
+            // Its owner on the long sides, 12.2 x 2.6 m, and its number at the top right. Paint gone where rust came through.
+            int firm = int(vFirm + 0.5) - 1; vec4 ink = vec4(0.0);
+            if (firm >= ${COMPANIES.length}) { vec4 r = uLogos[min(firm, ${COMPANIES.length + 2})]; ink = markAt(mix(r.xy, r.zw, clamp(vec2(vM.x / 12.19, vM.y / 2.59), 0.002, 0.998))); }
+            else {
+              vec2 t = vec2((vM.x - 1.1) / 8.6, (vM.y - 0.55) / 1.46), c = vec2((vM.x - 9.95) / 1.95, (vM.y - 1.55) / 0.78);
+              if (firm >= 0 && fract(vOwn * 7.31) < 0.88 && t.x > 0.0 && t.x < 1.0 && t.y > 0.0 && t.y < 1.0) { vec4 r = uLogos[firm]; ink = markAt(mix(r.xy, r.zw, t)); }
+              else if (c.x > 0.0 && c.x < 1.0 && c.y > 0.0 && c.y < 1.0) { ink = markAt(mix(uCodes.xy, uCodes.zw, (vec2(firm < 0 ? floor(vOwn * 4.0) : mod(float(firm), 4.0), firm > 3 ? 0.0 : 1.0) + c) / vec2(4.0, 2.0))); if (vColor.g > 0.2) ink.rgb = vec3(0.02); }
             }
+            float worn = (1.0 - 0.9 * bare) * (1.0 - 0.75 * smoothstep(0.56, 0.72, nC.r * 0.6 + nB.g * 0.4));
+            diffuseColor.rgb = mix(diffuseColor.rgb, ink.rgb * (0.55 + 0.45 * tone), ink.a * worn);
+          }
+          if (skin == 13) { // old paint on brick: gone in the joints and in patches
+            vec4 old = markAt(vM); float left = old.a * (0.62 + 0.75 * smoothstep(0.3, 1.0, tone) - 0.75 * smoothstep(0.5, 0.8, nC.g * 0.55 + nA.r * 0.45));
+            if (left < 0.25 + 0.4 * hash(floor(vOwnPos.xz * 60.0) + floor(vOwnPos.y * 60.0) * 1.7)) discard;
+            diffuseColor.rgb *= old.rgb * 0.8;
           }
           if (skin == 9) {
             // Wire: a diamond net near by, a fine sieve where the wires get thinner than a pixel.
@@ -285,7 +327,7 @@ export function steelMaterial(tex, light, hall, { side = THREE.FrontSide } = {})
             pane = glass;
           }
           if (skin == 11) { float h = vColor.r; diffuseColor.rgb = mix(vec3(0.02, 0.025, 0.03), vec3(0.2, 0.185, 0.155) * (0.8 + 0.2 * sin(vM.x * 38.0 + h * 9.0)), drawnAt(h) * step(abs(vM.x), 9.0)); lit = behind(vM, h) * uPortOn; pane = 1.0; }
-          if (skin == 10) { float h = fract(floor(vColor.r * 200.0 + 0.5) * 0.377); lit = room(vM, vec2(2.4, 1.15), 3.4, h, vColor.rgb) * uPortOn; diffuseColor.rgb = vec3(0.02, 0.024, 0.028); pane = 1.0; }
+          if (skin == 10) { float h = fract(floor(vColor.r * 200.0 + 0.5) * 0.377); lit = parlour(vM, h, vColor.rgb) * uPortOn; diffuseColor.rgb = vec3(0.02, 0.024, 0.028); pane = 1.0; }
           if (skin == 3) {
             // Panes of 1.1 x 0.9 m in floors of 2.9 m; some are lit, in warm or cold light.
             vec2 g = vec2(vM.x / 1.9, vM.y / 2.9), c = floor(g), f = fract(g);
@@ -295,7 +337,7 @@ export function steelMaterial(tex, light, hall, { side = THREE.FrontSide } = {})
             lit = glass * step(0.42, h) * uPortOn * mix(vec3(1.5, 0.95, 0.45), vec3(0.85, 1.05, 1.2), step(0.82, h)) * (0.4 + 0.9 * fract(h * 17.0));
           }
           // Weather: faded paint, dirt that ran down, rust that breaks through.
-          float run = nB.g * 0.6 + nB.r * 0.4; bool metal = skin < 6;
+          float run = nB.g * 0.6 + nB.r * 0.4; bool metal = skin < 6 || skin == 12;
           if (metal) bare = max(bare, 0.8 * smoothstep(0.66, 0.80, run * 0.62 + nC.r * 0.22 + nA.g * 0.22)); else bare = 0.0;
           bare *= 1.0 - pane;
           diffuseColor.rgb *= (0.6 + 0.46 * nA.r + 0.2 * nC.g) * (1.0 - 0.42 * smoothstep(0.4, 0.9, run));
@@ -313,11 +355,12 @@ export function steelMaterial(tex, light, hall, { side = THREE.FrontSide } = {})
       .replace('#include <lights_fragment_begin>', lightsWithoutLamps())
       .replace('#include <lights_fragment_end>', `
         vec4 pf = portFlux(vWPos); vec3 toEye = normalize(cameraPosition - vWPos);
-        float open = portOpen(vWPos) * (1.0 - 0.75 * indoors(vWPos)); irradiance = irradiance * open + portLight(pf, vWPos, wN);
+        float open = portOpen(vWPos) * (1.0 - 0.75 * indoors(vWPos)); irradiance = irradiance * open + portLight(pf, vWPos, wN) + indoors(vWPos) * portColor(vWPos) * pf.w * (0.1 + 0.16 * max(0.0, -wN.y)); // the pale floor throws light back up
         #include <lights_fragment_end>`)
       .replace('#include <opaque_fragment>', `
         float rim = pow(1.0 - max(0.0, dot(wN, toEye)), 4.0);
         if (pane > 0.5) { vec3 back = reflect(-toEye, wN); outgoingLight += pane * uSkyRad * open * (0.12 + 0.88 * rim) * (0.35 + 0.65 * smoothstep(-0.05, 0.5, back.y)) * 0.8; }
+        if (lacquer > 0.0) { vec3 back = reflect(-toEye, wN); outgoingLight += lacquer * (uSkyRad * open * (0.05 + 0.6 * rim) * smoothstep(-0.15, 0.6, back.y) + portShine(pf, vWPos, wN, toEye, 70.0) * (0.05 + 0.2 * rim)); }
         outgoingLight += lit + gloss * (portShine(pf, vWPos, wN, toEye, 14.0) * (0.016 + 0.05 * rim) + uSkyRad * open * (0.05 + 0.4 * rim) * step(-0.2, wN.y));
         #include <opaque_fragment>`);
   }, 'port-steel');

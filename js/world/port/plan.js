@@ -59,7 +59,10 @@ export const trainAt = (time) => RAIL.shed + 12 - ((time * RAIL.speed + 1393) % 
 /** The hull on the slipway, its bow over the dry dock hairpin: middle, scale of the ship at the quay. */
 export const YARD_SHIP = { x: -48, y: 3.7, z: -190, scale: 0.55 };
 /** Hall over the road: road distance of its ends, height of the eaves. */
-export const HALL = { from: 1836, to: 1922, high: 9.5 };
+/** Works of the refinery (units.js): width, depth, height. */
+export const WORKS = { frame: [25, 13, 23], control: [27, 11, 9], heater: [15, 11, 34], cooler: [31, 10, 13] };
+/** The dry dock hall: where the road enters and leaves it, height of the eave, of the opening for the road, width of the bay with the dock. */
+export const HALL = { from: 1836, to: 1922, high: 16, gate: 9.4, dock: 22 };
 
 /** Distance from a point along a direction to the first wall, or Infinity. */
 export function wallAt(walls, x, z, dx, dz) {
@@ -120,22 +123,40 @@ function createSite(track) {
 }
 
 /**
- * The seven parts of the lap: where they begin (m along the road), their word on the signs (materials.js WORDS), the colour of
- * their signs and of the band on the walls (linear), and the light of their lamps.
+ * The seven parts of the lap: where they begin (m along the road), the colour of the band on the walls (linear), the light of their lamps.
  */
 export const ZONES = [
-  { key: 'quay', from: 2620, word: 12, color: [0.62, 0.05, 0.02], lamp: SODIUM },
-  { key: 'terminal', from: 330, word: 13, color: [0.02, 0.13, 0.6], lamp: WHITE },
-  { key: 'town', from: 962, word: 14, color: [0.6, 0.04, 0.26], lamp: [1, 0.62, 0.32] },
-  { key: 'rail', from: 1250, word: 15, color: [0.7, 0.36, 0.01], lamp: SODIUM },
-  { key: 'refinery', from: 1560, word: 16, color: [0.03, 0.36, 0.1], lamp: [0.78, 1, 0.72] },
-  { key: 'dock', from: 1830, word: 17, color: [0.02, 0.34, 0.4], lamp: [0.72, 0.9, 1] },
-  { key: 'sea', from: 2200, word: 18, color: [0.24, 0.07, 0.62], lamp: [1, 0.7, 0.4] },
+  { key: 'quay', from: 2620, color: [0.62, 0.05, 0.02], lamp: SODIUM },
+  { key: 'terminal', from: 330, color: [0.02, 0.13, 0.6], lamp: WHITE },
+  { key: 'town', from: 962, color: [0.42, 0.13, 0.04], lamp: [1, 0.56, 0.24] },
+  { key: 'rail', from: 1250, color: [0.7, 0.36, 0.01], lamp: SODIUM },
+  { key: 'refinery', from: 1560, color: [0.03, 0.36, 0.1], lamp: [0.78, 1, 0.72] },
+  { key: 'dock', from: 1830, color: [0.02, 0.34, 0.4], lamp: [0.72, 0.9, 1] },
+  { key: 'sea', from: 2200, color: [0.03, 0.12, 0.4], lamp: [1, 0.7, 0.4] },
 ];
 /** Index into ZONES at a road distance. */
 export const zoneAt = (d) => { let k = 0; for (let i = 1; i < ZONES.length; i++) if (d >= ZONES[i].from) k = i; return d >= ZONES[0].from ? 0 : k; };
-/** Signs over the road at the start of a part. */
-const GATES = [[425, 1], [985, 2], [1272, 3], [1572, 4], [1822, 5], [2212, 6]];
+/**
+ * The meet behind the outer wall of the hairpin in the container yard; x along the road, +z toward it, its middle `o` m behind the wall.
+ * deck: the ramp [x0, x1, z0, z1], `high` m; cars [x, z, yaw, light under the sills]; show: the one on a container; back: z of the wall
+ * of containers, `rows` of them; people [x, y, z, sitting]
+ */
+export const MEET = {
+  d: 752, side: -1, o: 15.5, w: 44, deep: 27, deck: [-14.5, 11.5, -6.8, 2.2], high: 0.95, back: -10.4, rows: 3, fires: [[-10.4, 7], [10.6, 5.6]],
+  cars: [[-11.2, -2.2, 0.42, [1, 0.35, 0.05]], [-4.8, -2.4, 0.2, [0.65, 0.08, 1]], [1.6, -2.4, -0.2, [0.3, 1, 0.1]], [8, -2.2, -0.42, [0.1, 0.5, 1]]], show: [16.4, 0, -0.06, [1, 0.06, 0.4]],
+  people: [
+    [-18.6, 0, 8.4], [-17.3, 0, 9.4], [-14.2, 0, 9.8], [-13.3, 0, 8.8], [-12.1, 0, 10], [-9, 0, 9.6], [-7.9, 0, 8.9], [-3.6, 0, 10.6], [-2.7, 0, 9.8], [2.4, 0, 10.4], [3.4, 0, 9.7], [4.3, 0, 10.5], [8.6, 0, 9.4], [9.7, 0, 8.5], [12.4, 0, 8.6], [13.3, 0, 9.3], [18.8, 0, 7.8],
+    [-16.6, 0, 4], [-8, 0.95, 0.6], [-7.3, 0.95, -0.4], [-1.6, 0.95, 0.9], [4.9, 0.95, 0.4], [5.5, 0.95, -0.7], [-11.2, 7.8, -9.9], [-9.8, 7.8, -9.8], [8.3, 7.8, -9.9], [9.5, 7.8, -9.7], [-13.4, 7.8, -9.35, true], [11.6, 7.8, -9.35, true], [12.5, 7.8, -9.35, true], [16.2, 2.6, 6, true], [16.9, 2.6, 6, true],
+  ],
+};
+
+/** A crane on wheels takes a container along over the straight: from and to in m of the lap, the underside of its box, its legs beside the road. */
+export const RIDE = { from: 820, to: 930, box: 9, leg: 11.4, round: 76 };
+/** Where it is, 0 at `from` .. 1 at `to`: it rolls, waits, rolls back. */
+export function rideAt(time) { const t = (((time % RIDE.round) + RIDE.round) % RIDE.round) / RIDE.round * 2, u = Math.min(1, (t % 1) / 0.76), s = u * u * (3 - 2 * u); return t < 1 ? s : 1 - s; }
+
+/** What spans the road where a part begins: the arch of the old town, the sign of the station. The other parts write their name on what stands there anyway (`titles`). */
+const GATES = [[985, 2], [1272, 3]];
 
 /** Railway bridge over the road: a point of it above the road, its direction (away from the station), height of the rails, and how far the
  *  railcar runs (m from that point; negative: inside the station). */
@@ -155,12 +176,24 @@ export const WAY = [[-830, 20], [-760, -70], [-640, -240], [-500, -450], [-330, 
 /** Flare of the refinery. */
 export const FLARE = { x: -352, z: -372, h: 74 };
 
+/** Lamps of the hall for the light on its floor and walls, in its own axes (dock.js). */
+function dockLamps(h, night = true) {
+  const D = (h.row + h.wide / 2) / 2, out = [];
+  for (let i = 0; i < 6; i++) for (const [z, power] of [[-HALL.dock / 2, 150], [D, 120]]) out.push({ x: ((i + 0.5) / 6 - 0.5) * h.long, y: h.high - 1.3, z, color: [0.8, 1, 0.92], power, reach: 36 });
+  for (const x of [-22.8, -3, 13.4]) out.push({ x, y: 4.2, z: h.row + 2.3, color: [1, 0.78, 0.5], power: 42, reach: 13 }); // work lamps before the submarine
+  out.push({ x: 6, y: 5.5, z: D - 4.6, color: [1, 0.6, 0.28], power: 36, reach: 11 }); // out of its open side
+  if (night) for (const [x, y, z] of [[-51, 12, -17], [-51, 12, -5], [-51, 12, D - 5], [-51, 12, D + 5]]) out.push({ x, y, z, color: [1, 0.84, 0.62], power: 185, reach: 21, gate: true }); // on arms over the gate
+  return out;
+}
+
 /**
  * @param {object} track contract Track of Hagane Harbor
  * @returns {object} everything has x, z and mostly yaw:
  *   masts { h, arm, color }: lamp posts behind the wall, the arm points to the road;  floods { y, color, power }: lamps on cranes and high masts;
  *   stacks { y, yaw, tone }: containers;  rtgs: cranes that ride over a block;  sheds { size 0|1 };  tanks, spheres, columns { r, h };
- *   houses { w, d, floors, flat, shop };  silo;  racks [[x, z, yaw]..]: pipes along the road;  crossings { a, b }: pipes over it;  fences, strings: lines;  gates { a, b, zone }: signs, a and b their posts;
+ *   houses { w, d, floors, flat, shop };  silo;  racks [[x, z, yaw]..]: pipes along the road;  crossings { a, b }: pipes over it;  fences: lines;  strings { a, b, y, posts }: ropes with lanterns;  gates { a, b, zone }: signs, a and b their posts;
+ *   titles { yard, refinery, sea }: names of parts of the lap on a loaded transporter, a tank, an old hull;  boards { x, z, yaw, y, firm }: company signs on sheds;
+ *   meet: where MEET stands;  ride { a, b, yaw, posts }: the way of the crane over the road, low lamps beside it;
  *   props { kind }: machines, cars, boats;  piers of the bridge;  hall { long, wide, high }: the roof over the road;
  *   lamps { x, y, z, color, power, reach, real? }: everything that throws light, for the light map (light.js); real: may light cars
  */
@@ -183,7 +216,8 @@ export function planPort(track) {
   const a0 = track.pointAt(HALL.from), a1 = track.pointAt(HALL.to), long = Math.hypot(a1.x - a0.x, a1.z - a0.z);
   let wide = 0;
   for (let d = HALL.from; d <= HALL.to; d += 2) { const a = track.pointAt(d), off = Math.abs((a.x - a0.x) * (a1.z - a0.z) - (a.z - a0.z) * (a1.x - a0.x)) / long; for (const s of [1, -1]) wide = Math.max(wide, off + wallAt(track.walls, a.x, a.z, a.nx * s, a.nz * s)); }
-  const hall = { x: (a0.x + a1.x) / 2, z: (a0.z + a1.z) / 2, yaw: Math.atan2(-(a1.z - a0.z), a1.x - a0.x), long, wide: 2 * wide + 2.4, high: HALL.high };
+  const bay = 2 * wide + 2.4, hyaw = Math.atan2(-(a1.z - a0.z), a1.x - a0.x), aside = HALL.dock / 2; // the dock lies beside the road, toward the way back
+  const hall = { x: (a0.x + a1.x) / 2 + Math.sin(hyaw) * aside, z: (a0.z + a1.z) / 2 + Math.cos(hyaw) * aside, yaw: hyaw, long, wide: bay + HALL.dock, high: HALL.high, gate: HALL.gate, row: bay - (bay + HALL.dock) / 2 };
   take(hall.x, hall.z, long + 2, hall.wide + 3, hall.yaw, 0, true);
   // The bridge: its station, and piers wherever the ground is free.
   const byaw = Math.atan2(-BRIDGE.dz, BRIDGE.dx), on = (v) => [BRIDGE.x + BRIDGE.dx * v, BRIDGE.z + BRIDGE.dz * v];
@@ -196,7 +230,36 @@ export function planPort(track) {
   // Wire fence right behind the walls of the working parts, strings of lamps over the street of the old town.
   const fences = [], strings = [];
   for (const s of [1, -1]) for (const [from, to] of [[436, 958], [1290, 1566], [1580, 1816], [2224, 2330]]) { const line = []; for (let d = from; d <= to; d += 3.5) line.push(beside(d, s).at(0.75)); fences.push(line); }
-  for (let d = 1000; d < 1244; d += 24) strings.push({ a: beside(d, 1).at(2.2), b: beside(d + 5, -1).at(2.2) });
+  for (let d = 1006; d < 1244; d += 21) strings.push({ a: beside(d, 1).at(2.25), b: beside(d + 4, -1).at(2.25), y: 6.7 });
+
+  // ---- the meet, and the lanes of the crane that rides over the road
+  const mb = beside(MEET.d, MEET.side), meet = { x: mb.at(MEET.o)[0], z: mb.at(MEET.o)[1], yaw: mb.yaw }, local = (x, z) => [meet.x + x * Math.cos(meet.yaw) + z * Math.sin(meet.yaw), meet.z - x * Math.sin(meet.yaw) + z * Math.cos(meet.yaw)];
+  take(meet.x, meet.z, MEET.w, MEET.deep, meet.yaw, 0, true);
+  for (let i = 0; i < 3; i++) for (let k = 0; k < MEET.rows; k++) { const [x, z] = local((i - 1) * 12.4, MEET.back); stacks.push({ x, y: k * 2.6, z, yaw: meet.yaw, tone: [6, 9, 1, 9, 6, 11, 3, 6, 9][i * 3 + k] }); }
+  { const [x, z] = local(MEET.show[0], MEET.show[1]); stacks.push({ x, y: 0, z, yaw: meet.yaw + Math.PI / 2, tone: 9 }); }
+  for (const [x, z, , c] of [...MEET.cars, MEET.show]) { const [u, v] = local(x, z); for (const s of [-1, 1]) extra.push({ x: u + Math.sin(meet.yaw) * s * 1.1, y: 2.4, z: v + Math.cos(meet.yaw) * s * 1.1, color: c, power: 9, reach: 6, inside: true }); }
+  for (const [x, z] of MEET.fires) { const [u, v] = local(x, z); extra.push({ x: u, y: 3, z: v, color: [1, 0.42, 0.1], power: 20, reach: 11, inside: true }); }
+  for (const [x, z, c, p] of [[-4, 9, [1, 0.62, 0.28], 46], [7, 9, [1, 0.62, 0.28], 46], [-14, 7, [1, 0.62, 0.28], 40], [15, 7, [1, 0.62, 0.28], 40], [-4, -6, [1, 0.12, 0.5], 60], [5, -6, [0.12, 0.6, 1], 60]]) { const [u, v] = local(x, z); extra.push({ x: u, y: 5, z: v, color: c, power: p, reach: 17, inside: true }); }
+  const ra = track.pointAt(RIDE.from), rb = track.pointAt(RIDE.to), ride = { a: [ra.x, ra.z], b: [rb.x, rb.z], yaw: Math.atan2(-(rb.z - ra.z), rb.x - ra.x), posts: [] };
+  { const l = Math.hypot(rb.x - ra.x, rb.z - ra.z), mx = (ra.x + rb.x) / 2, mz = (ra.z + rb.z) / 2, nx = -(rb.z - ra.z) / l, nz = (rb.x - ra.x) / l; for (const s of [1, -1]) take(mx + nx * s * (RIDE.leg + 0.3), mz + nz * s * (RIDE.leg + 0.3), l + 15, 3.4, ride.yaw, 0, true); }
+  // No lamp post fits under it: low lamps on the fence light this stretch.
+  for (let d = RIDE.from - 6, i = 0; d <= RIDE.to + 6; d += 15, i++) { const s = i % 2 ? 1 : -1, b = beside(d, s), [x, z] = b.at(0.75), [u, v] = b.at(-1.4); ride.posts.push({ x, z, yaw: b.yaw }); extra.push({ x: u, y: 5, z: v, color: WHITE, power: 75, reach: 21, inside: true }); }
+
+  // ---- names of the parts on things beside the road, turned to those who come
+  const titles = {}, facingBack = (d, x, z) => { const p = track.pointAt(d); return Math.atan2(p.x - x, p.z - z); };
+  const spot = (name, from, to, w, dd, clear, o0) => {
+    for (let o = o0; o < o0 + 9; o += 1.5) for (let d = from; d < to; d += 4) for (const s of [1, -1]) {
+      const [x, z] = beside(d, s).at(o), yaw = facingBack(d - 42, x, z); if (!take(x, z, w, dd, yaw, clear)) continue;
+      return (titles[name] = { x, z, yaw, d, s });
+    }
+    return null;
+  };
+  const sign = spot('yard', 366, 460, 19.4, 3.6, 1.6, 6); for (let k = 0; k < 3 && sign; k++) stacks.push({ x: sign.x, z: sign.z, y: 1.6 + k * 2.6, yaw: sign.yaw, tone: 6, name: 2 - k });
+  const drum = spot('refinery', 1584, 1668, 16.5, 16.5, 2.4, 10); if (drum) tanks.push({ x: drum.x, z: drum.z, r: 7.4, h: 12, look: -1, yaw: 4.57 - Math.atan2(Math.cos(drum.yaw), Math.sin(drum.yaw)) });
+  spot('sea', 2236, 2310, 15.5, 6, 1.8, 6);
+  const old = titles.sea; if (old) take(old.x + Math.sin(old.yaw) * 8, old.z + Math.cos(old.yaw) * 8, 17, 9, old.yaw, 0, true);
+  if (drum) take(drum.x + Math.sin(drum.yaw) * 17, drum.z + Math.cos(drum.yaw) * 17, 15, 17, drum.yaw, 0, true); // nothing before it
+  for (const [t, y, color, out, power] of [[sign, 10.6, WHITE, 5, 60], [drum, 13, WHITE, 12, 260], [titles.sea, 8, [1, 0.7, 0.4], 8, 170]]) if (t) extra.push({ x: t.x + Math.sin(t.yaw) * out, y, z: t.z + Math.cos(t.yaw) * out, color, power, reach: 26, inside: true });
 
   // ---- lamp posts: one after the other on both sides, with dark road between their pools of light, in the light of their part
   let side = 1;
@@ -246,7 +309,7 @@ export function planPort(track) {
 
   // ---- the old harbour town: houses wall to wall along the street, a grain silo above them
   const row = (from, to, make) => { for (const s of [1, -1]) for (let d = from; d < to;) d += make(d, s) || 2; };
-  let silo = null;
+  let silo = null, names = 0, walls = 0; const before = { 1: null, '-1': null };
   for (const [d, s, o] of [[1188, 1, 24], [1188, -1, 24], [1160, 1, 26], [1215, -1, 26], [1140, -1, 26]]) {
     const b = beside(d, s), [x, z] = b.at(o); if (!take(x, z, 50, 26, b.yaw, 6)) continue;
     silo = { x, z, yaw: b.yaw }; break;
@@ -254,18 +317,37 @@ export function planPort(track) {
   row(968, 1246, (d, s) => {
     const w = [15, 21, 12, 18, 25][Math.floor(rnd() * 5)], dd = 10 + Math.floor(rnd() * 3) * 1.5, b = beside(d + w / 2, s), [x, z] = b.at(2.6 + dd / 2);
     if (!take(x, z, w, dd, b.yaw, 2)) return 0;
-    const n = houses.length, floors = 2 + Math.floor(rnd() * 3.2); houses.push({ x, z, yaw: b.yaw, w, d: dd, floors, flat: rnd() < 0.55, tone: n % 5, shop: n % 3 !== 2, sign: n % 2 ? -1 : 19 + ((n / 2) % 5 | 0) });
-    const [lx, lz] = b.at(1.4); extra.push({ x: lx, y: 3.4, z: lz, color: n % 2 ? [1, 0.6, 0.28] : [[1, 0.16, 0.42], [0.2, 0.85, 1], [1, 0.3, 0.1], [0.45, 1, 0.5]][(n / 2 | 0) % 4], power: 24, reach: 15, inside: true });
+    const n = houses.length, floors = 2 + Math.floor(rnd() * 3.2); houses.push({ x, z, yaw: b.yaw, w, d: dd, floors, flat: rnd() < 0.55, tone: n % 5, shop: n % 3 !== 2, sign: n % 3 !== 2 ? (names++ + (s < 0 ? 3 : 0)) % 8 : -1 });
+    // An old painting on the end that shows above a lower neighbour, or beside a gap, to those who come. side: its local x; free: from this height on.
+    const own = houses[n], last = before[s]; before[s] = { d: d + w, floors }; const low = !last || d - last.d > 4 ? 0.6 : 3.9 + (last.floors - 1) * 3.3 + 1.6; if (3.6 + (floors - 1) * 3.3 - low > 3.2) { own.side = -s; own.free = low; own.wall = walls++ % 5; }
+    const [lx, lz] = b.at(1.4); extra.push({ x: lx, y: 3.4, z: lz, color: [1, 0.55, 0.22], power: 22, reach: 15, inside: true });
     return w + 0.6;
   });
 
+  // The ropes end at a house or at a post of their own; every second lantern lights the street.
+  for (const l of strings) {
+    l.posts = [l.a, l.b].map(([x, z]) => !houses.some((h) => { const c = Math.cos(h.yaw), n = Math.sin(h.yaw), u = (x - h.x) * c - (z - h.z) * n, v = (x - h.x) * n + (z - h.z) * c; return Math.abs(u) < h.w / 2 && Math.abs(v) < h.d / 2 + 1; }));
+    for (const t of [0.22, 0.5, 0.78]) extra.push({ x: l.a[0] + (l.b[0] - l.a[0]) * t, y: 5.1, z: l.a[1] + (l.b[1] - l.a[1]) * t, color: [1, 0.52, 0.19], power: 11, reach: 14, inside: true });
+  }
+
   // ---- sheds and tanks
   const shed = (x, z, yaw, size, clear) => { const [w, dd] = SHEDS[size]; if (!take(x, z, w + 1, dd + 1, yaw, clear)) return false; sheds.push({ x, z, yaw, size }); return true; };
-  const tank = (x, z, r, h, clear) => { if (!take(x, z, r * 2 + 2, r * 2 + 2, 0, clear)) return false; tanks.push({ x, z, r, h }); return true; };
+  const tank = (x, z, r, h, clear) => { if (!take(x, z, r * 2 + 2, r * 2 + 2, 0, clear)) return false; tanks.push({ x, z, r, h, look: (tanks.length * 5 + (r > 10 ? 1 : 0)) % 4 }); return true; };
   // Goods sheds of the rail yard, workshops of the dock, the fish market by the sea.
   for (const [from, to] of [[1258, 1545], [2050, 2196], [2262, 2330]]) row(from, to, (d, s) => { const b = beside(d + 17, s), [x, z] = b.at(5.5 + SHEDS[1][1] / 2); return shed(x, z, b.yaw, 1, 3) ? 37 : 0; });
 
-  // ---- the refinery: pipes on racks right beside the road, columns, spheres and tanks behind them
+  // ---- the refinery: its works close to the road, pipes on racks right beside it, columns, spheres and tanks behind them
+  const units = [];
+  ['frame', 'control', 'cooler', 'frame', 'heater', 'frame', 'heater'].forEach((kind, i) => {
+    const [w, dd, h] = WORKS[kind];
+    for (let o = 9.5; o < 32; o += 2.5) for (let k = 0; k < 58; k++) {
+      const d = 1584 + ((i * 53 + k * 4) % 232), b = beside(d, (i + (k > 28 ? 1 : 0)) % 2 ? 1 : -1), [x, z] = b.at(o + dd / 2), yaw = b.yaw;
+      if (!take(x, z, w + 3, dd + 4, yaw, 3)) continue;
+      const to = Math.atan2(b.a.x - x, b.a.z - z); units.push({ kind, x, z, yaw: Math.cos(to - yaw) > 0 ? yaw : yaw + Math.PI, w, d: dd, h });
+      const u = units.at(-1); for (const e of [-0.28, 0.28]) extra.push({ x: u.x + Math.cos(u.yaw) * e * w + Math.sin(u.yaw) * (dd / 2 + 3.4), y: 8, z: u.z - Math.sin(u.yaw) * e * w + Math.cos(u.yaw) * (dd / 2 + 3.4), color: kind === 'heater' ? [1, 0.6, 0.28] : kind === 'control' ? [1, 0.8, 0.52] : [0.85, 1, 0.78], power: 52, reach: 19, inside: true });
+      return;
+    }
+  });
   for (const s of [1, -1]) {
     let line = [];
     for (let d = 1580; d <= 1812; d += 8) { const b = beside(d, s), [x, z] = b.at(5); if (take(x, z, 7.6, 4, b.yaw, 2.4)) line.push([x, z, b.along]); else { if (line.length > 2) racks.push(line); line = []; } }
@@ -290,8 +372,8 @@ export function planPort(track) {
   for (const [x, z] of [[-505, -70], [-560, 30], [-640, -40]]) if (take(x, z, 8, 8, 0, 6)) props.push({ kind: 'turbine', x, z, yaw: 0.5 });
   for (const [d, s, o] of [[2040, 1, 9], [2040, -1, 9], [2075, 1, 26], [1940, 1, 10], [2110, -1, 28], [2140, 1, 26]]) { const b = beside(d, s), [x, z] = b.at(o); prop('section', x, z, 14, 12, b.yaw + 0.2, 3); }
   // Along the road: every few metres something small that the light can catch.
-  const LITTLE = { quay: ['truck', 'forklift', 'crates'], terminal: ['truck', 'cones', 'reach', 'drums', 'truck', 'crates', 'cones'], town: ['crates', 'van'], rail: ['crates', 'forklift', 'drums'], refinery: ['drums', 'van'], dock: ['drums', 'plates', 'forklift', 'plates'], sea: ['crates', 'nets', 'van'] };
-  const SIZE = { truck: [16, 3], reach: [11, 4.4], forklift: [4, 1.6], crates: [3.6, 2.4], cones: [3, 1], van: [5, 2.1], drums: [2.6, 1.6], plates: [7, 3], nets: [4, 2.4] };
+  const LITTLE = { quay: ['truck', 'forklift', 'crates'], terminal: ['truck', 'cones', 'reach', 'drums', 'truck', 'crates', 'cones'], town: ['parked', 'van', 'crates', 'parked'], rail: ['crates', 'forklift', 'drums', 'parked'], refinery: ['drums', 'van', 'truck'], dock: ['drums', 'plates', 'forklift', 'plates'], sea: ['parked', 'nets', 'van', 'crates'] };
+  const SIZE = { truck: [16, 3], reach: [11, 4.4], forklift: [4, 1.6], crates: [3.6, 2.4], cones: [3, 1], van: [5.3, 2.2], parked: [5.1, 2.1], drums: [2.6, 1.6], plates: [7, 3], nets: [4, 2.4] };
   for (let d = 30, i = 0; d < track.length - 10; d += 13, i++) for (const s of [1, -1]) {
     const list = LITTLE[ZONES[zoneAt(d)].key], kind = list[(i * 7 + (s > 0 ? 0 : 3)) % list.length], [w, dd] = SIZE[kind], b = beside(d, s), [x, z] = b.at(1.6 + dd / 2 + rnd() * 1.5);
     if (!(d > HALL.from - 10 && d < HALL.to + 10)) prop(kind, x, z, w, dd, b.along + (rnd() < 0.5 ? 0 : Math.PI), 1);
@@ -307,7 +389,10 @@ export function planPort(track) {
     if (kind > 0.5) mast(jx + 34, jz, kind > 0.8 ? WHITE : SODIUM, 300);
   }
 
-  const tubes = Array.from({ length: 6 }, (_, i) => { const u = ((i + 0.5) / 6 - 0.5) * long; return { x: hall.x + Math.cos(hall.yaw) * u, y: hall.high - 0.6, z: hall.z - Math.sin(hall.yaw) * u, color: [0.8, 1, 0.92], power: 62, reach: 24, inside: true }; });
+  // Companies hang their sign on the sheds beside the road.
+  const boards = sheds.filter((h) => h.size === 1 || site.beyond(h.x, h.z) < 39).map((h, i) => ({ x: h.x, z: h.z, yaw: h.yaw, v: SHEDS[h.size][1] / 2, y: h.size ? 7.5 : 11, firm: (i * 3 + 1) % 8 }));
+
+  const tubes = dockLamps(hall).map((l) => ({ ...l, x: hall.x + Math.cos(hall.yaw) * l.x + Math.sin(hall.yaw) * l.z, z: hall.z - Math.sin(hall.yaw) * l.x + Math.cos(hall.yaw) * l.z, inside: true, hall: true }));
   const lamps = [
     ...masts.map((m) => ({ x: m.x + Math.sin(m.yaw) * m.arm, y: m.h - 0.3, z: m.z + Math.cos(m.yaw) * m.arm, color: m.color, power: 170, reach: 36, real: true })),
     ...floods.map(({ x, y, z, color, power, reach, real }) => ({ x, y, z, color, power, reach, real: !!real })), ...tubes, ...extra,
@@ -317,7 +402,7 @@ export function planPort(track) {
       return Array.from({ length: n }, (_, k) => { const u = ((k + 0.5) / n - 0.5) * w, v = d / 2 + 1.6; return { x: h.x + u * c + v * e, y: 5, z: h.z - u * e + v * c, color: SODIUM, power: 20, reach: 13, inside: true }; });
     }),
   ];
-  return { masts, floods, stacks, rtgs, sheds, tanks, spheres, columns, houses, silo, station, piers, racks, crossings, gates, fences, strings, props, hall, tubes, lamps };
+  return { masts, floods, stacks, rtgs, sheds, tanks, spheres, columns, houses, silo, station, piers, units, racks, crossings, gates, titles, boards, fences, strings, props, meet, ride, hall, tubes, lamps };
 }
 /** Length and depth of the two kinds of sheds, m. */
 export const SHEDS = [[62, 30], [34, 18]];

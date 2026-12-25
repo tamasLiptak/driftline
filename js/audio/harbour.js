@@ -22,10 +22,15 @@ export const PLACES = {
   generator: { level: 0.5, near: 24, range: 170, bands: [['lowpass', 170, 0.8, 0.5]], tones: [[49, 0.2], [98.6, 0.12], [147.4, 0.05]] },
   /** Diesel of the cranes that ride over the stacks. */
   stacker: { level: 0.55, near: 16, range: 130, bands: [['lowpass', 240, 0.9, 0.5], ['bandpass', 1500, 1.2, 0.05]], tones: [[37, 0.2], [74.4, 0.16], [111, 0.07]] },
+  /** Music of the meet in the container yard, mostly its bass from afar: beatBuffer(). */
+  beat: { level: 0.75, near: 15, range: 150, beat: true, dull: 1500 },
   /** Traffic on the motorway and the city behind it: far, wide, always there. */
   city: { level: 0.5, near: 130, range: 900, bands: [['lowpass', 330, 0.4, 0.5], ['bandpass', 850, 0.6, 0.16]] },
   vents: { level: 0.6, near: 9, range: 70, bands: [['bandpass', 300, 0.7, 0.5], ['bandpass', 900, 0.6, 0.14]], tones: [[100, 0.05], [300, 0.012]] },
   weld: { level: 0.4, near: 14, range: 120, bands: [['bandpass', 3300, 0.8, 0.8], ['bandpass', 900, 1, 0.3]], buzz: 100 },
+  /** The dry dock hall: its fans and pumps, and a grinder that is put on and lifted off. */
+  works: { level: 0.5, near: 24, range: 78, bands: [['lowpass', 210, 0.7, 0.6], ['bandpass', 620, 1, 0.12]], tones: [[50, 0.1], [100, 0.07], [148, 0.03]] },
+  grind: { level: 0.34, near: 12, range: 95, bands: [['bandpass', 2700, 3.5, 0.7], ['bandpass', 5200, 2, 0.35]], tones: [[196, 0.03], [588, 0.02]] },
   roof: { sample: 'rainHeavy', rates: [0.72, 0.66], level: 0.9, near: 60, range: 90, dull: 1500, bands: [['lowpass', 900, 0.5, 0.7]] },
 };
 
@@ -37,11 +42,24 @@ export const SHOTS = {
   foghorn: { sample: 'harborHorn', parts: [[0, 0, 0.5]], level: 1.1, near: 170, range: 1500, tones: [[62, 0.26], [93, 0.18]], length: 3.4 },
   trainhorn: { sample: 'harborTrainHorn', parts: [[0, 0, 0.94], [0, 1.15, 0.94], [1, 2.3, 0.94]], level: 0.9, near: 60, range: 900, tones: [[370, 0.12], [440, 0.12], [554, 0.09]], length: 1.6 },
   gull: { sample: 'harborGull', level: 0.6, near: 16, range: 220, tones: [[1150, 0.1]], length: 0.5 },
+  /** A sea that breaks over the wall: a heavy blow, then water that falls and runs off. */
+  breaker: { wave: true, level: 1.5, near: 26, range: 260, length: 5 },
   burst: { boom: true, level: 1.5, near: 240, range: 1500, length: 1.4 },
 };
 /** Single sounds at once; more would only be mud. */
 export const VOICES = 8;
 const SOUND_SPEED = 343, LATE = 4; // m/s; s a sound is late at most
+
+/** Two bars at 124 beats a minute, made here: kick, rolling bass, clap, hats, two dark chords. */
+export function beatBuffer(ac) {
+  const step = 60 / 124 / 4, n = Math.round(step * 32 * ac.sampleRate), b = ac.createBuffer(1, n, ac.sampleRate), x = b.getChannelData(0), T = Math.PI * 2; let v = 7; const rnd = () => ((v = (v * 16807) % 2147483647) / 1073741823.5 - 1);
+  const add = (at, long, f) => { const i0 = Math.round(at * step * ac.sampleRate); for (let i = 0; i < long * ac.sampleRate; i++) x[(i0 + i) % n] += f(i / ac.sampleRate); };
+  for (let k = 0; k < 32; k += 4) { add(k, 0.3, (t) => 0.8 * Math.sin(T * (46 * t + 5.2 * (1 - Math.exp(-t * 32)))) * Math.exp(-t * 11)); add(k + 2, 0.06, () => 0.05 * rnd()); }
+  const BASS = [, , 41.2, 41.2, , 41.2, 49, , , , 41.2, 41.2, , 61.7, 55, , , , 36.7, 36.7, , 36.7, 41.2, , , , 36.7, 36.7, , 49, 46.2, ,];
+  BASS.forEach((f, k) => { if (f) add(k, 0.13, (t) => 0.42 * Math.tanh(2.2 * Math.sin(T * f * t) + 0.7 * Math.sin(T * f * 2 * t)) * Math.min(1, t * 200) * Math.exp(-t * 9)); });
+  for (const k of [4, 12, 20, 28]) add(k, 0.16, (t) => 0.2 * rnd() * Math.exp(-t * 24)); for (const [k, chord] of [[0, [164.8, 196, 246.9]], [7, [164.8, 196, 246.9]], [16, [146.8, 185, 220]], [23, [146.8, 185, 220]]]) add(k, 0.6, (t) => chord.reduce((a, f) => a + Math.sin(T * f * t) + 0.4 * Math.sin(T * f * 2.01 * t), 0) * 0.05 * Math.min(1, t * 90) * Math.exp(-t * 5));
+  return b;
+}
 
 /**
  * @param {BaseAudioContext} ac
@@ -54,7 +72,7 @@ export function createHarbour(ac, { noise, loops, calls, sample, random = Math.r
   const band = (type, f, q, to) => { const n = ac.createBiquadFilter(); n.type = type; n.frequency.value = f; n.Q.value = q; n.connect(to); return n; };
   const chain = (to) => { const pan = ac.createStereoPanner?.() ?? ac.createGain(); pan.connect(to); const level = node(0, pan); return { pan, level, air: band('lowpass', 9000, -3, level), srcs: [] }; };
   const flows = [], ringing = new Set(), counts = Object.fromEntries(Object.keys(SHOTS).map((k) => [k, 0]));
-  let shots = null;
+  let shots = null, beat = null;
 
   function run(v, buffer, to, offset, rate, loop) {
     const s = ac.createBufferSource();
@@ -75,8 +93,9 @@ export function createHarbour(ac, { noise, loops, calls, sample, random = Math.r
       return v;
     }
     let out = to;
+    if (P.beat) { beat ??= beatBuffer(ac); run(v, beat, to, 0, 1, [0, beat.duration]); return v; }
     if (P.buzz) { out = node(0.5, to); hum(v, 'sawtooth', P.buzz, 0.5, out.gain); }
-    P.bands.forEach(([type, f, q, level], i) => run(v, noise, band(type, f, q, node(level, out)), 0.4 + i * 0.7, 1));
+    P.bands?.forEach(([type, f, q, level], i) => run(v, noise, band(type, f, q, node(level, out)), 0.4 + i * 0.7, 1));
     for (const [f, level] of P.tones ?? []) hum(v, 'sine', f, level, out);
     return v;
   }
@@ -108,6 +127,14 @@ export function createHarbour(ac, { noise, loops, calls, sample, random = Math.r
     for (let k = 0; k < 12; k++) { const a = t + 0.35 + 0.08 * k + 0.05 * random(); e.gain.setValueAtTime(0.5 * random(), a); e.gain.setTargetAtTime(0, a + 0.002, 0.008); }
   }
 
+  /** A sea over the wall: blow, roar of the water in the air, its fall on the ground 1.7 s later. */
+  function wave(v, t) {
+    for (const [type, f, q, start, peak, rise, fall] of [['lowpass', 150, 0.8, 0, 1.9, 0.03, 0.35], ['lowpass', 900, 0.4, 0.05, 0.6, 0.25, 0.7], ['bandpass', 2600, 0.5, 1.3, 0.5, 0.4, 0.9]]) {
+      const s = ac.createBufferSource(), e = node(0, band(type, f, q, v.air)); s.buffer = noise; s.loop = true; s.connect(e); s.start(t + start, random() * 1.2); s.stop(t + 5); v.srcs.push(s);
+      e.gain.setValueAtTime(0, t + start); e.gain.linearRampToValueAtTime(peak, t + start + rise); e.gain.setTargetAtTime(0, t + start + rise, fall);
+    }
+  }
+
   function fire(shot, ear) {
     const S = SHOTS[shot.kind]; if (!S) return;
     const d = away(shot, ear); if (d > S.range || ringing.size >= VOICES) return;
@@ -115,7 +142,7 @@ export function createHarbour(ac, { noise, loops, calls, sample, random = Math.r
     // No two alike: a little higher or lower.
     const tune = 0.97 + 0.06 * random();
     v.at = { x: shot.x, y: shot.y, z: shot.z }; v.S = S; v.loud = S.level * (shot.power ?? 1); v.kind = shot.kind; v.end = t;
-    if (S.boom) { boom(v, t); v.end = t + S.length; }
+    if (S.boom || S.wave) { (S.wave ? wave : boom)(v, t); v.end = t + S.length; }
     else if (buffer) {
       const { cuts, gain = 1 } = SAMPLES[S.sample], from = S.cuts ?? cuts.map((_, i) => i), out = node(gain, v.air);
       for (const [cut, start, rate] of S.parts ?? [[from[Math.floor(random() * from.length)], 0, 1]]) {
