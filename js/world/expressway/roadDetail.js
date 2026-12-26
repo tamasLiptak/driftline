@@ -36,10 +36,10 @@ function sheet() {
 const railed = (d) => (d % 900) > 330 && !SCREENS.some(([a, b, s]) => s > 0 && d > a - 4 && d < b + 4);
 
 /** @returns {{ root, update(focus), dispose() }} */
-export function createRoadDetail(group, track, { map, noise, lit, share = 1 }) {
+export function createRoadDetail(group, track, { map, noise, on, share = 1 }) {
   const root = new THREE.Group(), trash = [], keep = (x) => { trash.push(x); return x; }, pieces = [], L = track.length, half = track.def.width / 2, wall = half + track.def.runoff, tunnels = track.def.tunnels ?? [], at = {}, rnd = seeded(3131);
   root.name = 'road detail'; group.add(root);
-  const tex = keep(sheet()), o = { map, noise, on: { value: lit ? 1 : 0 }, uniforms: { tMarks: { value: tex } }, head: 'uniform sampler2D tMarks;' };
+  const tex = keep(sheet()), o = { map, noise, on, uniforms: { tMarks: { value: tex } }, head: 'uniform sampler2D tMarks;' };
   const flat = keep(builtMaterial({ ...o, key: '-marks', more: `{
       vec4 worn = texture2D(uNoise, vAt.xz * 0.31), fleck = texture2D(uNoise, vAt.xz * 1.3); float a = 0.0;
       if (skin == 6) { a = smoothstep(0.35, 0.65, texture2D(tMarks, vM).r) * smoothstep(0.24, 0.5, worn.r * 0.7 + fleck.g * 0.45); diffuseColor.rgb = vec3(0.4, 0.4, 0.38) * (0.8 + 0.3 * worn.b); }

@@ -47,6 +47,8 @@ const BOTTOM = { compression: 0.9, rate: 2, gap: 0.25 }; // bottoming: above 90 
 const BUMP = { rate: 1.5, gap: 0.15 };                   // small bumps (cockpit only): rising > 1.5/s, per wheel
 /** Weather: rain bed level at full rain, thunder closer than `near` s cracks, puddle splash above `splash` m/s. */
 const WEATHER = { rain: 0.32, recorded: 2.25, near: 1.2, splash: 6, splashGap: 0.25 };
+/** Level of a burst of fireworks close by: heard over the engine, not louder than it. */
+const FIREWORK = 0.6;
 const SPLASHES = ['splash1', 'splash2', 'splash3'];
 
 /** Levels of the light and the heavy rain recording for a rain strength 0..1, at equal power. */
@@ -293,7 +295,8 @@ export function createAudio(opts = {}) {
   let surroundings = null; // setNature(), remembered before unlock()
   let harbour = null;      // the sounds of the port, built on first use
   const placeSamples = {}; // recordings of one place only (samples.js `place`), fetched when it is loaded
-  let placeLoading = null;
+  const placeLoading = {};  // by place: its recordings are on the way or here
+  const fires = { last: -1, ends: [], crackle: 0 }; // bursts of fireworks that still sound
   let inHall = false;      // under a roof: other reverb, less rain
   let hasTunnels = false, tunnel = 0, inTunnel = false; // setEnvironment(), setTunnel()
   let music = null;      // js/audio/music.js, built on unlock()
@@ -637,23 +640,22 @@ export function createAudio(opts = {}) {
   }
 
   /**
-   * Fireworks, loud enough to stand over an engine at full throttle. Launch: a thump and a whistle that climbs. Burst: a hard crack, a
-   * deep blow under it, the echo from the mountains, then sparks that crackle.
+   * A burst of fireworks from a recording: never the last one again, a little higher or lower each time, duller from far away and quieter
+   * when others still sound. Without the recording a soft dull thud. The engine steps back only a little.
    */
-  function playFirework(p, when, rise) {
-    if (rise > 0) {
-      burst(0.22, { freq: 210, q: 0.8, level: 0.9 * p, when, attack: 0.004, to: 70, offset: spot() });
-      burst(rise * 0.85, { type: 'bandpass', freq: 1100, q: 9, level: 0.75 * p, when: when + 0.08, attack: rise * 0.3, to: 2700 + 700 * rand(), offset: spot() });
-      return;
-    }
-    const t = ac.currentTime + when;
-    g.room.gain.setTargetAtTime(1 - 0.62 * p, t, 0.006);
-    g.room.gain.setTargetAtTime(1, t + 0.2, 0.22);
-    burst(0.42, { type: 'highpass', freq: 1900, q: 0.6, level: 5.5 * p, when, attack: 0.001, to: 1100, offset: spot() });
-    burst(0.85, { freq: 700, q: 0.8, level: 3.6 * p, when, attack: 0.002, to: 60, offset: spot() });
-    tone(120, 0.7, { level: 1.7 * p, to: 42, when, attack: 0.003 });
-    burst(1.5, { freq: 420, q: 0.7, level: 1.5 * p, when: when + 0.38 + 0.2 * rand(), attack: 0.05, to: 70, offset: spot() });
-    for (let i = 0; i < 16; i++) burst(0.025 + 0.02 * rand(), { type: 'bandpass', freq: 2600 + 2600 * rand(), q: 1.2, level: (7 - 0.3 * i) * p, when: when + 0.5 + i * 0.075 + 0.07 * rand(), attack: 0.001, offset: spot() });
+  function playFirework(p, when, crackle) {
+    const t = ac.currentTime + when, buffer = samples.firework ?? placeSamples.firework, { cuts, crackle: first } = SAMPLES.firework;
+    fires.ends = fires.ends.filter((end) => end > t);
+    const level = p / Math.sqrt(1 + 0.8 * fires.ends.length), dull = 7500 - 4500 * clamp01(when / 0.8);
+    g.room.gain.setTargetAtTime(1 - 0.2 * p, t, 0.02);
+    g.room.gain.setTargetAtTime(1, t + 0.25, 0.3);
+    if (!buffer) { burst(1.1, { freq: 420, q: 0.6, level: 0.9 * level, when, attack: 0.006, to: 60, offset: spot() }); fires.ends.push(t + 1); return; }
+    const long = crackle && fires.crackle < t, from = long ? first : 0, count = long ? cuts.length - first : first;
+    let k = from + Math.floor(rand() * count);
+    if (k === fires.last) k = from + (k - from + 1) % count;
+    const [offset, duration] = cuts[k], rate = 0.93 + 0.13 * rand();
+    sample(buffer, { rate, offset, duration, level: FIREWORK * level, when, type: 'lowpass', freq: dull, q: 0.5 });
+    fires.last = k; fires.ends.push(t + 1.6); if (long) fires.crackle = t + duration / rate;
   }
 
   /**
@@ -783,14 +785,15 @@ export function createAudio(opts = {}) {
     else loading = Promise.resolve(given ?? loadSamples(ac, undefined, (s) => !s.place)).then(apply).catch(() => samples);
   }
 
-  /** Recordings of the port, once, as soon as it is loaded; the reverb of its hall is computed here too and not on the way in. */
+  /** Recordings of the port or the expressway, once, as soon as it is loaded; the reverb of the port's hall is computed here too and not on the way in. */
   function loadPlace() {
-    if (placeLoading || !ac || !surroundings?.places) return;
-    placeLoading = opts.samples ? Promise.resolve() : loadSamples(ac, undefined, (s) => s.place === 'harbour').then((s) => {
+    const place = hasTunnels ? 'expressway' : surroundings?.places ? 'harbour' : null, here = (s) => s.place === place || s.also === place;
+    if (!ac || !place || placeLoading[place]) return;
+    placeLoading[place] = opts.samples ? Promise.resolve() : loadSamples(ac, undefined, here).then((s) => {
       Object.assign(placeSamples, s);
-      if (Object.keys(SAMPLES).some((k) => SAMPLES[k].place && !placeSamples[k])) placeLoading = null; // some failed: the next time the port is loaded they get another try
+      if (Object.keys(SAMPLES).some((k) => here(SAMPLES[k]) && !placeSamples[k])) placeLoading[place] = null; // some failed: the next time the place is loaded they get another try
     });
-    impulse('hall');
+    if (place === 'harbour') impulse('hall');
   }
 
   /** In or out of the hall over the road. */
@@ -803,6 +806,7 @@ export function createAudio(opts = {}) {
 
   /** Reverb of the tunnels beside that of the road, so that one can fade into the other. Built with the track: its impulse takes a moment. */
   function buildTunnel() {
+    if (hasTunnels) loadPlace(); // else setNature() does it, when it knows the new track
     if (!g || g.tunnel || !hasTunnels) return;
     const verb = ac.createConvolver(), out = gain(ENVIRONMENTS.tunnel.wet, g.tunnelView);
     verb.normalize = false;
@@ -1476,7 +1480,7 @@ export function createAudio(opts = {}) {
         harbour.set(surroundings);
       }
       harbour.update(ear);
-      shelter(inside);
+      if (!hasTunnels) shelter(inside); // the tunnels have their own (setTunnel)
     },
 
     /** Leave the room: the other cars fall silent. */
@@ -1547,11 +1551,11 @@ export function createAudio(opts = {}) {
       playThunder(clamp(Number.isFinite(power) ? power : 1, 0, 1.2), clamp(Number.isFinite(delay) ? delay : 0, 0, 6));
     },
 
-    /** A burst of fireworks that is heard after `delay` s, power 0..1. rise: s its shell climbs, then only the launch is heard. */
-    firework(power = 1, delay = 0, rise = 0) {
+    /** A burst of fireworks that is heard after `delay` s, power 0..1. crackle: a shell whose stars crackle as they fall. */
+    firework(power = 1, delay = 0, crackle = false) {
       if (!running()) return;
       counts.firework++;
-      playFirework(clamp01(power), clamp(Number.isFinite(delay) ? delay : 0, 0, 4), rise);
+      playFirework(clamp01(power), clamp(Number.isFinite(delay) ? delay : 0, 0, 4), crackle);
     },
 
     /** One sweep of the windscreen wipers, `sweep` s up and back; heard only in the cockpit view. */

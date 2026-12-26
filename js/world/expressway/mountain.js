@@ -84,10 +84,11 @@ export function createMountain(mood, noise, clear, columns = 450) {
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); geometry.setAttribute('aInfo', new THREE.Float32BufferAttribute(info, 4)); geometry.setAttribute('aHollow', new THREE.Float32BufferAttribute(hollow, 1)); geometry.setIndex(idx);
-  const night = (mood.sky.moon ?? 0) > 0;
+  /** How much air lies before the foot and the summit; at night a little more. */
+  const air = (k, dark) => [1 - k * (0.26 + 0.04 * dark), 1 - k * (0.84 - 0.12 * dark)], [low, up] = air(clear, (mood.sky.moon ?? 0) > 0 ? 1 : 0);
   const material = new THREE.ShaderMaterial({
     name: 'far mountain', side: THREE.DoubleSide,
-    uniforms: { ...skyAtUniforms(mood), uNoise: { value: noise }, uAirLow: { value: 1 - clear * (night ? 0.3 : 0.26) }, uAirHigh: { value: 1 - clear * (night ? 0.72 : 0.84) }, uClear: { value: clear } },
+    uniforms: { ...skyAtUniforms(mood), uNoise: { value: noise }, uAirLow: { value: low }, uAirHigh: { value: up }, uClear: { value: clear } },
     vertexShader: /* glsl */`
       attribute vec4 aInfo; attribute float aHollow; varying float vHollow; varying vec4 vInfo; varying vec3 vN, vTo, vAt;
       void main() {
@@ -121,10 +122,11 @@ export function createMountain(mood, noise, clear, columns = 450) {
         // Up there the light of a low sun is stronger than down on the road.
         float sun = max(dot(n, uSunDir) + 0.04, 0.0) * 1.35;
         c *= uSunLight * sun + uSkyLight * 0.3183 * (0.55 + 0.45 * n.y);
-        gl_FragColor = vec4(mix(c, skyAt(d), clamp(air, 0.0, 1.0)), 1.0);
+        c = mix(c, skyAt(d), clamp(air, 0.0, 1.0)); if (uBank.x > 0.0) { float gone = bankAlong(cameraPosition, vTo); c = mix(c, hazeColor(uFog, d) * bankTone, gone); }
+        gl_FragColor = vec4(c, 1.0);
       }`,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'mountain'; mesh.frustumCulled = false; mesh.renderOrder = 9; mesh.visible = clear > 0.02;
-  return { mesh, dispose() { mesh.removeFromParent(); geometry.dispose(); material.dispose(); } };
+  return { mesh, /** @param {number} k how clear it is @param {number} dark 0..1 */ follow(k, dark) { const u = material.uniforms; [u.uAirLow.value, u.uAirHigh.value] = air(k, dark); u.uClear.value = k; }, dispose() { mesh.removeFromParent(); geometry.dispose(); material.dispose(); } };
 }

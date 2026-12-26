@@ -42,36 +42,57 @@ const WALL_BOUNCE = 0.25;
 const KNOCK = 0.15;              // restitution between two vehicles
 const MAX_SPIN = 3.2;            // rad/s
 const YAW_SHARE = 0.6;
+/** Before closed lanes (js/game/roadEvents.js): m from which drivers look for a gap; m/s² they slow down with; m of free lane kept within a narrow place; share of the usual traffic that comes there. */
+const MERGE = { from: 300, slow: 1.1, gap: 12, share: 0.42 };
 const RUBBLE_BACK = 110;         // m behind the player at which a vehicle that stands is taken away
 
 /** Lateral of a lane's middle, m to the left of the centre line. Lane 0 is the left one. */
 export const laneAt = (lane, lanes) => ((lanes - 1) / 2 - lane) * LANE;
 
+/** An empty vehicle: what this file moves, contact.js hits and the view draws. */
+export function makeVehicle() {
+  return {
+    id: 0, kind: '', paint: 0, spec: null, lane: 0, s: 0, lat: 0, latV: 0, v: 0, want: 0, yaw: 0, x: 0, y: 0, z: 0,
+    /** 'drive', or 'loose' while it slides after a hit, or 'wreck' once it stands. */
+    state: 'drive', braking: false, hazard: false, rel: 0, yieldTo: -1,
+    /** Belongs to an event of the road (roadEvents.js) and does not budge; merging: the lane it wants to change to, or -1. */
+    fixed: false, merging: -1,
+    // What contact.js reads of another car.
+    car: { pos: { x: 0, y: 0, z: 0 }, forward: { x: 0, y: 0, z: 1 }, spec: null }, frame: [0, 0, 0], vel: { x: 0, z: 0 }, push: { x: 0, z: 0 },
+    yawRate: 0, solid: true, clear: true, ghost: false,
+  };
+}
+
+const NOTHING = Object.freeze([]);
 /**
  * @param {object} track contract Track of a closed road with `def.lanes`
- * @param {{ random?: () => number }} [opts]
+ * @param {{ random?: () => number, works?: { zones: object[], bodies: object[] } }} [opts] works: createRoadEvents() of roadEvents.js
  */
-export function createTraffic(track, { random = Math.random } = {}) {
+export function createTraffic(track, { random = Math.random, works = null } = {}) {
+  const zones = works?.zones ?? NOTHING, bodies = works?.bodies ?? NOTHING;
   const L = track.length, lanes = track.def.lanes, contact = createContact();
   const wrap = (d) => d - L * Math.round(d / L); // shortest way along the ring
   const list = [], free = [], near = [], at = {}, spot = { dist: 0, lateral: 0, index: 0, offRoad: false };
   const event = { impact: 0, hard: false, pos: { x: 0, y: 0, z: 0 }, nx: 0, nz: 0, vehicle: null };
   const boxA = { x: 0, z: 0, fx: 0, fz: 1, hl: 0, hw: 0 }, boxB = { ...boxA };
+  let stop = Infinity;           // atZone()
   let me = 0;                    // the player's place along the road, m
   let way = 0;                   // the same without the jump at the line: grows for ever
   let flow = 0;                  // m the stream has moved
   let lo = 0, hi = 0;            // the stretch of the stream that is filled
   let mood = 'mixed', moodLeft = 0, ids = 0;
 
-  function make() {
-    return {
-      id: 0, kind: '', paint: 0, spec: null, lane: 0, s: 0, lat: 0, latV: 0, v: 0, want: 0, yaw: 0, x: 0, y: 0, z: 0,
-      /** 'drive', or 'loose' while it slides after a hit, or 'wreck' once it stands. */
-      state: 'drive', braking: false, hazard: false, rel: 0, yieldTo: -1,
-      // What contact.js reads of another car.
-      car: { pos: { x: 0, y: 0, z: 0 }, forward: { x: 0, y: 0, z: 1 }, spec: null }, frame: [0, 0, 0], vel: { x: 0, z: 0 }, push: { x: 0, z: 0 },
-      yawRate: 0, solid: true, clear: true, ghost: false,
-    };
+  /** Lanes that are closed for a vehicle at s, with `before` m to go or `after` m past the end, as bits. */
+  function closedAt(s, before = 0, after = 0) {
+    let mask = 0;
+    for (let i = 0; i < zones.length; i++) { const z = zones[i], d = wrap(s - z.from); if (d > -before && d < z.length + after) mask |= z.mask; }
+    return mask;
+  }
+  /** The place with closed lanes ahead of s or around it, else null. */
+  function zoneAhead(s, reach) {
+    let best = null, near = Infinity;
+    for (let i = 0; i < zones.length; i++) { const z = zones[i], d = wrap(z.from - s); if (d < reach && d > -z.length - 12 && d < near) { near = d; best = z; } }
+    return best;
   }
   const SPECS = Object.fromEntries(NAMES.map((k) => {
     const { length, width, height, mass } = KINDS[k];
@@ -110,7 +131,9 @@ export function createTraffic(track, { random = Math.random } = {}) {
 
   /** May a vehicle of this length stand here? Room to the others in its lane, and never the last free lane. */
   function fits(s, lane, length) {
-    let used = 1 << lane;
+    const shut = closedAt(s, 130, 20 + length);
+    if (shut & (1 << lane)) return false;
+    let used = (1 << lane) | shut;
     for (let i = 0; i < list.length; i++) {
       const o = list[i], d = Math.abs(wrap(o.s - s));
       if (o.lane === lane && d < (o.spec.length + length) / 2 + 14) return false;
@@ -124,11 +147,11 @@ export function createTraffic(track, { random = Math.random } = {}) {
     const kind = pickKind(lane), spec = SPECS[kind];
     s = ((s % L) + L) % L;
     if (!fits(s, lane, spec.length)) return;
-    const o = free.pop() ?? make();
+    const o = free.pop() ?? makeVehicle();
     o.id = ++ids; o.kind = kind; o.spec = o.car.spec = spec; o.paint = random(); o.lane = lane; o.s = s; o.lat = laneAt(lane, lanes);
     const usual = KINDS[kind].slow ? Math.min(TRUCK_SPEED, LANE_SPEED[lane]) : LANE_SPEED[Math.min(3, lane)];
     o.want = usual * (0.94 + 0.12 * random()); o.v = o.want;
-    o.latV = o.yawRate = 0; o.push.x = o.push.z = 0; o.state = 'drive'; o.braking = o.hazard = false; o.solid = o.clear = true; o.yieldTo = -1;
+    o.latV = o.yawRate = 0; o.push.x = o.push.z = 0; o.state = 'drive'; o.braking = o.hazard = false; o.solid = o.clear = true; o.yieldTo = o.merging = -1;
     o.rel = wrap(s - me);
     o.y = track.heightAt(track.pointAt(s, at).x + at.nx * o.lat, at.z + at.nz * o.lat);
     pose(o);
@@ -151,6 +174,7 @@ export function createTraffic(track, { random = Math.random } = {}) {
       const lane = (first + k * turn) % lanes;
       if (random() >= FILL[mood]) continue;
       const s = u + flow + (0.1 + 0.8 * random()) * CHUNK, rel = s - way;
+      if (zones.length && zoneAhead(((s % L) + L) % L, 650) && random() > MERGE.share) continue; // they were held up far before
       if (keepClear && rel > -CLEAR_BACK && rel < CLEAR_AHEAD) continue;
       add(s, lane);
     }
@@ -166,11 +190,12 @@ export function createTraffic(track, { random = Math.random } = {}) {
 
   /** One lane always stays free: who would close the last one waits behind the others. */
   function giveWay(o) {
-    let used = 1 << o.lane, slowest = Infinity;
+    const shut = zones.length ? closedAt(o.s, 30, 0) : 0, tight = shut ? MERGE.gap : GAP + 12;
+    let used = (1 << o.lane) | shut, slowest = Infinity;
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       if (p === o || p.lane === o.lane || p.state !== 'drive') continue;
-      const d = wrap(p.s - o.s), reach = GAP + (p.spec.length + o.spec.length) / 2 + 12;
+      const d = wrap(p.s - o.s), reach = tight + (p.spec.length + o.spec.length) / 2;
       // Side by side the one behind waits; at the same height the newer one does.
       if (d < 0 || d > reach || (d === 0 && p.id > o.id)) continue;
       used |= 1 << p.lane;
@@ -179,8 +204,46 @@ export function createTraffic(track, { random = Math.random } = {}) {
     return used === (1 << lanes) - 1 ? Math.max(5, slowest - 2.5) : Infinity;
   }
 
+  /** Is there room beside for a change to this lane? Whoever comes from behind there must not have to brake hard. */
+  function roomIn(o, lane, player) {
+    const lat = laneAt(lane, lanes);
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p === o || (p.lane !== lane && Math.abs(p.lat - lat) > (p.spec.width + o.spec.width) / 2 + 0.3)) continue;
+      const d = wrap(p.s - o.s), far = (p.spec.length + o.spec.length) / 2 + 3;
+      if (d >= 0 ? d < far + Math.max(0, o.v - p.v) * 1.5 : -d < far + Math.max(0, p.v - o.v) * 1.8) return false;
+    }
+    if (player && Math.abs(player.lat - lat) < LANE * 0.75) { const d = -o.rel, far = o.spec.length / 2 + 5; if (d > -far - Math.max(0, player.v - o.v) * 1.6 && d < far) return false; }
+    return true;
+  }
+
+  /** Closed lanes ahead: slow down, change over in time, or stop before them. @returns {number} m/s it wants to go; `stop` is m to where it has to stand */
+  function atZone(o, player) {
+    stop = Infinity; o.merging = -1;
+    const z = zoneAhead(o.s, MERGE.from + 60);
+    if (!z) return o.want;
+    const d = wrap(z.from - o.s) - o.spec.length / 2;
+    if (z.mask & (1 << o.lane)) {
+      // Each driver has a spot from which to look for a gap; one lane after the other.
+      if (d < MERGE.from * (0.45 + 0.55 * o.paint)) {
+        const lane = o.lane + z.inward;
+        o.merging = lane;
+        if (Math.abs(o.lat - laneAt(o.lane, lanes)) < 0.9 && roomIn(o, lane, player)) o.lane = lane;
+      }
+      stop = Math.max(0.5, d - 5);
+    }
+    return Math.min(o.want, Math.sqrt(z.speed * z.speed + 2 * MERGE.slow * Math.max(0, d - 25)));
+  }
+
   function drive(o, player, dt) {
     let gap = Infinity, ahead = 0;
+    const want = zones.length ? atZone(o, player) : o.want;
+    if (zones.length) gap = stop;
+    // In a row, one lets one in: it holds back behind somebody who waits to change over.
+    if (zones.length && o.merging < 0) for (let i = 0; i < list.length; i++) {
+      const p = list[i]; if (p.merging !== o.lane || p === o || p.v > 9 || p.state !== 'drive') continue;
+      const g = wrap(p.s - o.s) - (p.spec.length + o.spec.length) / 2; if (g > 2 && g < 26 && g < gap) { gap = g; ahead = p.v; }
+    }
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       if (p === o || Math.abs(p.lat - o.lat) > (p.spec.width + o.spec.width) / 2 + (p.state === 'drive' ? 0.2 : 0.9)) continue;
@@ -189,11 +252,15 @@ export function createTraffic(track, { random = Math.random } = {}) {
       const g = d - (p.spec.length + o.spec.length) / 2;
       if (g < gap) { gap = g; ahead = p.state === 'drive' ? p.v : 0; }
     }
+    for (let i = 0; i < bodies.length; i++) { // what stands beside keeps to its lane, unless somebody pushed it over
+      const p = bodies[i]; if (Math.abs(p.lat - o.lat) > (p.spec.width + o.spec.width) / 2 + 0.25) continue;
+      const g = wrap(p.s - o.s) - (p.spec.length + o.spec.length) / 2; if (g > -1 && g < gap) { gap = Math.max(0.5, g); ahead = 0; }
+    }
     if (player && Math.abs(player.lat - o.lat) < o.spec.width / 2 + player.half) {
       const d = -o.rel, g = d - o.spec.length / 2 - 2.4;
       if (d > 0 && g < gap) { gap = g; ahead = Math.max(0, player.v); }
     }
-    const a = Math.min(o.hazard ? -HALT : MAX_BRAKE, pull(o.v, Math.min(o.want, giveWay(o)), gap, o.v - ahead));
+    const a = Math.min(o.hazard ? -HALT : MAX_BRAKE, pull(o.v, Math.min(want, giveWay(o)), gap, o.v - ahead));
     o.braking = a < -1.2 || (o.hazard && o.v < 0.5);
     o.v = Math.max(0, o.v + a * dt);
     o.latV += (STEER.back * (laneAt(o.lane, lanes) - o.lat) - STEER.damp * o.latV) * dt;
@@ -260,21 +327,21 @@ export function createTraffic(track, { random = Math.random } = {}) {
 
   /** A sliding vehicle takes others along. */
   function pileUp(o) {
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i];
+    for (let i = 0; i < list.length + bodies.length; i++) {
+      const p = i < list.length ? list[i] : bodies[i - list.length];
       if (p === o || Math.abs(wrap(p.s - o.s)) > (p.spec.length + o.spec.length) / 2 + 1) continue;
       if (p.state === 'loose' && p.id < o.id) continue; // each pair once
       setBox(boxA, o); setBox(boxB, p);
       const c = overlap(boxA, boxB);
       if (!c) continue;
-      const { nx, nz, x, z, depth } = c, vn = (o.vel.x - p.vel.x) * nx + (o.vel.z - p.vel.z) * nz, ma = 1 / o.spec.mass, mb = 1 / p.spec.mass, part = ma / (ma + mb);
+      const { nx, nz, x, z, depth } = c, vn = (o.vel.x - p.vel.x) * nx + (o.vel.z - p.vel.z) * nz, ma = 1 / o.spec.mass, mb = p.fixed ? 0 : 1 / p.spec.mass, part = ma / (ma + mb);
       o.x += nx * depth * part; o.z += nz * depth * part;
-      if (p.state !== 'drive') { p.x -= nx * depth * (1 - part); p.z -= nz * depth * (1 - part); share(p); }
+      if (p.state !== 'drive' && !p.fixed) { p.x -= nx * depth * (1 - part); p.z -= nz * depth * (1 - part); share(p); }
       share(o);
       if (vn >= 0) continue;
       const j = -(1 + KNOCK) * vn / (ma + mb);
       shove(o, nx * j * ma, nz * j * ma, x, z, -vn);
-      shove(p, -nx * j * mb, -nz * j * mb, x, z, -vn);
+      if (!p.fixed) shove(p, -nx * j * mb, -nz * j * mb, x, z, -vn);
     }
   }
 
@@ -326,7 +393,13 @@ export function createTraffic(track, { random = Math.random } = {}) {
         else if (o.state === 'loose') slide(o, dt);
         if (Math.abs(o.rel) < 16) near.push(o);
       }
+      for (let i = 0; i < bodies.length; i++) {
+        const o = bodies[i]; o.rel = wrap(o.s - me);
+        if (o.state === 'loose') slide(o, dt);
+        if (Math.abs(o.rel) < 16) near.push(o);
+      }
       for (let i = 0; i < list.length; i++) if (list[i].state === 'loose') pileUp(list[i]);
+      for (let i = 0; i < bodies.length; i++) if (bodies[i].state === 'loose') pileUp(bodies[i]);
 
       // The stretch of the stream around the player: new vehicles come in at both ends, far away.
       const front = way + AHEAD - flow, back = way - BEHIND - flow;
@@ -339,6 +412,7 @@ export function createTraffic(track, { random = Math.random } = {}) {
       if (hit) { event.pos.x = hit.pos.x; event.pos.y = hit.pos.y; event.pos.z = hit.pos.z; event.nx = hit.nx; event.nz = hit.nz; event.impact = hit.impact; event.vehicle = null; }
       for (let i = 0; i < near.length; i++) {
         const o = near[i];
+        if (o.fixed) { if (o.push.x || o.push.z) { o.push.x = o.push.z = 0; if (hit && hit.id === o.id) event.vehicle = o; } o.frame[0] = o.x; o.frame[2] = o.z; continue; }
         // contact.js has moved the two apart a little ...
         const mx = o.frame[0] - o.x, mz = o.frame[2] - o.z;
         if (mx || mz) {

@@ -49,6 +49,7 @@ import { createBodies } from './net/bodies.js';
 import { createTandem } from './game/tandem.js';
 import { createContact } from './game/contact.js';
 import { createTraffic } from './game/traffic.js';
+import { createRoadEvents } from './game/roadEvents.js';
 import { createChain } from './game/chain.js';
 import { createPumpStop } from './game/pumpStop.js';
 import { createPumpPanel } from './ui/pumpPanel.js';
@@ -188,6 +189,7 @@ function wetSpots(car, filming) {
 }
 /** Exposure of an eye that takes a moment to get used to a tunnel, and less to get used to the light again. */
 let eye = 1;
+let glassWet = 0; // s: drops on the windscreen show the picture behind the car
 function eyeNow(dt) {
   const to = world.tunnels?.eyeAt(camera.position.x, camera.position.z) ?? 1;
   eye += (to - eye) * (dt > 0 ? 1 - Math.exp(-dt / (to > eye ? 0.9 : 0.5)) : 1);
@@ -215,7 +217,27 @@ function conditionsOf(trackId) {
   return roomConditions ?? save.conditions(trackId);
 }
 /** Road state of the loaded world: records, ghosts and zone grades are kept per road (js/save.js). */
-const roadNow = () => roadOf(world?.conditions.weather ?? 'clear');
+const roadNow = () => (world?.day ? track.road : roadOf(world?.conditions.weather ?? 'clear'));
+/** Streaks of rain a little lighter than the air behind them. */
+function tintRain() { rainTint.set(world.look.fog.color).lerp(WHITE, 0.22).multiplyScalar(1.15); }
+/** Does the time of day go on now? Only in a run of one's own on the expressway: a room keeps the time its host chose. */
+const dayRuns = () => game.state === 'run' && !online.active && save.get().dayRuns !== false;
+let sinceTone = 0;
+/** The day has moved on (world.day): what lies outside the world takes the new light. */
+function followDay(dt, now = false) {
+  post?.followDay(world);
+  if (rain) { tintRain(); rain.setColor(rainTint); }
+  const wet = world.look.wet > 0.01;
+  if (wet !== wetWas) { wetWas = wet; post?.setWet(wet); }
+  if (now || (sinceTone += dt) > 1) {
+    sinceTone = 0;
+    scene.userData.smoke?.userData.retone();
+    if (now || heardRain !== world.look.rain) { heardRain = world.look.rain; weatherSound(); }
+    if (roadWas !== track.road) { roadWas = track.road; if (chain && raceHeard()) hud.setChain(chain, bestChain()); } // the best is kept for every road
+  }
+  if (now || lightsWere !== world.headlights) applyHeadlights();
+}
+let lightsWere = false, wetWas = false, heardRain = -1, roadWas = '';
 /** Set by an online room (js/net/protocol.js welcome); null outside a room. */
 let roomConditions = null;
 
@@ -238,22 +260,26 @@ function loadTrack(id, force = false) {
   track.setRoad(roadOf(c.weather), hasPuddles(c.weather));
   world = createWorld(scene, track, { quality: worldTier, ...c });
   const look = world.look;
-  if (look.rain > 0) {
-    // Streaks a little lighter than the air behind them.
-    rainTint.set(look.fog.color).lerp(WHITE, 0.22).multiplyScalar(1.15);
+  if (world.day) track.setWater(world.day.weather.water);
+  if (look.rain > 0 || world.day) {
+    tintRain();
     rain = createRain(scene, { tier: worldTier, groundAt: world.rainAt ?? track.heightAt, roof: world.roof });
     rain.setColor(rainTint);
   }
   leaves?.dispose();
   leaves = def.kind === 'pass' ? createLeaves(scene, { tier: worldTier, track, groundAt: track.heightAt }) : null;
-  post?.setWet(look.wet > 0);
+  wetWas = look.wet > 0; heardRain = -1; roadWas = track.road;
+  post?.setWet(wetWas);
   surroundings?.dispose();
   surroundings = createCarCube(renderer, tierSettings(worldTier).carCube);
   mirrors?.dispose();
   mirrors = createMirrors(renderer, tierSettings(worldTier).mirror);
   if (game.view) showMirrors(game.view.group, game.viewMode === 'cockpit' ? mirrors : null);
   weatherSound();
-  if (look.lightning) storm = createStorm({ onFlash: (p) => world?.flash(p), onThunder: (p, delay) => { if (raceHeard()) audio.thunder?.(p, delay); } });
+  if (look.lightning || world.day) {
+    let hit = false; // a strike into the city is near: its thunder comes at once
+    storm = createStorm({ onFlash: (p) => { hit = !!world?.flash(p); }, onThunder: (p, delay) => { if (raceHeard()) audio.thunder?.(hit ? 1.2 : p, hit ? 1.1 : delay); } });
+  }
   shareShadowDepth(scene);
   post?.setGrade(world.look.grade);
   post?.setSun(world.look.sunDir, world.look.sky.disc);
@@ -293,7 +319,8 @@ function driveBackground(options) {
 /** An expressway comes with traffic, new in every run (js/game/traffic.js). */
 function loadTraffic() {
   traffic?.view.dispose();
-  traffic = track.def.lanes ? { sim: createTraffic(track), view: createTrafficView(scene, track, world.tunnels?.tubes), oncoming: createOncoming(track), lists: [[], []], movers: new Map() } : null;
+  const works = track.def.lanes ? createRoadEvents(track) : null;
+  traffic = works ? { works, sim: createTraffic(track, { works }), view: createTrafficView(scene, track, world.tunnels?.tubes, world.tunnels?.noise), oncoming: createOncoming(track), lists: [[], []], movers: new Map() } : null;
   if (traffic) traffic.lists = [traffic.sim.list, traffic.oncoming.list, world.parked ?? []];
 }
 /** Drifts and close passes in a row among the traffic, js/game/chain.js. */
@@ -302,10 +329,10 @@ const chain = createChain();
 const inTraffic = () => !!traffic && !online.active && game.state !== 'attract' && game.state !== 'result';
 
 function applyHeadlights() {
-  const on = !!world?.headlights;
+  const on = lightsWere = !!world?.headlights;
   traffic?.view.setHeadlights(on);
   if (typeof game.view?.setHeadlights === 'function') game.view.setHeadlights(on);
-  game.view?.setBeamShadow(on ? tierSettings(worldTier).beamShadow : 0); // set before the warm-up: it changes the shaders
+  game.view?.setBeamShadow(on || world?.day ? tierSettings(worldTier).beamShadow : 0); // set before the warm-up: it changes the shaders
 }
 
 const game = {
@@ -468,12 +495,20 @@ function ghostSplit(e, time) {
   ghost.split++;
 }
 
+/** Every run begins at the chosen time and weather. */
+function startDay() {
+  if (!world.day) return;
+  world.day.special.on = !online.active; world.day.running = !online.active && save.get().dayRuns !== false; world.day.start(); followDay(0, true);
+}
+
 /** Start a race with this setup on the loaded track. */
 function startRun(config) {
+  startDay();
   setupCar(config);
   hud.setRecord(save.best(track.def.id, game.config.mode, classOf(), roadNow())?.time ?? null);
   game.parts = audioParts(buildOf(cars[0].spec.id)); // kept for restarts: the run's parts, not later edits
   setupGhost();
+  traffic?.works.reset(cars[0].pos.x, cars[0].pos.z);
   traffic?.sim.reset(cars[0].pos.x, cars[0].pos.z);
   hud.setSession(!!traffic || online.active); // endless laps
   chain.reset();
@@ -575,6 +610,7 @@ function respawn() {
 function restart() {
   if (roomRace.on) { respawn(); return; } // a race goes on: back to the last checkpoint
   if (traffic) { chainEvent(chain.finish()); chain.reset(); } // what was driven counts
+  startDay();
   resetCar(cars[0], track.spawn);
   drift.reset();
   race.reset(true);             // the best lap stays as the time to beat
@@ -584,6 +620,7 @@ function restart() {
   game.lapSum = 0;
   setupGhost();                 // fresh recording, split count from 0, and the ghost of a record just set
   if (online.active) { ghost.player = null; ghost.view?.setVisible(false); } // no ghost in a room
+  traffic?.works.reset(cars[0].pos.x, cars[0].pos.z);
   traffic?.sim.reset(cars[0].pos.x, cars[0].pos.z);
   online.again = 0;
   clearMotion();
@@ -868,6 +905,9 @@ function hearOthers(dt) {
 
 /** After a fixed step: the traffic moves on. @returns {object|null} the hit of traffic.step */
 function trafficStep(car) {
+  traffic.works.step(car, traffic.sim.list, DT);
+  // Cones and boards fly off: a light knock, no loss.
+  if (traffic.works.hits && traffic.works.hitSpeed > 2) audio.sfx('contact', Math.min(0.4, (traffic.works.hitKind === 'sign' ? 0.16 : 0.06) + traffic.works.hitSpeed / 260));
   const hit = traffic.sim.step(car, DT);
   if (!hit) return null;
   audio.sfx(hit.hard ? 'wall' : 'contact', Math.min(1, hit.impact / 11));
@@ -1157,6 +1197,8 @@ const menu = createMenu(ui, {
     },
     onGraphics(tier) { setGraphics(tier); },
     motionBlur: () => save.get().motionBlur !== false,
+    dayRuns: () => save.get().dayRuns !== false,
+    onDayRuns(on) { save.set({ dayRuns: !!on }); },
     onMotionBlur(on) { save.set({ motionBlur: !!on }); motionBlurOn = !!on; redraw = true; },
   },
   online: onlineHooks,
@@ -1544,6 +1586,7 @@ function carMovers(car, others) {
   movers.length = 0;
   addMover(car);
   if (inTraffic()) for (const o of traffic.sim.list) if (Math.abs(o.rel) < 45) addVehicle(o, DT - game.acc);
+  if (inTraffic()) for (const o of traffic.works.bodies) if (Math.abs(o.rel) < 45) addVehicle(o, 0);
   if (others) for (const b of others) if (b.car && b.shown) addMover(b.car);
   nearestFirst(movers);
   if (moverOf.size > 24) for (const c of moverOf.keys()) if (!movers.some((m) => m.key === c)) moverOf.delete(c);
@@ -1562,28 +1605,33 @@ function present(dt) {
   else if (dt > 0) chase.update(car, dt, track);
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
   if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt, world.look);
+  if (world.day) { world.day.running = dayRuns(); world.day.special.on = !online.active; }
   world.update(dt, car.pos);
+  if (dt > 0 && world.day?.moved) followDay(dt);
   world.tunnels?.flash(game.view.flames);
-  if (world.tunnels && raceHeard()) for (const b of world.tunnels.bangs) audio.firework(b.power, b.delay, b.rise);
+  if (world.tunnels && raceHeard()) for (const b of world.tunnels.bangs) audio.firework(b.power, b.delay, b.crackle);
   if (traffic) {
     const shown = inTraffic();
     traffic.sim.settle();
     traffic.oncoming.update(dt, track.project(car.pos.x, car.pos.z).dist);
     const closed = world.tunnels?.closedAt(car.pos.x, car.pos.z); // no view of the other carriageway
-    traffic.view.update(dt, car.pos, !shown ? [traffic.oncoming.list] : closed ? [traffic.sim.list] : traffic.lists, DT - game.acc);
+    traffic.view.update(dt, car.pos, !shown ? [traffic.oncoming.list] : closed ? [traffic.sim.list] : traffic.lists, DT - game.acc, shown ? traffic.works : null);
+    world.tunnels?.beacon(traffic.view.beacon);
   }
-  const inside = !filming && chase.mode === 'cockpit', glass = inside && !!rain;
+  glassWet = world.look.rain > 0 ? 8 : Math.max(0, glassWet - dt); // drops stay on the glass for a while
+  const inside = !filming && chase.mode === 'cockpit', glass = inside && !!rain && glassWet > 0;
   rain?.setInside(inside);
   rain?.setBeam({ x: car.pos.x, y: car.pos.y + 0.1, z: car.pos.z }, car.forward, world.headlights ? 1 : 0);
-  rain?.update(dt, camera, world.look.rain * (world.tunnels ? world.openAt(camera.position.x, camera.position.z) : 1), world.look.wind);
-  storm?.update(dt);
+  const spray = world.sprayOver?.(car.pos.x, car.pos.z) ?? 0; // a sea that breaks over the bridge
+  rain?.update(dt, camera, Math.min(1, world.look.rain + 0.7 * spray) * (world.tunnels ? world.openAt(camera.position.x, camera.position.z) : 1), world.look.wind);
+  if (world.look.lightning) storm?.update(dt);
   leaves?.update(dt, camera, car, online.active && !filming ? bodies.list : null, world.look);
   const open = world.openAt?.(car.pos.x, car.pos.z) ?? 1; // 0 under a roof
-  game.view.rain = world.look.rain * open;
+  game.view.rain = Math.min(1, world.look.rain + spray) * open;
   game.view.road = world.look;
   if (rain) game.view.setDropTint(rainTint);
   game.view.setGlassScene(glass ? post?.view ?? null : null);
-  world.streaks?.update(camera, wetSpots(car, filming), world.look.wet * open);
+  world.streaks?.update(camera, wetSpots(car, filming), world.look.wet * open * (world.day ? world.day.weather.water.cover ** 2 : 1)); // patches hardly shine
   surroundings?.update(scene, car.pos, dt);
   if (inside) mirrors?.update(scene, car, dt);
   wetMarks.value = post?.ssr ? 1 : 0;
@@ -1684,8 +1732,15 @@ window.DRIFTLINE = {
   /** Weather of the loaded world: time, weather, road and whether rain is falling (checks). */
   weather() { return world ? { ...world.conditions, road: roadNow(), rain: !!rain?.mesh.visible, puddles: track.puddles.length } : null; },
   get race() { return race; },
+  /** Clock of the expressway (js/world/world.js day), or null. setHour(h): go there at once. */
+  get day() { return world?.day ?? null; },
+  /** Special weather now (js/world/expressway/special.js): 'fog', 'waves' for some seconds, 'blackout' ahead of the car (or at m along the road). */
+  special(what, at) { if (what === 'blackout') { world.flash(1.5, at ?? track.project(cars[0].pos.x, cars[0].pos.z).dist + 500); audio.thunder?.(1.2, 1.1); } else world.day.special.force(what, at); },
+  setHour(h) { world.day.set(h); followDay(0, true); surroundings?.fill(scene, cars[0].pos); redraw = true; },
   /** Traffic of an expressway (js/game/traffic.js), or null. */
   get traffic() { return traffic?.sim ?? null; },
+  /** Roadworks, breakdowns, accidents (js/game/roadEvents.js), or null. works.make(spot, { kind, job, side, count, length }) builds one now. */
+  get works() { return traffic?.works ?? null; },
   /** The stop at a pump (js/game/pumpStop.js), and going on with another car there. */
   get pump() { return pump; }, switchCar,
   /** Drifts and close passes in a row (js/game/chain.js). */

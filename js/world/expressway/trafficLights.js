@@ -33,7 +33,7 @@ export function createTrafficLights(group) {
       varying vec3 vC;
       void main() {
         float r = length(gl_PointCoord * 2.0 - 1.0), rim = max(0.0, 1.0 - r);
-        float seen = 1.0 - smoothstep(fogNear, fogFar, vFogDepth); if (uHazeMist.x > 0.0) seen *= 1.0 - 0.8 * mistAlong(vHaze);
+        float seen = 1.0 - smoothstep(fogNear, fogFar, vFogDepth); seen *= clearAlong(vHaze);
         gl_FragColor = vec4(vC * (1.5 * exp(-r * r * 22.0) + 0.2 * rim * rim * rim) * smoothstep(1.0, 0.8, r) * mix(1.0, seen, 0.6), 1.0);
       }`,
   });
@@ -83,6 +83,8 @@ export function createTrafficLights(group) {
       }
       if (on > 0 && d < POOL_FAR && m < POOLS) { const fade = Math.min(1, (POOL_FAR - d) / 80); pools.instanceMatrix.array.set(e, m * 16); k.setXYZW(m, front, fade * on, fade * (on + (o.braking ? 2 : 0)), 0); m++; }
     },
+    /** Any other lamp: size in m, colour as light. */
+    spark(x, y, z, size, r, g, b) { if (n >= POINTS) return; at[n * 4] = x; at[n * 4 + 1] = y; at[n * 4 + 2] = z; at[n * 4 + 3] = size; col[n * 3] = r; col[n * 3 + 1] = g; col[n * 3 + 2] = b; n++; },
     end() {
       g.setDrawRange(0, n); points.visible = n > 0; pools.count = m; pools.visible = m > 0;
       const send = (a, count) => { a.clearUpdateRanges(); a.addUpdateRange(0, count * a.itemSize); a.needsUpdate = true; };

@@ -46,6 +46,8 @@ One baked sun shadow covers the whole mountain on every tier.
 Two circuits, Redline Circuit and Proving Ground, are archived: `ARCHIVED_TRACKS` in `js/track/trackDefs.js`. The game does not load them; the
 tests and the `dev/` pages still do. Move one back into `TRACK_DEFS` to bring it back.
 
+On Akagane Expressway the chosen time and weather are where a run begins, also after a restart: from there the day goes by, 24 minutes from morning to morning (track screen, Clock: Runs on or Stands still; rooms stand still). Two to three times a lap something is on the road: roadworks, a broken-down car, an accident, each time at another of several hundred places; boards beside the road tell of it. Cones and boards fly off and cost nothing, the lorries stand like walls; now and then the weather does something special: a bank of fog lies over bay and bridge in the morning, the sea breaks at the piers of the bridge in a storm and throws spray over the road, lightning takes the power from a quarter of the city (`DRIFTLINE.special('fog')`, `'waves'`, `'blackout'` shows it now); none of it in rooms (`DRIFTLINE.works.make(DRIFTLINE.works.spots[40], { kind: 'accident', side: 1 })` builds one). The weather goes on
+with it: always to a neighbouring state, fair by day, storms rather at night. The road gets wet and dries in patches (dark = less grip), tunnels stay dry.
 The Mood column is each track's default. On the track screen, Time (morning, noon, afternoon, dusk, night) and
 Weather (clear, cloudy, drizzle, heavy rain, storm) can be picked per track and are saved. Drizzle makes the road
 damp (and can bring a rainbow by day), heavy rain and storm make it wet with puddles: less grip, so records and ghosts are kept per road state.
@@ -117,4 +119,4 @@ Fonts: Barlow and Barlow Condensed by The Barlow Project Authors, SIL Open Font 
 [`fonts/LICENSE-barlow.txt`](fonts/LICENSE-barlow.txt) and [`fonts/LICENSE-barlow-condensed.txt`](fonts/LICENSE-barlow-condensed.txt).
 
 Sound: Recordings from OpenGameArt and Freesound under CC0, CC-BY 3.0 and CC-BY 4.0 (engine loops at four speeds for every car, tire squeals and chirps, nitro ignition and hisses, handbrake, shifter,
-thud, fire roar, rain, thunder, puddle splashes, waterfall, creek, birds), see [`audio/CREDITS.md`](audio/CREDITS.md). Every other sound is synthesized in code.
+thud, fire roar, rain, thunder, puddle splashes, waterfall, creek, birds, fireworks), see [`audio/CREDITS.md`](audio/CREDITS.md). Every other sound is synthesized in code.

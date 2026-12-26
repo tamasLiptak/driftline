@@ -17,7 +17,7 @@ const LEFT = 11.6, RIGHT = -OTHER_SIDE - 11.6, MID = (LEFT + RIGHT) / 2, HALF = 
 /**
  * @param {THREE.Group} group
  * @param {object} track contract Track
- * @param {object} mood
+ * @param {{ value: number }} on its lamps burn, 0..1
  * @param {{ value: number }} time seconds
  * @param {{ map: object, noise: THREE.Texture }} [look] lampMap() of the street lamps, the world's noise
  * @returns {{ root, glows: object[], update(focus), dispose() }}
@@ -25,15 +25,15 @@ const LEFT = 11.6, RIGHT = -OTHER_SIDE - 11.6, MID = (LEFT + RIGHT) / 2, HALF = 
 /** x of the cargo ship's course, which runs along z under the middle of the bridge. */
 export const courseX = (track) => track.pointAt((BRIDGE.towers[0] + BRIDGE.towers[1]) / 2, {}).x - 30;
 
-export function createBridge(group, track, mood, time, { map = null, noise = null } = {}) {
-  const trash = [], keep = (x) => { trash.push(x); return x; }, root = new THREE.Group(), glows = [], night = !!mood.lamps, at = {};
+export function createBridge(group, track, on, time, { map = null, noise = null } = {}) {
+  const trash = [], keep = (x) => { trash.push(x); return x; }, root = new THREE.Group(), glows = [], at = {};
   root.name = 'bridge'; group.add(root);
   /** Edges of the deck, and everything else, at a place along the road: left lateral, height above the road. */
   const spot = (d, l, y) => { const p = track.pointAt(d, at); return [p.x + p.nx * l, p.y + y, p.z + p.nz * l]; };
   // At night lamps on the deck throw their light up the towers: warm, strongest just above the road, gone before the top.
   const stands = BRIDGE.towers.map((d) => { const p = track.pointAt(d, {}); return { at: new THREE.Vector4(p.x + p.nx * MID, p.y, p.z + p.nz * MID, 0), way: new THREE.Vector2(p.tx, p.tz) }; });
   const steel = keep(builtMaterial({
-    map, noise, on: { value: night ? 1 : 0 }, key: '-bridge', far: FAR_DEPTH.land,
+    map, noise, on, key: '-bridge', far: FAR_DEPTH.land,
     uniforms: { uStand: { value: stands.map((o) => o.at) }, uWay: { value: stands.map((o) => o.way) } },
     head: 'uniform vec4 uStand[2]; uniform vec2 uWay[2];',
     light: `if (uOn > 0.0) for (int i = 0; i < 2; i++) {
@@ -42,7 +42,7 @@ export function createBridge(group, track, mood, time, { map = null, noise = nul
         // Four lamps in front of and behind the legs, aimed up along them.
         vec3 to = normalize(vec3(uWay[i].x * sign(ahead) * 15.0, -up - 3.0, uWay[i].y * sign(ahead) * 15.0));
         float hit = max(0.0, dot(sWorldN, to)) + 0.55 * abs(dot(sWorldN.xz, uWay[i])) + 0.12;
-        irradiance += vec3(1.0, 0.83, 0.6) * 1.9 * hit * exp(-up / 38.0) * smoothstep(0.5, 9.0, up) * exp(-ahead * ahead / 900.0);
+        irradiance += uOn * vec3(1.0, 0.83, 0.6) * 1.9 * hit * exp(-up / 38.0) * smoothstep(0.5, 9.0, up) * exp(-ahead * ahead / 900.0);
       }
     }`,
   }));
@@ -55,7 +55,7 @@ export function createBridge(group, track, mood, time, { map = null, noise = nul
       const leg = (f, h) => f * (h < y ? HALF + 3.4 + (y - h) * 0.09 : HALF + 3.4 - (h - y) / (top - y) * 11.4), wide = (h) => 3.4 + 3.2 * Math.max(0, 1 - (h - SEA) / 70);
       for (const f of [-1, 1]) {
         // Foot in the water, then the leg in pieces, each a little thinner.
-        t.box(f * (HALF + 7) - 9, SEA - 6, -12, f * (HALF + 7) + 9, SEA + 5, 12, STONE, ROCK);
+        t.box(f * (HALF + 7) - 9, SEA - 11, -12, f * (HALF + 7) + 9, SEA + 5, 12, STONE, ROCK);
         t.box(f * (HALF + 7) - 7.5, SEA + 5, -10.5, f * (HALF + 7) + 7.5, SEA + 6.6, 10.5, STONE, ROCK);
         const H = [SEA + 6, y - 3, y + 22, y + 52, y + 82, top];
         for (let i = 0; i < H.length - 1; i++) {
@@ -124,20 +124,20 @@ export function createBridge(group, track, mood, time, { map = null, noise = nul
     show(s);
   }
   // Small lamps along both edges, and on the cables' feet.
-  if (night) for (let d = BRIDGE.from; d <= BRIDGE.to; d += 52) for (const l of [LEFT + 0.3, RIGHT - 0.3]) { const q = spot(d, l, 1.4); glows.push({ x: q[0], y: q[1], z: q[2], color: [0.42, 0.4, 0.34], size: 0.5 }); }
+  for (let d = BRIDGE.from; d <= BRIDGE.to; d += 52) for (const l of [LEFT + 0.3, RIGHT - 0.3]) { const q = spot(d, l, 1.4); glows.push({ x: q[0], y: q[1], z: q[2], color: [0.42, 0.4, 0.34], size: 0.5, lamp: true }); }
 
   // ---- a cargo ship on its way out to sea, under the middle of the bridge
   const ship = new THREE.Group(), s = new Steel(), HULL = [0.05, 0.1, 0.17], L = 92, B = 14;
   {
     const out = (u) => (u > 0.72 ? B * Math.sqrt(Math.max(0, 1 - ((u - 0.72) / 0.28) ** 2)) : u < 0.1 ? B * (0.72 + 2.8 * u) : B), N = 26;
-    for (const f of [-1, 1]) s.sheet(N, 2, (i, j) => { const u = i / N, k = j / 2; return [f * out(u) * (0.82 + 0.18 * k), SEA - 3 + k * 13.5 + (u > 0.8 && j === 2 ? (u - 0.8) * 14 : 0), -L + 2 * L * u + (j === 2 && u > 0.72 ? 5 * (u - 0.72) / 0.28 : 0)]; }, (i, j) => (j === 0 ? RED : HULL), f < 0);
-    s.quad([-B * 0.72, SEA - 3, -L], [B * 0.72, SEA - 3, -L], [B * 0.72, SEA + 10.5, -L], [-B * 0.72, SEA + 10.5, -L].map((v) => v), HULL);
+    for (const f of [-1, 1]) s.sheet(N, 2, (i, j) => { const u = i / N, k = j / 2; return [f * out(u) * (0.82 + 0.18 * k), SEA - 9 + k * 19.5 + (u > 0.8 && j === 2 ? (u - 0.8) * 14 : 0), -L + 2 * L * u + (j === 2 && u > 0.72 ? 5 * (u - 0.72) / 0.28 : 0)]; }, (i, j) => (j === 0 ? RED : HULL), f < 0);
+    s.quad([-B * 0.72, SEA - 9, -L], [B * 0.72, SEA - 9, -L], [B * 0.72, SEA + 10.5, -L], [-B * 0.72, SEA + 10.5, -L].map((v) => v), HULL);
     s.quad([-B, SEA + 9.8, L * 0.9], [-B, SEA + 9.8, -L], [B, SEA + 9.8, -L], [B, SEA + 9.8, L * 0.9], [0.16, 0.07, 0.05]);
     // Containers in blocks, the bridge house behind.
     let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, TONES = [[0.3, 0.07, 0.04], [0.05, 0.13, 0.26], [0.38, 0.37, 0.34], [0.06, 0.2, 0.13], [0.42, 0.2, 0.04], [0.12, 0.13, 0.15]];
     for (let z = -L + 34; z < L - 32; z += 12.9) for (let x = -5; x < 5; x++) for (let k = 0, n = 2 + Math.floor(rnd() * 3); k < n; k++) s.box(x * 2.52 + 0.03, SEA + 10 + k * 2.6, z, x * 2.52 + 2.47, SEA + 12.55 + k * 2.6, z + 12.1, TONES[Math.floor(rnd() * 6)], RIBS, { open: true, top: RIBS });
     s.box(-11, SEA + 9.8, -L + 13, 11, SEA + 30, -L + 26, [0.55, 0.55, 0.53]); s.box(-14, SEA + 30, -L + 15, 14, SEA + 33, -L + 25, [0.55, 0.55, 0.53]);
-    for (let y = 0; y < 6; y++) for (let x = -9; x < 10; x += 3) if (rnd() < 0.8) s.quad([x, SEA + 12 + y * 3.1, -L + 26.05], [x + 1.4, SEA + 12 + y * 3.1, -L + 26.05], [x + 1.4, SEA + 13.2 + y * 3.1, -L + 26.05], [x, SEA + 13.2 + y * 3.1, -L + 26.05], night ? [2.2, 1.7, 0.95] : [0.03, 0.04, 0.05], night ? 2 : 0);
+    for (let y = 0; y < 6; y++) for (let x = -9; x < 10; x += 3) if (rnd() < 0.8) s.quad([x, SEA + 12 + y * 3.1, -L + 26.05], [x + 1.4, SEA + 12 + y * 3.1, -L + 26.05], [x + 1.4, SEA + 13.2 + y * 3.1, -L + 26.05], [x, SEA + 13.2 + y * 3.1, -L + 26.05], [2.2, 1.7, 0.95], 2, [0, -999, 0, -999, 0, -999, 0, -999]);
     s.box(-3.4, SEA + 30, -L + 4, 3.4, SEA + 40, -L + 11, [0.1, 0.2, 0.32]); s.tube([[0, SEA + 33, -L + 20], [0, SEA + 44, -L + 20]], 0.35, GREY, 6);
   }
   const hull = new THREE.Mesh(keep(s.geometry()), steel); hull.renderOrder = -2; ship.add(hull); root.add(ship);

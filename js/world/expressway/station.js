@@ -2,7 +2,7 @@
 // roof over the pumps, a shop that is open all night, machines, a tall sign, and the road signs before it.
 // Every pixel of it knows its place in the yard, so the lamps light it one by one; only the player's car gets real lights.
 import * as THREE from 'three';
-import { asphaltMaterial, strip } from '../road.js';
+import { asphaltMaterial, dryingRoad, strip } from '../road.js';
 import { matteMaterial } from '../matte.js';
 import { lightsWithoutLamps } from '../port/light.js';
 import { Steel } from '../port/build.js';
@@ -29,10 +29,12 @@ const LAMPS = [
   { u: 58, l: 40, y: 8.6, c: [400, 296, 172] }, { u: -52, l: 40, y: 8.6, c: [400, 296, 172] },
 ];
 /** The lamps for the shader: every one shines down and around, nothing above it. */
-const yard = (on, power = 1) => /* glsl */`
+const YARD_LIGHT = /* glsl */`
+  uniform float uYard; // how bright they are, 0 by day
   varying vec3 vYard;
   vec3 yardLight(vec3 at) {
-    ${on ? `const float POWER = ${power.toFixed(2)}; const vec4 LAMP[${LAMPS.length}] = vec4[${LAMPS.length}](${LAMPS.map((o) => `vec4(${[o.l, o.y, o.u, o.c[0]].map((v) => v.toFixed(2)).join(', ')})`).join(', ')});
+    if (uYard <= 0.0) return vec3(0.0);
+    const vec4 LAMP[${LAMPS.length}] = vec4[${LAMPS.length}](${LAMPS.map((o) => `vec4(${[o.l, o.y, o.u, o.c[0]].map((v) => v.toFixed(2)).join(', ')})`).join(', ')});
     const vec2 TINT[${LAMPS.length}] = vec2[${LAMPS.length}](${LAMPS.map((o) => `vec2(${(o.c[1] / o.c[0]).toFixed(3)}, ${(o.c[2] / o.c[0]).toFixed(3)})`).join(', ')});
     vec3 e = cross(dFdx(at), dFdy(at)), sum = vec3(0.0); float len = length(e); vec3 N = len > 1e-12 ? e / len : vec3(0.0, 1.0, 0.0);
     if (abs(at.z) > 110.0) return sum;
@@ -41,7 +43,7 @@ const yard = (on, power = 1) => /* glsl */`
       // 0.12: what the light surfaces around throw back.
       sum += vec3(1.0, TINT[i]) * (LAMP[i].w * max(0.12, dot(d, N) / l) / (d2 + 1.2) * smoothstep(-0.6, 1.6, d.y) * smoothstep(1600.0, 900.0, d2));
     }
-    return sum * POWER;` : 'return vec3(0.0);'}
+    return sum * uYard;
   }`;
 /** Real lights for the car: four places under the roof, four in front of the shop. */
 const REAL = [[[-29, 28], [-9, 28], [-29, 36], [-9, 36]], [[14, 44], [25, 44], [36, 44], [58, 40]]];
@@ -75,14 +77,15 @@ function cushion(s) { for (let i = 0; i < 4; i++) s.box(-0.42, 0, i * 0.7, 0.42,
  * @param {object} track contract Track with `stations`
  * @param {object} tex the world's textures
  * @param {object} mood
+ * @param {object} lamps day.js
  * @param {number} ground height of the ground under a deck in the city
  */
-export function createStations(group, track, tex, mood, ground) {
-  const trash = [], keep = (x) => { trash.push(x); return x; }, night = !!mood.lamps, sets = [], at = {}, parked = [];
+export function createStations(group, track, tex, mood, lamps, ground) {
+  const trash = [], keep = (x) => { trash.push(x); return x; }, sets = [], at = {}, parked = [];
   if (!track.stations?.length) return { parked, update() {}, light() { return false; }, dispose() {} };
-  const sheet = keep(stationSheet()), deep = (mood.sky.moon ?? 0) > 0, on = { value: night ? (deep ? 0.3 : 0.46) : 0.36 }, surf = portSurfaces();
-  const YARD_LIGHT = yard(night, deep ? 0.7 : 1);
+  const sheet = keep(stationSheet()), on = lamps.station, surf = portSurfaces();
   const glowIn = (s, varying) => {
+    s.uniforms.uYard = lamps.yard;
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec3 aYard; varying vec3 vYard;${varying}`).replace('#include <begin_vertex>', '#include <begin_vertex>\nvYard = aYard;');
   };
   const body = (extra = {}) => keep(matteMaterial({ vertexColors: true, ...extra }, (s) => {
@@ -131,14 +134,14 @@ export function createStations(group, track, tex, mood, ground) {
       .replace('#include <lights_fragment_begin>', lightsWithoutLamps())
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += shine;')
       .replace('irradiance += uSkyLight;', 'irradiance += uSkyLight + yardLight(vYard);');
-  }, (extra.polygonOffset ? 'station-lines' : extra.transparent ? 'station-panes' : 'station') + (night ? (deep ? '-deep' : '') : '-day')));
+  }, (extra.polygonOffset ? 'station-lines' : extra.transparent ? 'station-panes' : 'station')));
   const solid = body(), panes = body({ ...OVER }), lines = body({ polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }), wear = keep(wearMaterial(tex.noise));
-  const tar = keep(asphaltMaterial(tex.asphalt, tex.noise, track.length)), plain = tar.onBeforeCompile;
+  const tar = keep(dryingRoad(asphaltMaterial(tex.asphalt, tex.noise, track.length))), plain = tar.onBeforeCompile;
   tar.onBeforeCompile = (s, r) => {
     plain(s, r); glowIn(s, '');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + YARD_LIGHT).replace('iblIrradiance += uSkyLight;', 'iblIrradiance += uSkyLight + yardLight(vYard);').replace('#include <lights_fragment_begin>', lightsWithoutLamps());
   };
-  tar.customProgramCacheKey = () => `driftline-asphalt-station${night ? (deep ? '-deep' : '') : '-day'}`;
+  tar.customProgramCacheKey = () => 'driftline-asphalt-station';
   tar.polygonOffset = true; tar.polygonOffsetFactor = -3; tar.polygonOffsetUnits = -3; tar.envMap = null;
 
   track.stations.forEach((station, house) => {
@@ -147,10 +150,10 @@ export function createStations(group, track, tex, mood, ground) {
     set.x = mid.x; set.z = mid.z; set.group.name = `station ${station.name}`; group.add(set.group);
     /** Where in the yard every corner of a shape in world coordinates lies: l, height, u. */
     const bake = (g) => {
-      const P = g.attributes.position, out = new Float32Array(P.count * 3), c = place(0, 30);
+      const P = g.attributes.position, out = new Float32Array(P.count * 3), c = place(0, 30), on = {};
       for (let i = 0; i < P.count; i++) {
         const x = P.getX(i), z = P.getZ(i); let u = (x - c.x) * c.tx + (z - c.z) * c.tz, l = 0;
-        for (let k = 0; k < 4; k++) { const p = place(u, 0); l = (x - p.x) * p.nx + (z - p.z) * p.nz; const e = place(u, l); u += (x - e.x) * e.tx + (z - e.z) * e.tz; }
+        for (let k = 0; k < 4; k++) { const p = stationAt(track, station, u, 0, on); l = (x - p.x) * p.nx + (z - p.z) * p.nz; const e = stationAt(track, station, u, l, on), more = (x - e.x) * e.tx + (z - e.z) * e.tz; u += more; if (Math.abs(more) < 1e-3) break; }
         out[i * 3] = l; out[i * 3 + 1] = P.getY(i) - level; out[i * 3 + 2] = u;
       }
       g.setAttribute('aYard', new THREE.BufferAttribute(out, 3));
@@ -248,10 +251,10 @@ export function createStations(group, track, tex, mood, ground) {
     update(focus) { for (const o of sets) { const dx = o.x - focus.x, dz = o.z - focus.z; o.group.visible = dx * dx + dz * dz < SHOW * SHOW; } },
     /** Puts the car's four real lights (tubeLight.js) at the lamps of the station it is in. @returns {boolean} whether it is in one */
     light(list, dist, lateral) {
-      if (!night) return false;
+      if (!(lamps.yard.value > 0)) return false;
       const station = track.stationNear(dist, lateral);
       if (!station || Math.abs(station.u) > 95) return false;
-      const u = station.u, k = Math.max(0, Math.min(1, (u - 2) / 8)), spots = REAL[k < 0.5 ? 0 : 1], power = Math.abs(k * 2 - 1) * Math.min(1, (95 - Math.abs(u)) / 25);
+      const u = station.u, k = Math.max(0, Math.min(1, (u - 2) / 8)), spots = REAL[k < 0.5 ? 0 : 1], power = Math.abs(k * 2 - 1) * Math.min(1, (95 - Math.abs(u)) / 25) * Math.min(1, lamps.yard.value / 0.7);
       for (let i = 0; i < 4; i++) { const [a, l] = spots[i], p = stationAt(track, station, a, l, lampAt); list[i].position.set(p.x, track.heightAt(p.x, p.z) + (k < 0.5 ? 4.9 : 3), p.z); list[i].color.setRGB(1, 0.99, 0.95); list[i].intensity = power * (k < 0.5 ? 46 : 20); }
       return true;
     },

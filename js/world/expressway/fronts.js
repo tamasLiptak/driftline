@@ -1,6 +1,7 @@
 // The material of the city: one shader draws every front. Behind each opening lies a room the eye can look into, with a back wall
 // painted on the sheet (citySigns.js), furniture, curtains; the wall around it has its joints, bricks, stairwells and floors of
 // machines. By day curtains and rooms take the light of the sky, at night lamps burn in some of them.
+import { power, POWER_GLSL } from './power.js';
 import { matteMaterial } from '../matte.js';
 import { HAZE_GLSL } from '../haze.js';
 import { portSurfaces, SURFACE_GLSL } from '../port/surfaces.js';
@@ -58,7 +59,8 @@ const FRONT_GLSL = /* glsl */`
     vec2 room = kind == 0 ? vec2(floor(cell.x / 3.0), cell.y) : cell;
     float r = h1(room + seed * 57.0), floorLit = h1(vec2(cell.y, seed * 91.0)), quarter = h1(vec2(floor(cell.x / 4.0), cell.y) + seed * 13.0), want = more.z; bool work = kind < 2 || kind == 4;
     if (work && !core) want *= floorLit < 0.24 ? 2.0 : quarter < 0.4 ? 0.95 : 0.28;
-    float on = mix(step(r, want), min(want, 1.0), far * far) * night, tone = fract(r * 71.3);
+    want *= uWindows; // in the evening they light up one after another
+    float on = mix(step(r, want), min(want, 1.0), far * far) * (core ? max(night, 0.16 * uAllOn) : night), tone = fract(r * 71.3); // the lamps of the stairs have batteries
     vec3 lamp = work || core ? mix(vec3(1.0, 0.8, 0.55), vec3(0.8, 0.92, 1.0), step(0.62, tone)) : mix(vec3(1.0, 0.66, 0.34), vec3(1.0, 0.86, 0.66), tone);
     if (kind == 2 && tone > 0.93) lamp = vec3(0.5, 0.7, 1.0); if (kind == 6) lamp = tone < 0.18 ? vec3(1.0, 0.35, 0.55) : tone < 0.3 ? vec3(0.45, 0.75, 1.0) : mix(vec3(1.0, 0.7, 0.4), vec3(1.0, 0.93, 0.82), tone);
     // The room: the ray goes on to the wall, ceiling or floor it meets first.
@@ -105,20 +107,20 @@ const FRONT_GLSL = /* glsl */`
     o.wall = wall * mix(1.0, under, reveal); return o;
   }`;
 
-/** @param {{ map, noise: THREE.Texture, sheet: THREE.Texture, on: { value: number }, time: { value: number }, mood: object }} o */
-export function cityMaterial({ map, noise, sheet, on, time, mood }) {
+/** @param {{ map, noise: THREE.Texture, sheet: THREE.Texture, on: { value: number }, windows: { value: number }, time: { value: number }, mood: object }} o */
+export function cityMaterial({ map, noise, sheet, on, windows, time, mood }) {
   const surf = portSurfaces(), m = matteMaterial({ vertexColors: true }, (s) => {
     const sky = skyAtUniforms(mood); delete sky.uSkyLight;
     for (const k of Object.keys(sky)) if (!(k in s.uniforms)) s.uniforms[k] = sky[k];
-    Object.assign(s.uniforms, { uNoise: { value: noise }, tSigns: { value: sheet }, uOn: on, uTime: time, uSurf: { value: surf.colour }, uSurfN: { value: surf.relief } });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSkin; flat varying float vSkin; varying vec3 vAt; varying vec2 vM; flat varying vec3 vFace;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkin = aSkin; vM = uv; vAt = position; vFace = normal;')
+    Object.assign(s.uniforms, { uNoise: { value: noise }, tSigns: { value: sheet }, uAllOn: on, uOut: power, uWindows: windows, uTime: time, uSurf: { value: surf.colour }, uSurfN: { value: surf.relief } });
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSkin; attribute vec2 aLot; flat varying float vSkin, vPower; varying vec3 vAt; varying vec2 vM; flat varying vec3 vFace;\n' + POWER_GLSL)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkin = aSkin; vPower = powerOf(aLot); vM = uv; vAt = position; vFace = normal;')
       .replace('#include <project_vertex>', `#include <project_vertex>\ngl_Position.z = min(gl_Position.z, gl_Position.w * ${FAR_DEPTH.land});`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uNoise, tSigns; uniform float uOn, uTime; flat varying float vSkin; varying vec3 vAt; flat varying vec3 vFace; varying vec2 vM;\n${SURFACE_GLSL}\n${FRONT_GLSL}`)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uNoise, tSigns; uniform float uAllOn, uTime, uWindows; float uOn; flat varying float vSkin, vPower; varying vec3 vAt; flat varying vec3 vFace; varying vec2 vM;\n${SURFACE_GLSL}\n${FRONT_GLSL}`)
       // The haze is part of every fog already (haze.js), the light of the sky of every matte material.
       .replace('#include <fog_pars_fragment>', `#include <fog_pars_fragment>\n${SKY_AT.replace(HAZE_GLSL, '').replace(' uSkyLight,', '')}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        vec3 shine = vec3(0.0); int skin = int(floor(vSkin)); float seed = fract(vSkin);
+        uOn = uAllOn * vPower; vec3 shine = vec3(0.0); int skin = int(floor(vSkin)); float seed = fract(vSkin);
         vec3 N = normalize(vFace), to = normalize(vAt - cameraPosition), side = normalize(cross(vec3(0.0, 1.0, 0.0), N) + vec3(1e-5, 0.0, 0.0));
         vec2 wide = abs(N.y) > 0.7 ? vAt.xz : vM; vec4 slab = surf(4, wide), bricks = surf(3, wide * 1.4), sign = texture2D(tSigns, vM); float stain = texture2D(uNoise, vec2(vM.x * 0.13 + seed * 7.0, vM.y * 0.008)).g, cloud = texture2D(uNoise, wide * 0.031 + seed).r, fleck = texture2D(uNoise, wide * 0.9).g, leaf = texture2D(uNoise, vec2(vAt.x + vAt.z, vAt.y) * 1.7).r * fleck;
         if (skin <= ${FACE.side}) {
@@ -143,7 +145,7 @@ export function cityMaterial({ map, noise, sheet, on, time, mood }) {
         else if (skin == ${FACE.screen}) {
           // A screen of light points: an advertisement, with a glint that runs over it.
           vec2 px = vM * ${n(SHEET)} / 5.0, dots = abs(fract(px) - 0.5); float fine = clamp(max(fwidth(px.x), fwidth(px.y)), 0.0, 1.0), glint = exp(-pow((fract(vM.x * 4.0 + vM.y * 3.0 - uTime * 0.16) - 0.5) * 9.0, 2.0));
-          shine = (sign.rgb * (0.9 + 0.12 * sin(uTime * 0.7 + seed * 9.0)) + 0.1 * glint) * mix(1.35 * step(max(dots.x, dots.y), 0.4), 0.86, fine) * (0.25 + 0.95 * uOn); diffuseColor.rgb = vec3(0.02);
+          shine = (sign.rgb * (0.9 + 0.12 * sin(uTime * 0.7 + seed * 9.0)) + 0.1 * glint) * mix(1.35 * step(max(dots.x, dots.y), 0.4), 0.86, fine) * (0.25 + 0.95 * uOn) * (vPower < 0.99 ? vPower * step(0.5, fract(uTime * 9.0 + seed)) : 1.0); diffuseColor.rgb = vec3(0.02);
         }
         else if (skin == ${FACE.street}) {
           // A street: uv across and along; two lanes, kerbs, crossings.

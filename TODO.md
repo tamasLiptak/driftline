@@ -13,6 +13,11 @@ Not answered yet (asked 2026-12-24). Ask again when the user has played; remove 
 ## Ideas and small points
 
 - Photo mode: pause, free camera, background blur, save the picture (user, 2026-12-23: later).
+- Race music (user, 2026-12-26: later). Nothing built yet.
+  - Kurogane Pass: dancefloor drum and bass, made by the user, one version with singing and one without. Idea, not decided:
+    the instrumental always plays, the singing fades in while drifting. Both files must start together and have the same length.
+  - Needed first: the two WAVs in `audio-sources/music/` (`race_vocal.wav`, `race_instrumental.wav`), who made the singing, which bars loop.
+  - The user also wants to make rally house songs.
 - Car sound (reworked 2026-12-24): `audio/engine-four.wav` is not used any more and can go.
 - Small open points of the car work (2026-12-24), none of them stops the game:
   - Seven players joining at the same moment: one hitch of 0.16 to 0.26 s (dev/soak-room.mjs).

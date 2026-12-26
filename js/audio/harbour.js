@@ -127,10 +127,10 @@ export function createHarbour(ac, { noise, loops, calls, sample, random = Math.r
     for (let k = 0; k < 12; k++) { const a = t + 0.35 + 0.08 * k + 0.05 * random(); e.gain.setValueAtTime(0.5 * random(), a); e.gain.setTargetAtTime(0, a + 0.002, 0.008); }
   }
 
-  /** A sea over the wall: blow, roar of the water in the air, its fall on the ground 1.7 s later. */
-  function wave(v, t) {
-    for (const [type, f, q, start, peak, rise, fall] of [['lowpass', 150, 0.8, 0, 1.9, 0.03, 0.35], ['lowpass', 900, 0.4, 0.05, 0.6, 0.25, 0.7], ['bandpass', 2600, 0.5, 1.3, 0.5, 0.4, 0.9]]) {
-      const s = ac.createBufferSource(), e = node(0, band(type, f, q, v.air)); s.buffer = noise; s.loop = true; s.connect(e); s.start(t + start, random() * 1.2); s.stop(t + 5); v.srcs.push(s);
+  /** A sea over the wall: blow, roar of the water in the air, its fall on the ground `falls` s after the blow. */
+  function wave(v, t, falls = 1.3) {
+    for (const [type, f, q, start, peak, rise, fall] of [['lowpass', 150, 0.8, 0, 1.9, 0.03, 0.35], ['lowpass', 900, 0.4, 0.05, 0.6, 0.25, 0.7], ['bandpass', 2600, 0.5, falls, 0.5, 0.4, 0.9]]) {
+      const s = ac.createBufferSource(), e = node(0, band(type, f, q, v.air)); s.buffer = noise; s.loop = true; s.connect(e); s.start(t + start, random() * 1.2); s.stop(t + 3.7 + falls); v.srcs.push(s);
       e.gain.setValueAtTime(0, t + start); e.gain.linearRampToValueAtTime(peak, t + start + rise); e.gain.setTargetAtTime(0, t + start + rise, fall);
     }
   }
@@ -142,7 +142,7 @@ export function createHarbour(ac, { noise, loops, calls, sample, random = Math.r
     // No two alike: a little higher or lower.
     const tune = 0.97 + 0.06 * random();
     v.at = { x: shot.x, y: shot.y, z: shot.z }; v.S = S; v.loud = S.level * (shot.power ?? 1); v.kind = shot.kind; v.end = t;
-    if (S.boom || S.wave) { (S.wave ? wave : boom)(v, t); v.end = t + S.length; }
+    if (S.boom || S.wave) { (S.wave ? wave : boom)(v, t, shot.falls); v.end = t + S.length - 1.3 + (shot.falls ?? 1.3); }
     else if (buffer) {
       const { cuts, gain = 1 } = SAMPLES[S.sample], from = S.cuts ?? cuts.map((_, i) => i), out = node(gain, v.air);
       for (const [cut, start, rate] of S.parts ?? [[from[Math.floor(random() * from.length)], 0, 1]]) {

@@ -52,13 +52,13 @@ function gantry(s, board, words, half) {
 
 /**
  * @param {THREE.Group} group @param {object} track contract Track
- * @param {{ map, noise: THREE.Texture, lit: boolean, onDam: (d: number) => boolean }} o
+ * @param {{ map, noise: THREE.Texture, lit: { value: number }, onDam: (d: number) => boolean }} o
  */
 export function createRoadside(group, track, { map, noise, lit, onDam }) {
   const root = new THREE.Group(), trash = [], keep = (x) => { trash.push(x); return x; }, half = track.def.width / 2 + track.def.runoff, tunnels = track.def.tunnels ?? [], at = {}, pieces = [], L = track.length;
   root.name = 'roadside'; group.add(root);
   const tex = keep(sheet()), on = { value: 1 }, options = {
-    map, noise, on, key: '-roadside', uniforms: { tBoard: { value: tex }, uLamps: { value: lit ? 1 : 0 } }, head: 'uniform sampler2D tBoard; uniform float uLamps;',
+    map, noise, on, key: '-roadside', uniforms: { tBoard: { value: tex }, uLamps: lit }, head: 'uniform sampler2D tBoard; uniform float uLamps;',
     more: 'vec3 board = texture2D(tBoard, vM).rgb; if (skin == 6) { diffuseColor.rgb = board * 0.8; shine = board * uLamps * 0.3; } else if (skin == 7) { shine = board * vColor * 0.55; diffuseColor.rgb = vec3(0.012); }',
   };
   const mat = keep(builtMaterial(options)), flat = keep(builtMaterial(options)); flat.polygonOffset = true; flat.polygonOffsetFactor = -4; flat.polygonOffsetUnits = -4;

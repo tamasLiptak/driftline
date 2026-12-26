@@ -13,7 +13,7 @@ const CAR = { long: 19.4, gap: 0.6, wide: 2.9, high: 3.55, count: 6 }, SPEED = 2
 const KIND = ['saloon', 'tall', 'truck', 'hatch', 'van', 'bus', 'saloon', 'truck'];
 
 /** One way as pieces of about 160 m. add(steel, x, z) shows a piece. */
-function deck(way, k, ground, inside, add, glows, lit) {
+function deck(way, k, ground, inside, add, glows) {
   const P = way.points, half = way.wide / 2, rail = way.kind === 'rail', paint = GIRDER[k % GIRDER.length], deep = rail ? 2.3 : 2.1;
   // Outline from the left parapet around below to the right one, [m left, m up, colour, skin] per side of it.
   const top = rail ? 0.55 : 1.0, OUT = [[half - 0.3, 0, STONE, FACE.stone], [half - 0.3, top, STONE, FACE.stone], [half, top, STONE, FACE.stone], [half + 0.05, -0.3, STONE, FACE.stone], [half * 0.62, -0.62, paint, FACE.plates], [half * 0.56, -deep, paint, FACE.plates], [-half * 0.56, -deep, paint, FACE.plates], [-half * 0.62, -0.62, STONE, FACE.stone], [-half - 0.05, -0.3, STONE, FACE.stone], [-half, top, STONE, FACE.stone], [-half + 0.3, top, STONE, FACE.stone], [-half + 0.3, 0, rail ? [0.2, 0.19, 0.18] : [0.055, 0.055, 0.057], FACE.stone]];
@@ -35,7 +35,7 @@ function deck(way, k, ground, inside, add, glows, lit) {
     for (let i = from; i < to; i++) if (i % (rail ? 6 : 7) === 3) {
       const p = P[i];
       if (rail) { for (const e of [-1, 1]) s.beam(at(p, e * (half - 0.15), 0.4), at(p, e * (half - 0.15), 7.2), 0.2, 0.2, STEEL, FACE.steel); for (const y of [6.5, 7.1]) s.beam(at(p, -half, y), at(p, half, y), 0.12, 0.12, STEEL, FACE.steel); for (const l of [-2.2, 2.2]) s.beam(at(p, l, 5.4), at(p, l, 6.5), 0.06, 0.06, DARK, FACE.steel); }
-      else { const e = i % 2 ? 1 : -1; s.tube([at(p, e * (half - 0.15), 0.9), at(p, e * (half - 0.15), 8), at(p, e * (half - 1.9), 8.7)], [0.1, 0.07, 0.05], STEEL, 6, FACE.steel); const [x, y, z] = at(p, e * (half - 2.1), 8.66); s.box(x - 0.35, y - 0.05, z - 0.35, x + 0.35, y + 0.05, z + 0.35, [5, 4, 2.7], FACE.glow); if (lit) glows.push({ x, y: y - 0.1, z, color: [1.4, 1.12, 0.75], size: 1.25 }); }
+      else { const e = i % 2 ? 1 : -1; s.tube([at(p, e * (half - 0.15), 0.9), at(p, e * (half - 0.15), 8), at(p, e * (half - 1.9), 8.7)], [0.1, 0.07, 0.05], STEEL, 6, FACE.steel); const [x, y, z] = at(p, e * (half - 2.1), 8.66); s.box(x - 0.35, y - 0.05, z - 0.35, x + 0.35, y + 0.05, z + 0.35, [5, 4, 2.7], FACE.glow); glows.push({ x, y: y - 0.1, z, color: [1.4, 1.12, 0.75], size: 1.25, lamp: true }); }
     }
     if (rail) for (const l of [-2.2, 2.2]) for (let i = from; i < to; i++) s.beam(at(P[i], l, 5.35), at(P[i + 1], l, 5.35), 0.035, 0.035, DARK, FACE.steel);
     add(s, mid.x, mid.z);
@@ -76,15 +76,15 @@ function carriage() {
  * @param {THREE.Group} group @param {object[]} ways waysPlan() @param {{ map, noise, lit: boolean, ground: number }} o
  * @returns {{ root, glows: object[], cars: object[], update(dt, focus), dispose() }} cars: for the traffic view, the ones in sight
  */
-export function createWays(group, ways, { map, noise, lit, ground }) {
-  const root = new THREE.Group(), trash = [], keep = (x) => { trash.push(x); return x; }, glows = [], pieces = [], on = { value: lit ? 1 : 0 };
+export function createWays(group, ways, { map, noise, on, ground }) {
+  const root = new THREE.Group(), trash = [], keep = (x) => { trash.push(x); return x; }, glows = [], pieces = [];
   root.name = 'ways'; group.add(root);
   const mat = keep(builtMaterial({ map, noise, on, key: '-ways', far: FAR_DEPTH.land,
     // Lamps of the expressway shine up under the decks.
     light: 'irradiance += uOn * vec3(1.0, 0.72, 0.42) * max(0.0, -sWorldN.y) * 0.55;' }));
   const inside = (p) => p.lateral === undefined ? false : p.lateral > -35 && p.lateral < 14.5;
   const add = (s, x, z) => { if (!s.idx.length) return; const g = keep(s.geometry()), mesh = new THREE.Mesh(g, mat); mesh.name = 'way'; mesh.castShadow = mesh.receiveShadow = true; mesh.renderOrder = -2; root.add(mesh); pieces.push({ mesh, x, z }); };
-  ways.forEach((w, k) => deck(w, k, ground, inside, add, glows, lit));
+  ways.forEach((w, k) => deck(w, k, ground, inside, add, glows));
 
   // ---- trains
   const rails = ways.filter((w) => w.kind === 'rail'), tour = CAR.count * (CAR.long + CAR.gap), carGeometry = keep(carriage()), trains = [];

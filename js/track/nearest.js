@@ -2,6 +2,7 @@
 
 const CELL = 5;
 const BLOCK = 16; // cells per side of a block
+const PART = 4;   // cells per side of a part of it
 
 /**
  * Every grid cell stores all samples that can be the nearest one for some point inside it.
@@ -14,35 +15,42 @@ export function createNearest(px, pz, bounds) {
   const n = px.length;
   const { minX, minZ } = bounds;
   const nx = Math.ceil((bounds.maxX - minX) / CELL), nz = Math.ceil((bounds.maxZ - minZ) / CELL);
-  // Cells are worked through in blocks. Only samples that can matter somewhere in a block are looked at for its cells,
+  // Cells are worked through in blocks and parts of blocks. Only samples that can matter somewhere in one are looked at for its cells,
   // in their old order, so the lists are the same as with all samples for every cell, and a long road loads fast.
-  const lists = new Array(nx * nz), d = new Float64Array(n), some = new Int32Array(n);
+  const lists = new Array(nx * nz), d = new Float64Array(n), wide = new Int32Array(n), some = new Int32Array(n);
+  // Those of the first `count` samples in `from` (null: all) that can matter within `side` cells from cell (i, j) on go to `to`; returns how many.
+  const pick = (from, count, to, i, j, side) => {
+    const mx = minX + (i + side / 2) * CELL, mz = minZ + (j + side / 2) * CELL;
+    let min = Infinity, m = 0;
+    for (let q = 0; q < count; q++) {
+      const k = from ? from[q] : q, dx = px[k] - mx, dz = pz[k] - mz;
+      d[q] = Math.sqrt(dx * dx + dz * dz);
+      if (d[q] < min) min = d[q];
+    }
+    // From the middle to a cell's middle and back, plus the reach of the cell itself.
+    const reach = min + side * CELL * Math.SQRT2 + CELL * Math.SQRT2 + 1e-3;
+    for (let q = 0; q < count; q++) if (d[q] <= reach) to[m++] = from ? from[q] : q;
+    return m;
+  };
   let total = 0;
   for (let bj = 0; bj < nz; bj += BLOCK) for (let bi = 0; bi < nx; bi += BLOCK) {
-    const mx = minX + (bi + BLOCK / 2) * CELL, mz = minZ + (bj + BLOCK / 2) * CELL;
-    let min = Infinity;
-    for (let k = 0; k < n; k++) {
-      const dx = px[k] - mx, dz = pz[k] - mz;
-      d[k] = Math.sqrt(dx * dx + dz * dz);
-      if (d[k] < min) min = d[k];
-    }
-    // From the middle of the block to a cell's middle and back, plus the reach of the cell itself.
-    const reach = min + BLOCK * CELL * Math.SQRT2 + CELL * Math.SQRT2 + 1e-3;
-    let m = 0;
-    for (let k = 0; k < n; k++) if (d[k] <= reach) some[m++] = k;
-    for (let j = bj; j < Math.min(nz, bj + BLOCK); j++) for (let i = bi; i < Math.min(nx, bi + BLOCK); i++) {
-      const x = minX + (i + 0.5) * CELL, z = minZ + (j + 0.5) * CELL;
-      let best = Infinity;
-      for (let q = 0; q < m; q++) {
-        const dx = px[some[q]] - x, dz = pz[some[q]] - z;
-        d[q] = Math.sqrt(dx * dx + dz * dz);
-        if (d[q] < best) best = d[q];
+    const inBlock = pick(null, n, wide, bi, bj, BLOCK);
+    for (let pj = bj; pj < Math.min(nz, bj + BLOCK); pj += PART) for (let pi = bi; pi < Math.min(nx, bi + BLOCK); pi += PART) {
+      const m = pick(wide, inBlock, some, pi, pj, PART);
+      for (let j = pj; j < Math.min(nz, pj + PART); j++) for (let i = pi; i < Math.min(nx, pi + PART); i++) {
+        const x = minX + (i + 0.5) * CELL, z = minZ + (j + 0.5) * CELL;
+        let best = Infinity;
+        for (let q = 0; q < m; q++) {
+          const dx = px[some[q]] - x, dz = pz[some[q]] - z;
+          d[q] = Math.sqrt(dx * dx + dz * dz);
+          if (d[q] < best) best = d[q];
+        }
+        // Moving by half a diagonal changes both distances by at most that much.
+        const limit = best + CELL * Math.SQRT2 + 1e-6, list = [];
+        for (let q = 0; q < m; q++) if (d[q] <= limit) list.push(some[q]);
+        lists[j * nx + i] = list;
+        total += list.length;
       }
-      // Moving by half a diagonal changes both distances by at most that much.
-      const limit = best + CELL * Math.SQRT2 + 1e-6, list = [];
-      for (let q = 0; q < m; q++) if (d[q] <= limit) list.push(some[q]);
-      lists[j * nx + i] = list;
-      total += list.length;
     }
   }
   const first = new Int32Array(nx * nz + 1), near = new Int32Array(total);

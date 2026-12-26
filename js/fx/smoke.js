@@ -348,6 +348,7 @@ export function createSmoke(scene) {
   scene.add(mesh);
   /** Distance picture (m) to compare with, the size of the target drawn into; null: none, as in the draw of the scene itself. */
   mesh.userData.setDepth = (picture) => { U.uDepth.value = picture ?? none; U.uSoft.value = picture ? 1 : 0; };
+  mesh.userData.retone = retone;
   mesh.userData.setShade = (k) => { if (Math.abs(k - skyShare) > 0.004) { skyShare = k; retone(); } };
   scene.userData.smoke = mesh;
 

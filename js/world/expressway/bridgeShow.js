@@ -16,11 +16,11 @@ export const archPlaces = () => { const out = []; for (let d = BRIDGE.from + 24;
 /** [lateral, height] of an arch at k 0..1 from its left foot to its right one: upright at the sides, flat on top. */
 export function archAt(k) { const t = k * Math.PI, c = Math.cos(t), s = Math.max(0, Math.sin(t)); return [MID + (HALF + ARCH.out) * Math.sign(c) * Math.abs(c) ** 0.62, -0.7 + (ARCH.high + 0.7) * s ** 0.72]; }
 
-export function createBridgeShow(group, track, { map, noise, lit, dark, wind = 0, share = 1 }) {
-  const root = new THREE.Group(), trash = [], keep = (x) => { trash.push(x); return x; }, clock = { value: 0 }, at = {}, WHITE = [0.5, 0.51, 0.5]; root.name = 'bridge show'; group.add(root);
+export function createBridgeShow(group, track, { map, noise, on, mood, share = 1 }) {
+  const root = new THREE.Group(), trash = [], keep = (x) => { trash.push(x); return x; }, clock = { value: 0 }, blow = { value: 0.6 }, at = {}, WHITE = [0.5, 0.51, 0.5]; root.name = 'bridge show'; group.add(root);
   const spot = (d, l, y) => { const p = track.pointAt(d, at); return [p.x + p.nx * l, p.y + y, p.z + p.nz * l]; };
   // uv of a line of light: m along the road, share of its own length.
-  const steel = keep(builtMaterial({ map, noise, on: { value: lit ? (dark ? 0.8 : 1) : 0 }, key: '-show', far: FAR_DEPTH.land, uniforms: { uClock: clock }, head: 'uniform float uClock;',
+  const steel = keep(builtMaterial({ map, noise, on, key: '-show', far: FAR_DEPTH.land, uniforms: { uClock: clock }, head: 'uniform float uClock;',
     more: `if (skin == 6) {
         float run = pow(0.5 + 0.5 * sin(vM.x * 0.0262 - uClock * 1.35), 5.0), slow = 0.5 + 0.5 * sin(vM.x * 0.0052 + uClock * 0.11);
         vec3 hue = mix(vec3(0.1, 0.85, 0.95), vec3(1.0, 0.42, 0.3), smoothstep(0.25, 0.75, slow)); hue = mix(hue, vec3(1.0, 0.93, 0.8), run * 0.8);
@@ -50,8 +50,8 @@ export function createBridgeShow(group, track, { map, noise, lit, dark, wind = 0
     mesh(s);
   }
 
-  // ---- a thread of light on every cable, on both sides of it
-  if (lit) {
+  // ---- a thread of light on every cable, on both sides of it; a dark tube by day
+  {
     const s = new Steel(), top = BRIDGE.top + SEA;
     for (const d of BRIDGE.towers) { const p = track.pointAt(d, {}), y = p.y; for (const f of [-1, 1]) for (const way of [-1, 1]) for (let i = 1; i <= BRIDGE.cables; i++) {
       const e = d + way * (22 + i * BRIDGE.every), h = y + 50 + (top - y - 56) * (i / BRIDGE.cables), X = MID + f * (HALF + 3.4 - (h - y) / (top - y) * 11.4), a = spot(e, f > 0 ? LEFT : RIGHT, 0.9), b = [p.x + p.nx * X, h, p.z + p.nz * X], PARTS = 6;
@@ -68,8 +68,8 @@ export function createBridgeShow(group, track, { map, noise, lit, dark, wind = 0
     for (let i = 0; i < M; i++) for (let k = 0; k < K; k++) { const w = [p(i, k), p(i + 1, k), p(i + 1, k + 1), p(i, k + 1)], uv = [i / M, k / K, (i + 1) / M, k / K, (i + 1) / M, (k + 1) / K, i / M, (k + 1) / K]; s.quad(w[3], w[2], w[1], w[0], c, FISH, [uv[6], uv[7], uv[4], uv[5], uv[2], uv[3], uv[0], uv[1]]); if (i === 0 || i === M - 1) s.quad(...w, c, FISH, uv); }
     s.beam([0, y + R * 0.7, 0], [0, y + R * 0.7, 0.25], 0.03, 0.03, GREY, PLAIN);
   });
-  const cloth = keep(builtMaterial({ map, noise, on: { value: lit ? 1 : 0 }, key: '-show', far: FAR_DEPTH.land, uniforms: { uClock: clock }, head: 'uniform float uClock;', more: '' })), swim = steel.onBeforeCompile;
-  cloth.onBeforeCompile = (sh, r) => { swim(sh, r); sh.uniforms.uWind = { value: 0.6 + 0.8 * wind };
+  const cloth = keep(builtMaterial({ map, noise, on, key: '-show', far: FAR_DEPTH.land, uniforms: { uClock: clock }, head: 'uniform float uClock;', more: '' })), swim = steel.onBeforeCompile;
+  cloth.onBeforeCompile = (sh, r) => { swim(sh, r); sh.uniforms.uWind = blow;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uClock, uWind;').replace('vSkin = aSkin;', `vSkin = aSkin;
       if (aSkin > 6.5) { float own = instanceMatrix[3].x * 0.37 + position.y * 1.9, t = uClock * (2.6 + 1.6 * uWind); transformed.x += uv.x * uv.x * 0.62 * sin(uv.x * 5.2 - t + own); transformed.y += uv.x * (0.22 * sin(uv.x * 3.4 - t * 0.8 + own * 1.7) - 0.75 * (1.0 - min(1.0, uWind + 0.15 * sin(t * 0.13 + own)))); }`); };
   cloth.customProgramCacheKey = () => 'expressway-carp';
@@ -79,5 +79,5 @@ export function createBridgeShow(group, track, { map, noise, lit, dark, wind = 0
   poles.forEach(([d, l], i) => { const p = track.pointAt(d, at), f = l > 0 ? 1 : -1, a = Math.atan2(-p.tx + p.nx * f * 0.75, -p.tz + p.nz * f * 0.75); fish.setMatrixAt(i, m4.compose(v.set(p.x + p.nx * l, p.y, p.z + p.nz * l), q.setFromAxisAngle(Y, a), one)); });
   fish.computeBoundingSphere(); fish.renderOrder = -2; root.add(fish); trash.push(fish);
 
-  return { root, poles, update(dt) { clock.value = (clock.value + dt) % 7200; }, dispose() { root.removeFromParent(); for (const o of trash) o.dispose(); } };
+  return { root, poles, update(dt) { clock.value = (clock.value + dt) % 7200; blow.value = 0.6 + 0.8 * (mood.wind ?? 0); }, dispose() { root.removeFromParent(); for (const o of trash) o.dispose(); } };
 }

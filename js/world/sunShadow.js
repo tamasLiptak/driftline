@@ -224,6 +224,82 @@ export function bakeSunShadow(renderer, roots, { bounds, sunDir, size, trees = [
   };
 }
 
+/** Triangles of a sweep that are drawn in one frame at most, about 0.3 ms; one bundle of copies is cut into parts of this size. */
+const SWEEP = 160000;
+
+/**
+ * The still shadow under a sun that moves: a new map is drawn beside the one in use, a few pieces per frame, and takes its place when it is
+ * done, about once a second. The sun moves less than a texel in that time, so no edge is seen to jump.
+ * Same parameters as bakeSunShadow(), without trees of their own. `sunDir` is read anew for every map.
+ * @returns {{ texture, matrix, texel, camera, step(shining: boolean): void, now(): void, dispose(): void }} step: once per frame; shining: the sun throws a shadow. now: the whole map at once
+ */
+export function sweepSunShadow(renderer, roots, { bounds, sunDir, size, soft = true }) {
+  size = Math.min(size, renderer.capabilities.maxTextureSize);
+  const material = new THREE.MeshBasicMaterial({ colorWrite: false, fog: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 });
+  const scene = new THREE.Scene(), jobs = [], own = [], U = sunShadowUniforms;
+  scene.matrixWorldAutoUpdate = false;
+  const add = (o, geometry, matrices, count, triangles) => {
+    const p = matrices ? new THREE.InstancedMesh(geometry, material, 0) : new THREE.Mesh(geometry, material);
+    if (matrices) { p.instanceMatrix = matrices; p.count = count; if (matrices !== o.instanceMatrix) own.push(p); }
+    const part = geometry.userData.shadowCount;
+    if (part) { p.onBeforeRender = (r, s, c, g) => g.setDrawRange(0, part); p.onAfterRender = (r, s, c, g) => g.setDrawRange(0, Infinity); }
+    p.matrixWorld.copy(o.matrixWorld); p.matrixAutoUpdate = p.matrixWorldAutoUpdate = p.frustumCulled = false;
+    jobs.push({ mesh: p, triangles });
+  };
+  for (const o of sunCasters(roots)) {
+    o.updateWorldMatrix(true, false);
+    const each = (o.geometry.userData.shadowCount ?? o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
+    if (!o.isInstancedMesh) { add(o, o.geometry, null, 1, each); continue; }
+    if (each * o.count <= SWEEP) { add(o, o.geometry, o.instanceMatrix, o.count, each * o.count); continue; }
+    const at = Math.max(1, Math.floor(SWEEP / each));
+    for (let i = 0; i < o.count; i += at) { const n = Math.min(at, o.count - i); add(o, o.geometry, new THREE.InstancedBufferAttribute(o.instanceMatrix.array.slice(i * 16, (i + n) * 16), 16), n, each * n); }
+  }
+  const target = (depthTexture) => new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, depthTexture });
+  map.dispose(); // another size needs new storage
+  const front = target(map), back = target(new THREE.DepthTexture(size, size, THREE.UnsignedShortType)), gl = renderer.getContext();
+  let box = null, next = 0, live = true;
+  /** @param {number} most triangles */
+  function draw(most) {
+    const before = renderer.getRenderTarget(), auto = renderer.autoClear;
+    renderer.autoClear = false; renderer.setRenderTarget(back);
+    if (!next) { box = sunBox(bounds, sunDir, size, REACH); renderer.clear(); }
+    scene.children.length = 0;
+    for (let sum = 0; next < jobs.length && (!sum || sum + jobs[next].triangles <= most); next++) { sum += jobs[next].triangles; scene.children.push(jobs[next].mesh); }
+    renderer.render(scene, box.camera);
+    if (next === jobs.length) { show(); next = 0; }
+    renderer.autoClear = auto; renderer.setRenderTarget(before);
+  }
+  /** Copy the finished map into the texture every material reads, and its matrix with it. */
+  function show() {
+    renderer.initRenderTarget(front);
+    const of = (t) => renderer.properties.get(t).__webglFramebuffer;
+    renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, of(back)); renderer.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, of(front));
+    renderer.state.disable(gl.SCISSOR_TEST);
+    gl.blitFramebuffer(0, 0, size, size, 0, 0, size, size, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null); renderer.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    U.uSunMatrix.value.set(box.matrix.elements);
+    Object.assign(U.uSunShadow.value, { x: 1, y: soft ? 1 : 0, z: 1.2 * box.texel, w: 1 / (box.far - box.near) });
+    U.uSunTexel.value.x = U.uSunTexel.value.y = 1 / size;
+  }
+  const sweep = {
+    texture: map, get matrix() { return box.matrix; }, get texel() { return box.texel; }, get camera() { return box.camera; },
+    step(shining) {
+      if (!live) return;
+      if (!shining) { next = 0; U.uSunShadow.value.x = 0; return; }
+      draw(SWEEP);
+    },
+    now() { next = 0; draw(Infinity); },
+    dispose() {
+      if (!live) return;
+      live = false; U.uSunShadow.value.x = 0;
+      front.depthTexture = null; front.dispose(); back.depthTexture.dispose(); back.dispose(); material.dispose();
+      for (const p of own) p.dispose();
+      map.dispose(); map.image.width = map.image.height = 1; map.needsUpdate = true;
+    },
+  };
+  return sweep;
+}
+
 /**
  * Let a mesh throw a shadow in the moving maps with a part of its triangles.
  * @param {THREE.Mesh} mesh
@@ -243,12 +319,15 @@ export function castPart(mesh, { sun = true, beam = true, count = Infinity } = {
  */
 export function attachSunShadow({ sunDir, range }) {
   const U = sunShadowUniforms, here = U.uSunHere.value, near = U.uSunNear.value;
-  Object.assign(U.uSunRay.value, { x: sunDir.x, y: sunDir.y, z: sunDir.z, w: Math.sqrt(sunDir.x * sunDir.x + sunDir.z * sunDir.z) });
+  const setSun = (d) => Object.assign(U.uSunRay.value, { x: d.x, y: d.y, z: d.z, w: Math.sqrt(d.x * d.x + d.z * d.z) });
+  setSun(sunDir);
   here.y = FADE / (2 * range);
   near.w = range;
   return {
     enter() { here.x = 1; },
     leave() { here.x = 0; },
+    /** The sun has moved on. */
+    setSun,
     setFocus(p) { near.x = p.x; near.y = p.y; near.z = p.z; },
     /** m around the car within which the moving map holds every caster (trees throw a shadow only near the car). */
     setReach(m) { near.w = Math.max(0, Math.min(range, m)); },

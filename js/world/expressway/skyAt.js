@@ -21,8 +21,18 @@ export const SKY_AT = /* glsl */`
   }
 `;
 
-/** Uniforms of SKY_AT for a mood. */
+const shared = new WeakMap();
+/** Uniforms of SKY_AT for a mood; always the same ones for the same mood, so followSkyAt() reaches every material that has them. */
 export function skyAtUniforms(mood) {
+  if (!shared.has(mood)) shared.set(mood, uniformsOf(mood));
+  return { ...shared.get(mood) };
+}
+/** The mood has changed in place (day.js). */
+export function followSkyAt(mood) {
+  const u = shared.get(mood), next = u && uniformsOf(mood);
+  if (u) for (const key of Object.keys(next)) if (!(key in hazeUniforms) && next[key] !== skyLight) { const v = next[key].value; if (typeof v === 'number') u[key].value = v; else u[key].value.copy(v); }
+}
+function uniformsOf(mood) {
   const k = mood.sky, v = (c, s = 1) => ({ value: new THREE.Color().copy(c).multiplyScalar(s) });
   const cover = 1 - Math.min(1, Math.max(0, (k.cover[0] - 0.12) / 0.42));
   return {

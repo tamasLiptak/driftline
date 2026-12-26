@@ -201,7 +201,14 @@ export function conditionsMood(time, weather) {
   const key = `${time}|${weather}`;
   const hit = conditionsCache.get(key);
   if (hit) return hit;
-  const base = moodOf(moodOfTime(time));
+  const m = weatherMood(moodOf(moodOfTime(time)), weather);
+  Object.freeze(m);
+  conditionsCache.set(key, m);
+  return m;
+}
+
+/** The weather layer on top of any look. @param {Mood} base @param {string} weather @returns {Mood} */
+export function weatherMood(base, weather) {
   const w = WEATHER[weather];
   let m;
   if (!w) {
@@ -232,8 +239,6 @@ export function conditionsMood(time, weather) {
       wet: w.wet, rain: w.rain, wind: w.wind, lightning: !!w.lightning,
     };
   }
-  Object.freeze(m);
-  conditionsCache.set(key, m);
   return m;
 }
 

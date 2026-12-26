@@ -96,7 +96,7 @@ export function createCoast(group, track, tex, mood, detail, map = null) {
     const p = stationAt(track, s, u, l, {});
     trees.push({ x: p.x, y: track.heightAt(p.x, p.z), z: p.z, yaw: rnd() * 6.28, scale: 0.5 + rnd() * 0.12, ...dressTree('cherry', rnd) });
   }
-  const forest = createTreeField(root, trees, { at: detail.near, cast: detail.cast && (mood.sunIntensity ?? 0) >= 1.5, beam: false, dress: (m) => lampLit(m, map) });
+  const forest = createTreeField(root, trees, { at: detail.near, cast: detail.cast, beam: false, dress: (m) => lampLit(m, map) });
 
   // ---- tetrapods where the road runs near the water
   const every = 100 / detail.blocks, blocks = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(), stone = keep(lampLit(matteMaterial({ color: '#8b8a84' }), map));
@@ -113,7 +113,7 @@ export function createCoast(group, track, tex, mood, detail, map = null) {
   const legs = keep(tetrapod()), tetrapods = scatter(root, [{ geometry: legs, material: stone, cast: false }], blocks, { cell: 160, hideAt: 420 });
 
   // ---- the lighthouse
-  const tower = new THREE.Group(), white = keep(matteMaterial({ color: '#c9c8c2' })), dark = keep(matteMaterial({ color: '#3a3d40' })), lamp = keep(new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.5, 3.4).multiplyScalar(mood.lamps ? 1 : 0.2) }));
+  const tower = new THREE.Group(), white = keep(matteMaterial({ color: '#c9c8c2' })), dark = keep(matteMaterial({ color: '#3a3d40' })), lamp = keep(new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.5, 3.4) }));
   const part = (g, mat, y) => { const o = new THREE.Mesh(keep(g), mat); o.position.y = y; o.castShadow = mat !== lamp; o.renderOrder = -2; tower.add(o); };
   part(new THREE.CylinderGeometry(2.1, 3.1, POINT.high, 20), white, POINT.high / 2); part(new THREE.CylinderGeometry(3, 2.3, 0.7, 20), white, POINT.high + 0.2); part(new THREE.CylinderGeometry(1.45, 1.45, 2.3, 14), lamp, POINT.high + 1.7); part(new THREE.ConeGeometry(2, 1.6, 16), dark, POINT.high + 3.6); part(new THREE.CylinderGeometry(4.6, 5.2, 2.2, 20), white, 0);
   tower.position.set(POINT.x, land.heightAt(POINT.x, POINT.z), POINT.z); root.add(tower);
@@ -122,6 +122,8 @@ export function createCoast(group, track, tex, mood, detail, map = null) {
     land, root, villages,
     /** Lamps and beacons for js/world/port/glow.js. */
     glows: [{ x: POINT.x, y: tower.position.y + POINT.high + 1.7, z: POINT.z, color: [2.6, 2.3, 1.6], size: 9, blink: 1 }],
+    /** The lamp of the lighthouse, 0..1. */
+    setLamp(k) { lamp.color.setRGB(5, 4.5, 3.4).multiplyScalar(0.2 + 0.8 * k); },
     update(focus) { forest.update(focus); tetrapods.update(focus); for (let i = 0; i < pieces.length; i++) { const o = pieces[i], dx = o.x - focus.x, dz = o.z - focus.z; o.mesh.visible = dx * dx + dz * dz < HIDE * HIDE; } },
     dispose() { root.removeFromParent(); forest.dispose(); canopy.dispose(); tetrapods.dispose(); for (const t of trash) t.dispose(); },
   };

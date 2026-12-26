@@ -1,5 +1,6 @@
 // The lamps along the open expressway: poles between the two carriageways with an arm over each. The road and the traffic work their
 // light out from their place (tubeLight.js); everything else near the road reads it from a map of the whole ring (lampMap).
+import { power, POWER_GLSL } from './power.js';
 import * as THREE from 'three';
 import { Steel } from '../port/build.js';
 import { matteMaterial } from '../matte.js';
@@ -48,7 +49,7 @@ export function lampMaterial(on, map) {
     s.uniforms.uOn = on;
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSkin; varying float vSkin;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkin = aSkin;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uOn; varying float vSkin;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 shine = vec3(0.0); if (vSkin > 1.5) { shine = vColor * uOn; diffuseColor.rgb = vec3(0.3); }')
+      .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 shine = vec3(0.0); if (vSkin > 1.5) { shine = vColor * uOn * powerAt(vLampAt.xz); diffuseColor.rgb = vec3(0.3); }')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += shine;');
   }, 'street-post'), map);
 }
@@ -56,9 +57,10 @@ export function lampMaterial(on, map) {
 /**
  * @param {object[]} lamps { x, y, z, color: [r, g, b], power, reach }
  * @param {object} track contract Track; the map covers it and what stands near it
+ * @param {{ on?: boolean, level?: { value: number }, margin?: number }} [o] on: false leaves the map empty; level: how bright the lamps are, 0..1
  * @returns {{ uniforms: object, dispose() }}
  */
-export function lampMap(lamps, track, { on = true, margin = 130 } = {}) {
+export function lampMap(lamps, track, { on = true, level = { value: on ? 1 : 0 }, margin = 130 } = {}) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const p of track.points) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
   x0 -= margin; z0 -= margin;
@@ -79,19 +81,20 @@ export function lampMap(lamps, track, { on = true, margin = 130 } = {}) {
   // Where no lamp reaches the level of the nearest lit place stands, so that the border does not bend it.
   for (let k = 0; k < a.length; k += 4) { const e = color[k + 3]; a[k] = half(flux[k]); a[k + 1] = half(flux[k + 1]); a[k + 2] = half(flux[k + 2]); a[k + 3] = half(e); for (let c = 0; c < 3; c++) b[k + c] = half(e ? color[k + c] / e : 1); b[k + 3] = half(e ? flux[k + 3] / e : 0); }
   const A = make(a, nx, nz), B = make(b, nx, nz);
-  return { uniforms: { uLampFlux: { value: A }, uLampColor: { value: B }, uLampAt: { value: new THREE.Vector4(x0, z0, 1 / (nx * CELL), 1 / (nz * CELL)) }, uLampOn: { value: on ? 1 : 0 } }, dispose() { A.dispose(); B.dispose(); } };
+  return { uniforms: { uOut: power, uLampFlux: { value: A }, uLampColor: { value: B }, uLampAt: { value: new THREE.Vector4(x0, z0, 1 / (nx * CELL), 1 / (nz * CELL)) }, uLampOn: level }, dispose() { A.dispose(); B.dispose(); } };
 }
 
 export const LAMP_MAP_GLSL = /* glsl */`
+  ${POWER_GLSL}
   uniform sampler2D uLampFlux, uLampColor; uniform vec4 uLampAt; uniform float uLampOn;
   /** Light of the lamps on a surface at world point p with the world normal n. */
   vec3 lampsAt(vec3 p, vec3 n) {
-    if (uLampOn < 0.5) return vec3(0.0);
+    if (uLampOn <= 0.0) return vec3(0.0);
     vec2 uv = (p.xz - uLampAt.xy) * uLampAt.zw, rim = min(uv, 1.0 - uv);
     if (min(rim.x, rim.y) <= 0.0) return vec3(0.0);
     vec4 f = texture2D(uLampFlux, uv), c = texture2D(uLampColor, uv);
     float up = p.y - c.a;
-    return c.rgb * max(0.0, 0.88 * dot(n, f.xyz) + 0.12 * f.w) * exp(-max(0.0, up - 7.0) * 0.16) * exp(min(0.0, up + 1.5) * 0.13);
+    return uLampOn * powerAt(p.xz) * c.rgb * max(0.0, 0.88 * dot(n, f.xyz) + 0.12 * f.w) * exp(-max(0.0, up - 7.0) * 0.16) * exp(min(0.0, up + 1.5) * 0.13);
   }`;
 
 /** Let a matte material (matte.js) take the light of the map. gloss: GLSL factor on it, e.g. for leaves. */
@@ -117,9 +120,9 @@ export function lampLit(m, map) {
 }
 
 /** The poles on screen. @returns {{ glows: object[], lamps: object[], update(focus), dispose() }} glows: for js/world/port/glow.js */
-export function createPosts(group, track, map, lit) {
+export function createPosts(group, track, map, on) {
   const posts = lampPosts(track), m = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
-  const geometry = postGeometry(), material = lampMaterial({ value: lit ? 1 : 0 }, map);
+  const geometry = postGeometry(), material = lampMaterial(on, map);
   const set = scatter(group, [{ geometry, material }], posts.map((p) => ({ m: m.compose(v.set(p.x, p.y, p.z), q.setFromAxisAngle(Y, p.yaw), one).clone() })), { cell: 260, hideAt: 1000 });
   return { update: set.update, dispose() { set.dispose(); geometry.dispose(); material.dispose(); } };
 }

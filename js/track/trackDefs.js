@@ -182,7 +182,7 @@ const AKAGANE = {
   kind: 'circuit',
   laps: 1,
   mood: 'dusk',
-  blurb: 'City expressway at dusk: four lanes of traffic, sea, bridge and tunnels.',
+  blurb: 'City expressway: four lanes of traffic, sea, bridge and tunnels.',
   place: 'expressway',
   paved: true,
   lanes: 4,
@@ -192,6 +192,7 @@ const AKAGANE = {
   ],
   roofed: [[3240, 4330], [7960, 8380]],
   dams: [[8440, 1385], [2570, 3226]], // from, to: the road lies on a dam, not on pillars
+  bridges: [[1405, 2566]], // from, to: high over the water
   stations: [
     { at: 10240, name: 'Umikaze', ground: 'shore', start: true },
     { at: 2900, name: 'Hoshimi', ground: 'shore' },

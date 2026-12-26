@@ -363,6 +363,7 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
   let shown = null;            // scene of the last picture: another one is a cut
   let applied = null;          // grade whose values are in the uniforms
   let chosen = NEUTRAL;        // grade from setGrade
+  let regrade = false;         // its numbers have changed in place
   let warmed = false;
 
   function applyTier() {
@@ -379,8 +380,8 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
   }
 
   function applyGrade(g) {
-    if (g === applied) return;
-    applied = g;
+    if (g === applied && !regrade) return;
+    const round = !!g.bloom?.round, same = g === applied; regrade = false; applied = g;
     const u = grade.uniforms;
     u.exposure.value = g.exposure ?? 1;
     u.contrast.value = g.contrast ?? 1;
@@ -393,8 +394,8 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
     bloom.radius = b.radius;
     bloom.threshold = b.threshold;
     // The stock blur ends where it is still bright: small lamps get square halos. `round` lets it run out.
-    bloom.separableBlurMaterials.forEach((m, i) => {
-      const r = 3 + 2 * i, sigma = b.round ? r / 2.6 : r;
+    if (!same) bloom.separableBlurMaterials.forEach((m, i) => {
+      const r = 3 + 2 * i, sigma = round ? r / 2.6 : r;
       m.uniforms.gaussianCoefficients.value = Array.from({ length: r }, (_, k) => 0.39894 * Math.exp(-0.5 * k * k / (sigma * sigma)) / sigma);
     });
     // A soft knee instead of a hard cut: small lights fade in and out of the bloom without popping.
@@ -431,8 +432,11 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
     /** The world on show for the light in the air: { look, sunShadow, lamps } (js/fx/air.js setWorld). */
     setAir(world) { air.setWorld(world); },
 
+    /** The day of the world on show has moved on (js/world/expressway/day.js): call it every frame it runs. The grade changes in place. */
+    followDay(world) { regrade = true; air.follow(world); lens.setSun(world.look.sunDir, world.look.sky.disc); },
+
     /** The road is wet (world look's wet > 0): turns screen-space reflections on where the tier has them. */
-    setWet(on) { wet = !!on; applyTier(); },
+    setWet(on) { wet = !!on; ssr.enabled = ssrOn(current, wet); },
 
     /** Reflections run now: the road must then mark its wet pixels (js/world/road.js wetMarks). */
     get ssr() { return ssr.enabled; },

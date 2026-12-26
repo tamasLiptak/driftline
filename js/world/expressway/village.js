@@ -62,9 +62,9 @@ function yardOf(s, h, w, d, H, roof, rnd) {
 }
 
 /** @param {object} plan villagePlan() @returns {{ root, glows: object[], update(focus), dispose() }} */
-export function createVillages(group, plan, { map, noise, lit }) {
+export function createVillages(group, plan, { map, noise, on }) {
   const root = new THREE.Group(), glows = [], pieces = [], trash = []; root.name = 'villages'; group.add(root);
-  const mat = builtMaterial({ map, noise, on: { value: lit ? 1 : 0 }, key: '-village', light: 'irradiance += uOn * vec3(1.0, 0.62, 0.3) * 0.10;',
+  const mat = builtMaterial({ map, noise, on, key: '-village', light: 'irradiance += uOn * vec3(1.0, 0.62, 0.3) * 0.10;',
     more: `if (skin == 6) { vec2 w = max(fwidth(vM), vec2(1e-3)); float bars = max(1.0 - smoothstep(0.03, 0.03 + w.x, abs(fract(vM.x / 0.95 + 0.5) - 0.5) * 0.95), 1.0 - smoothstep(0.03, 0.03 + w.y, abs(vM.y - 0.62))), paper = 0.75 + 0.25 * texture2D(uNoise, vAt.xy * 0.13 + vAt.z * 0.1).r;
       shine = vColor * uOn * 0.95 * (1.0 - bars * 0.85) * paper; diffuseColor.rgb = mix(vec3(0.035, 0.042, 0.05), vec3(0.09, 0.06, 0.04), bars); }
       else if (skin == 7) { vec2 w = max(fwidth(vM), vec2(1e-3)); float row = fract(vM.y / 0.3), wave = 0.5 + 0.5 * cos(vM.x / 0.27 * 6.2832), fine = 1.0 - smoothstep(0.3, 0.9, max(w.x / 0.27, w.y / 0.3)); diffuseColor.rgb *= mix(1.0, (0.55 + 0.75 * wave) * (0.6 + 0.5 * smoothstep(0.0, 0.3, row)), fine) * (0.75 + 0.5 * cloud.r); }` });
@@ -74,7 +74,7 @@ export function createVillages(group, plan, { map, noise, lit }) {
     for (const line of plan.poles.slice(i * 2, i * 2 + 2)) line.forEach((p, k) => {
       s.tube([[p.x, p.y - 0.5, p.z], [p.x, p.y + 9, p.z]], [0.17, 0.12], [0.22, 0.21, 0.2], 7, FACE.plain); const n = line[k + 1], a = n ? Math.atan2(n.x - p.x, n.z - p.z) : 0, c = Math.cos(a), q = Math.sin(a);
       for (const y of [8.6, 7.9]) s.beam([p.x - c, p.y + y, p.z + q], [p.x + c, p.y + y, p.z - q], 0.09, 0.09, GREY, FACE.plain); if (k % 2) s.tube([[p.x + 0.35, p.y + 6.6, p.z], [p.x + 0.35, p.y + 7.5, p.z]], 0.26, GREY, 9, FACE.plain);
-      if (k % 2 === 0) { s.box(p.x - 0.25, p.y + 5.9, p.z - 0.25, p.x + 0.25, p.y + 6.05, p.z + 0.25, [3, 2.5, 1.7], FACE.glow); if (lit) glows.push({ x: p.x, y: p.y + 5.9, z: p.z, color: [1.0, 0.78, 0.48], size: 0.95 }); }
+      if (k % 2 === 0) { s.box(p.x - 0.25, p.y + 5.9, p.z - 0.25, p.x + 0.25, p.y + 6.05, p.z + 0.25, [3, 2.5, 1.7], FACE.glow); glows.push({ x: p.x, y: p.y + 5.9, z: p.z, color: [1.0, 0.78, 0.48], size: 0.95, lamp: true }); }
       if (n && Math.hypot(n.x - p.x, n.z - p.z) < 75) for (const [e, y] of [[-0.9, 8.65], [0, 8.65], [0.9, 8.65], [0.5, 7.9]]) { const w = (f) => [p.x + (n.x - p.x) * f + c * e, p.y + (n.y - p.y) * f + y - 3.2 * f * (1 - f), p.z + (n.z - p.z) * f - q * e]; for (let f = 0; f < 4; f++) s.beam(w(f / 4), w((f + 1) / 4), 0.03, 0.03, [0.03, 0.03, 0.03], FACE.plain); }
     });
     const g = plan.gates[i], RED = [0.42, 0.07, 0.03]; if (g) s.place(g.x, g.y, g.z, g.yaw, (t) => { for (const e of [-2.1, 2.1]) t.tube([[e * 1.06, -1, 0], [e, 5, 0]], 0.24, RED, 10, FACE.plain); t.box(-2.9, 3.9, -0.13, 2.9, 4.25, 0.13, RED, FACE.plain); t.box(-3.5, 5, -0.26, 3.5, 5.4, 0.26, RED, FACE.plain); t.box(-3.75, 5.4, -0.34, 3.75, 5.62, 0.34, [0.05, 0.05, 0.055], FACE.plain); });

@@ -341,6 +341,12 @@ export function createMenu(root, o) {
   }
   const timeRow = conditionRow('Time', 'time', TIMES, TIME_NAMES);
   const weatherRow = conditionRow('Weather', 'weather', WEATHERS, WEATHER_NAMES);
+  // Only where a day goes by (the expressway): does it go on from the chosen time?
+  const flowValue = h('span.gar-value'), flowStep = () => { view.onDayRuns?.(view.dayRuns?.() === false); sound('click'); refreshTrackPanel(); };
+  const flowArrow = (text, aria) => arrowButton('gar-arrow', text, aria, () => { flowStep(); focusOn(flowRow); });
+  const flowRow = h('div.gar-row.cond-row', { tabindex: '0', role: 'switch', 'aria-label': 'Time goes on' }, h('span.gar-label', null, 'Clock'),
+    h('span.gar-pick', null, flowArrow('‹', 'Previous clock'), flowValue, flowArrow('›', 'Next clock')));
+  flowRow._lr = flowRow._confirm = flowStep;
   const bestLabel = h('span.section-label', null, 'Best times');
   const bestRows = ['stock', 'tuned'].map((cls) => {
     const time = h('span.best-time'), car = h('span.best-car');
@@ -360,6 +366,8 @@ export function createMenu(root, o) {
     const c = conditionsOfTrack(t), road = roadOf(c.weather);
     timeRow._refresh(c);
     weatherRow._refresh(c);
+    const flows = view.dayRuns?.() !== false;
+    flowRow.hidden = !t.endless; flowValue.textContent = flows ? 'Runs on' : 'Stands still'; flowRow.setAttribute('aria-checked', String(flows));
     for (const [id, el] of cardLooks) el.textContent = conditionsLabel(conditionsOfTrack(trackOf(id)));
     const what = t.endless ? 'Best chains' : 'Best times';
     bestLabel.textContent = road === 'dry' ? what : `${what} · ${ROAD_NAMES[road]}`;
@@ -389,7 +397,7 @@ export function createMenu(root, o) {
       h('div.facts', null,
         fact('Length', trackLength),
         h('div.fact', null, lapsLabel, trackLaps)),
-      h('div.panel-section.cond-rows', null, timeRow, weatherRow),
+      h('div.panel-section.cond-rows', null, timeRow, weatherRow, flowRow),
       h('div.panel-section', null, bestLabel, bestRows.map((r) => r.el))),
     h('div.dock', null, h('div.tile-row.track-cards', null, cards)));
 
@@ -1005,7 +1013,7 @@ export function createMenu(root, o) {
       first: () => { const f = titleFirst && !titleFirst.hidden ? titleFirst : titleButtons[0]; titleFirst = null; return f; },
       back: () => {},
     },
-    tracks: { el: tracksEl, rows: () => [modeToggle.buttons, [timeRow], [weatherRow], cards], first: () => cards.find((c) => c.dataset.id === picked.trackId) ?? cards[0], enter: refreshCards },
+    tracks: { el: tracksEl, rows: () => [modeToggle.buttons, [timeRow], [weatherRow], ...(flowRow.hidden ? [] : [[flowRow]]), cards], first: () => cards.find((c) => c.dataset.id === picked.trackId) ?? cards[0], enter: refreshCards },
     cars: {
       el: carsEl,
       rows: () => [[carPicker], gearToggle.buttons, [garageButton, raceButton]],

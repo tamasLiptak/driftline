@@ -108,7 +108,7 @@ export const SAMPLES = {
   birdKite: { url: 'audio/bird-kite.wav', gain: 1.16, cuts: [[0, 1.48], [1.492, 1.2]] },
   // The harbour (js/audio/harbour.js), 22 kHz, `loop` and `cuts` as above. `place`: fetched only when that place is loaded.
   /** Waves against a breakwater, 18 s with five swells. */
-  harborSurf: { url: 'audio/harbor-surf.wav', place: 'harbour', loop: [0.02, 18.02] },
+  harborSurf: { url: 'audio/harbor-surf.wav', place: 'harbour', also: 'expressway', loop: [0.02, 18.02] },
   /** Water lapping at a dock. */
   harborLap: { url: 'audio/harbor-lap.wav', place: 'harbour', loop: [0.02, 7.02] },
   /** Giant harbour crane: motors, and the warning beep every 1.68 s; the loop is five beeps long. */
@@ -125,6 +125,8 @@ export const SAMPLES = {
   harborClang: { url: 'audio/harbor-clang.wav', place: 'harbour', cuts: [[0, 1.7], [1.712, 1.7], [3.424, 1.5]] },
   /** Gull, two phrases. */
   harborGull: { url: 'audio/harbor-gull.wav', place: 'harbour', gain: 1.4, cuts: [[0, 1.75], [1.762, 2.6]] },
+  /** Shells of a big firework over water, heard from some way off, 22 kHz. The last two (from `crackle` on) crackle for seconds. */
+  firework: { url: 'audio/firework.wav', place: 'expressway', crackle: 5, cuts: [[0, 3.6], [3.612, 2.55], [6.174, 2.2], [8.386, 2.1], [10.498, 2.6], [13.1101, 3.65], [16.7721, 4.25]] },
 };
 
 /**

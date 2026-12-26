@@ -7,6 +7,7 @@ import { OTHER_SIDE } from './oncoming.js';
 import { carSheet, TURN } from './carSheet.js';
 import { trafficShapes } from './carShapes.js';
 import { createTrafficLights } from './trafficLights.js';
+import { createWorksView } from './works.js';
 
 const NEAR = 75;                 // m within which a vehicle shows wheels and small parts
 const ROOM = 128;                // vehicles per shape
@@ -69,14 +70,19 @@ function material(on, tubes, sheet) {
   }) : m;
 }
 
+/** Paint of a vehicle. */
+const coatOf = (o) => { const coats = o.kind === 'van' || o.kind === 'bus' || o.kind === 'truck' ? WORK : PAINTS; return coats[Math.floor(o.paint * 97) % coats.length]; };
+
 /**
  * @param {THREE.Scene} scene
  * @param {object} track contract Track
  * @param {object|null} [tubes] tubeUniforms() of tubeLight.js, when the track has tunnels
+ * @param {THREE.Texture|null} [noise] the world's noise: with it roadworks and accidents are drawn too (works.js)
  */
-export function createTrafficView(scene, track, tubes = null) {
+export function createTrafficView(scene, track, tubes = null, noise = null) {
   const group = new THREE.Group(), on = { value: 0 }, sheet = carSheet(), mat = material(on, tubes, sheet), lights = createTrafficLights(group), sets = {}, meshes = [];
   group.name = 'traffic';
+  const works = tubes && noise ? createWorksView(group, track, { tubes, on, lights, noise, coatOf }) : null;
   for (const [kind, list] of Object.entries(trafficShapes())) sets[kind] = list.map(([near, far]) => [near, far].map((g, k) => {
     if (!g) return null;
     const mesh = new THREE.InstancedMesh(g, mat, ROOM), light = new THREE.InstancedBufferAttribute(new Float32Array(ROOM * 3), 3);
@@ -107,8 +113,8 @@ export function createTrafficView(scene, track, tubes = null) {
     const rx = n.y * fz - n.z * fh, ry = n.z * fx - n.x * fz, rz = n.x * fh - n.y * fx;
     m4.set(rx, n.x, fx, x, ry, n.y, fh, o.y, rz, n.z, fz, z, 0, 0, 0, 1);
     mesh.setMatrixAt(i, m4);
-    const coats = o.kind === 'van' || o.kind === 'bus' || o.kind === 'truck' ? WORK : PAINTS, v = Math.hypot(o.vel?.x ?? 0, o.vel?.z ?? 0);
-    mesh.setColorAt(i, coats[Math.floor(o.paint * 97) % coats.length]);
+    const v = Math.hypot(o.vel?.x ?? 0, o.vel?.z ?? 0);
+    mesh.setColorAt(i, coatOf(o));
     mesh.geometry.attributes.aLight.setXYZ(i, o.braking ? 1 : 0, o.hazard ? blink : 0, o.dark ? -1 : Math.min(1, v / 12));
     if (!o.dark && (on.value > 0 || o.braking || o.hazard)) lights.put(o, m4.elements, eye, d2, on.value, o.hazard ? blink : 0);
     const p = track.pointAt(o.s, at);
@@ -126,13 +132,16 @@ export function createTrafficView(scene, track, tubes = null) {
      * @param {{x, z}} eye where the near shapes are needed
      * @param {object[][]} lists vehicles: { kind, paint 0..1, x, y, z, yaw, vel?, yawRate?, braking?, hazard?, dark? (parked, lamps off) }
      * @param {number} back s the picture lies behind the last fixed step
+     * @param {object|null} events createRoadEvents() of js/game/roadEvents.js
      */
-    update(dt, eye, lists, back = 0) {
+    update(dt, eye, lists, back = 0, events = null) {
       time = (time + dt) % 60;
       const blink = time % 0.8 < 0.42 ? 1 : 0;
       for (const m of meshes) m.count = 0;
       lights.begin();
       for (const list of lists) for (let i = 0; i < list.length; i++) put(list[i], back, eye, blink);
+      if (events) for (const o of events.bodies) if (o.kind in sets) put(o, back, eye, blink);
+      works?.update(dt, events, eye);
       for (const m of meshes) {
         m.visible = m.count > 0;
         if (!m.count) continue;
@@ -140,6 +149,8 @@ export function createTrafficView(scene, track, tubes = null) {
       }
       lights.end();
     },
-    dispose() { scene.remove(group); mat.dispose(); sheet.colour.dispose(); sheet.kinds.dispose(); lights.dispose(); for (const m of meshes) { m.geometry.dispose(); m.dispose(); } },
+    /** Blue light near the player, or null (works.js). */
+    get beacon() { return works?.beacon ?? null; },
+    dispose() { scene.remove(group); works?.dispose(); mat.dispose(); sheet.colour.dispose(); sheet.kinds.dispose(); lights.dispose(); for (const m of meshes) { m.geometry.dispose(); m.dispose(); } },
   };
 }

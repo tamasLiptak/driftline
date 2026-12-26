@@ -2,7 +2,7 @@
 // tunnels (tunnel.js), the coast (coast.js), the city (city.js), the sea (sea.js) and the mountain (mountain.js)
 // (docs/superpowers/specs/2026-12-25-akagane-expressway-design.md).
 import * as THREE from 'three';
-import { asphaltMaterial, strip } from '../road.js';
+import { asphaltMaterial, dryingRoad, strip } from '../road.js';
 import { scatter } from '../instances.js';
 import { tierSettings } from '../quality.js';
 import { OTHER_SIDE } from './oncoming.js';
@@ -24,14 +24,20 @@ import { createBridgeShow } from './bridgeShow.js';
 import { createBay } from './bay.js';
 import { createFireworks } from './fireworks.js';
 import { createMountain } from './mountain.js';
+import { createBreakers, piersOf } from './breakers.js';
+import { createBolt } from './bolt.js';
+import { power, powerAt, setPower, POWER_GLSL } from './power.js';
+import { CITY } from './cityPlan.js';
 import { createGlows } from '../port/glow.js';
+import { followSkyAt } from './skyAt.js';
 
 const GROUND = -10;              // m, the flat ground of the first stage
 const CHUNK = 150, HIDE = 1500;  // m of road per piece; pieces farther away are not drawn
 const DEPTH = 1.5;               // thickness of the deck
 const PILLARS = 45;              // m between two pairs of pillars
+/** A strike into the city: chance per flash while the car is near the city or in it, and elsewhere; s between two of them; m ahead of the car. */
+const STRIKE = { near: 0.6, far: 0.1, pause: 150, ahead: [380, 700] };
 const FLASH = 22;                // cd of a full pop: it lights the walls of a tunnel, softened close by
-const DARK_EYE = { morning: 1.35, noon: 1.7, afternoon: 1.5, dusk: 1.2, night: 1 }; // exposure deep inside a tunnel
 
 /**
  * @param {THREE.Scene} scene
@@ -50,18 +56,18 @@ export function barrierEdges(track) {
   return edges;
 }
 
-export function createExpressway(scene, track, tex, mood, time = 'dusk', detail = tierSettings('medium').expressway) {
+export function createExpressway(scene, track, tex, day, detail = tierSettings('medium').expressway) {
+  const { look: mood, lamps: level } = day;
   const group = new THREE.Group(), trash = [], pieces = [], keep = (x) => { trash.push(x); return x; };
   group.name = 'expressway';
   const pts = track.points, n = pts.length, half = track.def.width / 2, wall = half + track.def.runoff, lanes = track.def.lanes;
-  const tunnels = track.def.tunnels ?? [], tubes = tubeUniforms(tunnels, track), moving = new THREE.Group(), lit = !!mood.lamps;
-  const every = streetEvery(track.length), lights = createTubeLights(moving, track, tunnels, lit ? { ...STREET, every, power: STREET_POWER, color: STREET_COLOR } : null);
-  const lamps = postLamps(track), map = lampMap(lamps, track, { on: lit });
+  const tunnels = track.def.tunnels ?? [], tubes = tubeUniforms(tunnels, track), moving = new THREE.Group();
+  const every = streetEvery(track.length), lights = createTubeLights(moving, track, tunnels, { ...STREET, every, power: STREET_POWER, color: STREET_COLOR, level: level.street });
+  const lamps = postLamps(track), map = lampMap(lamps, track, { level: level.street });
   tubes.uStreet.value.set(every, STREET.mid, STREET.arm, STREET.high);
-  if (lit) tubes.uStreetLight.value.set(...STREET_COLOR).multiplyScalar(STREET_POWER);
   const inTunnel = (d, room) => depthIn(tunnels, d) > room;
   // createRoad() owns and frees `ground`. The mirror picture of the sky in a wet road is not dimmed with the car's (update below).
-  const asphalt = () => { const m = roadInTubes(asphaltMaterial(tex.asphalt, tex.noise, track.length, -1e6, 0, lanes), tubes); m.envMap = scene.environment; m.envMapIntensity = mood.env; return m; };
+  const asphalt = () => { const m = roadInTubes(dryingRoad(asphaltMaterial(tex.asphalt, tex.noise, track.length, -1e6, 0, lanes), lanes), tubes); m.envMap = scene.environment; m.envMapIntensity = mood.env; return m; };
   const ground = asphalt(), other = keep(asphalt());
   const concrete = keep(barrierMaterial(map, tex.noise, true));
 
@@ -102,21 +108,24 @@ export function createExpressway(scene, track, tex, mood, time = 'dusk', detail 
   // ---- coast, sea and far country
   const clock = { value: 0 }, coast = createCoast(group, track, tex, mood, detail, map), { land } = coast;
   // Fireworks only in the dark and under a sky that lets them be seen.
-  const dark = (mood.sky.moon ?? 0) > 0, rockets = lit && !(mood.rain > 0) && !(mood.wind > 0.2) && mood.fog.far > 500 ? createFireworks(track, { sparks: Math.round(150 * Math.min(1.1, detail.fittings)), dark }) : null;
-  const sea = createSea(mood, { fire: rockets?.fire, time: clock, noise: tex.noise, inland: land.inland, detail: detail.waves }), mountain = createMountain(mood, tex.noise, mood.clear ?? 1, detail.ridges);
+  const fair = () => level.street.value > 0.9 && !(mood.rain > 0) && !(mood.wind > 0.21) && mood.fog.far > 500, rockets = createFireworks(track, { sparks: Math.round(150 * Math.min(1.1, detail.fittings)) });
+  const piers = piersOf(track), sea = createSea(mood, { fire: rockets.fire, time: clock, noise: tex.noise, inland: land.inland, detail: detail.waves, piers, renderer: scene.userData.renderer }), mountain = createMountain(mood, tex.noise, mood.clear ?? 1, detail.ridges);
   group.add(sea.mesh, mountain.mesh);
-  if (rockets) group.add(rockets.points);
-  const bridge = createBridge(group, track, mood, clock, { map, noise: tex.noise }), show = createBridgeShow(group, track, { map, noise: tex.noise, lit, dark, wind: mood.wind ?? 0, share: detail.fittings });
-  const bay = createBay(group, track, land, { map, noise: tex.noise, lit, mood, share: Math.min(1, detail.fittings) });
-  const city = createCity(group, track, land, { map, noise: tex.noise, mood, time: clock, detail });
-  const ways = createWays(group, city.plan.ways, { map, noise: tex.noise, lit, ground: GROUND }), standing = [];
-  const marks = createLandmarks(group, track, land, { map, noise: tex.noise, lit, ground: GROUND });
-  const villages = createVillages(group, coast.villages, { map, noise: tex.noise, lit }), little = createRoadDetail(group, track, { map, noise: tex.noise, lit, share: detail.fittings });
-  const roadside = createRoadside(group, track, { map, noise: tex.noise, lit, onDam: land.onDam });
-  const outside = [coast.root, roadside.root, city.root, ways.root, marks.root, villages.root, little.root, bridge.root, show.root, bay.root, sea.mesh, mountain.mesh], shown = mountain.mesh.visible;
-  const posts = createPosts(group, track, map, lit);
-  const glows = createGlows([...coast.glows, ...city.glows, ...ways.glows, ...marks.glows, ...villages.glows, ...bridge.glows, ...bay.glows, ...(lit ? lamps.map(({ x, y, z }) => ({ x, y: y - 0.05, z, color: [1.5, 0.95, 0.48], size: 1.5 })) : [])], clock, { amount: mood.lamps ? 1 : 0.3, haze: 0.5 });
-  group.add(glows.points); outside.push(glows.points);
+  group.add(rockets.points);
+  const bridge = createBridge(group, track, level.street, clock, { map, noise: tex.noise }), show = createBridgeShow(group, track, { map, noise: tex.noise, on: level.show, mood, share: detail.fittings });
+  const bay = createBay(group, track, land, { map, noise: tex.noise, lamps: level, mood, time: clock, share: Math.min(1, detail.fittings) });
+  const city = createCity(group, track, land, { map, noise: tex.noise, mood, lamps: level, time: clock, detail });
+  const ways = createWays(group, city.plan.ways, { map, noise: tex.noise, on: level.built, ground: GROUND }), standing = [];
+  const marks = createLandmarks(group, track, land, { map, noise: tex.noise, on: level.built, ground: GROUND });
+  const villages = createVillages(group, coast.villages, { map, noise: tex.noise, on: level.built }), little = createRoadDetail(group, track, { map, noise: tex.noise, on: level.built, share: detail.fittings });
+  const roadside = createRoadside(group, track, { map, noise: tex.noise, lit: level.built, onDam: land.onDam });
+  const outside = [coast.root, roadside.root, city.root, ways.root, marks.root, villages.root, little.root, bridge.root, show.root, bay.root, sea.mesh, mountain.mesh];
+  const posts = createPosts(group, track, map, level.street);
+  // Beacons flash by day too; lamps only burn in the dark.
+  const points = [coast, city, ways, marks, villages, bridge, bay].flatMap((o) => o.glows), beacons = createGlows(points.filter((g) => !g.lamp), clock, { haze: 0.5 }), grid = { uniform: power, glsl: POWER_GLSL };
+  const glows = createGlows([...points.filter((g) => g.lamp), ...lamps.map(({ x, y, z }) => ({ x, y: y - 0.05, z, color: [1.5, 0.95, 0.48], size: 1.5, street: true }))], clock, { haze: 0.5, power: grid });
+  const breakers = createBreakers(group, track, { piers, time: clock, mood, street: level.street, sea, count: detail.spray }), bolt = createBolt(group);
+  group.add(glows.points, beacons.points); outside.push(glows.points, beacons.points);
 
   // ---- pillars down to the ground
   const items = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), s = new THREE.Vector3();
@@ -132,7 +141,9 @@ export function createExpressway(scene, track, tex, mood, time = 'dusk', detail 
   const pillars = scatter(group, [{ geometry: keep(new THREE.BoxGeometry(5, 1, 1.9).translate(0, 0.5, 0)), material: concrete }], items, { cell: 300, hideAt: HIDE });
 
   const tunnel = createTunnels(group, track, tubes, { noise: tex.noise, ground: GROUND, edges: barrierEdges(track) });
-  const stations = createStations(group, track, tex, mood, GROUND);
+  // A station that loses its power keeps its emergency lamps. The two in the city lie far apart: one level does for both.
+  const own = { station: { value: 0 }, yard: { value: 0 } }, pumps = (track.stations ?? []).map((s) => { const p = track.pointAt(s.at, {}); return { at: s.at, x: p.x, z: p.z }; });
+  const stations = createStations(group, track, tex, mood, { ...level, ...own }, GROUND);
   scene.add(group);
   // Nothing here moves but the ship under the bridge, the wheel and the turbines: the places of the rest are worked out once, not in
   // every pass of every frame.
@@ -143,13 +154,47 @@ export function createExpressway(scene, track, tex, mood, time = 'dusk', detail 
   const flashAt = {}, spot = {}, depthAt = (x, z) => depthIn(tunnels, track.project(x, z, undefined, spot).dist);
   const openAt = (x, z) => 1 - Math.min(1, Math.max(0, (depthAt(x, z) + 2) / 24));
 
+  let here = 0, rest = 0, lit = 0;
+  /** Lightning. It may hit the city: then a quarter there goes dark. @returns {number} brightness of the flash */
+  function strike(strength) {
+    lit = Math.max(lit, strength);
+    if (strength < 0.6) return strength; // only a flicker after a strike
+    const { special } = day, near = here > CITY.from - 1500 && here < CITY.to - 300;
+    if (!special.on || special.out.r || rest > 0 || level.city.value < 0.55 || Math.random() > (near ? STRIKE.near : STRIKE.far)) return strength;
+    return blackout(near ? here + STRIKE.ahead[0] + Math.random() * (STRIKE.ahead[1] - STRIKE.ahead[0]) : CITY.from + Math.random() * (CITY.to - CITY.from));
+  }
+  /** A strike beside the road, that many m along it. */
+  function blackout(at) {
+    const p = track.pointAt(Math.min(CITY.to - 450, Math.max(CITY.from + 450, at)), {}), side = (Math.random() < 0.5 ? 1 : -1) * (70 + 90 * Math.random()), x = p.x + p.nx * side, z = p.z + p.nz * side;
+    let best = null, d = Infinity; for (const h of city.plan.houses) { const e = Math.hypot(h.x - x, h.z - z) - h.high; if (e < d) { d = e; best = h; } }
+    day.special.strike(x, z); bolt.strike(best.x, city.plan.ground + best.high, best.z); rest = STRIKE.pause; lit = 1.5;
+    return 1.5;
+  }
+
+  /** The look has changed in place (day.js): what does not hold its values takes them again. */
+  function follow() {
+    setPower(day.special.out);
+    let left = 1, close = Infinity; for (const s of pumps) { const d = Math.abs(s.at - here); if (d < close) { close = d; left = powerAt(s.x, s.z); } }
+    own.station.value = level.station.value * (0.1 + 0.9 * left); own.yard.value = level.yard.value * (0.04 + 0.96 * left);
+    followSkyAt(mood); sea.follow(mood); mountain.follow(mood.clear, level.dark.value);
+    tubes.uStreetLight.value.set(...STREET_COLOR).multiplyScalar(STREET_POWER * level.street.value);
+    glows.amount.value = level.street.value; beacons.amount.value = 0.3 + 0.7 * level.built.value; coast.setLamp(level.street.value);
+    ground.envMapIntensity = other.envMapIntensity = mood.env;
+  }
+  follow();
+
   return {
+    follow, strike, blackout, powerAt, sprayOver: breakers.sprayOver,
+    /** A sea at every pier of the bridge now. */
+    burst: breakers.burst,
+    /** What the sea sounds like under the bridge (world.nature). */
+    sounds: breakers.sounds,
     terrain: { heightAt: track.heightAt, material: null, fillAttr: null, tallest: 30, update() {}, dispose() {} },
     groundMaterial: ground, moving, tubes,
     /** The barriers beside the road (js/world/walls.js). */
     wallMaterial: () => barrierMaterial(map, tex.noise),
-    /** Lamps that are lit, for the light in the air. */
-    lamps: lit ? lamps.map(({ x, y, z }) => ({ x, y, z, street: true })) : [],
+    /** Lamps along the road, for the light in the air. */
+    lamps: lamps.map(({ x, y, z }) => ({ x, y, z, street: true })),
     /** Cars that stand at the fuel stations, and those on the roads that cross above. */
     parked: standing,
     /** Lamps near the car: they light its smoke. */
@@ -165,27 +210,31 @@ export function createExpressway(scene, track, tex, mood, time = 'dusk', detail 
       u.set(p.lateral, u.y - track.pointAt(p.dist, flashAt).y + 0.35, p.dist);
       c.set(light.color.r, light.color.g, light.color.b).multiplyScalar(FLASH * shine);
     },
+    /** Blue light of a patrol car, where no flame shines. @param {{ s, l, y, color }|null} b works.js */
+    beacon(b) { const c = tubes.uFlashColor.value; if (b && c.x + c.z === 0) { tubes.uFlash.value.set(b.l, b.y, b.s); c.set(...b.color); } },
     /** Bursts of the fireworks in this frame: { power, delay } for the sound. */
-    bangs: rockets?.bangs ?? [],
+    bangs: rockets.bangs,
     /** How the eye gets used to the dark, against the brightness outside. */
-    eyeAt: (x, z) => 1 + (DARK_EYE[time] - 1) * (1 - openAt(x, z)),
+    eyeAt: (x, z) => 1 + (mood.eye - 1) * (1 - openAt(x, z)),
     update(dt, focus) {
       clock.value = (clock.value + dt) % 3600;
       pillars.update(focus); coast.update(focus); bridge.update(); show.update(dt); bay.update(dt, focus); city.update(focus); roadside.update(focus); ways.update(dt, focus); marks.update(dt); villages.update(focus); little.update(focus);
       standing.length = 0; for (const list of [stations.parked, ways.cars]) for (const o of list) standing.push(o); posts.update(focus);
       const { dist, lateral } = track.project(focus.x, focus.z, undefined, spot), open = openAt(focus.x, focus.z);
-      lights.update(dist); rockets?.update(dt, dist);
+      here = dist; rest = Math.max(0, rest - dt); lit = Math.max(0, lit - lit * 9 * dt - 0.02 * dt);
+      sea.update(dt, focus); breakers.update(dt, mood.waves ?? 0, dist, lit); bolt.update(dt);
+      lights.update(dist); rockets.update(dt, dist, fair(), level.dark.value);
       stations.update(focus); stations.light(lights.list, dist, lateral);
       tubes.uTubeEye.value = 1 - open;
       if (open < 1) scene.userData.tube.set(...lampColor(tunnels.find((t) => dist > t.from - 20 && dist < t.to + 20) ?? tunnels[0]), 1 - open); else scene.userData.tube.w = 0;
       const closed = depthIn(tunnels, dist) > 170;
       tunnel.setClosed(closed);
-      for (const o of outside) o.visible = !closed && (o !== mountain.mesh || shown);
+      for (const o of outside) o.visible = !closed && (o !== mountain.mesh || mood.clear > 0.02) && (o !== glows.points || level.street.value > 0);
       // The car mirrors and gathers less sky inside. What else has a sky of its own keeps it: it may lie outside.
       scene.environmentIntensity = mood.env * (0.07 + 0.93 * open * open);
       scene.userData.smoke?.userData.setShade(0.05 + 0.95 * open);
       for (let i = 0; i < pieces.length; i++) { const o = pieces[i], dx = o.x - focus.x, dz = o.z - focus.z; o.mesh.visible = dx * dx + dz * dz < HIDE * HIDE; }
     },
-    dispose() { scene.remove(group, moving); scene.environmentIntensity = mood.env; scene.userData.smoke?.userData.setShade(1); delete scene.userData.tube; tunnel.dispose(); stations.dispose(); coast.dispose(); bridge.dispose(); show.dispose(); bay.dispose(); rockets?.dispose(); city.dispose(); roadside.dispose(); ways.dispose(); marks.dispose(); villages.dispose(); little.dispose(); posts.dispose(); map.dispose(); sea.dispose(); mountain.dispose(); glows.dispose(); tubes.uTubeWay.value.dispose(); pillars.dispose(); for (const t of trash) t.dispose(); },
+    dispose() { scene.remove(group, moving); breakers.dispose(); bolt.dispose(); setPower({ x: 0, z: 0, r: 0, left: 1 }); scene.environmentIntensity = mood.env; scene.userData.smoke?.userData.setShade(1); delete scene.userData.tube; tunnel.dispose(); stations.dispose(); coast.dispose(); bridge.dispose(); show.dispose(); bay.dispose(); beacons.dispose(); rockets.dispose(); city.dispose(); roadside.dispose(); ways.dispose(); marks.dispose(); villages.dispose(); little.dispose(); posts.dispose(); map.dispose(); sea.dispose(); mountain.dispose(); glows.dispose(); tubes.uTubeWay.value.dispose(); pillars.dispose(); for (const t of trash) t.dispose(); },
   };
 }

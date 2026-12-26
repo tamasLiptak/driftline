@@ -542,17 +542,30 @@ test('fireworks: the burst is heard after its delay, not before', () => {
   assert.ok(db(rms(out, at(1.05), at(1.4))) > -40, `the burst: ${db(rms(out, at(1.05), at(1.4))).toFixed(1)} dB`);
 });
 
-test('fireworks: heard over the engine at full throttle, without breaking the ceiling', async () => {
+test('fireworks: heard with the engine at full throttle, but not louder than it', async () => {
   const samples = await realSamples();
   const run = (fire, view) => render({ samples, view, seconds: 2.6, car: makeCar({ rpm: 0.9, throttle: 1, speed: 55 }), script: (t, car, a) => { if (fire && t === 0) a.firework(0.7, 1); } }).out;
   for (const view of ['outside', 'cockpit']) {
     const quiet = run(false, view), loud = run(true, view), over = (lo, hi, from, size) => { const p = (o) => bandPower(o, SR, [[lo, hi]], at(from), size)[0]; return 10 * Math.log10(p(loud) / p(quiet)); };
-    const blow = over(35, 110, 1.0, 8192), crack = over(2500, 6000, 1.0, 2048), sparks = over(2500, 6000, 1.5, 16384), peak = loud.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-    if (process.env.SHOW) console.log(view, blow.toFixed(1), crack.toFixed(1), sparks.toFixed(1), peak.toFixed(2));
-    assert.ok(blow > 6, `${view}: the blow stands only ${blow.toFixed(1)} dB over the engine`);
-    assert.ok(crack > 4 && sparks > 1.5, `${view}: crack ${crack.toFixed(1)} dB, sparks ${sparks.toFixed(1)} dB over the engine`);
+    const blow = over(40, 200, 1.0, 8192), all = db(rms(loud, at(1.0), at(1.4))) - db(rms(quiet, at(1.0), at(1.4))), peak = loud.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    if (process.env.SHOW) console.log(view, 'blow', blow.toFixed(1), 'mid', over(300, 1500, 1.0, 8192).toFixed(1), 'high', over(2500, 6000, 1.0, 8192).toFixed(1), 'all', all.toFixed(1), peak.toFixed(2));
+    assert.ok(blow > 1.5, `${view}: the blow stands only ${blow.toFixed(1)} dB over the engine`);
+    assert.ok(all < 3, `${view}: too loud, ${all.toFixed(1)} dB more than the engine alone`);
     assert.ok(peak <= 1, `peak ${peak}`);
   }
+});
+
+test('fireworks: the recording has its shells where samples.js says, and a salvo never plays the same one twice in a row', async () => {
+  const samples = await realSamples(), { cuts, crackle } = SAMPLES.firework, x = samples.firework.getChannelData(0), rate = samples.firework.sampleRate;
+  assert.ok(crackle > 1 && crackle < cuts.length);
+  for (const [from, len] of cuts) {
+    assert.ok(from + len <= samples.firework.duration + 1e-3);
+    const part = (a, b) => rms(x, Math.round((from + a) * rate), Math.round((from + b) * rate));
+    assert.ok(part(0, 0.3) > 0.05 && part(len - 0.03, len) < 0.002, `shell at ${from}: starts at once and ends in silence`);
+  }
+  const { out, audio } = render({ samples, engine: null, seconds: 3, script: (t, c, a) => { if (t === 0) for (let i = 0; i < 5; i++) a.firework(1, 0.2 * i, i % 2 === 0); } });
+  assert.equal(nanCount(out), 0); assert.equal(audio.debug.counts.firework, 5);
+  assert.ok(peak(out) < 0.8, `five at once: peak ${peak(out)}`);
 });
 
 test('weather audio: thunder waits for its delay, then rumbles low', () => {

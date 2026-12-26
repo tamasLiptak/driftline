@@ -13,7 +13,7 @@ const NOISE = /* glsl */`
 // Additive and see-through things must not add light of their own to the haze in front of them.
 const HAZED = /* glsl */`
   float seen = 1.0 - smoothstep(fogNear, fogFar, vFogDepth);
-  if (uHazeMist.x > 0.0) seen *= 1.0 - 0.8 * mistAlong(vHaze);`;
+  seen *= clearAlong(vHaze);`;
 
 /** Collects grids of water: position, uv in metres (across, downstream) and aFlow = (white 0..1, speed m/s, edge 0..1). */
 export class WaterSheets {

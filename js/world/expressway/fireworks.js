@@ -12,10 +12,10 @@ export const SHOW = { from: 1290, to: 2420 };
 const TINTS = [[1.0, 0.24, 0.14], [0.2, 0.55, 1.0], [1.0, 0.72, 0.3], [0.25, 1.0, 0.5], [1.0, 0.35, 0.75], [0.7, 0.4, 1.0], [1.0, 0.95, 0.85]];
 
 /**
- * @param {{ sparks: number, dark: boolean }} o sparks of one burst; dark: at night, else dusk
- * @returns {{ points, fire: { at: THREE.Vector4, color: THREE.Color }, update(dt, dist), bangs: { power, delay, rise }[], dispose() }} fire: the burst that shines on the sea now (w its strength)
+ * @param {{ sparks: number }} o sparks of one burst
+ * @returns {{ points, fire: { at: THREE.Vector4, color: THREE.Color }, update(dt, dist, on, dark), bangs: { power, delay, crackle }[], dispose() }} fire: the burst that shines on the sea now (w its strength)
  */
-export function createFireworks(track, { sparks = 150, dark = false } = {}) {
+export function createFireworks(track, { sparks = 150 } = {}) {
   const n = SHELLS * sparks * ECHO, dir = new Float32Array(n * 3), own = new Float32Array(n * 3), rnd = seeded(2025);
   for (let b = 0, i = 0; b < SHELLS; b++) for (let k = 0; k < sparks; k++) {
     // Evenly over a ball, a little uneven in speed.
@@ -26,7 +26,7 @@ export function createFireworks(track, { sparks = 150, dark = false } = {}) {
   const shells = Array.from({ length: SHELLS }, () => new THREE.Vector4(0, 0, 0, -99)), tints = Array.from({ length: SHELLS }, () => new THREE.Vector4()), size = Array.from({ length: SHELLS }, () => new THREE.Vector2(60, 0)), now = { value: 0 };
   const material = new THREE.ShaderMaterial({
     name: 'fireworks', transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-    uniforms: { uNow: now, uShell: { value: shells }, uTint: { value: tints }, uSize: { value: size }, uHigh: { value: 1080 }, uGain: { value: dark ? 4.2 : 4.6 } },
+    uniforms: { uNow: now, uShell: { value: shells }, uTint: { value: tints }, uSize: { value: size }, uHigh: { value: 1080 }, uGain: { value: 4.6 } },
     vertexShader: /* glsl */`
       uniform float uNow, uHigh, uGain; uniform vec4 uShell[${SHELLS}], uTint[${SHELLS}]; uniform vec2 uSize[${SHELLS}];
       attribute vec3 aOwn; varying vec3 vC; varying float vK;
@@ -54,25 +54,26 @@ export function createFireworks(track, { sparks = 150, dark = false } = {}) {
   let next = 0, wait = 0.4, left = 0, was = -1;
 
   /** What is heard of a shell. The sound comes later than the light, but only half as late as in reality, so that both belong together. */
-  function sound(b, dist, rise) { const p = track.pointAt(dist, at), far = Math.hypot(shells[b].x - p.x, shells[b].y - p.y, shells[b].z - p.z); return { power: Math.min(1, Math.max(0.55, 330 / far)), delay: far / 686, rise }; }
+  function sound(b, dist) { const p = track.pointAt(dist, at), far = Math.hypot(shells[b].x - p.x, shells[b].y - p.y, shells[b].z - p.z); return { power: Math.min(1, Math.max(0.55, 330 / far)), delay: far / 686, crackle: size[b].y === 2 }; }
 
   function launch(dist) {
     const b = next; next = (next + 1) % SHELLS;
     const late = dist > 2080, ahead = Math.min(BRIDGE.to - 40, dist + 230 + Math.random() * 260), p = track.pointAt(ahead, at), side = Math.random() < 0.64 ? 1 : -1, l = side > 0 ? 95 + Math.random() * 230 : -(125 + Math.random() * 190), pick = Math.random();
     shells[b].set(p.x + p.nx * l, 86 + Math.random() * 78, p.z + p.nz * l, now.value + RISE);
-    const kind = pick < 0.5 ? 0 : pick < 0.62 ? 1 : pick < 0.8 ? 2 : 3, c = kind === 2 ? TINTS[2] : TINTS[Math.floor(Math.random() * TINTS.length)]; tints[b].set(...c, 1); size[b].set((kind === 2 ? 62 : 46) + Math.random() * (late ? 34 : 20), kind); heard[b] = false; bangs.push(sound(b, dist, RISE));
+    const kind = pick < 0.5 ? 0 : pick < 0.62 ? 1 : pick < 0.8 ? 2 : 3, c = kind === 2 ? TINTS[2] : TINTS[Math.floor(Math.random() * TINTS.length)]; tints[b].set(...c, 1); size[b].set((kind === 2 ? 62 : 46) + Math.random() * (late ? 34 : 20), kind); heard[b] = false;
   }
 
   return {
     points, fire, bangs,
-    update(dt, dist) {
-      now.value += dt; const inside = dist > SHOW.from && dist < SHOW.to; bangs.length = 0;
+    /** @param {boolean} on shells go up: it is dark enough and the sky lets them be seen @param {number} dark 0 at dusk, 1 at night */
+    update(dt, dist, on = true, dark = 0) {
+      material.uniforms.uGain.value = 4.6 - 0.4 * dark; now.value += dt; const inside = on && dist > SHOW.from && dist < SHOW.to; bangs.length = 0;
       // Twice as fast toward the end; salvos of two or three now and then.
       if (inside && dt > 0) { if (was < SHOW.from || was > SHOW.to) wait = 0.2; wait -= dt; if (left > 0 && wait < 0) { left--; launch(dist); wait = 0.16; } else if (wait < 0) { launch(dist); left = Math.random() < 0.4 ? 1 + Math.floor(Math.random() * 2) : 0; wait = left ? 0.16 : (dist > 2080 ? 0.45 : 0.9) + Math.random() * 0.7; } }
       was = dist; let best = -1, strong = 0, any = false;
       for (let b = 0; b < SHELLS; b++) {
         const age = now.value - shells[b].w; if (age < LIFE) any = true;
-        if (age >= 0 && !heard[b]) { heard[b] = true; bangs.push(sound(b, dist, 0)); }
+        if (age >= 0 && !heard[b]) { heard[b] = true; bangs.push(sound(b, dist)); }
         const s = age >= 0 ? Math.exp(-age * 1.7) : 0; if (s > strong) { strong = s; best = b; }
       }
       points.visible = any;

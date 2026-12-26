@@ -5,6 +5,7 @@ import { Steel } from '../port/build.js';
 import { builtMaterial, FACE, OVER } from './surfaces.js';
 import { FAR_DEPTH } from './sea.js';
 import { SEA } from './shore.js';
+import { seasAt } from './sea.js';
 import { BRIDGE, courseX } from './bridge.js';
 import { TURBINES } from './landmarks.js';
 import { seeded } from '../noise.js';
@@ -94,13 +95,13 @@ const PAINTS = [[0.5, 0.05, 0.03], [0.05, 0.2, 0.46], [0.56, 0.32, 0.03], [0.03,
  * @param {object} o map lampMap(), noise, lit: the lamps burn, mood, share 0..1 of the boats, balloons and birds (quality.js)
  * @returns {{ root, glows: object[], update(dt, focus), dispose() }}
  */
-export function createBay(group, track, land, { map, noise, lit, mood, share = 1 }) {
-  const root = new THREE.Group(), trash = [], keep = (x) => { trash.push(x); return x; }, glows = [], clock = { value: 0 }, dark = (mood.sky.moon ?? 0) > 0, fair = !(mood.rain > 0) && !(mood.wind > 0.2) && mood.fog.far > 500;
+export function createBay(group, track, land, { map, noise, lamps, mood, time = { value: 0 }, share = 1 }) {
+  const root = new THREE.Group(), trash = [], keep = (x) => { trash.push(x); return x; }, glows = [], clock = { value: 0 }, fair = () => !(mood.rain > 0) && !(mood.wind > 0.21) && mood.fog.far > 500, foamLight = new THREE.Color(), sky0 = new THREE.Color(0.1, 0.115, 0.14);
   root.name = 'bay'; group.add(root);
   const mid = track.pointAt((BRIDGE.from + BRIDGE.to) / 2, {}), g = track.pointAt(GATE.d, {}), gx = g.x + g.nx * GATE.l, gz = g.z + g.nz * GATE.l;
-  const steel = keep(builtMaterial({ map, noise, on: { value: lit ? 1 : 0 }, key: '-bay', far: FAR_DEPTH.land, uniforms: { uClock: clock, uGate: { value: new THREE.Vector3(gx, SEA, gz) } }, head: 'uniform float uClock; uniform vec3 uGate;',
+  const steel = keep(builtMaterial({ map, noise, on: lamps.built, key: '-bay', far: FAR_DEPTH.land, uniforms: { uClock: clock, uGate: { value: new THREE.Vector3(gx, SEA, gz) } }, head: 'uniform float uClock; uniform vec3 uGate;',
     // Lamps on the foot of the gate shine up its columns.
-    light: 'if (uOn > 0.0) { vec3 off = vAt - uGate; irradiance += vec3(1.0, 0.72, 0.42) * 2.6 * exp(-dot(off.xz, off.xz) / 2800.0) * (0.35 + 0.65 * exp(-off.y / 28.0)) * (0.55 + 0.45 * abs(sWorldN.z)); }',
+    light: 'if (uOn > 0.0) { vec3 off = vAt - uGate; irradiance += uOn * vec3(1.0, 0.72, 0.42) * 2.6 * exp(-dot(off.xz, off.xz) / 2800.0) * (0.35 + 0.65 * exp(-off.y / 28.0)) * (0.55 + 0.45 * abs(sWorldN.z)); }',
     more: `if (skin == 6) { // sails and balloons: gores in two colours, thin cloth that lets light through
         float gore = floor(vM.x), up = vM.y, band = step(0.42, up) * step(up, 0.56), odd = mod(gore + (up > 0.5 ? 1.0 : 0.0) * step(0.55, fract(vColor.r * 7.3)), 2.0);
         vec3 cream = vec3(0.6, 0.55, 0.45), c = up > 1.001 || vColor.r > 0.9 ? vec3(0.62, 0.61, 0.58) : mix(vColor, cream, max(odd * (1.0 - band), 0.0));
@@ -111,12 +112,12 @@ export function createBay(group, track, land, { map, noise, lit, mood, share = 1
 
   const red = add(gate, 1), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), color = new THREE.Color();
   red.setMatrixAt(0, m4.compose(v.set(gx, SEA + 0.4, gz), q.setFromEuler(e.set(0, Math.atan2(g.nx, g.nz) + 0.35, 0)), new THREE.Vector3().setScalar(GATE.scale)));
-  if (lit) for (const [a, b] of [[-24, -12], [24, 12]]) glows.push({ x: gx + a, y: SEA + 3, z: gz + b, color: [1.2, 0.7, 0.3], size: 2.4 });
+  for (const [a, b] of [[-24, -12], [24, 12]]) glows.push({ x: gx + a, y: SEA + 3, z: gz + b, color: [1.2, 0.7, 0.3], size: 2.4, lamp: true });
 
   // ---- boats and the white water behind them
   const all = boatPlan(track, land.inland), fleets = BOATS.map((b) => { const list = all.filter((o) => o.kind === b.kind); return { ...b, list: list.slice(0, Math.max(2, Math.round(list.length * share))) }; }).map((f) => ({ ...f, mesh: add(SHAPES[f.kind], f.list.length) })), count = fleets.reduce((n, f) => n + f.list.length, 0);
   const foam = keep(new THREE.ShaderMaterial({
-    ...OVER, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, uniforms: { uTime: clock, uNoise: { value: noise }, uLight: { value: new THREE.Color(mood.sunColor).multiplyScalar(mood.sunIntensity * 0.1).add(new THREE.Color(0.1, 0.115, 0.14).multiplyScalar(dark ? 0.35 : 1)) } },
+    ...OVER, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, uniforms: { uTime: clock, uNoise: { value: noise }, uLight: { value: foamLight } },
     vertexShader: `varying vec2 vP; varying float vBack; varying vec3 vAt; void main() { vP = uv; vec4 w = instanceMatrix * vec4(position, 1.0); vAt = w.xyz; vBack = 1.0; gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z = min(gl_Position.z, gl_Position.w * ${FAR_DEPTH.land}); }`,
     fragmentShader: `uniform float uTime; uniform sampler2D uNoise; uniform vec3 uLight; varying vec2 vP; varying vec3 vAt;
       void main() { // uv.y 0 at the bow, 1 at the end; two arms that open, churned water between them
@@ -130,32 +131,41 @@ export function createBay(group, track, land, { map, noise, lit, mood, share = 1
   let c = 0; for (const f of fleets) f.list.forEach((o, i) => { f.mesh.setColorAt(i, color.setRGB(...(f.kind === 'sail' ? [1, 1, 1] : [[1, 1, 1], [1, 0.86, 0.7], [0.75, 0.9, 1]][Math.floor(o.tone * 3)]))); c++; });
 
   // ---- balloons, only in fair weather
-  const rnd = seeded(31), many = fair ? Math.max(3, Math.round(8 * share)) : 0, sky = Array.from({ length: many }, (_, i) => { const p = track.pointAt(1500 + ((i * 0.618) % 1) * 1250, {}), l = (i % 3 ? 1 : -1) * (120 + rnd() * 300); return { x: p.x + p.nx * l, z: p.z + p.nz * l, y: 52 + rnd() * 78, w: rnd() * 6.28, r: 24 + rnd() * 40 }; }), balls = many ? add(balloon, many) : null;
+  const rise = (x, a, b) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  let away = fair() ? 0 : 1, birdsOut = 0; // 0 in fair weather, 1 when they have flown off
+  const rnd = seeded(31), many = Math.max(3, Math.round(8 * share)), sky = Array.from({ length: many }, (_, i) => { const p = track.pointAt(1500 + ((i * 0.618) % 1) * 1250, {}), l = (i % 3 ? 1 : -1) * (120 + rnd() * 300); return { x: p.x + p.nx * l, z: p.z + p.nz * l, y: 52 + rnd() * 78, w: rnd() * 6.28, r: 24 + rnd() * 40 }; }), balls = many ? add(balloon, many) : null;
   sky.forEach((o, i) => balls.setColorAt(i, color.setRGB(...PAINTS[i % PAINTS.length])));
 
   // ---- gulls, by daylight: two flocks that fly with the road beside the railing
-  const birds = dark || mood.wind > 0.5 ? 0 : Math.round(26 * share), flock = Array.from({ length: birds }, () => ({ s: rnd() * 1300, l: rnd() < 0.6 ? 14.5 + rnd() * 11 : -(46 + rnd() * 12), y: 1.5 + rnd() * 8, v: 11 + rnd() * 5, p: rnd() * 6.28 })), gulls = birds ? add(gull, birds, -2) : null;
+  const birds = Math.round(26 * share), flock = Array.from({ length: birds }, () => ({ s: rnd() * 1300, l: rnd() < 0.6 ? 14.5 + rnd() * 11 : -(46 + rnd() * 12), y: 1.5 + rnd() * 8, v: 11 + rnd() * 5, p: rnd() * 6.28 })), gulls = birds ? add(gull, birds, -2) : null;
 
-  const at = {}, size = new THREE.Vector3();
+  const at = {}, size = new THREE.Vector3(), sea = {};
   function pose() {
-    const t = clock.value; let w = 0;
+    const t = clock.value, heavy = mood.waves ?? 0; let w = 0;
+    foamLight.copy(mood.sunColor).multiplyScalar(mood.sunIntensity * 0.1); foamLight.r += sky0.r * (1 - 0.65 * lamps.dark.value); foamLight.g += sky0.g * (1 - 0.65 * lamps.dark.value); foamLight.b += sky0.b * (1 - 0.65 * lamps.dark.value);
+    // The balloons rise and drift off before the rain, and come back when it is fair again; the gulls fly off one after another.
+    birdsOut = Math.max(rise(lamps.dark.value, 0.3, 0.4), rise(mood.wind ?? 0, 0.52, 0.7));
+    if (balls) balls.visible = away < 1; if (gulls) gulls.visible = birdsOut < 1;
     for (const f of fleets) {
       f.list.forEach((o, i) => {
-        const p = boatAt(o, t, at), bob = Math.sin(t * 0.9 + o.phase * 3) * 0.16; q.setFromEuler(e.set(Math.sin(t * 1.1 + o.phase) * 0.025 - (f.kind === 'motor' ? 0.075 : 0), p.yaw, Math.sin(t * 0.8 + o.phase * 2) * 0.05 + (f.kind === 'sail' ? 0.13 : 0), 'YXZ'));
+        const p = boatAt(o, t, at); let bob = Math.sin(t * 0.9 + o.phase * 3) * 0.16, pitch = 0, roll = 0;
+        // In a storm they ride over the seas, bow up and bow down.
+        if (heavy > 0) { const s = Math.sin(p.yaw), k = Math.cos(p.yaw); seasAt(p.x, p.z, time.value, land.inland(p.x, p.z), sea); bob += sea.y * heavy; pitch = -0.7 * heavy * (sea.sx * s + sea.sz * k); roll = 0.7 * heavy * (sea.sx * k - sea.sz * s); }
+        q.setFromEuler(e.set(Math.sin(t * 1.1 + o.phase) * 0.025 - (f.kind === 'motor' ? 0.075 : 0) + pitch, p.yaw, Math.sin(t * 0.8 + o.phase * 2) * 0.05 + (f.kind === 'sail' ? 0.13 : 0) + roll, 'YXZ'));
         f.mesh.setMatrixAt(i, m4.compose(v.set(p.x, SEA + bob, p.z), q, size.setScalar(o.scale)));
-        const half = f.half * o.scale, long = f.kind === 'motor' ? 130 : half * 4.4, wide = f.kind === 'motor' ? 30 : half * 1.5; v.set(p.x + Math.sin(p.yaw) * half * 0.9, SEA + 0.12, p.z + Math.cos(p.yaw) * half * 0.9); wakes.setMatrixAt(w++, m4.compose(v, q.setFromEuler(e.set(0, p.yaw, 0, 'YXZ')), size.set(wide, 1, long)));
+        const half = f.half * o.scale, long = f.kind === 'motor' ? 130 : half * 4.4, wide = f.kind === 'motor' ? 30 : half * 1.5; v.set(p.x + Math.sin(p.yaw) * half * 0.9, SEA + 0.12, p.z + Math.cos(p.yaw) * half * 0.9); wakes.setMatrixAt(w++, m4.compose(v, q.setFromEuler(e.set(0, p.yaw, 0, 'YXZ')), size.set(wide, 1, long * (1 - 0.999 * Math.min(1, heavy * 3)))));
       });
       f.mesh.instanceMatrix.needsUpdate = true;
     }
     wakes.instanceMatrix.needsUpdate = true;
-    if (balls) { sky.forEach((o, i) => { const a = o.w + t * 0.012; balls.setMatrixAt(i, m4.compose(v.set(o.x + Math.cos(a) * o.r, o.y + Math.sin(t * 0.11 + o.w) * 4, o.z + Math.sin(a) * o.r), q.setFromEuler(e.set(0, o.w + t * 0.02, Math.sin(t * 0.3 + o.w) * 0.02)), one)); }); balls.instanceMatrix.needsUpdate = true; }
-    if (gulls) { flock.forEach((o, i) => { const p = track.pointAt(BRIDGE.from - 60 + (o.s + o.v * t) % 1300, at), side = o.l + Math.sin(t * 0.35 + o.p) * 2.4, glide = Math.max(0, Math.sin(t * 0.5 + o.p * 2)), flap = 0.35 * glide + (1 - glide) * Math.sin(t * 9 + o.p); v.set(p.x + p.nx * side, p.y + o.y + Math.sin(t * 0.6 + o.p) * 1.2, p.z + p.nz * side); q.setFromEuler(e.set(0, Math.atan2(p.tx, p.tz), Math.sin(t * 0.35 + o.p) * 0.3, 'YXZ')); gulls.setMatrixAt(i, m4.compose(v, q, size.set(1.25, 1.25 * flap, 1.25))); }); gulls.instanceMatrix.needsUpdate = true; }
+    if (balls) { sky.forEach((o, i) => { const a = o.w + t * 0.012; balls.setMatrixAt(i, m4.compose(v.set(o.x + Math.cos(a) * o.r, o.y + Math.sin(t * 0.11 + o.w) * 4 + away * away * 420, o.z + Math.sin(a) * o.r), q.setFromEuler(e.set(0, o.w + t * 0.02, Math.sin(t * 0.3 + o.w) * 0.02)), one)); }); balls.instanceMatrix.needsUpdate = true; }
+    if (gulls) { flock.forEach((o, i) => { const p = track.pointAt(BRIDGE.from - 60 + (o.s + o.v * t) % 1300, at), side = o.l + Math.sin(t * 0.35 + o.p) * 2.4, glide = Math.max(0, Math.sin(t * 0.5 + o.p * 2)), flap = 0.35 * glide + (1 - glide) * Math.sin(t * 9 + o.p); v.set(p.x + p.nx * side, p.y + o.y + Math.sin(t * 0.6 + o.p) * 1.2, p.z + p.nz * side); q.setFromEuler(e.set(0, Math.atan2(p.tx, p.tz), Math.sin(t * 0.35 + o.p) * 0.3, 'YXZ')); const big = 1.25 * (1 - rise(birdsOut * 1.4 - 0.4 * ((i * 0.618) % 1), 0.5, 1)); gulls.setMatrixAt(i, m4.compose(v, q, size.set(big, big * flap, big))); }); gulls.instanceMatrix.needsUpdate = true; }
   }
   pose();
   return {
     root, glows,
     /** Nothing moves while the bay is far away. */
-    update(dt, focus) { clock.value = (clock.value + dt) % 7200; if (Math.hypot(focus.x - mid.x, focus.z - mid.z) < SEEN && root.visible) pose(); },
+    update(dt, focus) { clock.value = (clock.value + dt) % 7200; away = Math.min(1, Math.max(0, away + (fair() ? -dt : dt) / 45)); if (Math.hypot(focus.x - mid.x, focus.z - mid.z) < SEEN && root.visible) pose(); },
     dispose() { root.removeFromParent(); for (const o of trash) o.dispose(); },
   };
 }

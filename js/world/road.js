@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { skyLight, skyRadiance } from './matte.js';
 import { PHOTOS } from './photos.js';
 import { LANE } from '../track/trackDefs.js';
+import { waterGLSL, SPRAY_FILM } from '../track/water.js';
 
 const SHOULDER = 5;        // m beyond the paved edge
 const CURB_LIFT = 0.035;   // curb crown above the ground
@@ -12,6 +13,26 @@ const CURB_LIFT = 0.035;   // curb crown above the ground
  * 0 keeps the dry look exactly; the permanent wet bend of a track has its own wetness per vertex.
  */
 export const roadWet = { value: 0 };
+/** Share of the road that has got the film, 0..1; under 1 it lies in patches (js/track/water.js). Read by dryingRoad() materials. */
+export const roadCover = { value: 1 };
+/** How wet the spray of the sea keeps its part of the road, 0..1 (js/track/water.js SPRAYED). */
+export const roadSpray = { value: 0 };
+/** An asphaltMaterial() on a track whose road gets wet and dries while one drives. */
+export function dryingRoad(m, lanes = 4) {
+  const plain = m.onBeforeCompile, key = m.customProgramCacheKey, film = 'film = clamp(uWet *';
+  m.onBeforeCompile = (s, r) => {
+    plain(s, r); s.uniforms.uCover = roadCover; s.uniforms.uSpray = roadSpray;
+    if (!s.fragmentShader.includes(film)) throw new Error('road.js: the wet film of the road is gone');
+    // Asphalt in patches is dark and hardly shines: the shine of a film would hide the patches under the mirrored sky.
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + waterGLSL(lanes)).replace(film, `float sprayed = uSpray > 0.0 && uWet * uCover < ${SPRAY_FILM.toFixed(2)} ? sprayAt(vWPos.xz) : 0.0, coverHere = max(uCover, sprayed), filmHere = sprayed > 0.0 ? max(uWet, ${SPRAY_FILM.toFixed(2)}) : uWet;
+        float wetHere = roadWater(vWPos.xz, vRoad.x, nB.r, coverHere);
+        float patchy = smoothstep(1.0, 0.7, coverHere);
+        diffuseColor.rgb *= 1.0 - 0.5 * patchy * wetHere * smoothstep(0.0, 0.3, filmHere);
+        film = clamp(filmHere * (1.0 - 0.8 * patchy) * wetHere *`);
+  };
+  m.customProgramCacheKey = function () { return key.call(this) + '|drying'; };
+  return m;
+}
 /**
  * 1 while screen-space reflections run (High tier on a wet road): the asphalt then writes how much it
  * mirrors into the alpha of the scene picture (1 + amount), which js/fx/ssr.js reads as its mask.

@@ -1,4 +1,5 @@
 // Surfaces of the expressway with photographed concrete, steel and sheet metal (js/world/port/surfaces.js), lit by the lamp map.
+import { power, POWER_GLSL } from './power.js';
 import * as THREE from 'three';
 import { matteMaterial } from '../matte.js';
 import { roadWet } from '../road.js';
@@ -53,19 +54,20 @@ export const OVER = { transparent: true, depthWrite: false, blending: THREE.Cust
  */
 export function builtMaterial({ map, noise, on, key = '', head = '', light = '', more = '', uniforms = {}, far = 0, side = THREE.FrontSide }) {
   const m = matteMaterial({ vertexColors: true, side }, (s) => {
-    Object.assign(s.uniforms, photos(), { uNoise: { value: noise }, uOn: on }, uniforms);
+    Object.assign(s.uniforms, photos(), { uNoise: { value: noise }, uAllOn: on, uOut: power }, uniforms);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSkin; varying float vSkin; varying vec3 vAt; varying vec2 vM;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>\nvSkin = aSkin; vM = uv;\n${WORLD}`);
     if (far) s.vertexShader = s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>\ngl_Position.z = min(gl_Position.z, gl_Position.w * ${far});`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uNoise; uniform float uOn, uWet; varying float vSkin; varying vec3 vAt; varying vec2 vM;\n${SURFACE_GLSL}\n${head}`)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform sampler2D uNoise; uniform float uAllOn, uWet; float uOn; varying float vSkin; varying vec3 vAt; varying vec2 vM;\n${POWER_GLSL}\n${SURFACE_GLSL}\n${head}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
+        uOn = uAllOn * powerAt(vAt.xz);
         int skin = int(vSkin + 0.5); vec3 shine = vec3(0.0); vec2 sM = vM, sTilt = vec2(0.0);
         vec3 bA = abs(facing(vAt)); vec2 wide = bA.y > 0.7 ? vAt.xz : vec2(bA.z > bA.x ? vAt.x : vAt.z, vAt.y);
         // Read before any branch: inside one a texture has no defined mip level.
         vec4 cloud = texture2D(uNoise, wide * 0.045), streak = texture2D(uNoise, wide * vec2(0.42, 0.021) + 0.31);
         vec4 old = surf(2, wide * 0.8), sheet = surf(1, vM), slab = surf(4, wide), grit = surf(4, wide.yx * 3.7 + 0.3);
         vec2 oldT = surfRelief(2, wide * 0.8), sheetT = surfRelief(1, vM), slabT = surfRelief(4, wide);
-        if (skin == 2) { shine = diffuseColor.rgb * uOn; diffuseColor.rgb = min(diffuseColor.rgb, vec3(0.45)); }
+        if (skin == 2) { shine = diffuseColor.rgb * uOn; diffuseColor.rgb = min(diffuseColor.rgb, vec3(0.45)) * (vM.y < -900.0 ? 0.08 : 1.0); } // uv.y -999: a window, dark by day
         else if (skin == 4) {
           float fine = slab.g * mix(1.0, grit.g, 0.5); diffuseColor.rgb *= pow(max(fine, 0.0), 1.5) * (0.75 + 0.5 * cloud.r) * (1.0 - 0.4 * smoothstep(0.5, 0.8, streak.g) * (1.0 - bA.y)); sM = wide; sTilt = slabT * 0.8;
           diffuseColor.rgb *= 1.0 - 0.3 * uWet;

@@ -52,8 +52,8 @@ function mill() {
 }
 
 /** @returns {{ root, glows: object[], update(dt), dispose() }} */
-export function createLandmarks(group, track, land, { map, noise, lit, ground }) {
-  const root = new THREE.Group(), trash = [], keep = (x) => { trash.push(x); return x; }, glows = [], on = { value: lit ? 1 : 0 }, clock = { value: 0 };
+export function createLandmarks(group, track, land, { map, noise, on, ground }) {
+  const root = new THREE.Group(), trash = [], keep = (x) => { trash.push(x); return x; }, glows = [], clock = { value: 0 };
   root.name = 'landmarks'; group.add(root);
   const steel = keep(builtMaterial({ map, noise, on, key: '-tower', far: FAR_DEPTH.land, light: 'float hi = vAt.y; irradiance += uOn * mix(vec3(1.0, 0.62, 0.26), vec3(0.16, 0.8, 0.85), smoothstep(40.0, 150.0, hi)) * (1.1 + 5.0 * exp(-hi / 34.0) + 3.4 * exp(-pow((hi - 104.0) / 22.0, 2.0)) + 3.0 * exp(-pow((hi - 196.0) / 20.0, 2.0)));' }));
   // Spokes of light: waves of colour run outward.

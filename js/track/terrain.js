@@ -9,7 +9,9 @@ const FLAT_TO = 40;     // free terrain from here on
 const END_REACH = 40;   // samples (m) at each end of an open line that see the ground beyond the end
 
 const LONG = 6000;       // samples from which on a circuit is baked in blocks, each from the road near it
-const BLOCK = 24;       // grid points per side of such a block
+const BLOCK = 8;        // grid points per side of such a block
+const REGION = 8;       // blocks per side of a region: its blocks look only at the road that matters for the region
+const AWAY = 110;       // m from the road from which on nobody drives: there only the corners of a block are worked out
 
 const smoothstep = (a, b, v) => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
@@ -63,31 +65,40 @@ export function bakeTerrain(line, bounds, flats, flatHeight, tilt = null) {
   // nearest does not count. The shorter tracks keep the full sum: their records and ghosts belong to exactly that ground.
   const long = !tilt && line.n > LONG;
   if (long) {
-    const d = new Float64Array(m), some = new Int32Array(m), half = BLOCK * CELL * Math.SQRT1_2;
-    for (let bj = 0; bj < nz; bj += BLOCK) for (let bi = 0; bi < nx; bi += BLOCK) {
-      const mx = x0 + (bi + BLOCK / 2) * CELL, mz = z0 + (bj + BLOCK / 2) * CELL;
-      let min = Infinity, count = 0;
-      for (let k = 0; k < m; k++) {
-        d[k] = Math.sqrt((sx[k] - mx) ** 2 + (sz[k] - mz) ** 2);
-        if (d[k] < min) min = d[k];
+    const d = new Float64Array(m), wide = new Int32Array(m), some = new Int32Array(m), SIDE = BLOCK * REGION;
+    // Those of the first `count` samples in `from` that matter within `half` m of a place go to `to`; returns how many, `min` is the nearest.
+    let min = 0;
+    const pickNear = (from, count, to, bi, bj, side) => {
+      const mx = x0 + (bi + side / 2) * CELL, mz = z0 + (bj + side / 2) * CELL, half = side * CELL * Math.SQRT1_2;
+      let c = 0; min = Infinity;
+      for (let q = 0; q < count; q++) { const k = from[q]; d[q] = Math.sqrt((sx[k] - mx) ** 2 + (sz[k] - mz) ** 2); if (d[q] < min) min = d[q]; }
+      const reach = 3 * min + 4 * half + 40;
+      for (let q = 0; q < count; q++) if (d[q] <= reach) to[c++] = from[q];
+      return c;
+    };
+    const height = (i, j, count, skip) => {
+      const x = x0 + i * CELL, z = z0 + j * CELL;
+      let sum = 0, wsum = 0;
+      for (let q = 0; q < count; q += skip) {
+        const k = some[q], dx = x - sx[k], dz = z - sz[k];
+        const near = 1 / (dx * dx + dz * dz + CORE2), w = near * near * near;
+        const lat = dx * lx[k] + dz * lz[k];
+        sum += w * (sy[k] + sb[k] * Math.max(-BANK_REACH, Math.min(BANK_REACH, lat)));
+        wsum += w;
       }
-      const reach = 3 * min + 2 * half + 60;
-      for (let k = 0; k < m; k++) if (d[k] <= reach) some[count++] = k;
-      for (let j = bj; j < Math.min(nz, bj + BLOCK); j++) for (let i = bi; i < Math.min(nx, bi + BLOCK); i++) {
-        const x = x0 + i * CELL, z = z0 + j * CELL;
-        // Beyond the walls nobody drives: there every fourth sample is enough.
-        const skip = min > 150 ? 4 : 1;
-        let sum = 0, wsum = 0;
-        for (let q = 0; q < count; q += skip) {
-          const k = some[q], dx = x - sx[k], dz = z - sz[k];
-          const near = 1 / (dx * dx + dz * dz + CORE2), w = near * near * near;
-          const lat = dx * lx[k] + dz * lz[k];
-          sum += w * (sy[k] + sb[k] * Math.max(-BANK_REACH, Math.min(BANK_REACH, lat)));
-          wsum += w;
-        }
-        let flat = Infinity;
-        for (const r of flats) flat = Math.min(flat, rectDist(r, x, z));
-        grid[j * nx + i] = flatHeight + (sum / wsum - flatHeight) * smoothstep(FLAT_FROM, FLAT_TO, flat);
+      let flat = Infinity;
+      for (const r of flats) flat = Math.min(flat, rectDist(r, x, z));
+      return flatHeight + (sum / wsum - flatHeight) * smoothstep(FLAT_FROM, FLAT_TO, flat);
+    };
+    const every = Int32Array.from({ length: m }, (_, k) => k);
+    for (let rj = 0; rj < nz; rj += SIDE) for (let ri = 0; ri < nx; ri += SIDE) {
+      const inRegion = pickNear(every, m, wide, ri, rj, SIDE);
+      for (let bj = rj; bj < Math.min(nz, rj + SIDE); bj += BLOCK) for (let bi = ri; bi < Math.min(nx, ri + SIDE); bi += BLOCK) {
+        const count = pickNear(wide, inRegion, some, bi, bj, BLOCK), J = Math.min(nz, bj + BLOCK), I = Math.min(nx, bi + BLOCK);
+        if (min > AWAY) {
+          const a = height(bi, bj, count, 4), b = height(bi + BLOCK, bj, count, 4), c = height(bi, bj + BLOCK, count, 4), e = height(bi + BLOCK, bj + BLOCK, count, 4);
+          for (let j = bj; j < J; j++) for (let i = bi; i < I; i++) { const u = (i - bi) / BLOCK, v = (j - bj) / BLOCK; grid[j * nx + i] = (a + (b - a) * u) * (1 - v) + (c + (e - c) * u) * v; }
+        } else for (let j = bj; j < J; j++) for (let i = bi; i < I; i++) grid[j * nx + i] = height(i, j, count, 1);
       }
     }
   } else for (let j = 0; j < nz; j++) {

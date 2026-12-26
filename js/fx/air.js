@@ -143,7 +143,7 @@ const AIR_FRAG = /* glsl */`
   ${METRES}
   ${HAZE_GLSL}
   ${SUN_SHADOW_GLSL}
-  float mistAt(float y) { return uHazeMist.x * exp(-max((y - uHazeMist.y) * uHazeMist.z, -1.0)); }
+  float mistAt(vec3 p) { return uHazeMist.x * exp(-max((p.y - uHazeMist.y) * uHazeMist.z, -1.0)) + 0.6 * bankAt(p); }
   float bayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }
   // The part of a + b * t > 0.
   void cut(float a, float b, inout vec2 t) {
@@ -168,7 +168,7 @@ const AIR_FRAG = /* glsl */`
       for (int i = 0; i < uSteps; i++) {
         float k = float(i + 1) / float(uSteps), to = far * k * sqrt(k), t = mix(from, to, shift);
         vec3 p = uEye + dir * t;
-        float mist = mistAt(p.y), thick = mist + uAir;
+        float mist = mistAt(p), thick = mist + uAir;
         light += exp(-depth - thick * (t - from)) * (to - from) * (lit * (thick * sunShadowAt(p)) - glow * mist);
         depth += thick * (to - from);
         from = to;
@@ -196,7 +196,7 @@ const AIR_FRAG = /* glsl */`
             float deep = uBeamShadow.y * (q.z - uBeamShadow.x) / (q.z * (uBeamShadow.y - uBeamShadow.x));
             free = step(deep - 0.0005, unpackRGBAToDepth(texture2D(tBeamShadow, uv)));
           }
-          float thick = mistAt(uEye.y + dir.y * at) + uAir;
+          float thick = mistAt(uEye + dir * at) + uAir;
           sum += texture2D(tBeam, uv).r * free * thick * exp(-thick * at) * (1.0 - smoothstep(${(BEAM.reach * 0.6).toFixed(1)}, ${BEAM.reach.toFixed(1)}, q.z));
         }
         light += uBeamLight * (sum * (a1 - a0) / (miss * float(uBeamSteps)));
@@ -215,10 +215,10 @@ const AIR_FRAG = /* glsl */`
       cut(lamp.y, -dir.y, below);
       float all = atan((far - near) * d) + atan(near * d);
       float down = below.y > below.x ? atan((below.y - near) * d) - atan((below.x - near) * d) : 0.0;
-      light += uLampLight[i].rgb * (mix(all, down, uLampLight[i].w) * d * edge * edge * (mistAt(uEye.y + lamp.y) + uAir));
+      light += uLampLight[i].rgb * (mix(all, down, uLampLight[i].w) * d * edge * edge * (mistAt(uEye + lamp.xyz) + uAir));
     }
 
-    light += uFlash * (1.0 - exp(-(mistAt(uEye.y + 0.5 * far * dir.y) + uAir) * far));
+    light += uFlash * (1.0 - exp(-(mistAt(uEye + 0.5 * far * dir) + uAir) * far));
     gl_FragColor = vec4(light, z);
   }
 `;
@@ -316,6 +316,7 @@ export class AirPass extends Pass {
     this.overQuad = new FullScreenQuad(this.overMaterial);
     this.lamps = { list: [], chosen: new Int32Array(LAMPS + 1), score: new Float64Array(LAMPS + 1), weight: new Float64Array(LAMPS + 1) };
     this.sunLight = new THREE.Color(0, 0, 0);
+    this.lampLevel = 1; // brightness of all lamps
     this.thick = 0;     // density where it is thickest, 1/m
     this.spotLight = null;
   }
@@ -336,16 +337,25 @@ export class AirPass extends Pass {
    * @param {object | null} [world.sunShadow] its still shadow; without it the sun does not show in the air
    * @param {{ x, y, z, street?: boolean, power?: number, color?: number[] }[]} [world.lamps] places of the street lamps and lanterns that are lit
    */
-  setWorld({ look, sunShadow = null, lamps = [] }) {
-    this.thick = look.air + look.haze.mist;
+  setWorld(world) {
+    this.follow(world);
+    this.lamps.list = (world.lamps ?? []).map(({ x, y, z, street = false, power = 1, color = null }) => {
+      const kind = street ? STREET : LANTERN;
+      return { x, y, z, kind, color: color ? new THREE.Color(...color) : kind.color, light: kind.light * power, full: kind.light * power };
+    });
+  }
+
+  /** The day goes by (world.day): sun, air and the brightness of the lamps have changed. */
+  follow({ look, sunShadow = null, day = null, powerAt = null }) {
+    const out = !!day?.special?.out.r;
+    if (out || this.wasOut) for (const l of this.lamps.list) l.light = l.full * (out ? powerAt(l.x, l.z) : 1);
+    this.wasOut = out;
+    this.lampLevel = day ? day.lamps.street.value : 1;
+    this.thick = look.air + look.haze.mist + 0.3 * (look.haze.bank?.density ?? 0);
     this.material.uniforms.uAir.value = look.air;
     const sun = this.sunLight.set(look.sunColor);
     sun.lerp(_color.setScalar(0.2126 * sun.r + 0.7152 * sun.g + 0.0722 * sun.b), PALE).multiplyScalar(sunShadow ? look.sunIntensity : 0);
     if (Math.max(sun.r, sun.g, sun.b) * this.thick < FAINT_SUN) sun.setScalar(0);
-    this.lamps.list = lamps.map(({ x, y, z, street = false, power = 1, color = null }) => {
-      const kind = street ? STREET : LANTERN;
-      return { x, y, z, kind, color: color ? new THREE.Color(...color) : kind.color, light: kind.light * power };
-    });
   }
 
   /**
@@ -374,9 +384,9 @@ export class AirPass extends Pass {
       u.uBeamEye.value.copy(_eye).sub(beam.position).applyMatrix3(u.uBeamAxes.value);
       u.uBeamLight.value.set(beam.color.r, beam.color.g, beam.color.b).multiplyScalar(BEAMS / (4 * Math.PI) * beam.power);
     }
-    const { lamps } = this, n = pickLamps(lamps, _eye, camera.getWorldDirection(_ahead));
+    const { lamps } = this, n = this.lampLevel > 0 ? pickLamps(lamps, _eye, camera.getWorldDirection(_ahead)) : 0;
     for (let i = 0; i < n; i++) {
-      const l = lamps.list[lamps.chosen[i]], c = _color.copy(l.color).multiplyScalar(l.light * lamps.weight[i]);
+      const l = lamps.list[lamps.chosen[i]], c = _color.copy(l.color).multiplyScalar(l.light * lamps.weight[i] * this.lampLevel);
       u.uLampAt.value[i].set(l.x - _eye.x, l.y - _eye.y, l.z - _eye.z, l.kind.reach);
       u.uLampLight.value[i].set(c.r, c.g, c.b, l.kind.down);
       u.uLampCore.value[i] = l.kind.core;

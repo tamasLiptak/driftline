@@ -14,9 +14,10 @@ const LIFT = 0.012;
  * @param {{puddles: Array<{x: number, z: number, r: number}>, heightAt(x: number, z: number): number}} track
  * @param {{lean?: boolean}} [o] lean: lie along with a road that leans, else one side sinks below it; and thin out toward the edge,
  *   with the ground showing through (the port)
- * @returns {{setVisible(on: boolean): void, dispose(): void, mesh: THREE.InstancedMesh}}
+ * @returns {{setVisible(on: boolean): void, setFull(k: number): void, dispose(): void, mesh: THREE.InstancedMesh}}
  */
 export function createPuddles(scene, track, { lean = false } = {}) {
+  const full = { value: 1 };
   const list = track.puddles ?? [];
   const geometry = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
   const material = new THREE.MeshStandardMaterial({
@@ -26,19 +27,20 @@ export function createPuddles(scene, track, { lean = false } = {}) {
     ...(lean ? { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, defines: { STANDARD: '', THIN: '' } } : {}),
   });
   material.onBeforeCompile = (s) => {
-    s.uniforms.uWetMarks = wetMarks; s.uniforms.uSkyRad = skyRadiance;
+    s.uniforms.uWetMarks = wetMarks; s.uniforms.uSkyRad = skyRadiance; s.uniforms.uFull = full;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vDisc;\nvarying float vSeed;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDisc = position.xz;\nvSeed = float(gl_InstanceID) * 7.31;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform float uWetMarks; uniform vec3 uSkyRad;
+        uniform float uWetMarks, uFull; uniform vec3 uSkyRad;
         varying vec2 vDisc;
         varying float vSeed;`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         // Uneven outline: the radius wobbles with three waves around the disc.
         float a = atan(vDisc.y, vDisc.x);
         float edge = 0.78 + 0.08 * sin(a * 3.0 + vSeed) + 0.06 * sin(a * 5.0 + vSeed * 1.7) + 0.04 * sin(a * 9.0 + vSeed * 0.6);
+        edge *= sqrt(uFull);
         float rr = length(vDisc);
         if (rr > edge) discard;
         #ifdef THIN
@@ -77,6 +79,8 @@ export function createPuddles(scene, track, { lean = false } = {}) {
   return {
     mesh,
     setVisible(on) { mesh.visible = !!on; },
+    /** How full they are, 0..1: they grow from their middle. */
+    setFull(k) { full.value = k; mesh.visible = k > 0.01; },
     dispose() {
       scene.remove(mesh);
       geometry.dispose();

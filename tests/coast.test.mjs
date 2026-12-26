@@ -56,7 +56,7 @@ test('the shore map tells land from sea', () => {
 });
 
 test('the bridge: nothing hangs into either carriageway, towers and lamps are there, all is freed', () => {
-  const group = new THREE.Group(), mood = conditionsMood('night', 'clear'), b = createBridge(group, track, mood, { value: 0 }), v = new THREE.Vector3(), at = {}, tall = Math.max(...Object.values(KINDS).map((k) => k.height));
+  const group = new THREE.Group(), b = createBridge(group, track, { value: 1 }, { value: 0 }), v = new THREE.Vector3(), at = {}, tall = Math.max(...Object.values(KINDS).map((k) => k.height));
   let top = 0;
   for (const m of b.root.children) if (m.isMesh) {
     const P = m.geometry.attributes.position;

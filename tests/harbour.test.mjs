@@ -120,3 +120,9 @@ test('in the game: heard while driving, silent after stopEngine, a pause and on 
   go(0); assert.equal(audio.debug.env, 'open'); assert.ok(audio.debug.graph.rain.gain.value > 0.9);
   go(1); audio.stopEngine(); ac.advance(1); assert.equal(audio.debug.env, 'open'); assert.ok(audio.debug.graph.rain.gain.value > 0.9);
 });
+
+test('a sea at the bridge: the blow at once, its water on the road later than at the wall, and quiet after that', () => {
+  const level = (falls) => { const what = { places: [], shots: [] }, { out, debug } = bare(what, 7.5, { script: (t, w) => { w.shots.length = 0; if (t === 0) w.shots.push({ kind: 'breaker', x: 12, y: 1, z: 0, power: 1, falls }); } }); assert.equal(nanCount(out), 0); assert.deepEqual(debug.shots, []); return (a, b) => rms(out, at(a), at(b)); };
+  const wall = level(undefined), bridge = level(2.7);
+  assert.ok(db(bridge(0.05, 0.4)) > -30); assert.ok(bridge(3.1, 3.9) > 1.5 * wall(3.1, 3.9)); assert.ok(db(bridge(6.9, 7.4)) < -70);
+});
