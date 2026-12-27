@@ -46,13 +46,13 @@ One baked sun shadow covers the whole mountain on every tier.
 Two circuits, Redline Circuit and Proving Ground, are archived: `ARCHIVED_TRACKS` in `js/track/trackDefs.js`. The game does not load them; the
 tests and the `dev/` pages still do. Move one back into `TRACK_DEFS` to bring it back.
 
-On Akagane Expressway the chosen time and weather are where a run begins, also after a restart: from there the day goes by, 24 minutes from morning to morning (track screen, Clock: Runs on or Stands still; rooms stand still). Two to three times a lap something is on the road: roadworks, a broken-down car, an accident, each time at another of several hundred places; boards beside the road tell of it. Cones and boards fly off and cost nothing, the lorries stand like walls; now and then the weather does something special: a bank of fog lies over bay and bridge in the morning, the sea breaks at the piers of the bridge in a storm and throws spray over the road, lightning takes the power from a quarter of the city (`DRIFTLINE.special('fog')`, `'waves'`, `'blackout'` shows it now); none of it in rooms (`DRIFTLINE.works.make(DRIFTLINE.works.spots[40], { kind: 'accident', side: 1 })` builds one). The weather goes on
+On Akagane Expressway the chosen time and weather are where a run begins, also after a restart: from there the day goes by, 24 minutes from morning to morning (track screen, Clock: Runs on or Stands still; in a room it always runs on). Two to three times a lap something is on the road: roadworks, a broken-down car, an accident, each time at another of several hundred places; boards beside the road tell of it. Cones and boards fly off and cost nothing, the lorries stand like walls; now and then the weather does something special: a bank of fog lies over bay and bridge in the morning, the sea breaks at the piers of the bridge in a storm and throws spray over the road, lightning takes the power from a quarter of the city (`DRIFTLINE.special('fog')`, `'waves'`, `'blackout'` shows it now); none of it in rooms (`DRIFTLINE.works.make(DRIFTLINE.works.spots[40], { kind: 'accident', side: 1 })` builds one). The weather goes on
 with it: always to a neighbouring state, fair by day, storms rather at night. The road gets wet and dries in patches (dark = less grip), tunnels stay dry.
 The Mood column is each track's default. On the track screen, Time (morning, noon, afternoon, dusk, night) and
 Weather (clear, cloudy, drizzle, heavy rain, storm) can be picked per track and are saved. Drizzle makes the road
 damp (and can bring a rainbow by day), heavy rain and storm make it wet with puddles: less grip, so records and ghosts are kept per road state.
 Storms bring lightning and thunder. On High and Ultra, wet roads get real reflections; Medium and Low fake the shine.
-An online room uses the time and weather its creator picked.
+An online room begins with the time and weather its creator picked; on Akagane Expressway the day goes on from there, the same for everyone. So are its traffic, roadworks, accidents and lightning; the creator can switch the traffic off, and the road events with it.
 
 ## Run
 

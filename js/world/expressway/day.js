@@ -10,6 +10,7 @@ import { createWeather } from './weather.js';
 import { CLOUDS, createSpecial, bankOf, deckOf } from './special.js';
 import { seaAir } from './look.js';
 import { SEA } from './shore.js';
+import { seeded } from '../noise.js';
 
 const c3 = (r, g, b) => new THREE.Color(r, g, b);
 const clamp01 = (x) => Math.min(1, Math.max(0, x)), mix = (a, b, k) => a + (b - a) * k;
@@ -35,6 +36,9 @@ export function minutesAt(hour) {
   for (let i = 1; i < RUN.length; i++) if (h <= RUN[i][1]) return mix(RUN[i - 1][0], RUN[i][0], (h - RUN[i - 1][1]) / (RUN[i][1] - RUN[i - 1][1]));
   return 0;
 }
+
+/** The clock of a room: s of one step of its weather; s it is followed at most (half a day of play without a break; then the world stands still for everyone). */
+const TICK = 0.05, OLDEST = 43200;
 
 // ---- sun and moon
 /** Between these hours the sun gives the light, else the moon. At both the sky looks the same all around, so nobody sees the change. */
@@ -123,22 +127,33 @@ const HEADLIGHTS = 9;
 /**
  * @param {{ time?: string, weather?: string, random?: () => number }} [o] js/world/conditions.js: where the day begins; time and weather go on from there together
  * @returns {{ look: object, lamps: object, weather: object (weather.js), special: object (special.js), hour: number, minutes: number, running: boolean, rate: number, start(time?: string): void, set(hour: number): void, step(dt: number): boolean, turn(weather: string, seconds?: number): void }}
+ *   clock: { seed, age() s | null } of an online room, or null. With it everything drawn by chance comes from the seed and moves in fixed steps, so whoever has the same clock
+ *   sees the same day and weather, also after joining late or a pause. Set it before start(). leapt: the last step() made up for a longer time.
  *   look: a Mood (moods.js) that lives; besides `moonDir`, `eye` and `clear`. running: whether step() moves the clock; rate: how fast, 1 = a day in DAY minutes
  */
 export function createDay({ time = 'dusk', weather = 'clear', random = Math.random } = {}) {
+  const draw = { sky: random, special: random, chance: random };
   const look = blank(), out = lamps(), base = Object.fromEntries(WEATHERS.map((w) => [w, weatherMood(MOODS.day, w)]));
   const all = Object.fromEntries(WEATHERS.map((w) => [w, KEYS.map((k) => pack({ ...seen(weatherMood(k.look, w)), eye: k.eye }))])), row = new Float32Array(SIZE);
-  const sky = createWeather({ weather, rainOf: (w) => base[w].rain, windOf: (w) => base[w].wind, random }), special = createSpecial({ random }), now = { hour: 0, weather: sky, running: true }, bank = { phase: 0 }, deck = {};
+  const sky = createWeather({ weather, rainOf: (w) => base[w].rain, windOf: (w) => base[w].wind, random: () => draw.sky() }), special = createSpecial({ random: () => draw.special(), chance: () => draw.chance() }), now = { hour: 0, weather: sky, running: true }, bank = { phase: 0 }, deck = {};
   Object.assign(look, { sunDir: new THREE.Vector3(), moonDir: new THREE.Vector3(), lightning: false, headlights: false, lamps: 0 });
   // The moon keeps its own colour while the disc of the sun changes.
   Object.assign(look.sky, { coverOld: [0, 0], coverNew: [0, 0], front: 0, side: 1, moonColor: new THREE.Color().copy(night.sky.disc), moonGlow: new THREE.Color().copy(night.sky.glow) });
   const day = {
-    look, lamps: out, weather: sky, special, /** 0..1: how high above the city the car is; its height in m. */ up: 0, y: 0, hour: 0, minutes: 0, running: false, rate: 1,
-    start(at = time) { sky.start(); day.minutes = minutesAt(HOUR[at] ?? HOUR.dusk); now.hour = hourAt(day.minutes); now.running = day.running; special.start(now); show(); },
+    look, lamps: out, weather: sky, special, /** 0..1: how high above the city the car is; its height in m. */ up: 0, y: 0, hour: 0, minutes: 0, running: false, rate: 1, clock: null, leapt: false,
+    start(at = time) {
+      const { clock } = day;
+      if (clock && clock === kept) { catchUp(); show(); return; } // the time of a room does not begin again
+      kept = clock; ticks = 0; draw.sky = clock ? seeded(clock.seed) : random; draw.special = clock ? seeded(clock.seed ^ 0x5bd1e995) : random; draw.chance = clock ? seeded(clock.seed ^ 0x1b873593) : random; special.shared = !!clock;
+      sky.start(); day.minutes = minutesAt(HOUR[at] ?? HOUR.dusk); began = day.minutes; if (clock) day.running = true;
+      now.hour = hourAt(day.minutes); now.running = day.running; special.start(now); if (clock) catchUp(); show();
+    },
     set(hour) { day.minutes = minutesAt(hour); show(); },
     /** @returns {boolean} whether the look has changed */
     step(dt) {
       if (!(dt > 0)) return false;
+      if (day.clock && day.clock === kept) { catchUp(); show(); return true; }
+      day.leapt = false;
       const risen = Math.abs(day.up - shown) > 0.004 || Math.abs(day.y - seenAt) > 3;
       if (day.running) { day.minutes = wrap(day.minutes + dt * day.rate / 60, DAY); sky.step(dt * day.rate, day.hour); }
       // What happens in a storm happens in one that stands still too.
@@ -150,7 +165,15 @@ export function createDay({ time = 'dusk', weather = 'clear', random = Math.rand
     /** Another weather, in so many seconds of play. */
     turn(to, seconds) { sky.turn(to, seconds); show(); },
   };
-  let shown = 0, seenAt = 0;
+  let shown = 0, seenAt = 0, kept = null, ticks = 0, began = 0;
+  /** On to the present of the room. The weather goes by the hour of its own steps, not by that of the picture. */
+  function catchUp() {
+    const age = Math.min(OLDEST, day.clock.age() ?? 0), was = ticks, to = Math.floor(age / TICK);
+    now.running = true;
+    while (ticks < to) { ticks++; now.hour = hourAt(began + ticks * TICK / 60); sky.step(TICK, now.hour); special.step(TICK, now); }
+    bank.phase = (age * 0.11) % 251.32; day.leapt = ticks - was > 2 / TICK;
+    day.minutes = wrap(began + Math.max(age, ticks * TICK) / 60, DAY);
+  }
   function show() {
     const hour = day.hour = hourAt(day.minutes), n = KEYS.length;
     let i = n - 1;

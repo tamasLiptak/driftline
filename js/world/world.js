@@ -124,7 +124,7 @@ export function* worldSteps(scene, track, { quality: tier = 'medium', time, weat
   }
   return {
     /** The clock of the expressway (js/world/expressway/day.js: hour, running, look; weather: weather.js, water: how wet the road is), else null. turn(weather, seconds): change it now. start(): back to the chosen time of day; set(hour). */
-    day: day && { get hour() { return day.hour; }, get running() { return day.running; }, set running(on) { day.running = on; }, set rate(k) { day.rate = k; }, /** The look has changed in the last update. */ get moved() { return moved; }, get special() { return day.special; }, lamps: day.lamps, get weather() { return day.weather; }, turn(to, seconds) { day.turn(to, seconds); }, start() { day.start(); follow(0, true); }, set(hour) { day.set(hour); follow(0, true); } },
+    day: day && { get hour() { return day.hour; }, get running() { return day.running; }, set running(on) { day.running = on; }, /** The clock of an online room or null; set it before start(). */ get clock() { return day.clock; }, set clock(c) { day.clock = c; }, get leapt() { return day.leapt; }, set rate(k) { day.rate = k; }, /** The look has changed in the last update. */ get moved() { return moved; }, get special() { return day.special; }, lamps: day.lamps, get weather() { return day.weather; }, turn(to, seconds) { day.turn(to, seconds); }, start() { day.start(); follow(0, true); }, set(hour) { day.set(hour); follow(0, true); } },
     /** True at dusk, at night and in heavy rain: cars drive with their headlights on. */
     get headlights() { return mood.headlights; },
     /** Mood table key of the time ('day' at noon). */
@@ -133,7 +133,9 @@ export function* worldSteps(scene, track, { quality: tier = 'medium', time, weat
     look: mood,
     conditions,
     /** Lightning flash of the sky (storm). blackout: hit the city at m along the road. @returns {boolean} whether it has hit the city */
-    flash(power, blackout = null) { const seen = (blackout === null ? port?.strike?.(power) : port?.blackout?.(blackout)) ?? power; sky.flash(seen); return seen > power; },
+    flash(power, blackout = null, rnd = undefined) { const seen = (blackout === null ? port?.strike?.(power, rnd) : port?.blackout?.(blackout)) ?? power; sky.flash(seen); return seen > power; },
+    /** In a room: a strike by its clock has just hit the city. @returns {boolean} */
+    struck() { const power = port?.struck?.() ?? 0; if (power) sky.flash(power); return power > 0; },
     /** 0..1: spray of the sea that flies over the road here just now. */
     sprayOver: port?.sprayOver ?? null, burst: port?.burst ?? null,
     /** 0..1: whether the lamps at a place have power (a strike of lightning can take it from a quarter of the city), or null. */
@@ -171,7 +173,7 @@ export function* worldSteps(scene, track, { quality: tier = 'medium', time, weat
     /** The still sun shadow (sunShadow.js: texture, matrix), or null when the sun does not come through. */
     get sunShadow() { return day && !(mood.sunIntensity > SHINES) ? null : shade?.baked ?? null; },
     /** Move sky, shadows and lamp lights along. Safe with dt = 0. */
-    update(dt, focus) { if (day) day.up = Math.min(1, Math.max(0, (focus.y - 40) / 230)), day.y = focus.y; moved = !!day?.step(dt); if (moved) follow(dt); stepWind(dt); sky.update(dt, focus); walls.update(focus); scenery.update(focus); port?.update(dt, focus); places?.update(dt, focus); roadside?.update(focus); vista?.update(dt, focus); life?.update(dt, focus); },
+    update(dt, focus) { if (day) day.up = Math.min(1, Math.max(0, (focus.y - 40) / 230)), day.y = focus.y; moved = !!day?.step(dt); if (moved) follow(dt, day.leapt); stepWind(dt); sky.update(dt, focus); walls.update(focus); scenery.update(focus); port?.update(dt, focus); places?.update(dt, focus); roadside?.update(focus); vista?.update(dt, focus); life?.update(dt, focus); },
     dispose() {
       for (const p of parts) p.dispose();
       roadWet.value = 0; roadCover.value = 1; roadSpray.value = 0;

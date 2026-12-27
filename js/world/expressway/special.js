@@ -24,21 +24,25 @@ const CLOUDY = { chance: 0.6, up: [3.8, 5], gone: [8.6, 10], moves: 40 };
 /** m: how much of the city goes dark at a strike. */
 export const QUARTER = 560;
 /** Seconds: flicker, darkness, between two parts that come back. m of each part. */
+/** In a room: s from the beginning of a storm to its first strike into the city, s between two; how strong the storm is by then. */
+const BOLTS = { first: [25, 90], next: [150, 300], storm: 0.55 };
 const FLICKER = 0.85, DARK = [17, 25], NEXT = [1.8, 4.4], PART = [40, 95], LAST = -90;
 
-/** @param {{ random?: () => number }} [o] */
-export function createSpecial({ random = Math.random } = {}) {
-  const between = ([a, b]) => a + (b - a) * random();
-  let asked = false, morning = false, sea = false, forced = null, hold = 0, t = 0, next = 0, wantRadius = 0;
+/** @param {{ random?: () => number, chance?: () => number }} [o] chance: what the way of a dark quarter is drawn from (in a room apart from the weather, which is the same for everyone) */
+export function createSpecial({ random = Math.random, chance = random } = {}) {
+  const between = ([a, b]) => a + (b - a) * chance();
+  let asked = false, morning = false, sea = false, forced = null, hold = 0, t = 0, next = 0, wantRadius = 0, quiet = null;
   const s = {
-    /** False in a room: nothing of this happens there. */
+    /** False in a room without a clock of its own: nothing of this happens there. */
     on: true,
+    /** In a room the strikes into the city belong to its clock, not to the flashes of one player: how many there have been; aim(u, v): the place for two numbers 0..1. */
+    shared: false, hits: 0, aim: (u, v) => ({ x: u, z: v }),
     /** 0..1: fog over the bay; the sea at the bridge; how wet its spray keeps the road there. */
     fog: 0, waves: 0, spray: 0, /** 0..1: a sea of clouds lies around the mountains; storm clouds hang over the summit (never both). */ clouds: 0, thunder: 0,
     /** The dark quarter: middle, m around it that are dark (0: none), what is left of the power there 0..1. */
     out: { x: 0, z: 0, r: 0, left: 1 },
     /** A run begins. */
-    start(now) { asked = false; forced = null; hold = 0; s.fog = s.waves = s.spray = s.clouds = s.thunder = 0; end(); if (!s.on) return; ask(now); s.fog = fogAt(now); s.clouds = cloudsAt(now); s.thunder = s.clouds > 0 ? 0 : now.weather.storm; s.waves = now.weather.storm >= 1 ? 1 : 0; s.spray = s.waves; },
+    start(now) { asked = false; forced = null; hold = 0; quiet = null; s.fog = s.waves = s.spray = s.clouds = s.thunder = 0; end(); if (!s.on) return; ask(now); s.fog = fogAt(now); s.clouds = cloudsAt(now); s.thunder = s.clouds > 0 ? 0 : now.weather.storm; s.waves = now.weather.storm >= 1 ? 1 : 0; s.spray = s.waves; },
     /** @param {{ hour: number, weather: object, running: boolean }} now weather: weather.js; running: the clock goes on @returns {boolean} whether something has changed */
     step(dt, now) {
       if (!s.on || !(dt > 0)) return false;
@@ -50,9 +54,12 @@ export function createSpecial({ random = Math.random } = {}) {
       s.clouds = toward(s.clouds, cloudsAt(now), CLOUDY.moves, CLOUDY.moves); s.thunder = toward(s.thunder, s.clouds > 0 ? 0 : now.weather.storm, 20, 20);
       s.waves = toward(s.waves, forced === 'waves' ? 1 : smooth(now.weather.storm, 0.45, 1), SEA_RISES, SEA_FALLS);
       s.spray = toward(s.spray, s.waves > 0.55 ? 1 : 0, WETS, DRIES);
+      if (s.shared) bolts(dt, now.weather.storm);
       power(dt);
       return s.fog !== fog || s.clouds !== clouds || s.thunder !== thunder || s.waves !== waves || s.spray !== spray || s.out.r !== r || s.out.left !== left;
     },
+    /** s since the last strike into the city. */
+    get since() { return s.out.r ? t : Infinity; },
     /** Lightning has hit the city at x, z. */
     strike(x, z, r = QUARTER) { Object.assign(s.out, { x, z, r, left: 1 }); wantRadius = r; t = 0; next = FLICKER + between(DARK); },
     /** Fog, waves or the sea of clouds now, for so many seconds (to look at them). */
@@ -76,6 +83,12 @@ export function createSpecial({ random = Math.random } = {}) {
     if (forced === 'fog') return 1;
     if (!morning || !running) return 0;
     return smooth(hour, ...HOURS.up) * (1 - smooth(hour, ...HOURS.gone)) * (1 - smooth(weather.wind, 0.35, 0.7)) * (1 - 0.8 * smooth(weather.rain, 0.2, 0.7));
+  }
+  function bolts(dt, storm) {
+    if (storm <= BOLTS.storm) { quiet = null; return; }
+    quiet = (quiet ?? between(BOLTS.first)) - dt;
+    if (quiet > 0 || s.out.r) return;
+    quiet = between(BOLTS.next); const u = chance(), p = s.aim(u, chance()); s.strike(p.x, p.z); s.hits++;
   }
   function power(dt) {
     const { out } = s;

@@ -201,7 +201,7 @@ function outlineSvg(track) {
  *   view.music() -> 0..1 and view.onMusic(v) for the Music row (0 = off, hidden without onMusic);
  *   view.ghost() -> boolean and view.onGhost(on) for the Ghost toggle (hidden without onGhost);
  *   view.hud() -> { map, gauge } (0.8..1.5) and view.onHud({ map?, gauge? }) for the HUD size rows (hidden without onHud);
- *   online = { name() -> string, setName(n), create({ name, trackId }) -> Promise<{ code, link }>,
+ *   online = { name() -> string, setName(n), create({ name, trackId, traffic }) -> Promise<{ code, link }>,
  *   join({ name, code }) -> Promise<{ code, trackId }>, drive(), active() -> boolean, leave(), cancel?(),
  *   race?() -> 'start'|'end'|null, toggleRace?() } (pause item "Start race" / "End race", null hides it) for the
  *   Online tile and screen and the pause item "Leave room" (no Online tile without it). create and join
@@ -786,8 +786,9 @@ export function createMenu(root, o) {
   // Nickname, a track for a new room, Create; or a 5-letter code and Join. After Create the panel shows
   // the room (code, link, Copy link) and the Drive tile. Text fields take every letter while focused
   // (onKeyDown): only Up/Down, Enter and Esc stay menu keys there.
-  const roomTracks = tracks.filter((t) => !t.endless); // the traffic is no mode for a room
+  const roomTracks = tracks;
   let olTrackId = (roomTracks.find((t) => t.id === picked.trackId) ?? roomTracks[0] ?? tracks[0])?.id;
+  let olTraffic = true;   // for a new room on a track with traffic
   let olBusy = false;
   let olRoom = null;      // { code, link } after a successful create
   let olFirst = null;     // one-shot focus target, e.g. the Join tile when opened with a code
@@ -819,7 +820,12 @@ export function createMenu(root, o) {
   const roomBox = h('div.panel-section.room-box', { hidden: true },
     h('span.section-label', null, 'Your room'), roomCode, roomLink, copyButton,
     h('p.panel-line', null, 'Friends open the link, or join with the code.'));
-  const olCreate = h('div.panel-section.ol-create', null, h('span.section-label', null, 'Track for a new room'), h('div.ol-cards', null, olCards));
+  const olTrafficValue = h('span.gar-value'), olTrafficStep = () => { olTraffic = !olTraffic; sound('click'); markOnline(); };
+  const olTrafficArrow = (text, aria) => arrowButton('gar-arrow', text, aria, () => { olTrafficStep(); focusOn(olTrafficRow); });
+  const olTrafficRow = h('div.gar-row.cond-row', { tabindex: '0', role: 'switch', 'aria-label': 'Traffic in the room' }, h('span.gar-label', null, 'Traffic'),
+    h('span.gar-pick', null, olTrafficArrow('‹', 'Previous traffic'), olTrafficValue, olTrafficArrow('›', 'Next traffic')));
+  olTrafficRow._lr = olTrafficRow._confirm = olTrafficStep;
+  const olCreate = h('div.panel-section.ol-create', null, h('span.section-label', null, 'Track for a new room'), h('div.ol-cards', null, olCards), olTrafficRow);
   const olJoin = h('label.panel-section.ol-join', null, h('span.section-label', null, 'Join with code'), codeInput);
   const createTile = tile('ol-create-tile', icon('create'), 'Create room', () => createRoom());
   const joinTile = tile('ol-join-tile', icon('join'), 'Join', () => joinRoom());
@@ -850,6 +856,7 @@ export function createMenu(root, o) {
   function markOnline() {
     for (const c of olCards) c.setAttribute('aria-pressed', String(c.dataset.id === olTrackId));
     const inRoom = !!olRoom;
+    olTrafficRow.hidden = !trackOf(olTrackId)?.endless; olTrafficValue.textContent = olTraffic ? 'On' : 'Off'; olTrafficRow.setAttribute('aria-checked', String(olTraffic));
     olCreate.hidden = inRoom;
     olJoin.hidden = inRoom;
     createTile.hidden = inRoom;
@@ -877,7 +884,7 @@ export function createMenu(root, o) {
     setStatus('Creating room…');
     const gen = olGen;
     try {
-      const r = await online.create({ name, trackId: olTrackId });
+      const r = await online.create({ name, trackId: olTrackId, traffic: olTraffic });
       if (gen !== olGen) { online.cancel?.(); return; } // backed out meanwhile: do not stay in the room
       olRoom = { code: String(r?.code ?? ''), link: String(r?.link ?? '') };
       markOnline();
@@ -1046,7 +1053,7 @@ export function createMenu(root, o) {
     controls: { el: controlsEl, rows: () => [[backButton]], first: () => backButton },
     online: {
       el: onlineEl,
-      rows: () => [[nameInput], olCards, [codeInput], [copyButton], [createTile, joinTile, driveTile]],
+      rows: () => [[nameInput], olCards, [olTrafficRow], [codeInput], [copyButton], [createTile, joinTile, driveTile]],
       first: () => {
         const f = olFirst && !olFirst.hidden ? olFirst : olRoom ? driveTile : createTile;
         olFirst = null;

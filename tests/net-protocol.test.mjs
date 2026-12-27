@@ -98,7 +98,7 @@ test('cleanFrame: length, finite, bounds, rounding', () => {
 
 test('parseClient: valid messages of every type, unknown fields dropped', () => {
   assert.deepEqual(parseClient(J({ t: 'create', name: ' Kai ', car: 'kaido86', look, track: 'kurogane-pass', x: 1 })),
-    { t: 'create', name: 'Kai', car: 'kaido86', look, track: 'kurogane-pass', time: 'dusk', weather: 'clear' });
+    { t: 'create', name: 'Kai', car: 'kaido86', look, track: 'kurogane-pass', time: 'dusk', weather: 'clear', traffic: 1 });
   assert.deepEqual(parseClient(J({ t: 'join', code: 'abcde', name: 'Bo', car: 'kaido86', look })),
     { t: 'join', code: 'ABCDE', name: 'Bo', car: 'kaido86', look });
   const s = parseClient(J({ t: 'state', f: frame(), d: 1, s: 1234.56789, extra: [1] }));
@@ -198,11 +198,32 @@ test('a room on an archived track: create is refused, a welcome is ignored', () 
 test('create and welcome carry time and weather, cleaned against the track', () => {
   const look = defaultBuild('kaido86');
   const base = { t: 'create', name: 'Kai', car: 'kaido86', look, track: 'kurogane-pass' };
-  assert.deepEqual(parseClient(JSON.stringify({ ...base, time: 'night', weather: 'rain' })), { ...base, time: 'night', weather: 'rain' });
-  assert.deepEqual(parseClient(JSON.stringify({ ...base, time: 'midnight', weather: 7 })), { ...base, time: 'dusk', weather: 'clear' }, 'bad fields fall back to the track look, clear');
-  assert.deepEqual(parseClient(JSON.stringify(base)), { ...base, time: 'dusk', weather: 'clear' }, 'an old page sends neither');
+  assert.deepEqual(parseClient(JSON.stringify({ ...base, time: 'night', weather: 'rain' })), { ...base, time: 'night', weather: 'rain', traffic: 1 });
+  assert.deepEqual(parseClient(JSON.stringify({ ...base, time: 'midnight', weather: 7 })), { ...base, time: 'dusk', weather: 'clear', traffic: 1 }, 'bad fields fall back to the track look, clear');
+  assert.deepEqual(parseClient(JSON.stringify(base)), { ...base, time: 'dusk', weather: 'clear', traffic: 1 }, 'an old page sends neither');
   const p = { id: 1, name: 'Kai', car: 'kaido86', look, score: 0 };
   const w = { t: 'welcome', id: 1, code: 'ABCDE', track: 'kurogane-pass', host: 1, players: [p] };
   assert.deepEqual(parseServer(JSON.stringify(w)), { ...w, time: 'dusk', weather: 'clear' }, 'an old server sends neither');
   assert.equal(parseServer(JSON.stringify({ ...w, weather: 'storm' })).weather, 'storm');
+  const born = { seed: 77, born: 1734500000000 }, full = { ...w, time: 'dusk', weather: 'clear' };
+  assert.deepEqual(parseServer(JSON.stringify({ ...w, ...born })), { ...full, ...born, traffic: 0 }, 'a server that says nothing of traffic passes none on');
+  assert.equal(parseServer(JSON.stringify({ ...w, ...born, traffic: 1 })).traffic, 1);
+  for (const bad of [{ seed: 7 }, { ...born, seed: -1 }, { ...born, seed: 1.5 }, { ...born, seed: 2 ** 40 }, { ...born, born: '5' }, { ...born, born: 1e300 }]) assert.deepEqual(parseServer(JSON.stringify({ ...w, ...bad })), full, JSON.stringify(bad));
+});
+
+test('the traffic in a state message: only rows that make sense, and never a reason to lose the car', () => {
+  const lane = [12345, 2, 0, 300, 123456, -525, 2700, 3], off = [12345, 2, 1, 300, 123456, -99000, 5000, 1500, -300, 20, 900];
+  const c = parseClient(J({ t: 'state', f: frame(), d: 0, s: 0, p: 0, v: [lane, off] })); assert.deepEqual(c.v, [lane, off]);
+  assert.deepEqual(parseServer(J({ t: 'state', id: 2, f: frame(), d: 0, s: 0, p: 0, ts: 5, v: [lane] })).v, [lane]);
+  const bad = [null, 7, 'x', [], [1, 2], { length: 8 }, [...lane, 1], [0, ...lane.slice(1)], [1.5, ...lane.slice(1)], [12345, 2, 0, 300, 1e12, 0, 0, 0], [12345, 2, 0, -1, 5, 0, 0, 0], [12345, 2, 0, 300, 5, 0, null, 0], [12345, '2', 0, 300, 5, 0, 0, 0]];
+  assert.deepEqual(parseClient(J({ t: 'state', f: frame(), d: 0, s: 0, p: 0, v: [...bad.slice(0, 7), lane] })).v, [lane]); assert.deepEqual(parseClient(J({ t: 'state', f: frame(), d: 0, s: 0, p: 0, v: bad.slice(7) })).v, []);
+  assert.ok(parseClient(J({ t: 'state', f: frame(), d: 0, s: 0, p: 0, v: Array(40).fill([1, 1, 0, 0, 0, 0, 0, 0]) })).v.length <= 16);
+  for (const v of [5, 'x', null, { 0: lane }]) { const s = parseClient(J({ t: 'state', f: frame(), d: 0, s: 0, p: 0, v })); assert.ok(s && !('v' in s)); }
+});
+
+test('road events in a state message: only rows that make sense, and never a reason to lose the car', () => {
+  const thing = [33, 4, 2, 7, 12345, -99, 5000, 1500, 10, 999, -10], fly = [...thing, 100, 200, -300, 1500, 4000, -200], body = [33, 201, 2, 7, 1, 123456, 5000, 6000, 1500, 100, -100, 900], state = (w) => parseClient(J({ t: 'state', f: frame(), d: 0, s: 0, p: 0, w }));
+  assert.deepEqual(state([[33, 1], thing, fly, body]).w, [[33, 1], thing, fly, body]); assert.deepEqual(parseServer(J({ t: 'state', id: 2, f: frame(), d: 0, s: 0, p: 0, ts: 5, w: [thing] })).w, [thing]);
+  assert.deepEqual(state([null, 5, [], [33, 2], [0, 1], [33.5, 1], [33, '1'], [...thing, 1], [33, 200, ...thing.slice(2)], [33, 4, ...body.slice(2)], thing]).w, [thing]);
+  assert.ok(state(Array(60).fill([33, 1])).w.length <= 12); for (const w of [5, 'x', null, {}]) { const s = state(w); assert.ok(s && !('w' in s)); }
 });

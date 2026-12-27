@@ -9,6 +9,8 @@ import { seeded } from '../noise.js';
 const SHELLS = 8, RISE = 1.5, LIFE = 4.2, ECHO = 9;
 /** m along the road between which shells go up. */
 export const SHOW = { from: 1290, to: 2420 };
+/** In a room the shells belong to its clock: every SLOT s one may go up somewhere over the bridge (chance, and toward the end of it), if somebody drives where it is seen well: m ahead of that car, m deep. */
+const SLOT = 0.12, SHARE = [0.6, 0.9], LATE = BRIDGE.to - 300, VIEW = [230, 260], EAR = 700;
 const TINTS = [[1.0, 0.24, 0.14], [0.2, 0.55, 1.0], [1.0, 0.72, 0.3], [0.25, 1.0, 0.5], [1.0, 0.35, 0.75], [0.7, 0.4, 1.0], [1.0, 0.95, 0.85]];
 
 /**
@@ -56,24 +58,36 @@ export function createFireworks(track, { sparks = 150 } = {}) {
   /** What is heard of a shell. The sound comes later than the light, but only half as late as in reality, so that both belong together. */
   function sound(b, dist) { const p = track.pointAt(dist, at), far = Math.hypot(shells[b].x - p.x, shells[b].y - p.y, shells[b].z - p.z); return { power: Math.min(1, Math.max(0.55, 330 / far)), delay: far / 686, crackle: size[b].y === 2 }; }
 
-  function launch(dist) {
+  function launch(dist, rnd = Math.random, place = null) {
     const b = next; next = (next + 1) % SHELLS;
-    const late = dist > 2080, ahead = Math.min(BRIDGE.to - 40, dist + 230 + Math.random() * 260), p = track.pointAt(ahead, at), side = Math.random() < 0.64 ? 1 : -1, l = side > 0 ? 95 + Math.random() * 230 : -(125 + Math.random() * 190), pick = Math.random();
-    shells[b].set(p.x + p.nx * l, 86 + Math.random() * 78, p.z + p.nz * l, now.value + RISE);
-    const kind = pick < 0.5 ? 0 : pick < 0.62 ? 1 : pick < 0.8 ? 2 : 3, c = kind === 2 ? TINTS[2] : TINTS[Math.floor(Math.random() * TINTS.length)]; tints[b].set(...c, 1); size[b].set((kind === 2 ? 62 : 46) + Math.random() * (late ? 34 : 20), kind); heard[b] = false;
+    const late = place === null ? dist > 2080 : place > LATE, ahead = place ?? Math.min(BRIDGE.to - 40, dist + 230 + rnd() * 260), p = track.pointAt(ahead, at), side = rnd() < 0.64 ? 1 : -1, l = side > 0 ? 95 + rnd() * 230 : -(125 + rnd() * 190), pick = rnd();
+    shells[b].set(p.x + p.nx * l, 86 + rnd() * 78, p.z + p.nz * l, now.value + RISE);
+    const kind = pick < 0.5 ? 0 : pick < 0.62 ? 1 : pick < 0.8 ? 2 : 3, c = kind === 2 ? TINTS[2] : TINTS[Math.floor(rnd() * TINTS.length)]; tints[b].set(...c, 1); size[b].set((kind === 2 ? 62 : 46) + rnd() * (late ? 34 : 20), kind); heard[b] = false;
   }
+
+  /** The shells of a room since the last frame. clock: { seed, age(), others(): where on the ring the others are } */
+  function shared(clock, dist) {
+    const n = Math.floor((clock.age() ?? 0) / SLOT), from = slot === null || n - slot > 10 || n < slot ? n : slot; slot = n; if (from === n) return;
+    const seen = [dist, ...(clock.others?.() ?? [])].filter((d) => d > SHOW.from && d < SHOW.to); if (!seen.length) return;
+    for (let k = from + 1; k <= n; k++) {
+      const rnd = seeded(clock.seed ^ Math.imul(k + 1, 0x27d4eb2f)), first = SHOW.from + VIEW[0], place = first + rnd() * (BRIDGE.to - 40 - first); if (rnd() > SHARE[place > LATE ? 1 : 0]) continue;
+      if (now.value - shells[next].w < LIFE / 2 || !seen.some((d) => { const lo = Math.min(d + VIEW[0], BRIDGE.to - 40 - VIEW[1]); return place >= lo && place <= lo + VIEW[1]; })) continue;
+      launch(dist, rnd, place);
+    }
+  }
+  let slot = null;
 
   return {
     points, fire, bangs,
-    /** @param {boolean} on shells go up: it is dark enough and the sky lets them be seen @param {number} dark 0 at dusk, 1 at night */
-    update(dt, dist, on = true, dark = 0) {
+    /** @param {boolean} on shells go up: it is dark enough and the sky lets them be seen @param {number} dark 0 at dusk, 1 at night @param {object|null} clock of a room: everyone there sees the same shells */
+    update(dt, dist, on = true, dark = 0, clock = null) {
       material.uniforms.uGain.value = 4.6 - 0.4 * dark; now.value += dt; const inside = on && dist > SHOW.from && dist < SHOW.to; bangs.length = 0;
       // Twice as fast toward the end; salvos of two or three now and then.
-      if (inside && dt > 0) { if (was < SHOW.from || was > SHOW.to) wait = 0.2; wait -= dt; if (left > 0 && wait < 0) { left--; launch(dist); wait = 0.16; } else if (wait < 0) { launch(dist); left = Math.random() < 0.4 ? 1 + Math.floor(Math.random() * 2) : 0; wait = left ? 0.16 : (dist > 2080 ? 0.45 : 0.9) + Math.random() * 0.7; } }
+      if (clock) { if (on && dt > 0) shared(clock, dist); } else if (inside && dt > 0) { if (was < SHOW.from || was > SHOW.to) wait = 0.2; wait -= dt; if (left > 0 && wait < 0) { left--; launch(dist); wait = 0.16; } else if (wait < 0) { launch(dist); left = Math.random() < 0.4 ? 1 + Math.floor(Math.random() * 2) : 0; wait = left ? 0.16 : (dist > 2080 ? 0.45 : 0.9) + Math.random() * 0.7; } }
       was = dist; let best = -1, strong = 0, any = false;
       for (let b = 0; b < SHELLS; b++) {
         const age = now.value - shells[b].w; if (age < LIFE) any = true;
-        if (age >= 0 && !heard[b]) { heard[b] = true; bangs.push(sound(b, dist)); }
+        if (age >= 0 && !heard[b]) { heard[b] = true; if (dist > SHOW.from - EAR && dist < SHOW.to + EAR) bangs.push(sound(b, dist)); }
         const s = age >= 0 ? Math.exp(-age * 1.7) : 0; if (s > strong) { strong = s; best = b; }
       }
       points.visible = any;

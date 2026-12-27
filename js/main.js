@@ -57,7 +57,8 @@ import { createPumpStop } from './game/pumpStop.js';
 import { createPumpPanel } from './ui/pumpPanel.js';
 import { createTrafficView } from './world/expressway/cars.js';
 import { createOncoming } from './world/expressway/oncoming.js';
-import { gridSpot } from './game/grid.js';
+import { seeded } from './world/noise.js';
+import { gridSpot, GRID_FREE } from './game/grid.js';
 import { isRacing, standings, gapText, countText } from './game/roomRace.js';
 import { formatCentis, toCentis } from './ui/dom.js';
 import { MAX_PLAYERS, cleanName, isCode } from './net/protocol.js';
@@ -224,8 +225,10 @@ function conditionsOf(trackId) {
 const roadNow = () => (world?.day ? track.road : roadOf(world?.conditions.weather ?? 'clear'));
 /** Streaks of rain a little lighter than the air behind them. */
 function tintRain() { rainTint.set(world.look.fog.color).lerp(WHITE, 0.22).multiplyScalar(1.15); }
-/** Does the time of day go on now? Only in a run of one's own on the expressway: a room keeps the time its host chose. */
-const dayRuns = () => game.state === 'run' && !online.active && save.get().dayRuns !== false;
+/** Does the time of day go on now? In a run of one's own on the expressway, and in a room by the room's clock. */
+const dayRuns = () => (online.clock ? true : game.state === 'run' && !online.active && save.get().dayRuns !== false);
+/** Fog, storm sea and the like: not in a room whose server knows no clock. */
+const daySpecial = () => !online.active || !!online.clock;
 let sinceTone = 0;
 /** The day has moved on (world.day): what lies outside the world takes the new light. */
 function followDay(dt, now = false) {
@@ -237,7 +240,7 @@ function followDay(dt, now = false) {
     sinceTone = 0;
     scene.userData.smoke?.userData.retone();
     if (now || heardRain !== world.look.rain) { heardRain = world.look.rain; weatherSound(); }
-    if (roadWas !== track.road) { roadWas = track.road; if (chain && raceHeard()) hud.setChain(chain, bestChain()); } // the best is kept for every road
+    if (roadWas !== track.road) { roadWas = track.road; if (inTraffic() && raceHeard()) hud.setChain(chain, bestChain()); } // the best is kept for every road
   }
   if (now || lightsWere !== world.headlights) applyHeadlights();
 }
@@ -293,7 +296,7 @@ function* trackSteps(id, force = false) {
   weatherSound();
   if (look.lightning || world.day) {
     let hit = false; // a strike into the city is near: its thunder comes at once
-    storm = createStorm({ onFlash: (p) => { hit = !!world?.flash(p); }, onThunder: (p, delay) => { if (raceHeard()) audio.thunder?.(hit ? 1.2 : p, hit ? 1.1 : delay); } });
+    storm = createStorm({ onFlash: (p, rnd) => { hit = !!world?.flash(p, null, rnd); }, onThunder: (p, delay) => { if (raceHeard()) audio.thunder?.(hit ? 1.2 : p, hit ? 1.1 : delay); } });
   }
   shareShadowDepth(scene);
   post?.setGrade(world.look.grade);
@@ -340,8 +343,8 @@ function loadTraffic() {
 }
 /** Drifts and close passes in a row among the traffic, js/game/chain.js. */
 const chain = createChain();
-/** Is the player among the traffic? Not in a room (a hit would look different for everyone) and not behind the menu. */
-const inTraffic = () => !!traffic && !online.active && game.state !== 'attract' && game.state !== 'result';
+/** Is the player among the traffic? Not in a room without it and not behind the menu. */
+const inTraffic = () => !!traffic && (!online.active || !!traffic.sim.room) && game.state !== 'attract' && game.state !== 'result';
 
 function applyHeadlights() {
   const on = lightsWere = !!world?.headlights;
@@ -513,7 +516,7 @@ function ghostSplit(e, time) {
 /** Every run begins at the chosen time and weather. */
 function startDay() {
   if (!world.day) return;
-  world.day.special.on = !online.active; world.day.running = !online.active && save.get().dayRuns !== false; world.day.start(); followDay(0, true);
+  world.day.clock = online.clock; world.day.special.on = online.clock ? true : !roomConditions; world.day.running = online.clock ? true : !roomConditions && save.get().dayRuns !== false; world.day.start(); followDay(0, true);
 }
 
 /** Start a race with this setup on the loaded track. */
@@ -523,6 +526,7 @@ function startRun(config) {
   hud.setRecord(save.best(track.def.id, game.config.mode, classOf(), roadNow())?.time ?? null);
   game.parts = audioParts(buildOf(cars[0].spec.id)); // kept for restarts: the run's parts, not later edits
   setupGhost();
+  traffic?.oncoming.draw(online.clock ? seeded(online.clock.seed ^ 0x2545f491) : Math.random);
   traffic?.works.reset(cars[0].pos.x, cars[0].pos.z);
   traffic?.sim.reset(cars[0].pos.x, cars[0].pos.z);
   hud.setSession(!!traffic || online.active); // endless laps
@@ -543,7 +547,7 @@ function closePump() { pump.close(); pumpPanel.close(); }
 
 /** Once per frame while driving. @returns {boolean} the choice is open: the car stands still and the keys belong to it */
 function pumpStep(controls, dt) {
-  if (!inTraffic()) { if (pump.spot) { pump.reset(); pumpPanel.close(); pumpPanel.hint(null); } return false; }
+  if (!traffic || roomRace.on || !(inTraffic() || online.active)) { if (pump.spot) { pump.reset(); pumpPanel.close(); pumpPanel.hint(null); } return false; }
   const was = pump.open, pad = input.device === 'gamepad';
   pump.update(track, cars[0], dt);
   if (was && !pump.open) pumpPanel.close(); // pushed away from the pump
@@ -567,7 +571,9 @@ async function switchCar(carId) {
   game.state = 'loading';
   try {
     if (fresh) { menu.loading(`Fetching the ${CAR_SPECS[carId].name}`); await frames(); }
-    setupCar({ carId }, stay);
+    if (game.state !== 'loading') { menu.loading(null); return; } // the room was lost meanwhile
+    setupCar({ carId }, roomRace.on ? roomRace.spot : stay);
+    if (online.active) online.net?.sendCar(carId, buildOf(carId));
     save.set({ carId });
     menu.setCar(carId);
     game.parts = audioParts(buildOf(cars[0].spec.id));
@@ -575,17 +581,21 @@ async function switchCar(carId) {
     if (fresh) await warmUp();
   } catch (e) { console.error('DRIFTLINE: car switch failed', e); } // the run goes on with whatever stands there
   menu.loading(null);
+  if (game.state !== 'loading') return; // the room was lost meanwhile
   audio.startEngine(cars[0].spec, game.parts);
   toRun();
   hud.notice(CAR_SPECS[carId].name, 'Ready to go');
   if (document.hidden || !document.hasFocus()) pause();
 }
 
-const bestChain = () => save.bestChain(track.def.id, game.config.mode, classOf(), roadNow())?.total ?? 0;
+const bestChain = () => (online.active ? online.bestChain : save.bestChain(track.def.id, game.config.mode, classOf(), roadNow())?.total ?? 0);
 /** What the chain just did: message and sound; a banked one is offered as the best. */
 function chainEvent(e) {
   if (!e) return;
-  if (e.type === 'bank') {
+  if (e.type === 'bank' && online.active) { // in a room it counts for the list, not as a record
+    online.chainPoints += e.total;
+    if (e.total > online.bestChain) { online.bestChain = e.total; hud.setChain(chain, bestChain()); }
+  } else if (e.type === 'bank') {
     e.record = save.recordChain(track.def.id, game.config.mode, e.total, cars[0].spec.id, classOf(), roadNow());
     if (e.record) hud.setChain(chain, bestChain());
   }
@@ -650,6 +660,10 @@ tagLayer.className = 'net-tags';
 canvas.after(tagLayer);
 const online = {
   net: null, remotes: null, tandem: null, active: false,
+  /** What the world of the room goes by: { seed, age() s }, js/world/expressway/day.js; null outside a room and on a server without it. */
+  clock: null,
+  /** Banked chains among the traffic: their sum, and the best one. */
+  chainPoints: 0, bestChain: 0,
   zonePoints: 0, tandemPoints: 0, grades: { S: 0, A: 0, B: 0, C: 0 }, lastGrade: null,
   others: [], frame: new Array(FRAME_SIZE), listTimer: 0, again: 0, hits: 0, board: false, tab: false, since: 0,
   /** Zone grade counts of the other players, by id. */
@@ -666,7 +680,7 @@ const roomRace = { on: false, launched: false, spot: null, slot: 0, scoreAt: 0, 
 const RESULT_TIME = 15; // s the final table stays
 /** Race time in s at the end of the running step: the server's clock, so it is the same for everyone. */
 const raceClock = () => (online.net.serverNow() - online.net.race.go) / 1000 - game.acc;
-const sessionScore = () => Math.round(online.zonePoints + online.tandemPoints);
+const sessionScore = () => Math.round(online.zonePoints + online.tandemPoints + online.chainPoints);
 
 /** The room link for a friend: on localhost the server's Wi-Fi address, else this page. */
 async function roomLink(code) {
@@ -701,6 +715,8 @@ async function connectNet(url) {
     if (online.active && name) hud.notice(`${name} left`, '');
   });
   net.on('car', sync);
+  net.on('traffic', (m) => { if (online.active && online.net === net) traffic?.sim.room?.take(m.rows, m.late); });
+  net.on('works', (m) => { if (online.active && online.net === net) traffic?.works.room?.take(m.rows, m.late, m.id); });
   net.on('grid', () => { if (online.active) toGrid(); });
   net.on('result', (e) => {
     if (!online.active) return;
@@ -734,7 +750,7 @@ function roomLost(error = 'Connection to the room was lost') {
 function enterSession() {
   const net = online.net;
   online.active = true;
-  online.zonePoints = online.tandemPoints = 0;
+  online.zonePoints = online.tandemPoints = online.chainPoints = online.bestChain = 0;
   online.grades = { S: 0, A: 0, B: 0, C: 0 };
   online.lastGrade = null;
   online.again = 0;
@@ -749,16 +765,34 @@ function enterSession() {
   online.remotes.setHeadlights(!!world.headlights);
   online.remotes.sync(net.players, net.id);
   hud.setSession?.(true);
-  hud.setChain(null);          // no traffic in a room
+  shareTraffic(net);
+  chain.reset();
+  hud.setChain(traffic?.sim.room ? chain : null, 0);
   hud.setRoom?.({ code: net.code, players: net.players.size, max: MAX_PLAYERS });
   net.sendCar(cars[0].spec.id, buildOf(cars[0].spec.id));
   if (net.race) toGrid(); // came in during a race
 }
 
+/** The traffic of the room, if it has any: everyone drives a part of it (js/game/trafficShare.js). */
+function shareTraffic(net) {
+  if (!traffic) return;
+  const { sim, works } = traffic, o = online.clock && net.traffic ? { me: net.id, seed: net.seed, age: online.clock.age } : null;
+  sim.join(o);
+  bodies.update(net, 0);
+  sim.room?.meet(drivers(net), net.players.size - 1);
+  works.join(o && { ...o, share: sim.room }); // no traffic, no road events
+  if (o) works.reset(cars[0].pos.x, cars[0].pos.z);
+  traffic.sim.reset(cars[0].pos.x, cars[0].pos.z);
+}
+/** The other cars as the traffic sees them. */
+const drivers = (net) => bodies.list.map((b) => ({ id: b.id, car: b.car, spec: b.spec, late: net.lateOf(b.id), carries: !!net.players.get(b.id)?.carries }));
+
 /** The host started a race: the own car goes to its grid spot, if it is in. */
 function toGrid() {
   const net = online.net, { slots } = net.race, rr = roomRace;
   rr.names = new Map(slots.map((id) => [id, net.players.get(id)?.name ?? '?']));
+  // The traffic leaves the grid alone, also for who only watches.
+  if (traffic?.sim.room) { const p = gridSpot(track, 0, slots.length).pos; traffic.sim.room.hold({ at: track.project(p.x, p.z).dist, ...GRID_FREE, until: (net.race.go - net.born) / 1000 + GRID_FREE.after }); }
   rr.on = isRacing(net.race, net.id);
   rr.launched = false;
   rr.table = false;
@@ -766,6 +800,7 @@ function toGrid() {
   if (!rr.on) { hud.notice('Race running', 'You are in the next one'); return; }
   rr.slot = slots.indexOf(net.id);
   rr.spot = gridSpot(track, rr.slot, slots.length);
+  if (traffic) { chainEvent(chain.finish()); chain.reset(); } // what was driven before does not count in the race
   rr.scoreAt = sessionScore();
   online.again = 0;
   setBoard(false);
@@ -774,6 +809,7 @@ function toGrid() {
   race.reset();
   race.laps = lapsOf();
   resetCar(cars[0], rr.spot);
+  traffic?.sim.makeRoom(cars[0].pos.x, cars[0].pos.z);
   clearMotion();
   hud.setSession(false);
   hud.setPlace({ place: rr.slot + 1, of: slots.length });
@@ -793,6 +829,7 @@ function leaveRace() {
 
 /** Over the line: time and drift points go to the server, which answers with 'result'. */
 function finishRoomRace(e) {
+  if (traffic) chainEvent(chain.finish()); // a chain that still runs counts
   hud.onRaceEvent(e);
   audio.sfx('lap');
   online.net?.sendFinish(e.time, sessionScore() - roomRace.scoreAt);
@@ -837,6 +874,9 @@ function raceFrame(dt) {
 function leaveRoom() {
   online.active = false;
   roomConditions = null; // the next solo run uses the player's own choice again
+  online.clock = null; if (world?.day) world.day.clock = null;
+  traffic?.works.join(null);
+  if (traffic?.sim.room) { traffic.sim.join(null); traffic.sim.reset(cars[0].pos.x, cars[0].pos.z); }
   online.net?.leave();
   online.net = null;
   online.remotes?.dispose();
@@ -920,7 +960,7 @@ function hearOthers(dt) {
 
 /** After a fixed step: the traffic moves on. @returns {object|null} the hit of traffic.step */
 function trafficStep(car) {
-  traffic.works.step(car, traffic.sim.list, DT);
+  if (!online.active || traffic.works.room) traffic.works.step(car, traffic.sim.list, DT);
   // Cones and boards fly off: a light knock, no loss.
   if (traffic.works.hits && traffic.works.hitSpeed > 2) audio.sfx('contact', Math.min(0.4, (traffic.works.hitKind === 'sign' ? 0.16 : 0.06) + traffic.works.hitSpeed / 260));
   const hit = traffic.sim.step(car, DT);
@@ -945,6 +985,7 @@ function contactStep(car) {
 function roomBefore(dt) {
   const net = online.net, me = isRacing(net.race, net.id);
   bodies.update(net, dt);
+  traffic?.sim.room?.meet(drivers(net), net.players.size - 1);
   for (const b of bodies.list) b.ghost = isRacing(net.race, b.id) !== me;
   if (!roomRace.on || !roomRace.launched || !race.running) return;
   const late = Math.max(0, raceClock()) - race.totalTime; // a pause or a slow frame does not stop the race
@@ -959,7 +1000,7 @@ function sessionFrame(dt) {
   const raced = roomRace.on ? race.raced : 0;
   const self = net.players.get(net.id);
   if (self) self.raced = raced;
-  net.sendState(packFrame(cars[0], online.frame), drift.active ? 1 : 0, sessionScore(), raced); // the client sends at most 20 per second
+  net.sendState(packFrame(cars[0], online.frame), drift.active ? 1 : 0, sessionScore(), raced, traffic?.sim.room?.pack ?? null, traffic?.works.room?.pack ?? null); // the client sends at most 20 per second
   raceFrame(dt);
   sessionOthers();
   hearOthers(dt);
@@ -1008,7 +1049,7 @@ window.addEventListener('blur', () => { online.tab = false; });
 const onlineHooks = {
   name: () => save.get().nick || '',
   setName(n) { const c = cleanName(n); if (c) save.set({ nick: c }); },
-  async create({ name, trackId }) {
+  async create({ name, trackId, traffic: withCars = true }) {
     const nick = cleanName(name);
     if (!nick) throw new Error('Pick a nickname');
     save.set({ nick });
@@ -1016,7 +1057,7 @@ const onlineHooks = {
     const carId = game.config.carId;
     const id = defOf(trackId).id;
     // The room takes the time and weather the creator picked for this track on the track screen.
-    const w = await net.create({ name: nick, car: carId, look: buildOf(carId), track: id, ...save.conditions(id) }).catch(netError);
+    const w = await net.create({ name: nick, car: carId, look: buildOf(carId), track: id, ...save.conditions(id), traffic: withCars }).catch(netError);
     return { code: w.code, link: await roomLink(w.code) };
   },
   async join({ name, code }) {
@@ -1034,6 +1075,7 @@ const onlineHooks = {
     if (!online.net) return;
     menu.hide();
     roomConditions = online.net.time && online.net.weather ? { time: online.net.time, weather: online.net.weather } : null;
+    const { net } = online; online.clock = net.seed === null ? null : { seed: net.seed, age: () => net.age(), others: () => bodies.list.map((b) => track.ringDist(track.project(b.car.pos.x, b.car.pos.z).dist)) };
     await beginRun({ trackId: online.net.track }, true);
   },
   active: () => online.active,
@@ -1407,7 +1449,7 @@ function step(controls, quiet = false) {
   }
   if (among) chainEvent(chain.update(car, drift, d, traffic.sim.list, hit, events, DT));
   // No laps and gates among the traffic: the race only knows where to put the car back.
-  const r = race.update(car, DT), said = !quiet && !among;
+  const r = race.update(car, DT), said = !quiet && (!among || roomRace.on);
   if (!quiet && race.running && !game.finished) {
     if (!online.active && !traffic) ghost.recorder.sample(car, race.totalTime);
     const z = zoneJudge?.update(car, drift, events, race.progress, DT); // reused object: show it now
@@ -1622,15 +1664,15 @@ function present(dt) {
   else if (dt > 0) chase.update(car, dt, track);
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
   if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt, world.look);
-  if (world.day) { world.day.running = dayRuns(); world.day.special.on = !online.active; }
+  if (world.day) { world.day.running = dayRuns(); world.day.special.on = daySpecial(); }
   world.update(dt, car.pos);
-  if (dt > 0 && world.day?.moved) followDay(dt);
+  if (dt > 0 && world.day?.moved) followDay(dt, world.day.leapt);
   world.tunnels?.flash(game.view.flames);
   if (world.tunnels && raceHeard()) for (const b of world.tunnels.bangs) audio.firework(b.power, b.delay, b.crackle);
   if (traffic) {
     const shown = inTraffic();
     traffic.sim.settle();
-    traffic.oncoming.update(dt, track.ringDist(track.project(car.pos.x, car.pos.z).dist));
+    traffic.oncoming.update(dt, track.ringDist(track.project(car.pos.x, car.pos.z).dist), online.clock?.age() ?? null);
     const closed = world.tunnels?.closedAt(car.pos.x, car.pos.z); // no view of the other carriageway
     traffic.view.update(dt, car.pos, !shown ? [traffic.oncoming.list] : closed ? [traffic.sim.list] : traffic.lists, DT - game.acc, shown ? traffic.works : null);
     world.tunnels?.beacon(traffic.view.beacon);
@@ -1641,7 +1683,8 @@ function present(dt) {
   rain?.setBeam({ x: car.pos.x, y: car.pos.y + 0.1, z: car.pos.z }, car.forward, world.headlights ? 1 : 0);
   const spray = world.sprayOver?.(car.pos.x, car.pos.z) ?? 0; // a sea that breaks over the bridge
   rain?.update(dt, camera, Math.min(1, world.look.rain + 0.7 * spray + 0.13 * world.dripAt(camera.position.x, camera.position.z)) * (world.tunnels ? world.openAt(camera.position.x, camera.position.z) : 1), world.look.wind);
-  if (world.look.lightning) storm?.update(dt * world.stormPace);
+  if (world.look.lightning) { if (online.clock) storm?.follow(online.clock, world.stormPace); else storm?.update(dt * world.stormPace); }
+  if (world.struck() && raceHeard()) audio.thunder?.(1.2, 1.1);
   leaves?.update(dt, camera, car, online.active && !filming ? bodies.list : null, world.look);
   const open = (world.openAt?.(car.pos.x, car.pos.z) ?? 1) * (1 - world.coverAt(car.pos.x, car.pos.z)); // 0 under a roof
   game.view.rain = Math.min(1, world.look.rain + spray) * open;

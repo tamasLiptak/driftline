@@ -6,6 +6,8 @@
 export const GRID_PITCH = 5.5;
 /** m from the line to the first spot. */
 export const GRID_FRONT = 8;
+/** m behind and before the front of the grid that the traffic of a room leaves free until GO; s after it. */
+export const GRID_FREE = Object.freeze({ back: 900, ahead: 260, after: 1.5 });
 /** m of road kept behind the last car on a pass. */
 const ROOM_BEHIND = 5;
 

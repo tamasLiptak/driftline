@@ -208,21 +208,24 @@ export function* expresswaySteps(scene, track, tex, day, detail = tierSettings('
   const flashAt = {}, spot = {}, depthAt = (x, z) => depthIn(tunnels, track.project(x, z, undefined, spot).dist);
   const openAt = (x, z) => 1 - Math.min(1, Math.max(0, (depthAt(x, z) + 2) / 24));
 
-  let here = 0, rest = 0, lit = 0; const focusAt = { x: 0, y: 0, z: 0 };
+  day.special.aim = (u, v) => cityPoint(CITY.from + u * (CITY.to - CITY.from), v);
+  let here = 0, rest = 0, lit = 0, hits = day.special.hits, struck = false; const focusAt = { x: 0, y: 0, z: 0 };
   /** Lightning. It may hit the city: then a quarter there goes dark. @returns {number} brightness of the flash */
-  function strike(strength) {
+  function strike(strength, rnd) {
     lit = Math.max(lit, strength);
     if (strength < 0.6) return strength; // only a flicker after a strike
-    const high = heights.strike(bolt, strength, focusAt); if (high) return high;
+    const high = heights.strike(bolt, strength, focusAt, rnd); if (high) return high;
     const { special } = day, near = here > CITY.from - 1500 && here < CITY.to - 300;
-    if (!special.on || special.out.r || rest > 0 || level.city.value < 0.55 || Math.random() > (near ? STRIKE.near : STRIKE.far)) return strength;
+    if (!special.on || day.clock || special.out.r || rest > 0 || level.city.value < 0.55 || Math.random() > (near ? STRIKE.near : STRIKE.far)) return strength;
     return blackout(near ? here + STRIKE.ahead[0] + Math.random() * (STRIKE.ahead[1] - STRIKE.ahead[0]) : CITY.from + Math.random() * (CITY.to - CITY.from));
   }
+  /** A place beside the road, that many m along it; v 0..1: which side, how far. */
+  function cityPoint(at, v) { const p = track.pointAt(Math.min(CITY.to - 450, Math.max(CITY.from + 450, at)), {}), side = (v < 0.5 ? 1 : -1) * (70 + 90 * ((v * 2) % 1)); return { x: p.x + p.nx * side, z: p.z + p.nz * side }; }
   /** A strike beside the road, that many m along it. */
-  function blackout(at) {
-    const p = track.pointAt(Math.min(CITY.to - 450, Math.max(CITY.from + 450, at)), {}), side = (Math.random() < 0.5 ? 1 : -1) * (70 + 90 * Math.random()), x = p.x + p.nx * side, z = p.z + p.nz * side;
+  function blackout(at) { const { x, z } = cityPoint(at, Math.random()); day.special.strike(x, z); return boltAt(x, z); }
+  function boltAt(x, z) {
     let best = null, d = Infinity; for (const h of city.plan.houses) { const e = Math.hypot(h.x - x, h.z - z) - h.high; if (e < d) { d = e; best = h; } }
-    day.special.strike(x, z); bolt.strike(best.x, city.plan.ground + best.high, best.z); rest = STRIKE.pause; lit = 1.5;
+    bolt.strike(best.x, city.plan.ground + best.high, best.z); rest = STRIKE.pause; lit = 1.5;
     return 1.5;
   }
 
@@ -240,7 +243,9 @@ export function* expresswaySteps(scene, track, tex, day, detail = tierSettings('
   const sung = { birds: 0, time: 'noon' };
 
   return {
-    follow, strike, stormPace: heights.pace, blackout, powerAt, sprayOver: breakers.sprayOver,
+    follow, strike, stormPace: heights.pace, blackout, powerAt,
+    /** In a room: has a strike by its clock just hit the city? @returns {number} brightness of the flash, 0: no */
+    struck() { if (!struck) return 0; struck = false; return boltAt(day.special.out.x, day.special.out.z); }, sprayOver: breakers.sprayOver,
     /** A sea at every pier of the bridge now. */
     burst: breakers.burst,
     /** What the sea sounds like under the bridge (world.nature). */
@@ -280,15 +285,16 @@ export function* expresswaySteps(scene, track, tex, day, detail = tierSettings('
     /** How the eye gets used to the dark, against the brightness outside. */
     eyeAt: (x, z) => 1 + (mood.eye - 1) * (1 - openAt(x, z)),
     update(dt, focus) {
-      clock.value = (clock.value + dt) % 3600;
-      pillars.update(focus); coast.update(focus); bridge.update(); show.update(dt); bay.update(dt, focus); city.update(focus); roadside.update(focus); ways.update(dt, focus); marks.update(dt); villages.update(focus); highland.update(dt, focus); sites.update(focus); nature.update(dt, focus); edge.update(focus); sky.update(focus); hamlet.update(focus); railway.update(dt, focus); wisps.update(dt); focusAt.x = focus.x; focusAt.y = focus.y; focusAt.z = focus.z; heights.update(dt, focus, lit); little.update(focus); routes.update(focus);
+      const age = day.clock?.age() ?? null; clock.value = (age ?? clock.value + dt) % 3600; // in a room ships, wheel, train and fireworks go by its clock
+      if (day.special.hits !== hits) { hits = day.special.hits; struck = day.special.shared && day.special.since < 1; } // not one from before the own arrival
+      pillars.update(focus); coast.update(focus); bridge.update(); show.update(dt); bay.update(dt, focus, age); city.update(focus); roadside.update(focus); ways.update(dt, focus); marks.update(dt); villages.update(focus); highland.update(dt, focus); sites.update(focus); nature.update(dt, focus); edge.update(focus); sky.update(focus); hamlet.update(focus); railway.update(dt, focus, age); wisps.update(dt); focusAt.x = focus.x; focusAt.y = focus.y; focusAt.z = focus.z; heights.update(dt, focus, lit); little.update(focus); routes.update(focus);
       standing.length = 0; for (const list of [stations.parked, highland.parked, ways.cars]) for (const o of list) standing.push(o); posts.update(focus);
       const { dist, lateral } = track.project(focus.x, focus.z, undefined, spot), open = openAt(focus.x, focus.z);
       // On a route: what goes by the place on the ring takes where that route leaves or joins; the ring's lamps fade with the way to it.
       const ring = track.ringDist(dist); let beside = 1; if (ring !== dist) { const p = track.pointAt(ring, flashAt); beside = 1 - Math.min(1, Math.max(0, (Math.hypot(p.x - focus.x, p.z - focus.z) - 14) / 40)); }
       here = ring; rest = Math.max(0, rest - dt); lit = Math.max(0, lit - lit * 9 * dt - 0.02 * dt);
       sea.update(dt, focus); breakers.update(dt, mood.waves ?? 0, ring, lit); bolt.update(dt);
-      lights.update(ring); if (beside < 1) for (const l of lights.list) l.intensity *= beside; rockets.update(dt, ring, fair(), level.dark.value);
+      lights.update(ring); if (beside < 1) for (const l of lights.list) l.intensity *= beside; rockets.update(dt, ring, fair(), level.dark.value, day.clock);
       stations.update(focus); stations.light(lights.list, dist, lateral);
       tubes.uTubeEye.value = 1 - open;
       if (open < 1) scene.userData.tube.set(...lampColor(tunnels.find((t) => dist > t.from - 20 && dist < t.to + 20) ?? tunnels[0]), 1 - open); else scene.userData.tube.w = 0;

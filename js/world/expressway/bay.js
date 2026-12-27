@@ -165,7 +165,7 @@ export function createBay(group, track, land, { map, noise, lamps, mood, time = 
   return {
     root, glows,
     /** Nothing moves while the bay is far away. */
-    update(dt, focus) { clock.value = (clock.value + dt) % 7200; away = Math.min(1, Math.max(0, away + (fair() ? -dt : dt) / 45)); if (Math.hypot(focus.x - mid.x, focus.z - mid.z) < SEEN && root.visible) pose(); },
+    update(dt, focus, age = null) { clock.value = (age ?? clock.value + dt) % 7200; away = Math.min(1, Math.max(0, away + (fair() ? -dt : dt) / 45)); if (Math.hypot(focus.x - mid.x, focus.z - mid.z) < SEEN && root.visible) pose(); },
     dispose() { root.removeFromParent(); for (const o of trash) o.dispose(); },
   };
 }

@@ -247,6 +247,8 @@ test('a room keeps the time and weather it was created with and welcomes joiners
   const wb = b.take().find((m) => m.t === 'welcome');
   assert.equal(wb.time, 'night');
   assert.equal(wb.weather, 'rain');
+  assert.ok(Number.isInteger(w.seed) && w.born === 1000, 'and with what its world is drawn from');
+  assert.deepEqual([wb.seed, wb.born], [w.seed, w.born]);
   const old = create('Old', 'kurogane-pass');
   assert.equal(old.last().time, 'dusk');
   assert.equal(old.last().weather, 'clear');

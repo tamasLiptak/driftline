@@ -85,6 +85,10 @@ export function createNetClient({
     id: null, code: null, track: null, host: null,
     /** Time and weather of the room (welcome). */
     time: null, weather: null,
+    /** What its world is drawn from, and the server time it was made (welcome); null: a server from before them. */
+    seed: null, born: null,
+    /** Has the room traffic? */
+    traffic: false,
     /** The running race: { go: server time of GO, slots: [id] in grid order, done: Map(id -> { time, score }) }, or null. */
     race: null,
     players,
@@ -123,10 +127,10 @@ export function createNetClient({
      * Make a room. Resolves with the welcome message; rejects with an Error whose `code` is the server's, or
      * 'closed' when the socket fails, leave() runs meanwhile, or no answer comes within REQUEST_TIMEOUT.
      */
-    create({ name, car, look, track, time, weather }) {
+    create({ name, car, look, track, time, weather, traffic = true }) {
       return timed(async () => {
         await client.connect();
-        return request({ t: 'create', name, car, look, track, time, weather });
+        return request({ t: 'create', name, car, look, track, time, weather, traffic: traffic ? 1 : 0 });
       });
     },
 
@@ -144,8 +148,10 @@ export function createNetClient({
      * @param {boolean} drifting
      * @param {number} score session score
      * @param {number} [raced] metres raced, in a race
+     * @param {((ahead: number) => number[][])|null} [vehicles] the traffic for this message (js/game/trafficShare.js pack); asked only when one leaves. ahead: s until the server has it
+     * @param {(() => number[][])|null} [works] the road events for this message (js/game/eventShare.js pack)
      */
-    sendState(frame, drifting, score, raced = 0) {
+    sendState(frame, drifting, score, raced = 0, vehicles = null, works = null) {
       if (!client.connected || client.id === null) return false;
       const t = now();
       if (t < nextStateAt) return false;
@@ -159,7 +165,9 @@ export function createNetClient({
       stateMsg.p = Math.round(raced * 10) / 10;
       const self = players.get(client.id);
       if (self) self.score = stateMsg.s;
-      return send(stateMsg);
+      if (!vehicles) return send(stateMsg);
+      const msg = { ...stateMsg, v: vehicles(ahead) }, w = works?.(); if (w?.length) msg.w = w;
+      return send(msg);
     },
 
     /** Host only (the server checks): start a race with everyone driving, or end the running one. */
@@ -202,7 +210,7 @@ export function createNetClient({
       emit('close', { left: true, code: 1000 });
     },
 
-    /** Subscribe to 'welcome' | 'joined' | 'left' | 'host' | 'zone' | 'car' | 'error' | 'close'. Returns off(). */
+    /** Subscribe to 'traffic' (vehicles of a player: { id, rows, late s }) | 'works' (road events, the same) | 'welcome' | 'joined' | 'left' | 'host' | 'zone' | 'car' | 'error' | 'close'. Returns off(). */
     on(type, fn) {
       let set = listeners.get(type);
       if (!set) listeners.set(type, (set = new Set()));
@@ -212,6 +220,9 @@ export function createNetClient({
 
     /** Server time now (ms), from the local clock and the ping offset. */
     serverNow() { return now() + offset; },
+
+    /** Age of the room in s by the server's clock, or null. */
+    age() { return client.born === null || !haveOffset ? null : Math.max(0, (client.serverNow() - client.born) / 1000); },
 
     /** Smoothed clock offset, server − local (ms). */
     get offset() { return offset; },
@@ -255,6 +266,9 @@ export function createNetClient({
       extrapolate(r, age, out, PREDICT_MAX, PREDICT_ACCEL);
       return age;
     },
+
+    /** ms since the newest word of remote player `id`, Infinity without any. */
+    lateOf(id) { const r = rings.get(id); return r && r.count ? Math.max(0, client.serverNow() - r.ts[r.head]) : Infinity; },
 
     /**
      * Drifting flag of remote player `id` at the same render time as frameAt. False when its newest snapshot is
@@ -356,7 +370,7 @@ export function createNetClient({
   function reset() {
     players.clear();
     rings.clear();
-    client.id = client.code = client.track = client.host = client.race = client.time = client.weather = null;
+    client.id = client.code = client.track = client.host = client.race = client.time = client.weather = client.seed = client.born = null; client.traffic = false;
     nextStateAt = -Infinity;
   }
 
@@ -379,7 +393,7 @@ export function createNetClient({
         rings.clear();
         client.race = null;
         client.id = m.id; client.code = m.code; client.track = m.track; client.host = m.host;
-        client.time = m.time; client.weather = m.weather;
+        client.time = m.time; client.weather = m.weather; client.seed = m.seed ?? null; client.born = m.born ?? null; client.traffic = m.traffic === 1;
         for (const p of m.players) addPlayer(p);
         if (!players.has(m.id)) players.set(m.id, { id: m.id, name: '', car: null, look: null, score: 0, lastGrade: null, lastZone: null, zoneAt: 0 });
         emit('welcome', m);
@@ -414,7 +428,9 @@ export function createNetClient({
         r.ts[i] = m.ts;
         r.d[i] = m.d;
         const p = players.get(m.id);
-        if (p) { p.score = m.s; p.raced = m.p; }
+        if (p) { p.score = m.s; p.raced = m.p; p.carries = !!m.v; }
+        if (m.v) emit('traffic', { id: m.id, rows: m.v, late: Math.max(0, client.serverNow() - m.ts) / 1000 });
+        if (m.w?.length) emit('works', { id: m.id, rows: m.w, late: Math.max(0, client.serverNow() - m.ts) / 1000 });
         break;
       }
       case 'grid':

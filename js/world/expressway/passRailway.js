@@ -18,7 +18,9 @@ export const TRAIN = Object.freeze({ count: 3, long: 16.2, gap: 0.9, speed: 11.5
 /** Where the train is: `s` of its middle or null while it rests. Starts a trip when somebody is near; the direction alternates. Pure. */
 export function createTimetable(length) {
   const half = (TRAIN.count * (TRAIN.long + TRAIN.gap)) / 2, from = -half - 12, to = length + half + 12; let s = null, dir = -1, rest = 0;
-  return { step(dt, near) { if (s === null) { rest -= dt; if (near && rest <= 0) { dir = -dir; s = dir > 0 ? from : to; } } else { s += dir * TRAIN.speed * dt; if (s < from || s > to) { s = null; rest = TRAIN.rest; } } return s; }, get s() { return s; }, get dir() { return dir; } };
+  return { step(dt, near) { if (s === null) { rest -= dt; if (near && rest <= 0) { dir = -dir; s = dir > 0 ? from : to; } } else { s += dir * TRAIN.speed * dt; if (s < from || s > to) { s = null; rest = TRAIN.rest; } } return s; },
+    /** The same for everyone in a room: by its clock, whether somebody is near or not. */
+    at(age) { const trip = (to - from) / TRAIN.speed, n = Math.floor(age / (trip + TRAIN.rest)), u = age - n * (trip + TRAIN.rest); dir = n % 2 ? -1 : 1; return s = u > trip ? null : dir > 0 ? from + u * TRAIN.speed : to - u * TRAIN.speed; }, get s() { return s; }, get dir() { return dir; } };
 }
 
 /** A car, its middle at 0 on the rails, along z. Both ends have a cab: the same car runs first and last. */
@@ -127,8 +129,8 @@ export function createPassRailway(group, land, { map, noise, on, cast = false })
   const m4 = new THREE.Matrix4(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), a = {}, b = {}, mid = railAt(rail, 420, {});
   return {
     root, glows, timetable,
-    update(dt, focus) {
-      const dx = mid.x - focus.x, dz = mid.z - focus.z, d = Math.sqrt(dx * dx + dz * dz), t = timetable.step(dt, d < TRAIN.near); for (let i = 0; i < pieces.length; i++) { const o = pieces[i], x = o.x - focus.x, z = o.z - focus.z; o.mesh.visible = Math.hypot(x, z) - o.r < reach(o.far, focus.y); }
+    update(dt, focus, age = null) {
+      const dx = mid.x - focus.x, dz = mid.z - focus.z, d = Math.sqrt(dx * dx + dz * dz), t = age === null ? timetable.step(dt, d < TRAIN.near) : timetable.at(age); for (let i = 0; i < pieces.length; i++) { const o = pieces[i], x = o.x - focus.x, z = o.z - focus.z; o.mesh.visible = Math.hypot(x, z) - o.r < reach(o.far, focus.y); }
       let k = 0; if (t !== null && d < 3000) for (let i = 0; i < TRAIN.count; i++) {
         const u = t + (i - (TRAIN.count - 1) / 2) * (TRAIN.long + TRAIN.gap); if (u < A - 1 || u > B + 1) { if (u < A - 34 || u > B + 34) continue; } railAt(rail, u + 5.2, a); railAt(rail, u - 5.2, b); Z.set(a.x - b.x, a.y - b.y, a.z - b.z).normalize(); X.set(Z.z, 0, -Z.x).normalize(); Y.crossVectors(Z, X); m4.makeBasis(X, Y, Z).setPosition((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2); cars.setMatrixAt(k++, m4);
       }

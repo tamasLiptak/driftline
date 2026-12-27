@@ -79,11 +79,11 @@ export function createHeights(group, track, land, { map, noise, level, mood, day
     /** Lightning follows faster up there. */
     pace: () => 1 + 1.3 * (mood.thunder ?? 0),
     /** Lightning while the car is up there: into a peak, down to the sea or from cloud to cloud. @returns {number} brightness of the flash, 0: not here */
-    strike(bolt, strength, f) {
-      if (!(mood.thunder > 0.5) || f.y < 370) return 0; const dice = Math.random(), near = peaks.filter((p) => { const d = Math.hypot(p.x - f.x, p.z - f.z); return d > 260 && d < 1900; });
-      if (dice < 0.5 && near.length) { const p = near[Math.floor(Math.random() * near.length)]; bolt.strike(p.x, p.y, p.z, Math.max(THUNDER.low + 40, p.y + 230)); at.x = p.x; at.z = p.z; return strength + (Math.hypot(p.x - f.x, p.z - f.z) < 1000 ? 0.25 : 0); }
-      const a = Math.random() * 6.283, d = 500 + 900 * Math.random(), x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d - 350; at.x = x; at.z = z;
-      if (dice < 0.75) { const b = a + 1.2 + Math.random(), y = f.y + 25 + 45 * Math.random(); bolt.cross([x, y, z], [f.x + Math.cos(b) * d, y + 50 * (Math.random() - 0.5), f.z + Math.sin(b) * d - 350]); return strength + 0.25; }
+    strike(bolt, strength, f, rnd = Math.random) {
+      if (!(mood.thunder > 0.5) || f.y < 370) return 0; const dice = rnd(), near = peaks.filter((p) => { const d = Math.hypot(p.x - f.x, p.z - f.z); return d > 260 && d < 1900; });
+      if (dice < 0.5 && near.length) { const p = near[Math.floor(rnd() * near.length)]; bolt.strike(p.x, p.y, p.z, Math.max(THUNDER.low + 40, p.y + 230)); at.x = p.x; at.z = p.z; return strength + (Math.hypot(p.x - f.x, p.z - f.z) < 1000 ? 0.25 : 0); }
+      const a = rnd() * 6.283, d = 500 + 900 * rnd(), x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d - 350; at.x = x; at.z = z;
+      if (dice < 0.75) { const b = a + 1.2 + rnd(), y = f.y + 25 + 45 * rnd(); bolt.cross([x, y, z], [f.x + Math.cos(b) * d, y + 50 * (rnd() - 0.5), f.z + Math.sin(b) * d - 350]); return strength + 0.25; }
       bolt.strike(x, Math.max(-6, land.heightAt(x, z)), z - 500, THUNDER.low + 30); return strength;
     },
     update(dt, focus, lit) {

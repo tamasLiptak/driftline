@@ -7,6 +7,7 @@
 import { LANE } from '../track/trackDefs.js';
 import { ROUTE } from '../track/routes.js';
 import { createContact, overlap } from './contact.js';
+import { createShare } from './trafficShare.js';
 
 /** m ahead of and behind the player in which vehicles exist. */
 export const AHEAD = 560, BEHIND = 170;
@@ -69,6 +70,8 @@ export function makeVehicle() {
     // What contact.js reads of another car.
     car: { pos: { x: 0, y: 0, z: 0 }, forward: { x: 0, y: 0, z: 1 }, spec: null }, frame: [0, 0, 0], vel: { x: 0, z: 0 }, push: { x: 0, z: 0 },
     yawRate: 0, solid: true, clear: true, ghost: false,
+    // In an online room (trafficShare.js): whose it is, how often that has changed and when, last heard of and sent, what its place is still off.
+    owner: 0, turn: 0, since: 0, heard: 0, sent: 0, due: false, need: 0, netV: 0, acc: 0, offS: 0, offL: 0, offX: 0, offZ: 0, offYaw: 0,
   };
 }
 
@@ -112,6 +115,7 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
   let stop = Infinity;           // atZone()
   let me = 0;                    // the player's place along the road, m
   let ids = 0;
+  let room = null;               // trafficShare.js in an online room
 
   /** Lanes that are closed for a vehicle at s, with `before` m to go or `after` m past the end, as bits. */
   function closedAt(s, before = 0, after = 0) {
@@ -130,7 +134,7 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     return [k, Object.freeze({ length, width, height, mass, inertia: Object.freeze({ y: mass * (length * length + width * width) / 12 }) })];
   }));
 
-  function pickKind(road, lane) {
+  function pickKind(road, lane, random) {
     const slow = road.heavy && lane < 2;
     let total = 0;
     for (const k of NAMES) if (!KINDS[k].slow || slow) total += KINDS[k].share;
@@ -175,13 +179,14 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     return used !== (1 << road.lanes) - 1;
   }
 
-  function add(road, s, lane) {
-    if (list.length >= MOST) return;
-    const kind = pickKind(road, lane), spec = SPECS[kind];
+  const rnd = random;
+  function add(road, s, lane, random = rnd, id = 0) {
+    if (list.length >= MOST) return null;
+    const kind = pickKind(road, lane, random), spec = SPECS[kind];
     s = over(s);
-    if (!fits(road, s, lane, spec.length)) return;
+    if (!fits(road, s, lane, spec.length)) return null;
     const o = free.pop() ?? makeVehicle();
-    o.id = ++ids; o.kind = kind; o.spec = o.car.spec = spec; o.paint = random(); o.road = road; o.lane = lane; o.s = s; o.lat = laneAt(lane, road.lanes); o.exit = o.join = null;
+    o.id = id || ++ids; o.kind = kind; o.spec = o.car.spec = spec; o.paint = random(); o.road = road; o.lane = lane; o.s = s; o.lat = laneAt(lane, road.lanes); o.exit = o.join = null;
     const usual = KINDS[kind].slow ? Math.min(TRUCK_SPEED, LANE_SPEED[lane]) : LANE_SPEED[Math.min(3, lane)];
     o.want = usual * (0.94 + 0.12 * random()); o.v = road.limit ? Math.min(o.want, limitAt(o)) : o.want;
     if (lane < 2) for (let i = 1; i < roads.length; i++) { const r = roads[i]; if (r.parent !== road || (KINDS[kind].slow && !r.heavy)) continue; const d = past(r.route.def.from.at, s); if (d > 90 && d < JOIN.early && random() < JOIN.leave[lane] * Math.min(1, r.share / road.share + 0.4 * (road === ringRoad))) o.exit = r; }
@@ -190,19 +195,22 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     o.y = track.heightAt(track.pointAt(s, at).x + at.nx * o.lat, at.z + at.nz * o.lat);
     pose(o);
     list.push(o);
+    return o;
   }
 
   function remove(i) { free.push(list[i]); list[i] = list[list.length - 1]; list.pop(); }
 
+  /** The traffic after a stretch of this mood, and for how many chunks. */
+  function moodAfter(mood, random) {
+    const r = random(), next = mood === 'dense' ? (r < 0.65 ? 'open' : 'mixed') : r < 0.55 ? 'dense' : mood === 'open' ? 'mixed' : 'open';
+    return [next, next === 'dense' ? 4 + Math.floor(random() * 6) : 3 + Math.floor(random() * 5)];
+  }
+
   /** Fill one chunk of the stream, which starts at u. The traffic changes between dense groups and open road. */
   function fill(road, u, keepClear) {
-    const lanes = road.lanes; let { mood } = road;
-    if (road.moodLeft <= 0) {
-      const r = random();
-      mood = mood === 'dense' ? (r < 0.65 ? 'open' : 'mixed') : r < 0.55 ? 'dense' : mood === 'open' ? 'mixed' : 'open';
-      road.mood = mood; road.moodLeft = mood === 'dense' ? 4 + Math.floor(random() * 6) : 3 + Math.floor(random() * 5);
-    }
-    road.moodLeft--;
+    const lanes = road.lanes;
+    if (road.moodLeft <= 0) [road.mood, road.moodLeft] = moodAfter(road.mood, random);
+    road.moodLeft--; const { mood } = road;
     // The lanes in a random order, so the one left free is not always the same.
     const first = Math.floor(random() * lanes), turn = random() < 0.5 ? 1 : lanes - 1;
     for (let k = 0; k < lanes; k++) {
@@ -252,6 +260,10 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
       if (d >= 0 ? d < far + Math.max(0, o.v - p.v) * 1.5 : -d < far + Math.max(0, p.v - o.v) * 1.8) return false;
     }
     if (player && Math.abs(across(o.road, player.road, player.lat) - lat) < LANE * 0.75) { const d = -o.rel, far = o.spec.length / 2 + 5; if (d > -far - Math.max(0, player.v - o.v) * 1.6 && d < far) return false; }
+    if (room) for (let i = 0; i < room.crowd.length; i++) {
+      const c = room.crowd[i]; if (Math.abs(across(o.road, c.road, c.lat) - lat) >= LANE * 0.75) continue;
+      const d = past(c.s, o.s), far = o.spec.length / 2 + 5; if (d > -far - Math.max(0, c.v - o.v) * 1.6 && d < far) return false;
+    }
     return true;
   }
 
@@ -331,6 +343,11 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
       const d = -o.rel, g = d - o.spec.length / 2 - 2.4;
       if (d > 0 && g < gap) { gap = g; ahead = Math.max(0, player.v); }
     }
+    if (room) for (let i = 0; i < room.crowd.length; i++) {
+      const c = room.crowd[i]; if (Math.abs(across(o.road, c.road, c.lat) - o.lat) >= o.spec.width / 2 + c.half) continue;
+      const d = past(c.s, o.s), g = d - o.spec.length / 2 - 2.4;
+      if (d > 0 && g < gap) { gap = g; ahead = Math.max(0, c.v); }
+    }
     const a = Math.min(o.hazard ? -HALT : MAX_BRAKE, pull(o.v, Math.min(want, giveWay(o)), gap, o.v - ahead));
     o.braking = a < -1.2 || (o.hazard && o.v < 0.5);
     o.v = Math.max(0, o.v + a * dt);
@@ -387,6 +404,7 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
 
   /** A push (m/s) at a point: a nudge, or enough to throw the vehicle off its line. */
   function shove(o, dx, dz, hx, hz, impact) {
+    if (room && !o.fixed && !room.push(o, Math.hypot(dx, dz))) return;
     const rx = hx - o.x, rz = hz - o.z, m = o.spec.mass, spin = YAW_SHARE * (rz * dx - rx * dz) * m / o.spec.inertia.y;
     if (o.state !== 'drive' || Math.hypot(dx, dz) > LOOSE_DV) {
       if (o.state === 'drive') throwOff(o);
@@ -425,8 +443,8 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
 
   const player = { lat: 0, v: 0, half: 1.3, road: ringRoad };
 
-  /** The player's place along a road, also while it drives beside it near a fork or a joint; NaN where that road is far. */
-  function placeOn(road) {
+  /** A driver's place along a road, also while it drives beside it near a fork or a joint; NaN where that road is far. */
+  function placeOn(road, player, me) {
     if (road === player.road) return me;
     if (player.road.parent === road) { const r = player.road.route, u = me - r.base; return u < JOIN.near ? r.def.from.at + u : r.length - u < JOIN.near ? r.def.to.at - r.length + u : NaN; }
     if (road.parent !== player.road) return NaN;
@@ -436,8 +454,9 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
 
   /** The stretch of each stream around the player: new vehicles come in at both ends, far away. */
   function streams(dt) {
+    if (room) { room.flow(dt); return; }
     for (let i = 0; i < roads.length; i++) {
-      const r = roads[i], place = placeOn(r), was = r.on;
+      const r = roads[i], place = placeOn(r, player, me), was = r.on;
       r.on = place === place;
       if (!r.on) continue;
       if (!was || (r.route && Math.abs(place - r.way) > 600)) { r.way = place; r.flow = 0; r.moodLeft = 0; r.lo = place - BEHIND; r.hi = r.lo; while (r.hi < place + AHEAD) { fill(r, r.hi, true); r.hi += CHUNK; } continue; }
@@ -455,6 +474,7 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
 
     /** New traffic around a car that stands or starts at (x, z). */
     reset(x, z) {
+      room?.scatter();
       while (list.length) free.push(list.pop());
       me = track.through(track.project(x, z, undefined, spot).dist); player.road = roadOf(me);
       for (const r of roads) { r.on = false; r.mood = 'mixed'; }
@@ -465,8 +485,25 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     makeRoom(x, z) {
       const to = track.through(track.project(x, z, undefined, spot).dist);
       if (Math.abs(past(to, me)) > 60) { traffic.reset(x, z); return; }
-      for (let i = list.length - 1; i >= 0; i--) { const d = past(list[i].s, to); if (d > -CLEAR_BACK && d < CLEAR_AHEAD) remove(i); }
+      for (let i = list.length - 1; i >= 0; i--) { const d = past(list[i].s, to); if (d > -CLEAR_BACK && d < CLEAR_AHEAD) { if (room) room.kill(i); else remove(i); } }
     },
+
+    /**
+     * Share the traffic with the others of an online room, or drive alone again (null). Before reset().
+     * @param {{ me: number, seed: number, age: () => number|null }|null} o trafficShare.js
+     */
+    join(o) {
+      while (list.length) free.push(list.pop());
+      room = o ? createShare({
+        track, list, roads, names: NAMES, specs: SPECS, chunk: CHUNK, ahead: AHEAD, behind: BEHIND, rubble: RUBBLE_BACK, clear: [CLEAR_BACK, CLEAR_AHEAD], fillOf: FILL, moodAfter, me: () => me, player,
+        past, over, roadOf, placeOf: (road, d) => placeOn(road, d, d === player ? me : d.s), pose, share, slide, add, remove, make: () => free.pop() ?? makeVehicle(),
+        spring: (o, lat) => STEER.back * (laneAt(o.lane, o.road.lanes) - lat) - STEER.damp * o.latV,
+      }, o) : null;
+    },
+    /** The other side of an online room, or null: meet(others) once per frame, take(rows, late) of a message, pack(ahead) for one. */
+    get room() { return room; },
+    /** The road the player is on: { lanes, route (null: the ring) }. */
+    get ownRoad() { return player.road; },
 
     /**
      * One fixed step, after stepCars.
@@ -487,21 +524,24 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
       for (let i = list.length - 1; i >= 0; i--) {
         const o = list[i];
         o.rel = past(o.s, me);
+        if (room) { if (!room.keep(o)) remove(i); continue; }
         if (!o.road.on || o.rel > AHEAD + CHUNK || o.rel < -BEHIND - CHUNK || (o.state !== 'drive' && o.rel < -RUBBLE_BACK)) remove(i);
       }
       for (let i = 0; i < list.length; i++) {
         const o = list[i];
-        if (o.state === 'drive') drive(o, player, dt);
+        if (room && o.owner !== room.me) room.follow(o, dt);
+        else if (o.state === 'drive') drive(o, player, dt);
         else if (o.state === 'loose') slide(o, dt);
         if (Math.abs(o.rel) < 16) near.push(o);
       }
       for (let i = 0; i < bodies.length; i++) {
         const o = bodies[i]; o.rel = past(o.s, me); o.road = roadOf(o.s);
-        if (o.state === 'loose') slide(o, dt);
+        if (room && o.owner && o.owner !== room.me) room.follow(o, dt);
+        else if (o.state === 'loose') slide(o, dt);
         if (Math.abs(o.rel) < 16) near.push(o);
       }
-      for (let i = 0; i < list.length; i++) if (list[i].state === 'loose') pileUp(list[i]);
-      for (let i = 0; i < bodies.length; i++) if (bodies[i].state === 'loose') pileUp(bodies[i]);
+      for (let i = 0; i < list.length; i++) if (list[i].state === 'loose' && (!room || list[i].owner === room.me)) pileUp(list[i]);
+      for (let i = 0; i < bodies.length; i++) if (bodies[i].state === 'loose' && (!room || !bodies[i].owner || bodies[i].owner === room.me)) pileUp(bodies[i]);
 
       streams(dt);
 

@@ -74,7 +74,7 @@ test('create sends the room request and resolves with the welcome', async () => 
   ws.open();
   await new Promise((r) => setTimeout(r, 0));
   const req = ws.of('create')[0];
-  assert.deepEqual({ ...req, look: undefined }, { t: 'create', name: 'Me', car: 'kaido86', look: undefined, track: TRACK });
+  assert.deepEqual({ ...req, look: undefined }, { t: 'create', name: 'Me', car: 'kaido86', look: undefined, track: TRACK, traffic: 1 });
   assert.ok(ws.of('ping').length >= 1, 'a clock ping goes out when the socket opens');
   ws.recv(welcome(1, [player(2, 'Friend')]));
   const w = await created;

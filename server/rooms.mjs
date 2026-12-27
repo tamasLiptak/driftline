@@ -1,7 +1,7 @@
 // DRIFTLINE online rooms: the room relay logic. Pure, no sockets: a transport calls connect() per
 // connection and feeds it text. Hosts are thin adapters: server/index.cjs (npm start), cloudflare/worker.mjs.
 // Rules: docs/superpowers/specs/2026-12-18-online-rooms-design.md (Server rules), races: 2026-12-19-online-race-design.md.
-import { RACE_COUNTDOWN, RACE_GRACE, RACE_MAX, MAX_PLAYERS, MAX_MSGS_PER_SEC, MAX_MESSAGE_BYTES, makeCode, cleanName, parseClient } from '../js/net/protocol.js';
+import { RACE_COUNTDOWN, RACE_GRACE, RACE_MAX, MAX_PLAYERS, MAX_MSGS_PER_SEC, MAX_MESSAGE_BYTES, MAX_SEED, makeCode, cleanName, parseClient } from '../js/net/protocol.js';
 
 const RATE_WINDOW_MS = 1000;
 const CODE_TRIES = 1000;
@@ -13,7 +13,7 @@ const TIME_SLACK = 5;
  *   room (a Cloudflare Durable Object is one room) instead of picking codes
  */
 export function createRooms({ now = Date.now, random = Math.random, code: only = null } = {}) {
-  /** @type {Map<string, { code: string, track: string, time: string, weather: string, host: number, players: Map<number, object> }>} */
+  /** @type {Map<string, { code: string, track: string, time: string, weather: string, seed: number, born: number, traffic: 0|1, host: number, players: Map<number, object> }>} */
   const rooms = new Map();
   let clients = 0;
   let nextId = 1;
@@ -100,7 +100,7 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
     }
 
     function welcome() {
-      reply({ t: 'welcome', id: me.id, code: room.code, track: room.track, time: room.time, weather: room.weather, host: room.host,
+      reply({ t: 'welcome', id: me.id, code: room.code, track: room.track, time: room.time, weather: room.weather, seed: room.seed, born: room.born, traffic: room.traffic, host: room.host,
         players: [...room.players.values()].map(publicPlayer) });
       if (!room.race) return;
       out(gridText(room)); // a race is on: the new player sees it from outside
@@ -129,7 +129,7 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
           if (room) { reply({ t: 'error', code: 'bad-message' }); return; }
           const code = newCode();
           if (!code) { reply({ t: 'error', code: 'full' }); return; }
-          const r = { code, track: msg.track, time: msg.time, weather: msg.weather, host: 0, players: new Map(), race: null, order: [] };
+          const r = { code, track: msg.track, time: msg.time, weather: msg.weather, seed: Math.floor(random() * MAX_SEED), born: now(), traffic: msg.traffic, host: 0, players: new Map(), race: null, order: [] };
           rooms.set(code, r);
           enter(r, msg);
           r.host = me.id;
@@ -153,7 +153,7 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
       switch (msg.t) {
         case 'state':
           me.score = msg.s; me.raced = msg.p; me.driving = true;
-          broadcast(room, JSON.stringify({ t: 'state', id: me.id, f: msg.f, d: msg.d, s: msg.s, p: msg.p, ts: now() }), me.id);
+          broadcast(room, JSON.stringify({ t: 'state', id: me.id, f: msg.f, d: msg.d, s: msg.s, p: msg.p, ts: now(), ...(room.traffic && msg.v ? { v: msg.v } : null), ...(room.traffic && msg.w?.length ? { w: msg.w } : null) }), me.id);
           break;
         case 'race':
           if (room.host !== me.id) break;

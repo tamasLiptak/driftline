@@ -7,6 +7,7 @@ import { STATION } from '../track/stations.js';
 import { openings } from '../track/routes.js';
 import { KINDS, makeVehicle } from './traffic.js';
 import { makeLoose, stepLoose } from './looseThings.js';
+import { createEventShare } from './eventShare.js';
 
 /** m between two places; m of free sight a driver has before the first closed metre. */
 export const GRID = 10, SIGHT = 160;
@@ -80,7 +81,8 @@ const JOBS = {
  * @param {object} track contract Track of an expressway
  * @param {{ random?: () => number }} [o]
  */
-export function createRoadEvents(track, { random = Math.random } = {}) {
+export function createRoadEvents(track, { random: chance = Math.random } = {}) {
+  let random = chance, room = null; // room: eventShare.js in an online room
   const L = track.length, over = (d) => track.over(d), past = (a, b) => track.gap(b, a), spots = eventSpots(track), last = [], at = {}, through = throughRoutes(track);
   /** Cross-section of the road at s. inner(n): m from the middle to where n closed lanes begin; cones: m that their line lies inside of that; hill: a narrow route, no wide shoulder. */
   const sectionOf = ({ width, lanes }, hill) => { const half = width / 2, rim = half - lanes * LANE / 2; return { half, lanes, hill, inner: (n) => half - rim - LANE * n, cones: hill ? 0.2 : 1.35 }; };
@@ -112,7 +114,18 @@ export function createRoadEvents(track, { random = Math.random } = {}) {
     reset(x, z) {
       while (works.list.length) drop(0);
       last.length = 0; me = track.through(track.project(x, z).dist); way = 0; next = between(1000, 2300); kindBefore = '';
+      room?.arrive();
     },
+    /**
+     * The events of an online room, or drive alone again (null). Before reset().
+     * @param {{ me: number, seed: number, age: () => number|null, share: object }|null} o eventShare.js
+     */
+    join(o) {
+      while (works.list.length) drop(0);
+      room = o ? createEventShare({ track, works, spots, routes: through, apart: APART, hills: HILLS, reach: BUILD[1], gone: GONE, past, ahead, me: () => me, drop, build(spot, id, rnd) { random = rnd; kindBefore = ''; try { return build(spot, { id }); } finally { random = chance; } } }, o) : null;
+    },
+    /** The other side of an online room, or null: take(rows, late, from) of a message, pack() for one. */
+    get room() { return room; },
     /** Build one now, for tests and pictures. */
     make(spot, o) { return build(spot, o); },
     clear() { while (works.list.length) drop(0); },
@@ -123,6 +136,13 @@ export function createRoadEvents(track, { random = Math.random } = {}) {
     step(car, vehicles, dt) {
       const d = track.through(track.project(car.pos.x, car.pos.z).dist), moved = me === null ? 0 : past(d, me), turned = me !== null && routeAt(d) !== routeAt(me);
       me = d;
+      if (room) {
+        works.hits = 0; works.hitSpeed = 0; if (Math.abs(moved) > 600) { works.reset(car.pos.x, car.pos.z); return; }
+        for (let i = works.list.length - 1; i >= 0; i--) { const e = works.list[i]; e.rel = past(e.s1, me); if (past(e.s2, me) < -GONE || e.rel > 1500) drop(i); }
+        room.step(dt);
+        for (const e of works.list) if (e.rel < 420 && e.s2 - e.s1 + e.rel > -160) things(e, car, vehicles, dt);
+        return;
+      }
       // It took the other road: what was planned lies on the one it left.
       if (turned && d >= L) next = Math.min(next, way + between(900, 1900)); way += Math.abs(moved) < 600 ? moved : 0; works.hits = 0; works.hitSpeed = 0;
       for (let i = works.list.length - 1; i >= 0; i--) { const e = works.list[i]; e.rel = past(e.s1, me); if (past(e.s2, me) < -GONE || e.rel > 1500) drop(i); }
@@ -151,7 +171,7 @@ export function createRoadEvents(track, { random = Math.random } = {}) {
     works.zones.splice(works.zones.indexOf(e.zone), 1);
   }
 
-  function build(spot, { kind, job, side, count, length }) {
+  function build(spot, { kind, job, side, count, length, id }) {
     road = sections[routeAt(spot.s)] ?? RING; const { half, lanes } = road;
     kind ??= (() => { const r = random(), k = r < 0.46 ? 'roadworks' : r < 0.78 ? 'breakdown' : 'accident'; return k === kindBefore && random() < 0.6 ? pick(['roadworks', 'breakdown', 'accident']) : k; })();
     side ??= spot.left && spot.right ? (random() < 0.65 ? 1 : -1) : spot.left ? 1 : -1;
@@ -160,7 +180,7 @@ export function createRoadEvents(track, { random = Math.random } = {}) {
     count ??= kind === 'breakdown' || clear < LEAST ? 1 : random() < 0.5 ? 2 : 1;
     if (road.hill || (count === 2 && clear < LEAST)) count = 1;
     if (count === 2) spot = { ...spot, room: clear };
-    const e = { id: ++ids, kind, job: '', side, lanes: count, spot, s0: spot.s, s1: spot.s, s2: spot.s, things: [], people: [], strips: [], balloons: [], beacon: null, rel: past(spot.s, me) };
+    const e = { id: id ?? ++ids, count: 0, kind, job: '', side, lanes: count, spot, s0: spot.s, s1: spot.s, s2: spot.s, things: [], people: [], strips: [], balloons: [], beacon: null, rel: past(spot.s, me) };
     if (kind === 'roadworks') roadworks(e, job, length); else if (kind === 'breakdown') breakdown(e); else accident(e);
     let mask = 0; for (let i = 0; i < count; i++) mask |= 1 << (side > 0 ? i : lanes - 1 - i);
     e.zone = { from: over(e.s0), length: e.s2 - e.s0, mask, inward: side, open: side > 0 ? count : lanes - 1 - count, speed: (kind === 'roadworks' ? 17 : 15) - (road.hill ? 4 : 0) };
@@ -175,7 +195,7 @@ export function createRoadEvents(track, { random = Math.random } = {}) {
   function stand(e, look, s, x, turn = 0, { kind = look, spec = MACHINES[look], fixed = true, paint = 0, hazard = false, dark = false } = {}) {
     const p = pose(e, s, x, turn), o = makeVehicle();
     if (kind === 'hatch') paint = (2 * Math.floor(paint * 4) + 0.5) / 8; // the one of the two shapes that the dents fit
-    Object.assign(o, { id: -(e.id * 100 + works.bodies.length + 1), event: e.id, kind, look, spec, paint, fixed, hazard, dark, state: 'wreck', lane: -1, s: p.s, lat: p.l, x: p.x, z: p.z, yaw: p.yaw, y: track.heightAt(p.x, p.z), rel: past(p.s, me), phase: random() });
+    Object.assign(o, { id: -(e.id * 100 + ++e.count), nr: e.count, event: e.id, kind, look, spec, paint, fixed, hazard, dark, state: 'wreck', lane: -1, s: p.s, lat: p.l, x: p.x, z: p.z, yaw: p.yaw, y: track.heightAt(p.x, p.z), rel: past(p.s, me), phase: random() });
     o.car.spec = spec; o.car.forward.x = Math.sin(p.yaw); o.car.forward.z = Math.cos(p.yaw); o.car.pos.x = o.frame[0] = p.x; o.car.pos.y = o.frame[1] = o.y + 0.5; o.car.pos.z = o.frame[2] = p.z;
     works.bodies.push(o); return o;
   }
@@ -270,10 +290,11 @@ export function createRoadEvents(track, { random = Math.random } = {}) {
   function things(e, car, vehicles, dt) {
     movers.length = 0; let n = 0;
     const f = car.forward, l = Math.hypot(f.x, f.z) || 1; mover(n++, car, car.pos.x, car.pos.y - 0.5, car.pos.z, f.x / l, f.z / l, car.spec, car.vel, car.angVel.y);
-    for (const list of [vehicles, works.bodies]) for (let i = 0; i < list.length && n < 12; i++) { const o = list[i]; if (o.state === 'loose') mover(n++, o, o.x, o.y, o.z, o.car.forward.x, o.car.forward.z, o.spec, o.vel, o.yawRate); }
+    for (const list of [vehicles, works.bodies]) for (let i = 0; i < list.length && n < 12; i++) { const o = list[i]; if (o.state === 'loose' && (!room || o.owner === room.me)) mover(n++, o, o.x, o.y, o.z, o.car.forward.x, o.car.forward.z, o.spec, o.vel, o.yawRate); }
     for (let i = 0; i < e.things.length; i++) {
       const o = e.things[i]; if (o.state === 'rest') { const m = movers[0], dx = o.x - m.x, dz = o.z - m.z; if (n === 1 && dx * dx + dz * dz > 25) continue; }
-      const v = stepLoose(o, movers, track, dt, random);
+      const flew = o.state === 'fly', v = stepLoose(o, movers, track, dt, random);
+      if (room) { if (v > 0) room.hit(o); else if (flew && o.state === 'rest') room.rest(o); }
       if (v > 0) { works.hits++; if (v > works.hitSpeed) { works.hitSpeed = v; works.hitKind = o.kind; } }
     }
   }

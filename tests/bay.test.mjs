@@ -39,6 +39,13 @@ test('fireworks burst only while the car is on the bridge', () => {
   for (let i = 0; i < 300; i++) show.update(1 / 30, SHOW.to + 300); assert.equal(show.points.visible, false); show.dispose();
 });
 
+test('fireworks of a room: everyone sees the same shells ahead of whoever is on the bridge', () => {
+  const look = (dist, others, dt, from = 0) => { const show = createFireworks(track, { sparks: 10 }), seen = new Set(); let t = 500 + from, bangs = 0; const clock = { seed: 12, age: () => t, others: () => others }; for (; t < 560; t += dt) { show.update(dt, dist, true, 1, clock); bangs += show.bangs.length; if (show.fire.at.w > 0.05) seen.add(`${show.fire.at.x.toFixed(2)} ${show.fire.at.y.toFixed(2)} ${show.fire.at.z.toFixed(2)}`); } show.dispose(); return { seen, bangs }; };
+  const a = look(1500, [1540], 1 / 60), b = look(1540, [1500], 1 / 40), far = look(6000, [1500, 1540], 1 / 60), late = look(1540, [1500], 1 / 60, 30), none = look(6000, [5000], 1 / 60);
+  assert.ok(a.seen.size > 40 && a.seen.size < 170, `${a.seen.size} shells a minute`); const same = (x, y) => [...x.seen].filter((s) => y.seen.has(s)).length / x.seen.size;
+  assert.ok(same(a, b) > 0.9, `${same(a, b)}`); assert.ok(same(far, a) > 0.9); assert.ok(same(late, a) > 0.85); assert.ok(a.bangs > 40); assert.equal(far.bangs, 0, 'too far to hear'); assert.equal(none.seen.size, 0);
+});
+
 test('no line of light and no sign of a house hangs in the air', () => {
   const plan = cityPlan(track, land, 300); let lines = 0, signs = 0;
   for (const o of plan.houses) {

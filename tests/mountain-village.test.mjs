@@ -36,3 +36,9 @@ test('the train runs only while somebody is near, and back the next time', () =>
 });
 
 test('lamps stand on the ground', () => { const lamps = hamletLamps(track, land); assert.ok(lamps.length > 25); for (const o of lamps) assert.ok(Number.isFinite(o.x + o.y + o.z) && o.ground < o.y && o.y - o.ground < 5); });
+
+test('in a room the train goes by the clock: the same place for everyone, both ways, with a rest between', () => {
+  const a = createTimetable(788), b = createTimetable(788), ways = new Set(); let rests = 0, was = null;
+  for (let t = 0; t < 400; t += 0.5) { const s = a.at(t); if (s === null) rests++; else { ways.add(a.dir); if (was !== null) assert.ok(Math.abs(Math.abs(s - was) - TRAIN.speed * 0.5) < 1e-6); } was = s; if (t % 7 === 0) assert.equal(b.at(t), s); }
+  assert.equal(ways.size, 2); assert.ok(rests * 0.5 >= TRAIN.rest);
+});

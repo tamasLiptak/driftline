@@ -238,3 +238,12 @@ test('after a respawn there is room, and the rest of the traffic stays', () => {
   for (const id of far) assert.ok(t.list.some((o) => o.id === id));
   assert.ok(GAP > 20);
 });
+
+test('alone the traffic drives as it always did, to the centimetre (the rooms share this simulation)', () => {
+  let sum = 0; const add = (v) => { sum = (Math.imul(sum, 31) + Math.round(v * 100)) | 0; };
+  for (const [seed, s0, lat, v] of [[1, 300, 0, 30], [2, 3400, 3.5, 24], [3, 9000, -3.5, 40]]) {
+    const c = carrier(s0, lat, v), t = createTraffic(track, { random: seeded(seed) }); t.reset(c.car.pos.x, c.car.pos.z);
+    for (let k = 0; k < 20 / DT; k++) { c.move(); t.step(c.car, DT); if (k % 240 === 0) for (const o of t.list) { add(o.s); add(o.lat); add(o.v); add(o.yaw); } }
+  }
+  assert.equal(sum, 206849700);
+});

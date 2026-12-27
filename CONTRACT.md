@@ -833,11 +833,11 @@ createTraffic(track, { random?, works? }) -> {   // works: createRoadEvents(); v
 //   Everything that shines is always built and dimmed: nothing may be made, compiled or change the light count while the day runs.
 // js/world/expressway/weather.js: createWeather({ weather, rainOf, windOf, random }) -> { from, to, sky, rain, wind, storm, water, start(), turn(to, seconds), step(dt, hour) }
 //   goes only to a neighbouring state, the hour says which way is likely; clouds and wind first, then rain, then the road. createDay().weather is one;
-//   day.turn(weather, seconds) and DRIFTLINE.world.day.turn(...) change it now. It runs and stands with the clock (rooms stand still).
+//   day.turn(weather, seconds) and DRIFTLINE.world.day.turn(...) change it now. It runs and stands with the clock.
 // js/world/expressway/special.js: createSpecial({ random }) -> { on, fog, waves, spray, clouds, thunder, out: { x, z, r, left }, start(now), step(dt, now) -> changed, strike(x, z, r), force('fog'|'waves'|'clouds', s) }
 //   weather that happens now and then: fog over the bay in the morning (BANK, bankOf(fog)), a heavy sea at the bridge in a storm, a dark quarter after a strike. day.special is one;
 //   clouds 0..1: a sea of clouds around the mountains (CLOUDS, early morning); thunder 0..1: storm clouds at the summit (THUNDER); never both; deckOf(clouds, thunder, out) -> the layer of js/world/haze.js (uDeck);
-//   sea and power go on while the clock is held, fog needs a running clock; on = false (rooms): nothing. day.step() -> whether the look has changed; world.day.moved the same.
+//   sea and power go on while the clock is held, fog needs a running clock; on = false (a room without a clock): nothing. day.step() -> whether the look has changed; world.day.moved the same.
 // js/world/expressway/sea.js: createSea(mood, { time, noise, inland, detail, fire, piers, renderer }) -> { mesh, follow(look), update(dt, focus), foam, ocean, shore, region }; in a storm (Mood.waves > 0) the water around the bridge (PATCH) is a grid with the real waves of ocean.js; seasAt(x, z, t, inland) -> { y, sx, sz } the same waves for boats. Mood.haze.low: height of the water, where the mist lies then (sky.js)
 // js/world/expressway/ocean.js: createOcean(renderer, { time, size }) -> { uniforms, step(dt), dispose }   a spectrum of waves summed on the graphics card into TILES (movement + foam, slope + stretch), OCEAN_GLSL reads them; height(x, z, t) the long waves for the game
 // js/world/expressway/breakers.js: piersOf(track) -> { spots, go } where the sea breaks (sea.js draws its foam from it); createBreakers(group, track, { piers, time, mood, street, sea, count }) -> { update(dt, waves, dist, flash), sprayOver(x, z) 0..1, burst(power), dispose }   count: quality.js spray
@@ -923,7 +923,7 @@ Far things are clamped in depth (`FAR_DEPTH`: sky > mountain > sea > land). What
 
 The group of the expressway works out the places of its parts once (`updateMatrixWorld` in expressway.js). A new part that moves has to be named there.
 
-The mode has its own tile in the main menu (Traffic); Race and the rooms do not offer tracks with `lanes`.
+The mode has its own tile in the main menu (Traffic); Race does not offer tracks with `lanes`; a room does, with or without traffic.
 
 ```js
 // js/game/chain.js, pure JS: drifts and close passes in a row
@@ -938,7 +938,7 @@ hud.setChain(chain | null, best), hud.onChainEvent(e)     // shown instead of la
 
 A chain is banked `HOLD` s after its last drift or close pass (gap under `CLOSE` m). A hit or a wall of `HARD` m/s or more loses it, a spin only its drift.
 
-One lane is always free (`GAP`). A hit of `HARD` m/s or more ends the drift like a wall (js/main.js trafficStep). In a room there is no traffic.
+One lane is always free (`GAP`). A hit of `HARD` m/s or more ends the drift like a wall (js/main.js trafficStep). In a room the traffic is shared, see "The expressway in a room".
 A circuit of more than 6000 samples is baked from the road near each block (js/track/terrain.js); shorter tracks keep the full sum, bit for bit.
 
 ## Drift zones (2026-12-18)
@@ -1020,6 +1020,37 @@ new client for every create or join. Files the Worker imports must stay free of 
 
 Run start (main.js): `beginRun` shows a failed start as text and returns to a menu; `warmUp` waits at most COMPILE_WAIT (12 s) for the
 parallel shader compile; a lost WebGL context shows a message.
+
+### The expressway in a room (2026-12-27)
+
+Spec `docs/superpowers/specs/2026-12-27-shared-expressway-design.md`. Everyone sees the same day, weather, fog, sea, other carriageway (stage 1), traffic (stage 2), road events, strikes, fireworks and train (stage 3).
+
+```js
+// create { ..., traffic: 0|1 } (missing: 1); welcome { ..., seed: 0..MAX_SEED, born: server ms, traffic: 0|1 }; missing from an old server: the world stands still then, as before
+// js/net/client.js: seed, born (null without), age() -> s since the room was made by the server's clock | null
+// main.js: online.clock = { seed, age } | null, set before the run starts; world.day.clock takes it
+// js/world/expressway/day.js: day.clock; with it all chance comes from the seed and moves in fixed steps, start() does not turn the time back, leapt: the last step made up for a longer time
+// js/world/expressway/oncoming.js: draw(random) other cars; update(dt, s0, age) their places by the clock of the room
+// state { ..., v: rows }: vehicles of the sender, whole numbers, MAX_VEHICLES at most; rows without sense are dropped, no v: an old page. Row: entry() of js/game/trafficShare.js
+// js/net/client.js: traffic (has the room any), sendState(..., vehicles(ahead s) -> rows), event 'traffic' { id, rows, late s }, lateOf(id) ms, players' carries
+// js/game/traffic.js: join({ me, seed, age } | null) before reset(); room -> createShare() | null: meet([{ id, car, spec, late, carries }], count of others in the room) once per frame, take(rows, late), pack(ahead) -> rows
+// A race: room.hold({ at, back, ahead, until }) keeps that stretch free of traffic until so many s of the room's clock (main.js toGrid(), numbers GRID_FREE of js/game/grid.js); no road events near the line.
+//   A chain is banked before the grid and at the finish, so the result holds what was driven in the race.
+// dev/soak-traffic.mjs <seed> <minutes>: a full room without a browser (node --expose-gc); dev/room-race.mjs: a race in the running game (node dev/play.mjs --script=...)
+// js/game/trafficShare.js: a vehicle has owner and turn (how often it changed hands); the higher turn counts, then the lower player id. The owner moves it as if alone, the others follow() it.
+//   A hit or a push takes it over; out of the own sight it goes to who still sees it; away (AWAY ms without a word): the lowest id that sees it takes it. New ones come from seed, clock and place.
+//   vehicle.id is the same for everyone in the room. Alone nothing of this runs: tests/traffic.test.mjs holds the solo traffic to a checksum.
+// state { ..., w: rows }: road events, MAX_WORKS at most. Rows: thingRow(), bodyRow() of js/game/eventShare.js, or [event, 1 still stands | 0 is left out]
+// js/net/client.js: sendState(..., works() -> rows), event 'works' { id, rows, late s }
+// js/game/roadEvents.js: join({ me, seed, age, share: traffic.room } | null) before reset(); room -> createEventShare() | null: take(rows, late, from), pack() -> rows, planOf(selection) -> [{ id, spot }]
+// js/game/eventShare.js: a selection stands for EVENTS_ERA s of the room's clock. Who still sees an old event keeps it, who sees the place of a new one goes without, and tells the others.
+//   What is hit flies off with the numbers of the one who hit it (turns, owner as with vehicles). A room without traffic has no road events.
+// day.special in a room: shared, hits (strikes into the city so far), aim(u, v) (their place, set by expressway.js); world.struck() once per frame: one has just hit
+// js/world/storm.js follow(clock, pace): the flashes of a room; online.clock { seed, age(), others() } (others: m on the ring) also drives fireworks, train and ships
+// dev/room-world.mjs, dev/room-events.mjs: the running game against a player in Node (node dev/play.mjs --script=...)
+// main.js: online.chainPoints (sum of the banked chains, part of sessionScore()), online.bestChain; chains of a room are no records
+// tests/helpers/room.mjs: roomRig() real clients and room logic with delay, jitter and wrong clocks, time moved by hand; roomDrive.mjs: players who drive in it; dev/room-world.mjs the same against the running game
+```
 
 ### Contact, smoke and sound of the other cars (2026-12-19)
 

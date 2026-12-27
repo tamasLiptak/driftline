@@ -168,12 +168,36 @@ function msg(t, fields) {
 /** Time and weather of a room, repaired against its track; a page or server from before them sends neither. */
 const conditionsFor = (o) => cleanConditions({ time: o.time, weather: o.weather }, TRACK_DEFS.find((d) => d.id === o.track));
 
+/** Largest seed of a room. */
+export const MAX_SEED = 0x7fffffff;
+/** Seed and birth (server time) of a room, and whether it has traffic: what happens in its world by chance is the same for everyone. Left out by a server from before them. */
+const birthOf = (o) => { const seed = Number.isInteger(o.seed) && o.seed >= 0 && o.seed <= MAX_SEED ? o.seed : null, born = time(o.born); return seed === null || born === null ? {} : { seed, born, traffic: o.traffic === 1 ? 1 : 0 }; };
+
+/** Vehicles of the traffic in one state message at most (js/game/trafficShare.js sends fewer). */
+export const MAX_VEHICLES = 16;
+// A vehicle in its lane, or one that slides or stands after a hit: whole numbers [min, max]; what they mean: entry() of js/game/trafficShare.js.
+const HEAD = [[1, MAX_ID], [1, MAX_ID], [0, MAX_ID], [0, 0x7fffffff], [0, 1e8]];
+const ROWS = { 8: [...HEAD, [-1e4, 1e4], [0, 1e4], [-1e4, 1e4]], 11: [...HEAD, [-1e7, 1e7], [-1e7, 1e7], [-3200, 3200], [-12000, 12000], [-12000, 12000], [-20000, 20000]] };
+const isRow = (r, rows = ROWS) => { const lim = Array.isArray(r) ? rows[r.length] : null; return !!lim && lim.every(([lo, hi], i) => Number.isInteger(r[i]) && r[i] >= lo && r[i] <= hi); };
+/** The traffic in a state message: { v: rows }, without the ones that make no sense; {} when the sender knows of none (an old page). */
+const vehicles = (o) => (Array.isArray(o.v) ? { v: o.v.slice(0, MAX_VEHICLES).filter((r) => isRow(r)) } : {});
+/** Rows about the road events in one state message at most (js/game/eventShare.js sends fewer). */
+export const MAX_WORKS = 12;
+// A notice about an event; a thing at rest or in the air; a vehicle that belongs to an event. What they mean: thingRow() and bodyRow() of js/game/eventShare.js.
+const EVENT = [1, 1e6], THING = [EVENT, [0, 199], [1, MAX_ID], [1, MAX_ID], [-1e7, 1e7], [-1e6, 1e6], [-1e7, 1e7], [-3200, 3200], [-1100, 1100], [-1100, 1100], [-1100, 1100]];
+const WORKS = { 2: [EVENT, [0, 1]], 11: THING, 17: [...THING, [-12000, 12000], [-12000, 12000], [-12000, 12000], [-3200, 3200], [-60000, 60000], [-60000, 60000]],
+  12: [EVENT, [200, 299], [1, MAX_ID], [1, MAX_ID], [0, 1], [0, 1e8], [-1e7, 1e7], [-1e7, 1e7], [-3200, 3200], [-12000, 12000], [-12000, 12000], [-20000, 20000]] };
+/** The road events in a state message: { w: rows }, without the ones that make no sense; {} when there is nothing to say. */
+const works = (o) => (Array.isArray(o.w) ? { w: o.w.slice(0, MAX_WORKS).filter((r) => isRow(r, WORKS)) } : {});
+/** Does the room have traffic? 1 unless its host said no. */
+const trafficOf = (o) => (o.traffic === 0 ? 0 : 1);
+
 const carAndLook = (o) => { const car = carId(o.car); return { car, look: car === null ? null : cleanLook(o.look, car) }; };
 
 const CLIENT = {
-  create: (o) => msg('create', { name: cleanName(o.name), ...carAndLook(o), track: trackId(o.track), ...conditionsFor(o) }),
+  create: (o) => msg('create', { name: cleanName(o.name), ...carAndLook(o), track: trackId(o.track), ...conditionsFor(o), traffic: trafficOf(o) }),
   join: (o) => msg('join', { code: code(o.code), name: cleanName(o.name), ...carAndLook(o) }),
-  state: (o) => msg('state', { f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p) }),
+  state: (o) => msg('state', { f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p), ...vehicles(o), ...works(o) }),
   race: (o) => msg('race', { on: drift(o.on) }),
   finish: (o) => msg('finish', { time: raceTime(o.time), score: points(o.score) }),
   zone: (o) => msg('zone', { zone: cleanText(o.zone, ZONE_MAX), grade: grade(o.grade), points: points(o.points) }),
@@ -215,11 +239,11 @@ function results(list) {
 }
 
 const SERVER = {
-  welcome: (o) => msg('welcome', { id: id(o.id), code: code(o.code), track: trackId(o.track), ...conditionsFor(o), host: id(o.host), players: players(o.players) }),
+  welcome: (o) => msg('welcome', { id: id(o.id), code: code(o.code), track: trackId(o.track), ...conditionsFor(o), ...birthOf(o), host: id(o.host), players: players(o.players) }),
   joined: (o) => msg('joined', { player: player(o.player) }),
   left: (o) => msg('left', { id: id(o.id) }),
   host: (o) => msg('host', { id: id(o.id) }),
-  state: (o) => msg('state', { id: id(o.id), f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p), ts: time(o.ts) }),
+  state: (o) => msg('state', { id: id(o.id), f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p), ts: time(o.ts), ...vehicles(o), ...works(o) }),
   grid: (o) => msg('grid', { go: time(o.go), slots: slots(o.slots) }),
   result: (o) => msg('result', { id: id(o.id), time: raceTime(o.time), score: points(o.score) }),
   over: (o) => msg('over', { results: results(o.results) }),
