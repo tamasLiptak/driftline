@@ -201,7 +201,7 @@ const AKAGANE = {
   dams: [[8440, 1385], [2570, 3226]], // from, to: the road lies on a dam, not on pillars
   bridges: [[1405, 2566]], // from, to: high over the water
   stations: [
-    { at: 10240, name: 'Umikaze', ground: 'shore' },
+    { at: 10240, name: 'Umikaze', ground: 'shore', start: true },
     { at: 2905, name: 'Hoshimi', ground: 'shore' },
     { at: 5290, name: 'Akatsuki', ground: 'city' },
     { at: 7500, name: 'Yamabiko', ground: 'city' },
@@ -212,8 +212,7 @@ const AKAGANE = {
   runoff: 1,
   runoffOutside: 1.4,
   start: { x: 0, z: 0 },
-  // A run starts at the foot of the mountain route (the user, 2026-12-26; before: { start: true } at the station Umikaze).
-  spawn: { d: 100190, l: -3.6 },
+  // A run starts between the pumps of the station Umikaze (the user, 2026-12-27; for a while: spawn { d: 100190, l: -3.6 }, the foot of the mountain route).
   checkpoints: 20,
   corners: [
     { name: 'Lighthouse left', x: 420, z: 0, r: 230, y: 7 },

@@ -916,7 +916,7 @@ createTraffic(track, { random?, works? }) -> {   // works: createRoadEvents(); v
 in their shaders from their place along the road (`inTubes`); four point lights follow the player's car and are left out by those materials. A new
 material that shall stand in a tunnel has to go through `inTubes`, or the sky lights it there. `scene.userData.tube` tells the mirrors without a picture.
 
-`TrackDef.stations` ({ at, name, ground: 'shore' | 'city', start? }): fuel stations left of the road; a track with one marked `start` spawns between its pumps. `TrackDef.spawn` ({ d, l }: place on any road) comes before both; the expressway starts at the foot of its mountain route.
+`TrackDef.stations` ({ at, name, ground: 'shore' | 'city', start? }): fuel stations left of the road; a track with one marked `start` spawns between its pumps. `TrackDef.spawn` ({ d, l }: place on any road) comes before both; the expressway starts at its first station, Umikaze.
 `track.stations` and `track.stationNear(dist, lateral)` (else null) tell the race and the autopilot that a car is off the road on purpose. Walls with `solid: true`
 are the things of a station: the car hits them, `walls.js` does not draw them. `TrackDef.dams` ([from, to], may wrap): the road lies on a dam, elsewhere on pillars. `TrackDef.bridges` ([from, to]): where bridge repairs may stand.
 Far things are clamped in depth (`FAR_DEPTH`: sky > mountain > sea > land). Whatever uses it may have no part near the road, or it covers the road.

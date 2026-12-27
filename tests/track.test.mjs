@@ -567,7 +567,7 @@ for (const def of ALL_TRACKS) {
     }
     const { pos, yaw } = track.spawn;
     const p = track.project(pos.x, pos.z);
-    // The expressway starts at the foot of its mountain route (def.spawn), another track might at a fuel station.
+    // The expressway starts at its first fuel station; def.spawn would come before that.
     const start = def.stations?.find((s) => s.start), want = def.spawn ? def.spawn.d : start ? start.at + YARD.start.u : closed ? track.length - 8 : track.startDist - 8;
     assert.ok(Math.abs(p.dist - want) < 0.05, `spawn at ${p.dist}, want ${want}`);
     assert.ok(Math.abs(p.lateral - (def.spawn ? def.spawn.l : start ? YARD.start.l : 0)) < 0.05);

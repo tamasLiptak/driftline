@@ -17,10 +17,9 @@ test('three to five stations on the ring, some in the mountains, only on the exp
   at.forEach((d, i) => { const gap = (at[(i + 1) % at.length] - d + L) % L; assert.ok(gap > 1500 && gap < 4000, `gap ${gap}`); });
 });
 
-test('a track with a station marked `start` begins under its roof, between the pumps; the expressway itself at the foot of its mountain route', () => {
-  const o = track.routeOf(track.project(track.spawn.pos.x, track.spawn.pos.z).dist); assert.ok(['mountain', 'lookout'].includes(o?.id)); assert.equal(track.surfaceAt(track.spawn.pos.x, track.spawn.pos.z), 'asphalt');
-  const other = buildTrack({ ...def, spawn: undefined, stations: def.stations.map((v, i) => (i ? v : { ...v, start: true })) }), s = other.stations.find((v) => v.start), { pos } = other.spawn, p = track.project(pos.x, pos.z), near = track.stationNear(p.dist, p.lateral);
-  assert.equal(near, track.stations.find((v) => v.name === s.name));
+test('a track with a station marked `start` begins under its roof, between the pumps: the expressway at its first one, Umikaze', () => {
+  const s = track.stations.find((v) => v.start), { pos } = track.spawn, p = track.project(pos.x, pos.z), near = track.stationNear(p.dist, p.lateral);
+  assert.equal(near, s); assert.equal(s.name, 'Umikaze');
   assert.ok(Math.abs(near.u - YARD.start.u) < 0.1);
   assert.ok(Math.abs(p.lateral - YARD.canopy.l) < 1);
   assert.equal(track.surfaceAt(pos.x, pos.z), 'asphalt');
