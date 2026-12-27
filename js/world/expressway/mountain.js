@@ -2,7 +2,8 @@
 // around the bay. Everything lies at its real distance; the depth alone is held in front of the sky (sea.js FAR_DEPTH).
 import * as THREE from 'three';
 import { SKY_AT, skyAtUniforms } from './skyAt.js';
-import { FAR_DEPTH } from './sea.js';
+import { FAR_SLICE } from './sea.js';
+import { alpsUniforms } from './alpsSurfaces.js';
 import { SEA } from './shore.js';
 import { fbm2, noise2, smooth } from '../noise.js';
 
@@ -32,7 +33,7 @@ export function flank(r, a) {
 /** Ranges: distance in km from the bridge, height in km, from and to in degrees (0 = +x, 90 = +z), share of the air before them. */
 const RANGES = [
   { d: 16.5, low: 0.35, high: 1.05, from: -36, to: 34, haze: 0.74, seed: 3 }, { d: 11.5, low: 0.16, high: 0.62, from: -31, to: 112, haze: 0.6, seed: 11 },
-  { d: 7.4, low: 0.05, high: 0.34, from: -24, to: 96, haze: 0.42, seed: 23 }, { d: 9, low: 0.3, high: 0.95, from: 84, to: 232, haze: 0.6, seed: 31 }, { d: 5.4, low: 0.12, high: 0.5, from: 78, to: 222, haze: 0.4, seed: 47 },
+  { d: 7.4, low: 0.05, high: 0.34, from: -24, to: 96, haze: 0.42, seed: 23 }, { d: 14.5, low: 1.1, high: 2.6, from: 70, to: 226, haze: 0.72, seed: 61 }, { d: 9, low: 0.6, high: 1.75, from: 80, to: 230, haze: 0.56, seed: 31 }, { d: 5.8, low: 0.25, high: 0.8, from: 78, to: 222, haze: 0.4, seed: 47 },
   { d: 9.5, low: 0.0, high: 0.24, from: -104, to: -93, haze: 0.62, seed: 5 }, { d: 14, low: 0.0, high: 0.3, from: -141, to: -122, haze: 0.74, seed: 8 },
 ];
 /** Broken up like real hills: spurs and valleys that branch, 0..1; km. */
@@ -62,7 +63,7 @@ export function createMountain(mood, noise, clear, columns = 450) {
     rows.forEach((r, i) => { for (let k = 0; k <= A; k++) {
       const a = toward + (k / A * 2 - 1) * span, h = H[i][k], up = Math.max(0, i - 1), dn = Math.min(rows.length - 1, i + 1), l = Math.max(0, k - 1), q = Math.min(A, k + 1);
       const dr = (H[dn][k] - H[up][k]) / (rows[dn] - rows[up]), da = (H[i][q] - H[i][l]) / ((q - l) / A * 2 * span * Math.max(r, 0.1)), c = Math.cos(a), s = Math.sin(a), n = 1 / Math.hypot(dr, da, 1);
-      pos.push(PEAK.x + c * r * 1000, SEA + h * 1000, PEAK.z + s * r * 1000); nrm.push((-dr * c + da * s) * n, n, (-dr * s - da * c) * n); info.push(h, -1, a * 6, r); hollow.push(1);
+      pos.push(PEAK.x + c * r * 1000, SEA + h * 1000 - 24 * smooth(0.04, 0, h), PEAK.z + s * r * 1000); nrm.push((-dr * c + da * s) * n, n, (-dr * s - da * c) * n); info.push(h, -1, a * 6, r); hollow.push(1);
     } });
     for (let i = 0; i < rows.length - 1; i++) for (let k = 0; k < A; k++) { const a = i * (A + 1) + k, b = a + A + 1; idx.push(a, a + 1, b, a + 1, b + 1, b); }
   }
@@ -77,7 +78,7 @@ export function createMountain(mood, noise, clear, columns = 450) {
         const along = (H[r * w + j] - H[l * w + j]) / ((r - l) * arc), out = (H[k * w + v] - H[k * w + u]) / ((v - u) / R * deep), nx = -out * c + along * s, nz = -out * s - along * c, q = 1 / Math.hypot(nx, 1, nz);
         // Valleys lie lower than what surrounds them: they get less of the sky.
         const around = (H[l * w + j] + H[r * w + j]) / 2 - h;
-        pos.push(MIDDLE.x + c * d, SEA + h * 1000 - (j ? 0 : 30), MIDDLE.z + s * d); nrm.push(nx * q, q, nz * q); info.push(h, o.haze, a * 9, o.d); hollow.push(Math.min(1, Math.max(0, 1 - around * 26)));
+        pos.push(MIDDLE.x + c * d, SEA + h * 1000 - (j ? 24 * smooth(0.03, 0, h) : 30), MIDDLE.z + s * d); nrm.push(nx * q, q, nz * q); info.push(h, o.haze, a * 9, o.d); hollow.push(Math.min(1, Math.max(0, 1 - around * 26)));
       }
     }
     for (let k = 0; k < n; k++) for (let j = 0; j < R; j++) { const a = base + k * w + j; idx.push(a, a + 1, a + w, a + 1, a + w + 1, a + w); }
@@ -88,17 +89,17 @@ export function createMountain(mood, noise, clear, columns = 450) {
   const air = (k, dark) => [1 - k * (0.26 + 0.04 * dark), 1 - k * (0.84 - 0.12 * dark)], [low, up] = air(clear, (mood.sky.moon ?? 0) > 0 ? 1 : 0);
   const material = new THREE.ShaderMaterial({
     name: 'far mountain', side: THREE.DoubleSide,
-    uniforms: { ...skyAtUniforms(mood), uNoise: { value: noise }, uAirLow: { value: low }, uAirHigh: { value: up }, uClear: { value: clear } },
+    uniforms: { ...skyAtUniforms(mood), uAlpC: alpsUniforms().uAlpC, uAlpN: alpsUniforms().uAlpN, uRangeOn: alpsUniforms().uRangeOn, uNoise: { value: noise }, uAirLow: { value: low }, uAirHigh: { value: up }, uClear: { value: clear } },
     vertexShader: /* glsl */`
       attribute vec4 aInfo; attribute float aHollow; varying float vHollow; varying vec4 vInfo; varying vec3 vN, vTo, vAt;
       void main() {
         vInfo = aInfo; vHollow = aHollow; vAt = position * 0.001; vN = normal; vTo = position - cameraPosition;
         gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * vTo, 1.0);
-        // Held depth: the farther range behind the nearer one.
-        gl_Position.z = min(gl_Position.z, gl_Position.w * (aInfo.y < 0.0 ? ${FAR_DEPTH.mountain} : ${FAR_DEPTH.mountain} - (18.0 - aInfo.w) * 6e-7));
+        gl_Position.z = ${FAR_SLICE};
       }`,
     fragmentShader: /* glsl */`
       ${SKY_AT}
+      precision highp sampler2DArray; uniform sampler2DArray uAlpC, uAlpN; uniform float uRangeOn;
       uniform sampler2D uNoise; uniform float uAirLow, uAirHigh, uClear;
       varying float vHollow; varying vec4 vInfo; varying vec3 vN, vTo, vAt;
       void main() {
@@ -113,16 +114,25 @@ export function createMountain(mood, noise, clear, columns = 450) {
         } else {
           // Forest: stands of cedar and of broad trees, single crowns as grain, bare rock where it is steep and high.
           float stand = texture2D(uNoise, vAt.xz * 1.1).r, grain = texture2D(uNoise, vAt.xz * vec2(7.0) + vAt.y * 9.0).g, crowns = texture2D(uNoise, vAt.zx * 23.0 + vAt.y * 31.0).b, steep = 1.0 - n.y;
+          // Walls and gullies of a photographed cliff, laid along the range in two sizes.
+          vec2 on = vec2(vInfo.z / 9.0 * vInfo.w, -vAt.y); vec3 r1 = texture(uAlpN, vec3(on * 1.15 + stand * 0.12, 0.0)).rgb, r2 = texture(uAlpN, vec3(on.x * 3.7 + 0.3, on.y * 3.1, 0.0)).rgb, photo = texture(uAlpC, vec3(on * 2.1, 0.0)).rgb; vec2 e = ((r1.xy * 2.0 - 1.0) * 1.5 + (r2.xy * 2.0 - 1.0) * 0.9) * uRangeOn; vec3 way = normalize(vec3(-vTo.z, 0.0, vTo.x)); float gully = mix(0.8, (0.35 + 0.8 * r1.b) * (0.55 + 0.75 * r2.b), uRangeOn);
+          n = normalize(n + way * e.x * 1.1 + vec3(0.0, e.y * 0.7, 0.0));
           vec2 rough = vec2(grain, crowns) - 0.5; n = normalize(n + vec3(rough.x, 0.0, rough.y) * 0.75);
           c = mix(vec3(0.017, 0.03, 0.018), vec3(0.045, 0.062, 0.024), smoothstep(0.35, 0.65, stand)) * (0.45 + 0.75 * grain + 0.45 * crowns);
           c = mix(c, vec3(0.1, 0.095, 0.085) * (0.6 + 0.8 * grain), smoothstep(0.3, 0.5, steep + 0.25 * (high - 0.55) + 0.3 * (grain - 0.5)) * 0.75);
-          c *= 0.4 + 0.6 * vHollow;
+          // The high ranges behind the city: pale walls above the forest, snow in their gullies and on their tops.
+          if (vInfo.w > 5.6 && high > 0.55 && vAt.z > 2.0) {
+            float layer = texture2D(uNoise, vec2(dot(vAt, vec3(0.17, 0.95, -0.25)) * 5.5 + stand * 0.3, 0.37)).r, wall = smoothstep(0.62, 0.95, high + 0.5 * steep + 0.35 * (grain - 0.5)); c = mix(c, mix(vec3(0.17, 0.165, 0.155), vec3(0.4, 0.385, 0.36), layer) * (0.6 + 0.8 * grain) * mix(1.0, 3.1 * photo.g, uRangeOn), wall);
+            c = mix(c, vec3(0.78, 0.82, 0.9), smoothstep(-0.1, 0.16, high - 1.42 + 0.9 * (0.75 - vHollow) + 0.7 * (grain - 0.5) + 0.35 * (crowns - 0.5) - 0.5 * (steep - 0.4)));
+          }
+          c *= (0.4 + 0.6 * vHollow) * gully * 1.35;
           air = 1.0 - (1.0 - vInfo.y) * uClear * (0.62 + 0.5 * smoothstep(0.0, 0.35, high) + 0.12 * vHollow);
         }
+        air = min(1.0, air + 0.16 * smoothstep(0.09, 0.0, high)); // the shore lies in the haze of the water
         // Up there the light of a low sun is stronger than down on the road.
         float sun = max(dot(n, uSunDir) + 0.04, 0.0) * 1.35;
         c *= uSunLight * sun + uSkyLight * 0.3183 * (0.55 + 0.45 * n.y);
-        c = mix(c, skyAt(d), clamp(air, 0.0, 1.0)); if (uBank.x > 0.0) { float gone = bankAlong(cameraPosition, vTo); c = mix(c, hazeColor(uFog, d) * bankTone, gone); }
+        c = mix(c, skyAt(d), clamp(air, 0.0, 1.0)); if (uBank.x + uDeck.x > 0.0) { float gone = bankAlong(cameraPosition, vTo); c = mix(c, hazeColor(uFog, d) * bankTone, gone); }
         gl_FragColor = vec4(c, 1.0);
       }`,
   });

@@ -83,3 +83,11 @@ test('every graphics tier has its coast, richer from tier to tier', () => {
   const list = TIERS.map((t) => tierSettings(t).expressway);
   for (let i = 1; i < list.length; i++) assert.ok(list[i].trees > list[i - 1].trees && list[i].ground > list[i - 1].ground && list[i].blocks > list[i - 1].blocks);
 });
+
+test('the mountains stay away from the roads, stand high behind the summit, and no place of them lies in a hole', () => {
+  const at = {}; for (const r of track.routes) for (let u = 0; u < r.length; u += 40) { track.pointAt(r.base + u, at); for (const l of [-9, 0, 9]) assert.equal(land.alp(at.x + at.nx * l, at.z + at.nz * l), 0); }
+  let top = 0; for (let x = -1500; x < 2000; x += 40) for (let z = 3000; z < 4000; z += 40) { const h = land.heightAt(x, z); assert.ok(Number.isFinite(h) && h > -20 && h < 1400); top = Math.max(top, h); } assert.ok(top > 950, `${top}`);
+  const { grid } = land.range; for (let k = 0; k < grid.h.length; k++) assert.ok(Number.isFinite(grid.h[k]));
+  // The sun comes late to a gully and early to a crest; every place has its hours in order.
+  for (let x = -1500; x < 2000; x += 130) for (let z = 3000; z < 3900; z += 90) { const [a, b] = land.range.sun(x, z); assert.ok(a <= b && a >= 4 && b <= 20, `${a} ${b}`); }
+});

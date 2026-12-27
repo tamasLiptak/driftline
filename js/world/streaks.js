@@ -70,7 +70,7 @@ const FRAG = /* glsl */`
     #ifdef USE_FOG
       // Additive: fade toward nothing (not toward the fog colour) with distance.
       float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
-      gl_FragColor.rgb *= (1.0 - fogFactor) * (uBank.x > 0.0 ? 1.0 - bankAlong(cameraPosition, vHaze.xyz) : 1.0);
+      gl_FragColor.rgb *= (1.0 - fogFactor) * (uBank.x + uDeck.x > 0.0 ? 1.0 - bankAlong(cameraPosition, vHaze.xyz) : 1.0);
     #endif
   }
 `;

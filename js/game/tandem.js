@@ -48,7 +48,9 @@ export function createTandem(track) {
   const sweep = (s, id) => { if (s.gen !== gen) states.delete(id); };
 
   /** An along-track difference d, m, wrapped into (-L/2, L/2] on a circuit. */
+  const ROUTE = 100000; // js/track/routes.js: cars on two roads are not beside each other
   const wrapped = (d) => {
+    if (Math.abs(d) > ROUTE / 2) return Infinity;
     if (closed) {
       if (d > L / 2) d -= L;
       else if (d < -L / 2) d += L;

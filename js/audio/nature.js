@@ -8,6 +8,7 @@ import { otherPan } from './others.js';
 /** Water: level at `near` m, silent beyond `range` m; bands of noise that stand in for the recording: [type, Hz, Q, level]. */
 export const WATER = {
   waterfall: { sample: 'waterfall', level: 0.85, near: 14, range: 150, bands: [['lowpass', 500, 0.5, 0.75], ['bandpass', 1300, 0.6, 0.38], ['bandpass', 3800, 0.6, 0.16]] },
+  cascade: { sample: 'cascade', level: 1, near: 40, range: 430, bands: [['lowpass', 380, 0.5, 0.9], ['bandpass', 1000, 0.6, 0.35], ['bandpass', 3000, 0.6, 0.1]] },
   creek: { sample: 'creek', level: 0.65, near: 10, range: 75, bands: [['bandpass', 650, 0.8, 0.8], ['bandpass', 1900, 0.9, 0.5]] },
 };
 
@@ -66,7 +67,7 @@ export function createNature(ac, { noise, water, birds, samples, random = Math.r
   const flows = [];           // water of the track: { kind, points, voice }
   const calls = new Set();    // bird calls that sound now
   const counts = Object.fromEntries(KINDS.map((k) => [k, 0]));
-  let life = 0, time = 'noon';
+  let life = 0, time = 'noon', live = null;
   let visit = null;           // the bird that sits there now: { kind, x, y, z, left, at, take }
   let next = -1, last = null;
 
@@ -207,17 +208,18 @@ export function createNature(ac, { noise, water, birds, samples, random = Math.r
     /** Voices that run: water, bird calls; calls so far per bird. */
     get debug() { return { water: flows.filter((f) => f.voice).map((f) => f.kind), recorded: flows.some((f) => f.voice?.recorded), birds: [...calls].map((v) => v.kind), counts: { ...counts } }; },
 
-    /** Another track or other conditions. @param {{ water?: Array<{ kind, points }>, birds?: number, time?: string }|null} what */
+    /** Another track or other conditions. live(ear) -> { birds, time } where the day passes while one drives. @param {{ water?: Array<{ kind, points }>, birds?: number, time?: string, live?: Function }|null} what */
     set(what) {
       stop();
       flows.length = 0;
       for (const { kind, points } of what?.water ?? []) if (WATER[kind] && points?.length) flows.push({ kind, points, voice: null });
       life = clamp(Number.isFinite(what?.birds) ? what.birds : 0, 0, 1);
-      time = what?.time ?? 'noon';
+      time = what?.time ?? 'noon'; live = what?.live ?? null;
     },
 
     /** Once per frame. @param {{ x, y, z, rx, rz, vx, vz }} ear; @param {{ x, y, z }|null} kite the soaring kite while it is in the sky */
     update(ear, kite = null) {
+      if (live) { const now = live(ear); life = clamp(now.birds, 0, 1); time = now.time; }
       for (const f of flows) {
         const W = WATER[f.kind], d = nearest(f.points, ear), buffer = samples()[W.sample];
         // A voice starts inside the range and ends a little beyond it.

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TRACK_DEFS, ARCHIVED_TRACKS, ALL_TRACKS } from '../js/track/trackDefs.js';
 import { YARD } from '../js/track/stations.js';
+import { openings } from '../js/track/routes.js';
 import { buildTrack, trackOutline } from '../js/track/buildTrack.js';
 
 /** Spec table (design 2026-12-15, section 6). `widthAll` bounds every sample, `width` the straights. */
@@ -376,6 +377,7 @@ for (const def of ALL_TRACKS) {
       for (const lat of [0, 2.5, -4, p.width / 2 + 2, -p.width / 2 - 2]) {
         const q = offset(p, lat);
         const a = track.project(q.x, q.z);
+        if (track.routeOf(a.dist)) { assert.ok(lat > p.width / 2 && openings(track).some(([from, to]) => p.dist > from - 24 && p.dist < to + 32), `route beside the road at ${p.dist}`); continue; }
         assert.ok(roadDist(a.dist, p.dist) < 0.35, `dist ${a.dist} vs ${p.dist} lat ${lat}`);
         assert.ok(Math.abs(a.lateral - lat) < 0.05, `lateral ${a.lateral} vs ${lat}`);
         assert.equal(a.offRoad, Math.abs(lat) > p.width / 2);
@@ -465,7 +467,8 @@ for (const def of ALL_TRACKS) {
       for (let t = 0; t <= len; t += 0.5) {
         const x = w.x1 + ((w.x2 - w.x1) * t) / len, z = w.z1 + ((w.z2 - w.z1) * t) / len;
         const p = track.project(x, z);
-        assert.ok(Math.abs(p.lateral) > points[p.index].width / 2 + clear, `wall on road at ${p.dist}: ${p.lateral}`);
+        const o = track.routeOf(p.dist);
+        assert.ok(Math.abs(p.lateral) > (o ? o.half + o.def.runoff * 0.7 : points[p.index].width / 2 + clear), `wall on road at ${p.dist}: ${p.lateral}`);
         const s = track.surfaceAt(x, z);
         assert.ok(def.paved ? s === 'asphalt' : s === 'grass' || s === 'gravel', `wall on ${s} at ${x},${z}`);
       }
@@ -564,10 +567,10 @@ for (const def of ALL_TRACKS) {
     }
     const { pos, yaw } = track.spawn;
     const p = track.project(pos.x, pos.z);
-    // The expressway starts between the pumps of its fuel station (tests/stations.test.mjs).
-    const start = def.stations?.find((s) => s.start), want = start ? start.at + YARD.start.u : closed ? track.length - 8 : track.startDist - 8;
+    // The expressway starts at the foot of its mountain route (def.spawn), another track might at a fuel station.
+    const start = def.stations?.find((s) => s.start), want = def.spawn ? def.spawn.d : start ? start.at + YARD.start.u : closed ? track.length - 8 : track.startDist - 8;
     assert.ok(Math.abs(p.dist - want) < 0.05, `spawn at ${p.dist}, want ${want}`);
-    assert.ok(Math.abs(p.lateral - (start ? YARD.start.l : 0)) < 0.05);
+    assert.ok(Math.abs(p.lateral - (def.spawn ? def.spawn.l : start ? YARD.start.l : 0)) < 0.05);
     assert.ok(Math.abs(pos.y - track.heightAt(pos.x, pos.z)) < 1e-6);
     assert.ok(Math.abs(yaw - track.yawAt(p.dist)) < 1e-3);
   });

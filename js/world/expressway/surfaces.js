@@ -28,14 +28,20 @@ export function barrierMaterial(map, noise, deck = false) {
         vec4 slab = surf(4, sM), grit = surf(4, sM.yx * 3.7 + 0.3), cloud = texture2D(uNoise, sM * vec2(0.09, 0.27) + vOwn), streak = texture2D(uNoise, sM * vec2(0.61, 0.03) + vOwn * 3.0);
         float fine = slab.g * mix(1.0, grit.g, 0.55), high = ${deck ? '0.6' : 'vBlock.y'};
         diffuseColor.rgb *= vec3(0.33, 0.325, 0.31) * pow(max(fine, 0.0), 1.5) * (0.78 + 0.4 * cloud.r);
+        ${deck ? 'if (facing(vAt).y * (cameraPosition.y - vAt.y) > 0.0 && bA.y > 0.75 && cameraPosition.y > vAt.y) { float dirt = texture2D(uNoise, vAt.xz * 0.013).r * 0.55 + texture2D(uNoise, vAt.zx * 0.21).g * 0.45; diffuseColor.rgb *= mix(vec3(0.74, 0.73, 0.7), vec3(0.36, 0.35, 0.31), smoothstep(0.32, 0.66, dirt)); }' : ''} // trodden and rained on for years
         diffuseColor.rgb *= 1.0 - 0.42 * smoothstep(0.52, 0.8, streak.g) * (1.0 - bA.y) * smoothstep(0.1, 0.9, high);      // water ran down
         float rub = smoothstep(0.2, 0.0, abs(high - 0.46 - 0.14 * (cloud.b - 0.5))) * smoothstep(0.55, 0.72, cloud.a) * ${deck ? '0.0' : '1.0'};      // tyres leaned on it
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.022), rub * 0.6);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.04, 0.033), 0.75 * smoothstep(0.32, 0.0, high - 0.1 * cloud.r)); // dust at the foot
         diffuseColor.rgb *= 1.0 - 0.35 * uWet;
+        ${deck === 'portal' ? `{ // poured between boards: joints, tie holes, long streaks under the edge, moss where it stays wet
+          vec2 way = normalize(vec2(-facing(vAt).z, facing(vAt).x) + 1e-5), at = vec2(dot(vAt.xz, way), vAt.y), g = at / vec2(2.7, 1.5), w = fwidth(g) + 1e-4, e = abs(fract(g) - 0.5); vec2 hole = (fract(g * 2.0 + 0.5) - 0.5) * vec2(1.35, 0.75);
+          float joint = max(smoothstep(0.5 - 0.012 - w.x, 0.5 - 0.004, e.x) / (1.0 + 30.0 * w.x), smoothstep(0.5 - 0.02 - w.y, 0.5 - 0.006, e.y) / (1.0 + 20.0 * w.y)), long1 = texture2D(uNoise, vec2(at.x * 0.09, at.y * 0.008)).r * 0.6 + texture2D(uNoise, vec2(at.x * 0.41, at.y * 0.016)).g * 0.4;
+          diffuseColor.rgb *= 0.66 * (1.0 - 0.5 * joint) * (1.0 - 0.45 * smoothstep(0.055, 0.03, length(hole)) * step(w.x, 0.05)) * (0.9 + 0.2 * fract(sin(dot(floor(g), vec2(12.7, 78.2))) * 437.5)) * mix(1.0, 0.66, smoothstep(0.46, 0.72, long1));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.62, 0.8, 0.42), smoothstep(0.5, 0.78, texture2D(uNoise, at * 0.037).b) * 0.35); }` : ''}
         vec2 sTilt = surfRelief(4, sM) * 0.8;`)
       .replace('#include <normal_fragment_maps>', TILT);
-  }, `expressway-barrier${deck ? '-deck' : ''}`);
+  }, `expressway-barrier${deck === 'portal' ? '-portal' : deck ? '-deck' : ''}`);
   return lampLit(m, map);
 }
 

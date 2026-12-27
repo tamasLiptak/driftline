@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { seeded } from '../js/world/noise.js';
-import { createSpecial, bankOf, BANK, QUARTER } from '../js/world/expressway/special.js';
+import { createSpecial, bankOf, deckOf, BANK, CLOUDS, THUNDER, QUARTER } from '../js/world/expressway/special.js';
 import { power, powerAt, setPower } from '../js/world/expressway/power.js';
 import { surfaceOf, SPRAYED } from '../js/track/water.js';
 import { createDay, hourAt, minutesAt } from '../js/world/expressway/day.js';
@@ -77,4 +77,16 @@ test('the sea breaks only at piers that stand in the water', async () => {
   const { piersOf } = await import('../js/world/expressway/breakers.js'), { inland } = await import('../js/world/expressway/shore.js'), { ALL_TRACKS } = await import('../js/track/trackDefs.js'), { buildTrack } = await import('../js/track/buildTrack.js');
   const { spots } = piersOf(buildTrack(Object.values(ALL_TRACKS).find((t) => t.id === 'akagane-expressway')));
   assert.ok(spots.length >= 4); for (const s of spots) assert.ok(inland(s.x, s.z) < -20, `${s.d} m`);
+});
+
+test('a sea of clouds lies around the mountains on many mornings; storm clouds hang over the summit, never both', () => {
+  let some = 0; for (let k = 1; k <= 60; k++) {
+    const s = createSpecial({ random: seeded(k) }); let most = 0; s.start({ hour: 2, weather: sky(), running: true });
+    for (let m = minutesAt(2), t = 0; t < 10 * 60; t += 1) { const hour = hourAt(m + t / 60); s.step(1, { hour, weather: sky(), running: true }); most = Math.max(most, s.clouds); if (hour > 11) assert.equal(s.clouds, 0); }
+    if (most > 0.9) some++;
+  }
+  assert.ok(some > 24 && some < 50, `${some} of 60`);
+  const s = createSpecial({ random: () => 0 }); s.start({ hour: 6, weather: sky(), running: true }); assert.equal(s.clouds, 1);
+  for (let i = 0; i < 100; i++) { s.step(1, { hour: 6, weather: sky({ storm: 1, wind: 1, rain: 1 }), running: true }); assert.ok(!(s.clouds > 0 && s.thunder > 0)); } assert.equal(s.thunder, 1);
+  assert.equal(deckOf(1, 0).top, CLOUDS.top); assert.equal(deckOf(0, 1).low, THUNDER.low); assert.equal(deckOf(0, 0).density, 0);
 });

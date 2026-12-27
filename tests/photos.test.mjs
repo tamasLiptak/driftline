@@ -8,15 +8,17 @@ import './helpers/three.mjs';
 const { PHOTOS, FOLIAGE, foliageCell, createPhotoStore } = await import('../js/world/photos.js');
 
 const dir = new URL('../textures/', import.meta.url);
-const files = Object.values(PHOTOS).flatMap((p) => [p.url, p.normal]).filter(Boolean);
+const { ALPS_FILES } = await import('../js/world/expressway/alpsSurfaces.js');
+const files = [...Object.values(PHOTOS).flatMap((p) => [p.url, p.normal]).filter(Boolean)];
+const all = [...files, ...ALPS_FILES];
 const standIn = () => ({ width: 2, height: 2, drawn: true });
 
-test('photo files: all there, credited, nothing unused, 5 MB at most', () => {
+test('photo files: all there, credited, nothing unused, 12 MB at most', () => {
   const credits = readFileSync(new URL('CREDITS.md', dir), 'utf8');
   let bytes = 0;
-  for (const f of files) { bytes += statSync(new URL(f, dir)).size; assert.ok(credits.includes(`\`${f}\``), `${f} in CREDITS.md`); }
-  assert.ok(bytes <= 5 * 1024 * 1024, `${bytes} bytes`);
-  assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith('.webp')).sort(), [...files].sort());
+  for (const f of all) { bytes += statSync(new URL(f, dir)).size; assert.ok(credits.includes(`\`${f}\``), `${f} in CREDITS.md`); }
+  assert.ok(bytes <= 12 * 1024 * 1024, `${bytes} bytes`);
+  assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith('.webp')).sort(), [...all].sort());
 });
 
 test('photo: the stand-in at once, the picture when it arrives, one texture per key', async () => {

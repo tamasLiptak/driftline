@@ -63,6 +63,7 @@ export function lampMaterial(on, map) {
 export function lampMap(lamps, track, { on = true, level = { value: on ? 1 : 0 }, margin = 130 } = {}) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const p of track.points) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+  for (const l of lamps) { const r = l.reach - margin; x0 = Math.min(x0, l.x - r); x1 = Math.max(x1, l.x + r); z0 = Math.min(z0, l.z - r); z1 = Math.max(z1, l.z + r); }
   x0 -= margin; z0 -= margin;
   const nx = on ? Math.ceil((x1 + margin - x0) / CELL) : 1, nz = on ? Math.ceil((z1 + margin - z0) / CELL) : 1, flux = new Float32Array(nx * nz * 4), color = new Float32Array(nx * nz * 4), half = THREE.DataUtils.toHalfFloat;
   if (on) for (const l of lamps) {

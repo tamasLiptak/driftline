@@ -47,7 +47,7 @@ test('recordings: small, mono, water loops without a seam, takes start and end i
   let bytes = 0;
   for (const k of KEYS) {
     assert.equal(all[k]?.numberOfChannels, 1, k);
-    bytes += statSync(new URL(`../${SAMPLES[k].url}`, import.meta.url)).size;
+    if (!SAMPLES[k].place) bytes += statSync(new URL(`../${SAMPLES[k].url}`, import.meta.url)).size; // what belongs to one track is fetched there only
   }
   assert.ok(bytes < 1.5 * 1024 * 1024, `${bytes} bytes`);
   for (const { sample } of Object.values(WATER)) {

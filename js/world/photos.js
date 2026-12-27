@@ -7,6 +7,7 @@ import * as THREE from 'three';
 export const PHOTOS = {
   cedarBark: { url: 'cedar-bark.webp', normal: 'cedar-bark-n.webp', size: [1, 2] },
   bark: { url: 'bark.webp', normal: 'bark-n.webp', size: [1.8, 1.8] },
+  bamboo: { url: 'bamboo.webp', size: [0.33, 1] }, // eight canes side by side, three joints high
   mossRock: { url: 'moss-rock.webp', normal: 'moss-rock-n.webp', size: [3, 3] },
   rock: { url: 'rock.webp', normal: 'rock-n.webp', size: [2, 2] },
   stoneWall: { url: 'stone-wall.webp', normal: 'stone-wall-n.webp', size: [1.9, 1.9] },
@@ -34,19 +35,25 @@ export const PHOTOS = {
   sleeve: { url: 'sleeve-m.webp', normal: 'sleeve-n.webp', atlas: true, data: true },
   foliage: { url: 'foliage.webp', atlas: true },
   foliageAlpha: { url: 'foliage-a.webp', atlas: true, data: true },
+  // Plants of the mountains (dev/conifers.mjs): CONIFERS, and whole firs for the far forest (js/world/expressway/alps.js).
+  conifers: { url: 'conifers.webp', atlas: true },
+  conifersAlpha: { url: 'conifers-a.webp', atlas: true, data: true },
+  firs: { url: 'firs.webp', atlas: true, data: true },
 };
 
 /** Cells of the foliage atlas, 4 x 2, first row at the top (dev/textures.js draws them in this order). */
 export const FOLIAGE = ['broadleaf', 'maple', 'cedar', 'cherry', 'bamboo', 'fern', 'grass', 'bush'];
+/** The same of the second atlas, `conifers`. */
+export const CONIFERS = ['fir', 'firB', 'pine', 'sprig', 'frond', 'tuft', 'tuftDry', 'tuftB'];
 /** Corner [u, v] of a cell (bottom left); a cell is 1/4 wide and 1/2 high. */
 export function foliageCell(name) {
-  const i = FOLIAGE.indexOf(name);
+  const i = CONIFERS.includes(name) ? CONIFERS.indexOf(name) : FOLIAGE.indexOf(name);
   if (i < 0) throw new Error(`no foliage cell ${name}`);
   return [(i % 4) / 4, i < 4 ? 0.5 : 0];
 }
 
 /** @param {string} url file name in textures/ -> a decoded image */
-async function loadImage(url) {
+export async function loadImage(url) {
   const img = new Image();
   img.src = new URL(`../../textures/${url}`, import.meta.url).href;
   await img.decode();

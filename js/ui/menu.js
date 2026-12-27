@@ -1003,7 +1003,8 @@ export function createMenu(root, o) {
   const hintChange = hint('← →', null, 'Change');
   const hints = h('footer.menu-hints', null, hintMove, hintCar, hintMode, hintTabs, hintChange, hintGarage, hintSelect, backButton);
   const loadingText = h('span.loading-text');
-  const loadingEl = h('div.menu-loading', { hidden: true, role: 'status' }, loadingText, h('span.loading-spin'));
+  const loadingPart = h('span.loading-part');
+  const loadingEl = h('div.menu-loading', { hidden: true, role: 'status' }, loadingText, h('span.loading-spin'), loadingPart);
 
   const screens = {
     title: {
@@ -1419,10 +1420,11 @@ export function createMenu(root, o) {
     /** Open a screen directly, e.g. 'tracks'. */
     show(name) { if (screens[name]) { stack = name === 'title' ? [] : ['title']; show(name); } },
     hide: close,
-    /** Full-screen note while a track builds; null hides it. */
-    loading(text) {
+    /** Full-screen note while a track builds, part: what it is at; null hides it. */
+    loading(text, part = '') {
       loadingEl.hidden = !text;
       loadingText.textContent = text ?? '';
+      loadingPart.textContent = part;
     },
     get visible() { return visible; },
     get screen() { return current; },

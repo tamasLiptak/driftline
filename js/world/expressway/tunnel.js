@@ -2,6 +2,7 @@
 // Everything is written in the frame of the road (left, up, along), the same one tubeLight.js lights it in.
 import * as THREE from 'three';
 import { matteMaterial } from '../matte.js';
+import { barrierMaterial } from './surfaces.js';
 import { noise2 } from '../noise.js';
 import { OTHER_SIDE } from './oncoming.js';
 import { inTubes, LAMP, lampColor } from './tubeLight.js';
@@ -166,11 +167,11 @@ function hill(foot, lift = 0) {
  * @param {THREE.Group} group
  * @param {object} track contract Track with def.tunnels
  * @param {object} uniforms tubeUniforms()
- * @param {{ noise: THREE.Texture, ground: number, edges: Float32Array[] }} o ground: height of the land; edges: m from the centre line to the barrier per sample, left and right
+ * @param {{ map: object, noise: THREE.Texture, ground: number, edges: Float32Array[], land: THREE.Material }} o ground: height of the land; map: lamps; land: material of the ground (coast.js) for the hill; edges: m from the centre line to the barrier per sample, left and right
  */
-export function createTunnels(group, track, uniforms, { noise, ground, edges }) {
+export function createTunnels(group, track, uniforms, { map, noise, ground, edges, land }) {
   const trash = [], keep = (x) => { trash.push(x); return x; }, far = [];
-  const inside = keep(tubeMaterial(uniforms, noise)), concrete = keep(matteMaterial({ color: '#77746c', side: THREE.DoubleSide })), grass = keep(matteMaterial({ vertexColors: true }));
+  const inside = keep(tubeMaterial(uniforms, noise)), concrete = keep(barrierMaterial(map, noise, 'portal')), grass = land;
   const exitMap = keep(signs()), exitSign = keep(new THREE.MeshBasicMaterial({ map: exitMap, color: new THREE.Color(1.7, 1.7, 1.7), fog: false }));
   const add = (g, m, shadow = true) => { const mesh = new THREE.Mesh(keep(g), m); mesh.castShadow = shadow; mesh.receiveShadow = true; group.add(mesh); return mesh; };
   const edgeAt = (side, d) => edges[side][Math.min(edges[side].length - 1, Math.round(d / track.length * track.points.length))] ;
@@ -228,20 +229,19 @@ export function createTunnels(group, track, uniforms, { noise, ground, edges }) 
     add(g, exitSign, false);
 
     // ---- hill
-    const N = Math.ceil(long / 8), cols = hill(0).length, hp = [], hc = [], hi = [];
+    const N = Math.ceil(long / 8), cols = hill(0).length, hp = [], hi = [];
     for (let i = 0; i <= N; i++) {
       const d = t.from + long * i / N, p = track.pointAt(d, {}), line = hill(Math.max(1, p.y - ground), 1.4 * noise2(d * 0.02, 1.7, 0, 5) * Math.min(1, Math.min(i, N - i) / 4));
       line.forEach(([x, y], j) => {
         hp.push(p.x + p.nx * x, p.y + y, p.z + p.nz * x);
-        const v = 0.75 + 0.5 * noise2(d * 0.07, j * 1.3, 0, 11);
-        hc.push(0.052 * v, 0.078 * v, 0.03 * v);
         if (i && j) { const b = i * cols + j; hi.push(b - cols - 1, b - cols, b - 1, b - 1, b - cols, b); }
       });
     }
     const hg = new THREE.BufferGeometry();
-    hg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(hp), 3)); hg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(hc), 3)); hg.setIndex(hi);
+    hg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(hp), 3)); hg.setIndex(hi);
     hg.computeVertexNormals();
     if (hg.attributes.normal.getY(5) < 0) { for (let i = 0; i < hi.length; i += 3) [hi[i + 1], hi[i + 2]] = [hi[i + 2], hi[i + 1]]; hg.setIndex(hi); hg.computeVertexNormals(); }
+    { const n = hp.length / 3, all = (name, v) => { const a = new Float32Array(n * v.length); for (let i = 0; i < n; i++) a.set(v, i * v.length); hg.setAttribute(name, new THREE.BufferAttribute(a, v.length)); }; all('aGround', [0, 0, 0, 0]); all('aCover', [0.3, 0, 0, 0.4]); all('aAlp', [1, 0.2, 0, 0]); all('aDay', [0, 24]); }
     add(hg, grass);
 
     // ---- portals

@@ -28,6 +28,7 @@ const SKY_FRAG = /* glsl */`
   uniform vec3 uHorizon, uAway, uZenith, uGlow, uCloudDark, uCloudLit, uCloudSun, uGap, uDisc, uEnvSun, uEnvLine, uEnvGround0, uEnvGround1;
   uniform vec2 uGlowAmount, uCover, uCoverNew;
   uniform float uFront, uSide;   // a change of weather: its clouds come over from one side, 0 none yet, 1 everywhere; share of the light that comes from one side
+  uniform float uMilky; // 0..1: the milky way as one sees it far above the lamps of a city
   uniform float uStars, uMoon, uCirrus, uVeil, uBow, uMeet;
   uniform vec3 uMoonDir, uMoonColor, uMoonGlow; // by night the "sun" itself, but on a track whose day goes by
   varying vec3 vDir;
@@ -72,6 +73,15 @@ const SKY_FRAG = /* glsl */`
       float dust = texture2D(uNoise, q * 0.45).r * texture2D(uNoise, q * 1.3 + 0.4).g;
       night = uStars * smoothstep(0.02, 0.3, d.y);
       col += (mix(vec3(0.7, 0.82, 1.0), vec3(1.0, 0.86, 0.7), size * size) * star + vec3(0.05, 0.055, 0.085) * band * smoothstep(0.12, 0.5, dust)) * night;
+      if (uMilky > 0.0) {
+        // Seen along the band (toward its bright heart) and across it: clouds of stars, dark lanes of dust, small stars in between.
+        const vec3 POLE = vec3(0.52, 0.38, 0.765), HEART = vec3(0.592, 0.485, -0.643); float across = dot(d, POLE), along = atan(dot(d, cross(POLE, HEART)), dot(d, HEART)), core = exp(-along * along * 1.6);
+        vec2 m = vec2(along * 0.33, across * 0.8); vec4 wide = texture2D(uNoise, m * vec2(0.5, 0.9) + 0.2), mid = texture2D(uNoise, m * 1.7 + 0.55), fine = texture2D(uNoise, m * 5.3);
+        float bent = across + (wide.r - 0.5) * 0.12, light = exp(-pow(bent / (0.13 + 0.09 * core), 2.0)), lane = smoothstep(0.42, 0.7, mid.g * 0.65 + wide.b * 0.45) * exp(-pow((bent - 0.015) / 0.075, 2.0));
+        vec3 hue = mix(vec3(0.42, 0.52, 0.86), vec3(1.0, 0.76, 0.52), core * exp(-pow(bent / 0.1, 2.0)));
+        vec3 ad2 = abs(d); vec2 face = (ad2.y > max(ad2.x, ad2.z) ? d.xz / ad2.y : ad2.x > ad2.z ? d.yz / ad2.x + 5.0 : d.xy / ad2.z + 9.0) * 430.0, cell2 = floor(face), off2 = face - cell2 - 0.5; float dots = step(0.955, h21(cell2 + 0.5)) * smoothstep(0.42, 0.1, length(off2)) * (0.3 + 1.7 * h21(cell2.yx + 7.5)) * smoothstep(0.012, 0.004, length(fwidth(d)));
+        col += hue * light * (0.35 + 1.3 * core) * (0.35 + 1.1 * mid.r * fine.r * 2.0 + dots * 2.2) * (1.0 - 0.88 * lane) * 0.115 * uMilky * night;
+      }
     }
     if (uMoon > 0.0 && uEnv < 0.5) {
       // The moon: a disc with dark seas, and a wide soft halo.
@@ -133,7 +143,7 @@ const SKY_FRAG = /* glsl */`
     col += uDisc * smoothstep(0.9994, 0.99975, sd) * (1.0 - uMoon);
     // Meet the haze of the land exactly at the horizon (the scene is drawn in linear light, js/fx/post.js).
     col = mix(hazeColor(uFog, d), col, smoothstep(0.0, uMeet, d.y));
-    if (uBank.x > 0.0 && uEnv < 0.5) col = mix(col, hazeColor(uFog, d), bankAlong(cameraPosition, d * 20000.0));
+    if (uBank.x + uDeck.x > 0.0 && uEnv < 0.5) col = mix(col, hazeColor(uFog, d), bankAlong(cameraPosition, d * 20000.0));
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -156,7 +166,7 @@ function skyMaterial(env, noise, mood) {
       uFog: { value: new THREE.Color(mood.fog.color) },
       uTime: { value: 0 }, uRoundStars: { value: k.roundStars ? 1 : 0 },
       uEnv: { value: env ? 1 : 0 },
-      uStars: { value: k.stars ?? 0 }, uMoon: { value: k.moon ?? 0 }, uCirrus: { value: k.cirrus ?? 0 },
+      uStars: { value: k.stars ?? 0 }, uMilky: { value: k.milky ?? 0 }, uMoon: { value: k.moon ?? 0 }, uCirrus: { value: k.cirrus ?? 0 },
       uGap: { value: k.gap ?? new THREE.Color(0, 0, 0) }, uVeil: { value: k.veil ?? 0 }, uBow: { value: k.bow ?? 0 },
       uMeet: { value: k.meet ?? 0.1 },
       uFlash: { value: 0 },
@@ -171,7 +181,7 @@ function skyMaterial(env, noise, mood) {
 function followSky(u, mood) {
   const k = mood.sky;
   u.uGlowAmount.value.set(...k.glowAmount); u.uCover.value.set(...(k.coverOld ?? k.cover)); u.uCoverNew.value.set(...(k.coverNew ?? k.cover)); u.uFront.value = k.front ?? 0; u.uSide.value = k.side ?? 1; u.uFog.value.copy(mood.fog.color);
-  u.uStars.value = k.stars; u.uMoon.value = k.moon; u.uCirrus.value = k.cirrus; u.uVeil.value = k.veil; u.uBow.value = k.bow; u.uMeet.value = k.meet;
+  u.uStars.value = k.stars; u.uMilky.value = k.milky ?? 0; u.uMoon.value = k.moon; u.uCirrus.value = k.cirrus; u.uVeil.value = k.veil; u.uBow.value = k.bow; u.uMeet.value = k.meet;
 }
 
 /** s between two drawings of the mirrored sky while the day goes by. */
@@ -193,7 +203,7 @@ export function createSky(scene, quality, noise, look = 'day') {
   scene.fog = fog;
   const { size, range } = tierSettings(quality).shadow;
   const shade = attachSunShadow({ sunDir: SUN_DIR, range });
-  const air = { sunDir: SUN_DIR, glow: mood.haze.glow, mist: mood.haze.mist, mistHeight: mood.haze.height, bank: mood.haze.bank ?? null }, haze = attachHaze(scene, air, shade);
+  const air = { sunDir: SUN_DIR, glow: mood.haze.glow, mist: mood.haze.mist, mistHeight: mood.haze.height, bank: mood.haze.bank ?? null, deck: mood.haze.deck ?? null }, haze = attachHaze(scene, air, shade);
 
   const sun = new THREE.DirectionalLight(mood.sunColor, mood.sunIntensity);
   sun.castShadow = true;
@@ -259,7 +269,7 @@ export function createSky(scene, quality, noise, look = 'day') {
       sun.color.copy(mood.sunColor); sun.intensity = mood.sunIntensity;
       fill.color.copy(mood.hemi[0]); fill.groundColor.copy(mood.hemi[1]); fillBase = mood.hemi[2];
       fog.color.copy(mood.fog.color); fog.near = mood.fog.near; fog.far = mood.fog.far;
-      air.mist = mood.haze.mist; air.mistHeight = mood.haze.height; air.bank = mood.haze.bank ?? null;
+      air.mist = mood.haze.mist; air.mistHeight = mood.haze.height; air.bank = mood.haze.bank ?? null; air.deck = mood.haze.deck ?? null;
       const { tone } = scene.userData; tone.sunDir.copy(SUN_DIR); tone.sun.copy(mood.tone.sun); tone.sky.copy(mood.tone.sky);
       shade.setSun(SUN_DIR); grid();
       mirrorAge += dt;
@@ -270,11 +280,12 @@ export function createSky(scene, quality, noise, look = 'day') {
       dome.material.uniforms.uFlash.value = flash;
       fill.intensity = fillBase * (1 + flash * FLASH_FILL);
       dome.material.uniforms.uTime.value += dt;
-      dome.position.set(focus.x, focus.y * 0.2, focus.z);
+      // On a mountain the horizon of the sky must lie where that of the land lies.
+      const up = mood.moonDir ? Math.min(1, Math.max(0, (focus.y - 60) / 160)) : 0; dome.position.set(focus.x, focus.y * (0.2 + 0.8 * up * up * (3 - 2 * up)), focus.z);
       f.set(focus.x, focus.y, focus.z);
       // Mist lies on the ground at the car; over a heavy sea (Mood.waves) it lies on the water, far below the bridge.
       const drop = mood.waves > 0 ? focus.y - (mood.haze.low ?? focus.y) : 0, high = Math.min(1, Math.max(0, (drop - 8) / 12));
-      haze.setBase(drop > 0 ? focus.y - drop * mood.waves * high * high * (3 - 2 * high) : focus.y);
+      haze.setBase(Math.min(drop > 0 ? focus.y - drop * mood.waves * high * high * (3 - 2 * high) : focus.y, mood.haze.top ?? Infinity));
       shade.setFocus(focus);
       const r = f.dot(right), u = f.dot(upv);
       f.addScaledVector(right, Math.round(r / texel) * texel - r);

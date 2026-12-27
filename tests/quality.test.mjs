@@ -38,7 +38,7 @@ test('no tier is weaker than the one below it in any number, and the table canno
   for (let i = 1; i < TIERS.length; i++) {
     const below = Object.fromEntries(flat(tierSettings(TIERS[i - 1]))), here = Object.fromEntries(flat(tierSettings(TIERS[i])));
     for (const [k, v] of Object.entries(below)) {
-      if (k.endsWith('.every')) assert.ok(here[k] <= v, `${TIERS[i]} ${k}`); // frames between refreshes: fewer is better
+      if (k.endsWith('.every') || k.endsWith('.alps') || k.endsWith('.close')) assert.ok(here[k] <= v, `${TIERS[i]} ${k}`); // frames between refreshes, m between two places, size of the triangles of the rock at the road: fewer is better
       else assert.ok(here[k] >= v, `${TIERS[i]} ${k}: ${here[k]} < ${v}`);
     }
   }

@@ -32,18 +32,18 @@ export function wearMaterial(noise) {
         // Tyre marks: two tracks a wheelbase apart, worn off in places.
         const vec3 RING[${RINGS.length}] = vec3[${RINGS.length}](${RINGS.map((r) => `vec3(${r.map((v) => v.toFixed(2)).join(', ')})`).join(', ')});
         for (int i = 0; i < ${RINGS.length}; i++) { vec2 q = at - RING[i].xy; float r = length(q + 0.8 * (broad.rg - 0.5)) - RING[i].z, turn = atan(q.y, q.x), worn = smoothstep(-0.75, 0.35, sin(turn * 1.5 + float(i) * 2.1)); for (int k = 0; k < 2; k++) dark = max(dark, seam(r - float(k) * 1.55, 0.11) * worn * (0.42 + 0.35 * grain.g)); }
-        diffuseColor = vec4(vec3(tone), clamp(dark, 0.0, 0.8) * smoothstep(118.0, 96.0, abs(at.x)));`);
+        diffuseColor = vec4(vec3(tone), clamp(dark, 0.0, 0.8) * smoothstep(at.x > 0.0 ? 156.0 : 118.0, at.x > 0.0 ? 134.0 : 96.0, abs(at.x)));`);
   }, 'station-wear');
 }
 
 /** Lamps on a wire between posts on the outer wall: bulbs at the sea and under the stars, small lanterns in the city. corner(u, l, y) gives the world. */
-export function lampChain(s, house, corner, rim) {
-  const color = [[4.2, 3.3, 2.1], [3.6, 3.3, 2.7], [3.4, 1.2, 0.5], [2.8, 1.0, 0.4]][house], step = 8, high = 4.7;
+export function lampChain(s, house, corner, rim, free = () => true) {
+  const color = [[4.2, 3.3, 2.1], [3.6, 3.3, 2.7], [3.4, 1.2, 0.5], [2.8, 1.0, 0.4], [4.0, 2.7, 1.3], [2.8, 1.2, 0.5]][house], round = house > 1 && house !== 4, step = 8, high = 4.7;
   for (const [a, b] of [[-74, -34], [46, 78]]) for (let u = a; u <= b; u += step) {
-    const l = rim(u) + 0.12; s.tube([corner(u, l, 0.4), corner(u, l, high + 0.12)], [0.05, 0.035], [0.12, 0.125, 0.13], 7);
-    if (u + step > b) continue;
+    const l = rim(u) + 0.12; if (free(u, u)) s.tube([corner(u, l, 0.4), corner(u, l, high + 0.12)], [0.05, 0.035], [0.12, 0.125, 0.13], 7);
+    if (u + step > b || !free(u, u + step)) continue;
     const wire = []; for (let k = 0; k <= 10; k++) { const t = k / 10, v = u + step * t; wire.push(corner(v, l + (rim(u + step) + 0.12 - l) * t, high - 0.75 * 4 * t * (1 - t))); }
     s.tube(wire, 0.012, [0.03, 0.03, 0.03], 4);
-    for (let k = 1; k < 10; k += house > 1 ? 2 : 1) { const [x, y, z] = wire[k], r = house > 1 ? 0.14 : 0.055; s.tube([[x, y - r * 2.4, z], [x, y - r * 2, z], [x, y - r * 1.2, z], [x, y - r * 0.4, z], [x, y, z]], [r * 0.3, r * 0.8, r, r * 0.8, r * 0.3], color, house > 1 ? 9 : 6, SKIN.glow); }
+    for (let k = 1; k < 10; k += round ? 2 : 1) { const [x, y, z] = wire[k], r = round ? 0.14 : 0.055; s.tube([[x, y - r * 2.4, z], [x, y - r * 2, z], [x, y - r * 1.2, z], [x, y - r * 0.4, z], [x, y, z]], [r * 0.3, r * 0.8, r, r * 0.8, r * 0.3], color, round ? 9 : 6, SKIN.glow); }
   }
 }

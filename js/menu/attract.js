@@ -11,6 +11,9 @@ const SHOULDER = 0.55;            // m it may stand beside the asphalt there (ra
 
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
 
+/** Where the drive begins on a narrow mountain road: slides only in the tight bends, or it scrapes along the rail. */
+const CALM = { lateral: 7, braking: 6, angle: 25, wide: 45 };
+
 /**
  * @param {THREE.PerspectiveCamera} camera
  */
@@ -93,7 +96,7 @@ export function createAttract(camera) {
       track = newTrack;
       pilot = null;
       if (factory) {
-        try { pilot = factory(track, { carId: config.carId, mode: config.mode, drift: true, boost: true }); } catch (e) { console.warn('autopilot', e); pilot = null; }
+        try { pilot = factory(track, { carId: config.carId, mode: config.mode, drift: true, boost: true, ...(track.def?.spawn ? CALM : null) }); } catch (e) { console.warn('autopilot', e); pilot = null; }
       }
       cooling = cool;
       coolTime = 0;

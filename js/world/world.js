@@ -15,7 +15,8 @@ import { createPlaces } from './places.js';
 import { createLife, lifeFor } from './life.js';
 import { createPort } from './port/port.js';
 import { portLook } from './port/look.js';
-import { createExpressway } from './expressway/expressway.js';
+import { atOnce } from '../track/steps.js';
+import { expresswaySteps } from './expressway/expressway.js';
 import { createDay } from './expressway/day.js';
 import { sceneryKind, sceneryQuality, tierSettings } from './quality.js';
 import { sweepSunShadow, bakeSunShadow } from './sunShadow.js';
@@ -62,7 +63,9 @@ function stillShadow(scene, track, terrain, mood, size, roots, trees) {
  * @returns {{update(dt: number, focus: {x,y,z}): void, dispose(): void, headlights: boolean, mood: string,
  *   look: object, conditions: {time: string, weather: string}, flash(power?: number): void}}
  */
-export function createWorld(scene, track, { quality: tier = 'medium', time, weather } = {}) {
+export const createWorld = (scene, track, opts) => atOnce(worldSteps(scene, track, opts));
+/** The same in steps (js/track/steps.js). */
+export function* worldSteps(scene, track, { quality: tier = 'medium', time, weather } = {}) {
   // The tier only changes the density of a pass and of a place (def.place); plain circuits keep their scenery on every tier.
   const pass = track.def?.kind === 'pass', stood = new Set(scene.children);
   const quality = sceneryQuality(sceneryKind(track.def), tier);
@@ -77,9 +80,11 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
   const tex = { asphalt: asphaltTextures(), grass: grassTexture(), gravel: gravelTexture(), noise: noiseTexture() };
   const sky = createSky(scene, quality, tex.noise, mood);
   // A port and an expressway bring their own ground, sea and lamps.
-  const port = track.def?.place === 'harbour' ? createPort(scene, track, tex, mood, tierSettings(quality).port) : day ? createExpressway(scene, track, tex, day, tierSettings(quality).expressway) : null;
+  const port = track.def?.place === 'harbour' ? createPort(scene, track, tex, mood, tierSettings(quality).port) : day ? yield* expresswaySteps(scene, track, tex, day, tierSettings(quality).expressway) : null;
   const terrain = port?.terrain ?? createTerrain(scene, track, tex), walls = createWalls(scene, track, port?.wallMaterial);
+  yield 'Scenery';
   const scenery = createScenery(scene, track, terrain, quality, mood);
+  yield;
   const road = createRoad(scene, track, tex, terrain.material, terrain.fillAttr, port?.groundMaterial);
   setWind(mood.wind);
   roadWet.value = mood.wet ?? 0; roadCover.value = 1; roadSpray.value = 0;
@@ -91,16 +96,21 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
   if (puddles) { parts.push(puddles); if (day) puddles.setFull(day.weather.water.pools); }
   if (streaks) parts.push(streaks);
   // Places first: they say where the forest and the roadside leave room.
+  yield;
   const places = pass ? createPlaces(scene, track, terrain, quality, mood) : null;
+  yield;
   const roadside = pass ? createRoadside(scene, track, terrain, quality, mood, places.taken) : null;
+  yield;
   const vista = pass ? createVista(scene, track, terrain, quality, mood) : null;
   const still = scene.children.filter((o) => !stood.has(o)); // the world so far; what comes after it moves
+  yield;
   // An expressway is ten kilometres of pieces: they are drawn in bundles.
   if (track.def?.place === 'expressway') parts.push(bundleStill(still));
   if (port) { if (port.moving) scene.add(port.moving); parts.push(port); }
   const life = pass ? createLife(scene, track, quality, conditions) : null;
   for (const p of [places, roadside, vista, life]) if (p) parts.push(p);
   sky.setShadowReach(roadside ? roadside.trees.shadowReach : Infinity);
+  yield;
   const shade = stillShadow(scene, track, terrain, mood, tierSettings(quality).farShadow, still, roadside?.trees);
   if (shade) parts.push(shade);
   let moved = false;
@@ -128,6 +138,8 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
     sprayOver: port?.sprayOver ?? null, burst: port?.burst ?? null,
     /** 0..1: whether the lamps at a place have power (a strike of lightning can take it from a quarter of the city), or null. */
     powerAt: port?.powerAt ?? null,
+    /** How fast one flash follows the other: in the clouds of the summit more of them are near. */
+    get stormPace() { return port?.stormPace?.() ?? 1; },
     /** How bright the flash is now, 0..1.5. */
     get flashLevel() { return sky.flashLevel; },
     /** Lamps that are lit, for the light in the air (js/fx/air.js): { x, y, z, street?, power? }. */
@@ -136,12 +148,18 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
     nature: pass ? { water: places.water, birds: lifeFor(conditions).birds / lifeFor({ time: 'noon', weather: 'clear' }).birds, time: conditions.time } : port?.sounds ?? null,
     /** The soaring kite { x, y, z } while it is in the sky, else null. */
     get kite() { return life?.kite ?? null; },
+    /** m up to which the camera must see: on the expressway one looks over the whole map from the mountain. */
+    far: day ? 12000 : 1500,
     /** Where rain lands, or null: the ground everywhere. */
     rainAt: port?.rainAt ?? null,
     /** A roof over the road that keeps rain off (js/fx/rain.js `roof`), or null. */
     roof: port?.roof ?? null,
     /** How open the sky is above a place: 0 under a roof, 1 outside. Null: open everywhere. */
     openAt: port?.openAt ?? null,
+    /** 0..1: under a roof that is open to one side (a gallery in the mountains): dry, and half the sound of a tunnel. */
+    coverAt: port?.coverAt ?? (() => 0),
+    /** 0..1: drops that fall from wet trees after the rain. */
+    dripAt: port?.dripAt ?? (() => 0),
     /** Tunnels of an expressway, else null: closedAt(x, z): nothing of the outside shows; eyeAt(x, z): exposure of an eye used to the dark; flash(flames): the car's flames light the road and the walls; tubes: uniforms of tubeLight.js. */
     tunnels: port?.tubes ? { closedAt: port.closedAt, eyeAt: port.eyeAt, flash: port.flash, beacon: port.beacon, noise: tex.noise, tubes: port.tubes, bangs: port.bangs ?? [] } : null,
     /** Cars parked beside an expressway (js/game/traffic.js shape), or null. */
@@ -153,7 +171,7 @@ export function createWorld(scene, track, { quality: tier = 'medium', time, weat
     /** The still sun shadow (sunShadow.js: texture, matrix), or null when the sun does not come through. */
     get sunShadow() { return day && !(mood.sunIntensity > SHINES) ? null : shade?.baked ?? null; },
     /** Move sky, shadows and lamp lights along. Safe with dt = 0. */
-    update(dt, focus) { moved = !!day?.step(dt); if (moved) follow(dt); stepWind(dt); sky.update(dt, focus); walls.update(focus); scenery.update(focus); port?.update(dt, focus); places?.update(dt, focus); roadside?.update(focus); vista?.update(dt, focus); life?.update(dt, focus); },
+    update(dt, focus) { if (day) day.up = Math.min(1, Math.max(0, (focus.y - 40) / 230)), day.y = focus.y; moved = !!day?.step(dt); if (moved) follow(dt); stepWind(dt); sky.update(dt, focus); walls.update(focus); scenery.update(focus); port?.update(dt, focus); places?.update(dt, focus); roadside?.update(focus); vista?.update(dt, focus); life?.update(dt, focus); },
     dispose() {
       for (const p of parts) p.dispose();
       roadWet.value = 0; roadCover.value = 1; roadSpray.value = 0;

@@ -19,8 +19,10 @@ import { PAINTS, audioParts, cleanBuild, recordClass } from './car/build.js';
 import { stationAt } from './track/stations.js';
 import { createBackfire } from './car/backfire.js';
 import { createNitro } from './fx/nitro.js';
-import { createWorld } from './world/world.js';
+import { worldSteps } from './world/world.js';
+import { atOnce, inSteps } from './track/steps.js';
 import { loadPhotos, photosReady } from './world/photos.js';
+import { alpsReady } from './world/expressway/alpsSurfaces.js';
 import { GPU_HINT, createGpuHint, maybeSlowChip } from './ui/gpuHint.js';
 import { sceneryKind, sceneryQuality, tierSettings } from './world/quality.js';
 import { createPost, GRAPHICS } from './fx/post.js';
@@ -61,7 +63,7 @@ import { formatCentis, toCentis } from './ui/dom.js';
 import { MAX_PLAYERS, cleanName, isCode } from './net/protocol.js';
 import { roomUrl } from './net/server.js';
 
-const { buildTrack } = trackModule;
+const { buildTrackSteps } = trackModule;
 
 // Boot screen (index.html, js/boot.js): every file is loaded at this point. Let the step label paint before
 // the first track is built, which holds the main thread for a moment.
@@ -205,6 +207,8 @@ function lightSmoke() {
 }
 /** Paused, held and loading show a still frame: it is drawn once, then only again when this is set. */
 let redraw = true;
+/** The photos the loaded track shows; its mountains have their own (js/world/expressway/alpsSurfaces.js). */
+const surfacesReady = (maxMs) => Promise.all([photosReady(maxMs), track.def.place === 'expressway' ? alpsReady(worldTier === 'low' ? 512 : 1024, maxMs + 4000, worldTier === 'low' || worldTier === 'medium' ? 2 : 8) : null]);
 /** True if the loaded world was built for another scenery quality than the saved tier asks for. */
 function worldOutdated() {
   const tier = save.get().graphics, kind = sceneryKind(track.def), c = conditionsOf(track.def.id);
@@ -245,20 +249,31 @@ let roomConditions = null;
 const SOUND_ENVIRONMENT = { 'proving-ground': 'open', 'redline-circuit': 'stands', 'kurogane-pass': 'rock', 'hagane-harbor': 'open' };
 
 /** Build (or take from the cache) and show a track. Disposes the old world. force: rebuild the same track. */
-function loadTrack(id, force = false) {
+const loadTrack = (id, force) => atOnce(trackSteps(id, force));
+/** A track is being built in steps: nothing may be drawn or driven, and no second one started. */
+let building = null;
+/** The same without holding the page. say: gets what is being built. */
+async function buildInSteps(id, force, say) {
+  while (building) await building.catch(() => {});
+  building = inSteps(trackSteps(id, force), { say });
+  try { return await building; } finally { building = null; }
+}
+function* trackSteps(id, force = false) {
   const def = defOf(id);
   if (track?.def?.id === def.id && world && !force) return track;
   world?.dispose();
   world = null;
   rain?.dispose();
   rain = storm = null;
-  track = trackCache.get(def.id) ?? buildTrack(def);
+  track = trackCache.get(def.id) ?? (yield* buildTrackSteps(def));
   trackCache.set(def.id, track);
   worldTier = save.get().graphics;
+  if (track.def.place === 'expressway') alpsReady(worldTier === 'low' ? 512 : 1024, 8000, worldTier === 'low' || worldTier === 'medium' ? 2 : 8); // in the background, surfacesReady() waits for it
   const c = conditionsOf(def.id);
   // The cached track keeps its road state between runs: set it on every load, from the same conditions as the world.
   track.setRoad(roadOf(c.weather), hasPuddles(c.weather));
-  world = createWorld(scene, track, { quality: worldTier, ...c });
+  world = yield* worldSteps(scene, track, { quality: worldTier, ...c });
+  camera.far = world.far; camera.updateProjectionMatrix();
   const look = world.look;
   if (world.day) track.setWater(world.day.weather.water);
   if (look.rain > 0 || world.day) {
@@ -348,7 +363,7 @@ const nitroFx = createNitro();
 
 const armsReady = loadArms(); // awaited before the first car is built
 loadPhotos(); // in the background; the pass uses them (js/world/photos.js)
-loadTrack(game.config.trackId);
+await buildInSteps(game.config.trackId);
 hud = createHud(ui, track, { zones });
 hud.setRecord(save.best(track.def.id, game.config.mode, classOf(), roadNow())?.time ?? null);
 
@@ -1257,9 +1272,10 @@ async function loadRun(config, session) {
     game.state = 'loading';
     menu.loading(`Loading ${defOf(config.trackId).name}`);
     await frames();          // let the note paint before the build blocks the page
-    if (rebuild) loadTrack(config.trackId, !other);
+    if (rebuild) await buildInSteps(config.trackId, !other, (part) => menu.loading(`Loading ${defOf(config.trackId).name}`, part));
     startRun(config);
-    if (track.def.kind === 'pass' || track.def.place) await photosReady(6000); // its photo surfaces; the drawn stand-ins do if they are late
+    if (track.def.kind === 'pass' || track.def.place) await surfacesReady(6000); // its photo surfaces; the drawn stand-ins do if they are late
+    menu.loading(`Loading ${defOf(config.trackId).name}`, 'Light and surfaces');
     await warmUp();          // every shader of the race, in parallel where the driver can
     menu.loading(null);
   } else startRun(config);
@@ -1521,6 +1537,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const raw = (now - last) / 1000;
   last = now;
+  if (building) return;
   frameMs += (raw * 1000 - frameMs) * 0.05;
   const dt = Math.min(Math.max(raw, 0), MAX_STEPS * DT);
   const t0 = performance.now();
@@ -1545,7 +1562,7 @@ function frame(now) {
       while (game.acc >= DT) { game.acc -= DT; step(controls); game.stepInFrame++; }
       audio.update(cars[0], dt);
       placeEar();
-      if (world.tunnels) audio.setTunnel(1 - world.openAt(ear.x, ear.z));
+      if (world.tunnels) audio.setTunnel(Math.max(1 - world.openAt(ear.x, ear.z), 0.55 * world.coverAt(ear.x, ear.z)));
       audio.updateNature(ear, world.kite, world.openAt ? 1 - world.openAt(ear.x, ear.z) : 0);
       if (online.active) sessionFrame(dt);
       if (game.finished && (game.finishTimer -= dt) <= 0) showResult();
@@ -1613,7 +1630,7 @@ function present(dt) {
   if (traffic) {
     const shown = inTraffic();
     traffic.sim.settle();
-    traffic.oncoming.update(dt, track.project(car.pos.x, car.pos.z).dist);
+    traffic.oncoming.update(dt, track.ringDist(track.project(car.pos.x, car.pos.z).dist));
     const closed = world.tunnels?.closedAt(car.pos.x, car.pos.z); // no view of the other carriageway
     traffic.view.update(dt, car.pos, !shown ? [traffic.oncoming.list] : closed ? [traffic.sim.list] : traffic.lists, DT - game.acc, shown ? traffic.works : null);
     world.tunnels?.beacon(traffic.view.beacon);
@@ -1623,10 +1640,10 @@ function present(dt) {
   rain?.setInside(inside);
   rain?.setBeam({ x: car.pos.x, y: car.pos.y + 0.1, z: car.pos.z }, car.forward, world.headlights ? 1 : 0);
   const spray = world.sprayOver?.(car.pos.x, car.pos.z) ?? 0; // a sea that breaks over the bridge
-  rain?.update(dt, camera, Math.min(1, world.look.rain + 0.7 * spray) * (world.tunnels ? world.openAt(camera.position.x, camera.position.z) : 1), world.look.wind);
-  if (world.look.lightning) storm?.update(dt);
+  rain?.update(dt, camera, Math.min(1, world.look.rain + 0.7 * spray + 0.13 * world.dripAt(camera.position.x, camera.position.z)) * (world.tunnels ? world.openAt(camera.position.x, camera.position.z) : 1), world.look.wind);
+  if (world.look.lightning) storm?.update(dt * world.stormPace);
   leaves?.update(dt, camera, car, online.active && !filming ? bodies.list : null, world.look);
-  const open = world.openAt?.(car.pos.x, car.pos.z) ?? 1; // 0 under a roof
+  const open = (world.openAt?.(car.pos.x, car.pos.z) ?? 1) * (1 - world.coverAt(car.pos.x, car.pos.z)); // 0 under a roof
   game.view.rain = Math.min(1, world.look.rain + spray) * open;
   game.view.road = world.look;
   if (rain) game.view.setDropTint(rainTint);
@@ -1681,6 +1698,7 @@ async function warmUp(wait = true) {
       if (post) post.render(scene, camera, { nitro: 1, cockpit });
       else renderer.render(scene, camera);
     } finally { undo(); }
+    if (wait) await new Promise((done) => setTimeout(done, 0)); // the page gets its turn
   }
   view.setView(mode);
   surroundings?.fill(scene, cars[0].pos); // now that the shadow map is there
@@ -1709,7 +1727,7 @@ menu.showTitle();
 // Compile the scene's shaders behind the boot screen, in parallel where the driver can, so the first frames do not.
 boot?.step('Preparing shaders', 0.88);
 await nextPaint();
-if (track.def.kind === 'pass' || track.def.place) await photosReady(2500);
+if (track.def.kind === 'pass' || track.def.place) await surfacesReady(2500);
 await warmUp(); // the title drive, and with it the race shaders of this track and car
 requestAnimationFrame((t) => { last = t; frame(t); });
 frames().then(() => boot?.done());

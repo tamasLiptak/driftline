@@ -3,7 +3,9 @@
 // ahead and brakes behind the player. After a hard hit a vehicle is a free body that slides, spins and stays with hazard lights.
 // Contact with the player's car is js/game/contact.js, as between the cars of a room. Pure JS: no three.js, no DOM.
 // Spec: docs/superpowers/specs/2026-12-25-akagane-expressway-design.md
+// A route that leaves the ring and comes back (js/track/routes.js) has its own stream; some of the ring drive on to it, and all of it merges into the ring.
 import { LANE } from '../track/trackDefs.js';
+import { ROUTE } from '../track/routes.js';
 import { createContact, overlap } from './contact.js';
 
 /** m ahead of and behind the player in which vehicles exist. */
@@ -44,6 +46,11 @@ const MAX_SPIN = 3.2;            // rad/s
 const YAW_SHARE = 0.6;
 /** Before closed lanes (js/game/roadEvents.js): m from which drivers look for a gap; m/s² they slow down with; m of free lane kept within a narrow place; share of the usual traffic that comes there. */
 const MERGE = { from: 300, slow: 1.1, gap: 12, share: 0.42 };
+/** Routes. share: of the usual traffic; stream m/s; most m/s; grip m/s² in curves (cars, heavy ones), slow: m/s² they brake with before one; climb: m/s of a heavy one up a slope (rise per m). */
+const ROUTES = { share: 0.6, stream: 17.5, most: 23, grip: [3.3, 2.1], slow: 1.2, step: 10, climb: (rise) => 23 - 105 * Math.max(0, rise - 0.015) };
+/** Beside the road that a route leaves. near: m from fork or joint within which the other road has traffic; early: m before the fork in which one makes up its mind, leave: chance per lane; from: m from the first metre of a route from which one moves over.
+ *  line: m before the joint from which three lanes become one (two: line2). The rest follows from how a route opens and closes (makeRoad). */
+const JOIN = { near: 720, early: 1500, leave: [0.55, 0.35], from: -15, speed: 21, line: 460, line2: 300 };
 const RUBBLE_BACK = 110;         // m behind the player at which a vehicle that stands is taken away
 
 /** Lateral of a lane's middle, m to the left of the centre line. Lane 0 is the left one. */
@@ -57,6 +64,8 @@ export function makeVehicle() {
     state: 'drive', braking: false, hazard: false, rel: 0, yieldTo: -1,
     /** Belongs to an event of the road (roadEvents.js) and does not budge; merging: the lane it wants to change to, or -1. */
     fixed: false, merging: -1,
+    /** The road it is on; lane -1 of the ring lies to the left of it, where a route opens (exit: the one it wants to take) or ends (join). */
+    road: null, exit: null, join: null,
     // What contact.js reads of another car.
     car: { pos: { x: 0, y: 0, z: 0 }, forward: { x: 0, y: 0, z: 1 }, spec: null }, frame: [0, 0, 0], vel: { x: 0, z: 0 }, push: { x: 0, z: 0 },
     yawRate: 0, solid: true, clear: true, ghost: false,
@@ -70,28 +79,50 @@ const NOTHING = Object.freeze([]);
  */
 export function createTraffic(track, { random = Math.random, works = null } = {}) {
   const zones = works?.zones ?? NOTHING, bodies = works?.bodies ?? NOTHING;
-  const L = track.length, lanes = track.def.lanes, contact = createContact();
-  const wrap = (d) => d - L * Math.round(d / L); // shortest way along the ring
+  const L = track.length, contact = createContact();
+  /** The ring and the routes, each with a stream of its own: way: the player's place along it (on the ring without the jump at the line), flow: m the stream has moved, lo, hi: the stretch of it that is filled. */
+  const makeRoad = (o) => ({ route: o, base: o?.base ?? 0, length: o?.length ?? L, lanes: o?.def.lanes ?? track.def.lanes, room: (o ? o.def.width / 2 + (o.def.runoff ?? track.def.runoff ?? 0) : 0), l: o?.def.from.l ?? 0, share: o ? o.def.traffic ?? ROUTES.share : 1, stream: o ? ROUTES.stream : STREAM,
+    // parent: the road it leaves; until, part: m from its start up to which one may still move over, and where one is on it; clear, line: nobody new before and behind these;
+    // take: m before its end where its last lane counts as beside the parent, last: m behind the joint where one has to be over; heavy: lorries and buses use it.
+    parent: null, heavy: !o || o.def.lanes > 2, ...(o && { until: o.split[0] / 2, part: o.split[0] * 0.8, clear: o.split[0] + 34, line: o.def.lanes > 2 ? JOIN.line : JOIN.line2, take: o.open[1] * 0.9, last: o.def.to.taper * 0.72 }),
+    limit: o ? limits(o) : null, on: false, way: 0, flow: 0, lo: 0, hi: 0, mood: 'mixed', moodLeft: 0 });
+  const roads = [makeRoad(null), ...(track.routes ?? []).filter((o) => o.def.traffic !== 0).map(makeRoad)], ringRoad = roads[0];
+  for (const r of roads) if (r.route) r.parent = roads.find((q) => (q.route?.number ?? 0) === r.route.parent.number);
+  const sameRoad = (a, b) => Math.floor(a / ROUTE) === Math.floor(b / ROUTE);
+  const roadOf = (s) => { if (roads.length > 1 && s >= roads[1].base) for (let i = 1; i < roads.length; i++) if (s >= roads[i].base && s <= roads[i].base + roads[i].length) return roads[i]; return ringRoad; };
+  const over = (s) => track.over(s);
+  /** m from b to a along the road. */
+  const past = (a, b) => (a < ROUTE && b < ROUTE ? a - b - L * Math.round((a - b) / L) : track.gap(b, a));
+  /** A lateral on road b as one on road a: both lie side by side where they part and meet. */
+  const across = (a, b, lat) => (a === b ? lat : b.parent === a ? lat + b.l : a.parent === b ? lat - a.l : 1e3);
+
+  /** m/s that the curves of a route allow every ROUTES.step m, for cars and for heavy ones; those brake in time, and climb slowly. */
+  function limits(o) {
+    const n = Math.ceil(o.length / ROUTES.step) + 1, p = {}, out = [new Float32Array(n), new Float32Array(n)];
+    for (let i = 0; i < n; i++) {
+      const u = o.base + Math.min(o.length, i * ROUTES.step), y = track.pointAt(Math.max(o.base, u - 15), p).y, rise = (track.pointAt(Math.min(o.base + o.length, u + 15), p).y - y) / 30, k = Math.abs(track.pointAt(u, p).curvature);
+      for (const h of [0, 1]) out[h][i] = Math.min(ROUTES.most, Math.sqrt(ROUTES.grip[h] / Math.max(k, 1e-4)), h ? ROUTES.climb(rise) : Infinity);
+    }
+    for (const v of out) for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * ROUTES.slow * ROUTES.step));
+    return out;
+  }
   const list = [], free = [], near = [], at = {}, spot = { dist: 0, lateral: 0, index: 0, offRoad: false };
   const event = { impact: 0, hard: false, pos: { x: 0, y: 0, z: 0 }, nx: 0, nz: 0, vehicle: null };
   const boxA = { x: 0, z: 0, fx: 0, fz: 1, hl: 0, hw: 0 }, boxB = { ...boxA };
   let stop = Infinity;           // atZone()
   let me = 0;                    // the player's place along the road, m
-  let way = 0;                   // the same without the jump at the line: grows for ever
-  let flow = 0;                  // m the stream has moved
-  let lo = 0, hi = 0;            // the stretch of the stream that is filled
-  let mood = 'mixed', moodLeft = 0, ids = 0;
+  let ids = 0;
 
   /** Lanes that are closed for a vehicle at s, with `before` m to go or `after` m past the end, as bits. */
   function closedAt(s, before = 0, after = 0) {
     let mask = 0;
-    for (let i = 0; i < zones.length; i++) { const z = zones[i], d = wrap(s - z.from); if (d > -before && d < z.length + after) mask |= z.mask; }
+    for (let i = 0; i < zones.length; i++) { const z = zones[i], d = past(s, z.from); if (sameRoad(z.from, s) && d > -before && d < z.length + after) mask |= z.mask; }
     return mask;
   }
   /** The place with closed lanes ahead of s or around it, else null. */
   function zoneAhead(s, reach) {
     let best = null, near = Infinity;
-    for (let i = 0; i < zones.length; i++) { const z = zones[i], d = wrap(z.from - s); if (d < reach && d > -z.length - 12 && d < near) { near = d; best = z; } }
+    for (let i = 0; i < zones.length; i++) { const z = zones[i], d = past(z.from, s); if (sameRoad(z.from, s) && d < reach && d > -z.length - 12 && d < near) { near = d; best = z; } }
     return best;
   }
   const SPECS = Object.fromEntries(NAMES.map((k) => {
@@ -99,11 +130,12 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     return [k, Object.freeze({ length, width, height, mass, inertia: Object.freeze({ y: mass * (length * length + width * width) / 12 }) })];
   }));
 
-  function pickKind(lane) {
+  function pickKind(road, lane) {
+    const slow = road.heavy && lane < 2;
     let total = 0;
-    for (const k of NAMES) if (!KINDS[k].slow || lane < 2) total += KINDS[k].share;
+    for (const k of NAMES) if (!KINDS[k].slow || slow) total += KINDS[k].share;
     let r = random() * total;
-    for (const k of NAMES) if (!KINDS[k].slow || lane < 2) { r -= KINDS[k].share; if (r <= 0) return k; }
+    for (const k of NAMES) if (!KINDS[k].slow || slow) { r -= KINDS[k].share; if (r <= 0) return k; }
     return 'saloon';
   }
 
@@ -130,29 +162,31 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
   }
 
   /** May a vehicle of this length stand here? Room to the others in its lane, and never the last free lane. */
-  function fits(s, lane, length) {
+  function fits(road, s, lane, length) {
     const shut = closedAt(s, 130, 20 + length);
     if (shut & (1 << lane)) return false;
     let used = (1 << lane) | shut;
     for (let i = 0; i < list.length; i++) {
-      const o = list[i], d = Math.abs(wrap(o.s - s));
+      const o = list[i], d = Math.abs(past(o.s, s));
+      if (o.road !== road) continue;
       if (o.lane === lane && d < (o.spec.length + length) / 2 + 14) return false;
-      if (d < GAP * 0.6 + (o.spec.length + length) / 2) used |= 1 << o.lane;
+      if (o.lane >= 0 && d < GAP * 0.6 + (o.spec.length + length) / 2) used |= 1 << o.lane;
     }
-    return used !== (1 << lanes) - 1;
+    return used !== (1 << road.lanes) - 1;
   }
 
-  function add(s, lane) {
+  function add(road, s, lane) {
     if (list.length >= MOST) return;
-    const kind = pickKind(lane), spec = SPECS[kind];
-    s = ((s % L) + L) % L;
-    if (!fits(s, lane, spec.length)) return;
+    const kind = pickKind(road, lane), spec = SPECS[kind];
+    s = over(s);
+    if (!fits(road, s, lane, spec.length)) return;
     const o = free.pop() ?? makeVehicle();
-    o.id = ++ids; o.kind = kind; o.spec = o.car.spec = spec; o.paint = random(); o.lane = lane; o.s = s; o.lat = laneAt(lane, lanes);
+    o.id = ++ids; o.kind = kind; o.spec = o.car.spec = spec; o.paint = random(); o.road = road; o.lane = lane; o.s = s; o.lat = laneAt(lane, road.lanes); o.exit = o.join = null;
     const usual = KINDS[kind].slow ? Math.min(TRUCK_SPEED, LANE_SPEED[lane]) : LANE_SPEED[Math.min(3, lane)];
-    o.want = usual * (0.94 + 0.12 * random()); o.v = o.want;
+    o.want = usual * (0.94 + 0.12 * random()); o.v = road.limit ? Math.min(o.want, limitAt(o)) : o.want;
+    if (lane < 2) for (let i = 1; i < roads.length; i++) { const r = roads[i]; if (r.parent !== road || (KINDS[kind].slow && !r.heavy)) continue; const d = past(r.route.def.from.at, s); if (d > 90 && d < JOIN.early && random() < JOIN.leave[lane] * Math.min(1, r.share / road.share + 0.4 * (road === ringRoad))) o.exit = r; }
     o.latV = o.yawRate = 0; o.push.x = o.push.z = 0; o.state = 'drive'; o.braking = o.hazard = false; o.solid = o.clear = true; o.yieldTo = o.merging = -1;
-    o.rel = wrap(s - me);
+    o.rel = past(s, me);
     o.y = track.heightAt(track.pointAt(s, at).x + at.nx * o.lat, at.z + at.nz * o.lat);
     pose(o);
     list.push(o);
@@ -161,22 +195,25 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
   function remove(i) { free.push(list[i]); list[i] = list[list.length - 1]; list.pop(); }
 
   /** Fill one chunk of the stream, which starts at u. The traffic changes between dense groups and open road. */
-  function fill(u, keepClear) {
-    if (moodLeft <= 0) {
+  function fill(road, u, keepClear) {
+    const lanes = road.lanes; let { mood } = road;
+    if (road.moodLeft <= 0) {
       const r = random();
       mood = mood === 'dense' ? (r < 0.65 ? 'open' : 'mixed') : r < 0.55 ? 'dense' : mood === 'open' ? 'mixed' : 'open';
-      moodLeft = mood === 'dense' ? 4 + Math.floor(random() * 6) : 3 + Math.floor(random() * 5);
+      road.mood = mood; road.moodLeft = mood === 'dense' ? 4 + Math.floor(random() * 6) : 3 + Math.floor(random() * 5);
     }
-    moodLeft--;
+    road.moodLeft--;
     // The lanes in a random order, so the one left free is not always the same.
     const first = Math.floor(random() * lanes), turn = random() < 0.5 ? 1 : lanes - 1;
     for (let k = 0; k < lanes; k++) {
       const lane = (first + k * turn) % lanes;
-      if (random() >= FILL[mood]) continue;
-      const s = u + flow + (0.1 + 0.8 * random()) * CHUNK, rel = s - way;
-      if (zones.length && zoneAhead(((s % L) + L) % L, 650) && random() > MERGE.share) continue; // they were held up far before
+      if (random() >= FILL[mood] * road.share) continue;
+      const s = u + road.flow + (0.1 + 0.8 * random()) * CHUNK, rel = s - road.way;
+      // Near its ends a route gets nobody new: they come from the ring, and there they merge.
+      if (road.route && (s < road.base + road.clear || s > road.base + road.length - road.line)) continue;
+      if (zones.length && zoneAhead(over(s), 650) && random() > MERGE.share) continue; // they were held up far before
       if (keepClear && rel > -CLEAR_BACK && rel < CLEAR_AHEAD) continue;
-      add(s, lane);
+      add(road, s, lane);
     }
   }
 
@@ -190,30 +227,31 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
 
   /** One lane always stays free: who would close the last one waits behind the others. */
   function giveWay(o) {
+    if (o.lane < 0) return Infinity;
     const shut = zones.length ? closedAt(o.s, 30, 0) : 0, tight = shut ? MERGE.gap : GAP + 12;
     let used = (1 << o.lane) | shut, slowest = Infinity;
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
-      if (p === o || p.lane === o.lane || p.state !== 'drive') continue;
-      const d = wrap(p.s - o.s), reach = tight + (p.spec.length + o.spec.length) / 2;
+      if (p === o || p.lane === o.lane || p.lane < 0 || p.road !== o.road || p.state !== 'drive') continue;
+      const d = past(p.s, o.s), reach = tight + (p.spec.length + o.spec.length) / 2;
       // Side by side the one behind waits; at the same height the newer one does.
       if (d < 0 || d > reach || (d === 0 && p.id > o.id)) continue;
       used |= 1 << p.lane;
       slowest = Math.min(slowest, p.v);
     }
-    return used === (1 << lanes) - 1 ? Math.max(5, slowest - 2.5) : Infinity;
+    return used === (1 << o.road.lanes) - 1 ? Math.max(5, slowest - 2.5) : Infinity;
   }
 
   /** Is there room beside for a change to this lane? Whoever comes from behind there must not have to brake hard. */
   function roomIn(o, lane, player) {
-    const lat = laneAt(lane, lanes);
+    const lat = laneAt(lane, o.road.lanes);
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
-      if (p === o || (p.lane !== lane && Math.abs(p.lat - lat) > (p.spec.width + o.spec.width) / 2 + 0.3)) continue;
-      const d = wrap(p.s - o.s), far = (p.spec.length + o.spec.length) / 2 + 3;
+      if (p === o || ((p.lane !== lane || p.road !== o.road) && Math.abs(across(o.road, p.road, p.lat) - lat) > (p.spec.width + o.spec.width) / 2 + 0.3)) continue;
+      const d = past(p.s, o.s), far = (p.spec.length + o.spec.length) / 2 + 3;
       if (d >= 0 ? d < far + Math.max(0, o.v - p.v) * 1.5 : -d < far + Math.max(0, p.v - o.v) * 1.8) return false;
     }
-    if (player && Math.abs(player.lat - lat) < LANE * 0.75) { const d = -o.rel, far = o.spec.length / 2 + 5; if (d > -far - Math.max(0, player.v - o.v) * 1.6 && d < far) return false; }
+    if (player && Math.abs(across(o.road, player.road, player.lat) - lat) < LANE * 0.75) { const d = -o.rel, far = o.spec.length / 2 + 5; if (d > -far - Math.max(0, player.v - o.v) * 1.6 && d < far) return false; }
     return true;
   }
 
@@ -222,51 +260,84 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     stop = Infinity; o.merging = -1;
     const z = zoneAhead(o.s, MERGE.from + 60);
     if (!z) return o.want;
-    const d = wrap(z.from - o.s) - o.spec.length / 2;
-    if (z.mask & (1 << o.lane)) {
+    const d = past(z.from, o.s) - o.spec.length / 2;
+    if (o.lane >= 0 && z.mask & (1 << o.lane)) {
       // Each driver has a spot from which to look for a gap; one lane after the other.
       if (d < MERGE.from * (0.45 + 0.55 * o.paint)) {
         const lane = o.lane + z.inward;
         o.merging = lane;
-        if (Math.abs(o.lat - laneAt(o.lane, lanes)) < 0.9 && roomIn(o, lane, player)) o.lane = lane;
+        if (settled(o) && roomIn(o, lane, player)) o.lane = lane;
       }
       stop = Math.max(0.5, d - 5);
     }
     return Math.min(o.want, Math.sqrt(z.speed * z.speed + 2 * MERGE.slow * Math.max(0, d - 25)));
   }
 
+  const settled = (o) => Math.abs(o.lat - laneAt(o.lane, o.road.lanes)) < 0.9;
+  const limitAt = (o) => { const v = o.road.limit[KINDS[o.kind].slow ? 1 : 0], t = Math.max(0, Math.min(v.length - 1.001, (o.s - o.road.base) / ROUTES.step)), i = Math.floor(t); return (v[i] + (v[i + 1] - v[i]) * (t - i)) * (0.93 + 0.12 * o.paint); };
+
+  /** Where a route leaves a road or comes back to it. Sets `stop` and o.merging like atZone. @returns {number} m/s it wants to go */
+  function atJoin(o, want, player) {
+    if (o.road.route) want = Math.min(want, limitAt(o));
+    if (o.road.route && !o.join && !o.exit) {
+      const { road } = o, { def } = road.route, left = road.base + road.length - o.s, last = road.lanes - 1;
+      if (left > road.line) return want;
+      // Its lanes become one, one driver after the other; it runs on beside the other road.
+      if (o.lane < last) {
+        if (left < road.line * (0.45 + 0.55 * o.paint)) { o.merging = o.lane + 1; if (settled(o) && roomIn(o, o.lane + 1, player)) o.lane++; }
+        stop = Math.min(stop, Math.max(0.5, left - 25 - o.spec.length / 2));
+      } else if (left < road.take && settled(o)) { o.join = road; o.road = road.parent; o.lane = -1; o.s = over(def.to.at - left); o.s = findPlace(o); o.lat = spot.lateral; }
+      return Math.min(want, 21);
+    }
+    if (o.join) {
+      const d = past(o.s, o.join.route.def.to.at) + o.spec.length / 2;
+      o.merging = 0; stop = Math.min(stop, Math.max(0.5, o.join.last - d));
+      if (settled(o) && roomIn(o, 0, player)) { o.lane = 0; o.join = null; o.merging = -1; }
+    } else if (o.exit) {
+      const { route } = o.exit, u = past(o.s, route.def.from.at);
+      if (o.lane < 0) {
+        if (u > o.exit.part) { o.road = o.exit; o.exit = null; o.lane = o.road.lanes - 1; o.s = o.road.base + u; o.s = findPlace(o); o.lat = spot.lateral; }
+      } else if (u > o.exit.until) o.exit = null;
+      else if (settled(o)) { if (o.lane > 0 ? u > -520 && roomIn(o, o.lane - 1, player) : u > JOIN.from && roomIn(o, -1, player)) o.lane--; }
+      if (u > -140 && o.exit) want = Math.min(want, JOIN.speed, o.exit.limit[0][0] + 1);
+    }
+    return want;
+  }
+
   function drive(o, player, dt) {
     let gap = Infinity, ahead = 0;
-    const want = zones.length ? atZone(o, player) : o.want;
-    if (zones.length) gap = stop;
+    stop = Infinity; o.merging = -1;
+    let want = zones.length ? atZone(o, player) : o.want;
+    if (o.road.route || o.join || o.exit) want = atJoin(o, want, player);
+    gap = stop;
     // In a row, one lets one in: it holds back behind somebody who waits to change over.
-    if (zones.length && o.merging < 0) for (let i = 0; i < list.length; i++) {
-      const p = list[i]; if (p.merging !== o.lane || p === o || p.v > 9 || p.state !== 'drive') continue;
-      const g = wrap(p.s - o.s) - (p.spec.length + o.spec.length) / 2; if (g > 2 && g < 26 && g < gap) { gap = g; ahead = p.v; }
+    if ((zones.length || o.road.route || o.lane === 0) && o.merging < 0) for (let i = 0; i < list.length; i++) {
+      const p = list[i]; if (p.merging !== o.lane || p === o || p.v > 9 || p.road !== o.road || p.state !== 'drive') continue;
+      const g = past(p.s, o.s) - (p.spec.length + o.spec.length) / 2; if (g > 2 && g < 26 && g < gap) { gap = g; ahead = p.v; }
     }
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
-      if (p === o || Math.abs(p.lat - o.lat) > (p.spec.width + o.spec.width) / 2 + (p.state === 'drive' ? 0.2 : 0.9)) continue;
-      const d = wrap(p.s - o.s);
+      if (p === o || Math.abs(across(o.road, p.road, p.lat) - o.lat) > (p.spec.width + o.spec.width) / 2 + (p.state === 'drive' ? 0.2 : 0.9)) continue;
+      const d = past(p.s, o.s);
       if (d <= 0) continue;
       const g = d - (p.spec.length + o.spec.length) / 2;
       if (g < gap) { gap = g; ahead = p.state === 'drive' ? p.v : 0; }
     }
     for (let i = 0; i < bodies.length; i++) { // what stands beside keeps to its lane, unless somebody pushed it over
-      const p = bodies[i]; if (Math.abs(p.lat - o.lat) > (p.spec.width + o.spec.width) / 2 + 0.25) continue;
-      const g = wrap(p.s - o.s) - (p.spec.length + o.spec.length) / 2; if (g > -1 && g < gap) { gap = Math.max(0.5, g); ahead = 0; }
+      const p = bodies[i]; if (Math.abs(across(o.road, roadOf(p.s), p.lat) - o.lat) > (p.spec.width + o.spec.width) / 2 + 0.25) continue;
+      const g = past(p.s, o.s) - (p.spec.length + o.spec.length) / 2; if (g > -1 && g < gap) { gap = Math.max(0.5, g); ahead = 0; }
     }
-    if (player && Math.abs(player.lat - o.lat) < o.spec.width / 2 + player.half) {
+    if (player && Math.abs(across(o.road, player.road, player.lat) - o.lat) < o.spec.width / 2 + player.half) {
       const d = -o.rel, g = d - o.spec.length / 2 - 2.4;
       if (d > 0 && g < gap) { gap = g; ahead = Math.max(0, player.v); }
     }
     const a = Math.min(o.hazard ? -HALT : MAX_BRAKE, pull(o.v, Math.min(want, giveWay(o)), gap, o.v - ahead));
     o.braking = a < -1.2 || (o.hazard && o.v < 0.5);
     o.v = Math.max(0, o.v + a * dt);
-    o.latV += (STEER.back * (laneAt(o.lane, lanes) - o.lat) - STEER.damp * o.latV) * dt;
+    o.latV += (STEER.back * (laneAt(o.lane, o.road.lanes) - o.lat) - STEER.damp * o.latV) * dt;
     // Nobody steers sideways while standing.
     if (o.v < 1) o.latV *= Math.exp(-6 * dt);
-    o.s = (o.s + o.v * dt + L) % L;
+    o.s = over(o.s + o.v * dt);
     o.lat += o.latV * dt;
     pose(o);
   }
@@ -281,10 +352,9 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     o.yawRate *= Math.exp(-SLIDE.spin * dt);
     o.yaw += o.yawRate * dt;
     o.x += o.vel.x * dt; o.z += o.vel.z * dt;
-    track.project(o.x, o.z, undefined, spot);
-    const p = track.pointAt(spot.dist, at), c = Math.cos(o.yaw), s = Math.sin(o.yaw);
+    const p = track.pointAt(o.road.route ? findPlace(o) : track.project(o.x, o.z, undefined, spot).dist, at), c = Math.cos(o.yaw), s = Math.sin(o.yaw);
     const reach = (Math.abs(s * p.nx + c * p.nz) * o.spec.length + Math.abs(c * p.nx - s * p.nz) * o.spec.width) / 2;
-    const room = Math.max(0, p.width / 2 + (track.def.runoff ?? 0) - 0.3 - reach);
+    const room = Math.max(0, (o.road.route ? o.road.room : p.width / 2 + (track.def.runoff ?? 0)) - 0.3 - reach);
     let lat = spot.lateral;
     if (Math.abs(lat) > room) {
       const side = Math.sign(lat), out = (o.vel.x * p.nx + o.vel.z * p.nz) * side;
@@ -301,6 +371,14 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     o.v = o.vel.x * p.tx + o.vel.z * p.tz;
     if (Math.hypot(o.vel.x, o.vel.z) < 0.25 && Math.abs(o.yawRate) < 0.1) { o.state = 'wreck'; o.vel.x = o.vel.z = o.yawRate = o.v = 0; }
     share(o);
+  }
+
+  /** Place of a vehicle on its road as it stands in the world, found from the last one; its lateral is in `spot`. */
+  function findPlace(o) {
+    let s = o.s;
+    for (let k = 0; k < 2; k++) { const p = track.pointAt(s, at); s = over(s + (o.x - p.x) * p.tx + (o.z - p.z) * p.tz); }
+    const p = track.pointAt(s, at); spot.dist = s; spot.lateral = (o.x - p.x) * p.nx + (o.z - p.z) * p.nz;
+    return s;
   }
 
   function throwOff(o) {
@@ -329,7 +407,7 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
   function pileUp(o) {
     for (let i = 0; i < list.length + bodies.length; i++) {
       const p = i < list.length ? list[i] : bodies[i - list.length];
-      if (p === o || Math.abs(wrap(p.s - o.s)) > (p.spec.length + o.spec.length) / 2 + 1) continue;
+      if (p === o || Math.abs(past(p.s, o.s)) > (p.spec.length + o.spec.length) / 2 + 1) continue;
       if (p.state === 'loose' && p.id < o.id) continue; // each pair once
       setBox(boxA, o); setBox(boxB, p);
       const c = overlap(boxA, boxB);
@@ -345,7 +423,31 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     }
   }
 
-  const player = { lat: 0, v: 0, half: 1.3 };
+  const player = { lat: 0, v: 0, half: 1.3, road: ringRoad };
+
+  /** The player's place along a road, also while it drives beside it near a fork or a joint; NaN where that road is far. */
+  function placeOn(road) {
+    if (road === player.road) return me;
+    if (player.road.parent === road) { const r = player.road.route, u = me - r.base; return u < JOIN.near ? r.def.from.at + u : r.length - u < JOIN.near ? r.def.to.at - r.length + u : NaN; }
+    if (road.parent !== player.road) return NaN;
+    const u = past(me, road.route.def.from.at), d = past(me, road.route.def.to.at);
+    return Math.abs(u) < JOIN.near && Math.abs(u) < Math.abs(d) ? road.base + u : d > -JOIN.near && d < JOIN.near / 2 ? road.base + road.length + d : NaN;
+  }
+
+  /** The stretch of each stream around the player: new vehicles come in at both ends, far away. */
+  function streams(dt) {
+    for (let i = 0; i < roads.length; i++) {
+      const r = roads[i], place = placeOn(r), was = r.on;
+      r.on = place === place;
+      if (!r.on) continue;
+      if (!was || (r.route && Math.abs(place - r.way) > 600)) { r.way = place; r.flow = 0; r.moodLeft = 0; r.lo = place - BEHIND; r.hi = r.lo; while (r.hi < place + AHEAD) { fill(r, r.hi, true); r.hi += CHUNK; } continue; }
+      r.way += r.route ? place - r.way : past(place, over(r.way)); r.flow += r.stream * dt;
+      const front = r.way + AHEAD - r.flow, back = r.way - BEHIND - r.flow;
+      r.hi = Math.min(r.hi, front + CHUNK); r.lo = Math.max(r.lo, back - CHUNK);
+      if (r.hi < front) { fill(r, r.hi, false); r.hi += CHUNK; }
+      if (r.lo > back) { r.lo -= CHUNK; fill(r, r.lo, false); }
+    }
+  }
 
   const traffic = {
     /** Vehicles that are there now (reused objects, any order): id, kind, paint 0..1, x, y, z, yaw, v, state, braking, hazard, rel (m ahead of the player). */
@@ -354,17 +456,16 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     /** New traffic around a car that stands or starts at (x, z). */
     reset(x, z) {
       while (list.length) free.push(list.pop());
-      me = way = track.project(x, z, undefined, spot).dist;
-      flow = 0; moodLeft = 0; mood = 'mixed';
-      lo = way - BEHIND; hi = lo;
-      while (hi < way + AHEAD) { fill(hi, true); hi += CHUNK; }
+      me = track.through(track.project(x, z, undefined, spot).dist); player.road = roadOf(me);
+      for (const r of roads) { r.on = false; r.mood = 'mixed'; }
+      streams(0);
     },
 
     /** After a respawn: the same traffic, but room around the car. */
     makeRoom(x, z) {
-      const to = track.project(x, z, undefined, spot).dist;
-      if (Math.abs(wrap(to - me)) > 60) { traffic.reset(x, z); return; }
-      for (let i = list.length - 1; i >= 0; i--) { const d = wrap(list[i].s - to); if (d > -CLEAR_BACK && d < CLEAR_AHEAD) remove(i); }
+      const to = track.through(track.project(x, z, undefined, spot).dist);
+      if (Math.abs(past(to, me)) > 60) { traffic.reset(x, z); return; }
+      for (let i = list.length - 1; i >= 0; i--) { const d = past(list[i].s, to); if (d > -CLEAR_BACK && d < CLEAR_AHEAD) remove(i); }
     },
 
     /**
@@ -374,9 +475,10 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
      * @returns {{ impact, hard, pos, nx, nz, vehicle }|null} the strongest hit of this step (reused); the normal points at the player
      */
     step(car, dt) {
-      const p = track.project(car.pos.x, car.pos.z, undefined, spot), moved = wrap(p.dist - me);
-      me = p.dist; way += moved; flow += STREAM * dt;
-      player.lat = p.lateral;
+      const p = track.project(car.pos.x, car.pos.z, undefined, spot), here = track.through(p.dist);
+      if (Math.abs(past(here, me)) > 600) { traffic.reset(car.pos.x, car.pos.z); return null; }
+      me = here; player.road = roadOf(me);
+      player.lat = here === p.dist ? p.lateral : 60; // in a rest area it stands in nobody's way
       const t = track.pointAt(me, at), sideways = Math.abs(car.forward.x * t.nx + car.forward.z * t.nz);
       player.v = car.vel.x * t.tx + car.vel.z * t.tz;
       player.half = car.spec.width / 2 + sideways * (car.spec.length - car.spec.width) / 2 + 0.15;
@@ -384,8 +486,8 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
       near.length = 0;
       for (let i = list.length - 1; i >= 0; i--) {
         const o = list[i];
-        o.rel = wrap(o.s - me);
-        if (o.rel > AHEAD + CHUNK || o.rel < -BEHIND - CHUNK || (o.state !== 'drive' && o.rel < -RUBBLE_BACK)) remove(i);
+        o.rel = past(o.s, me);
+        if (!o.road.on || o.rel > AHEAD + CHUNK || o.rel < -BEHIND - CHUNK || (o.state !== 'drive' && o.rel < -RUBBLE_BACK)) remove(i);
       }
       for (let i = 0; i < list.length; i++) {
         const o = list[i];
@@ -394,18 +496,14 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
         if (Math.abs(o.rel) < 16) near.push(o);
       }
       for (let i = 0; i < bodies.length; i++) {
-        const o = bodies[i]; o.rel = wrap(o.s - me);
+        const o = bodies[i]; o.rel = past(o.s, me); o.road = roadOf(o.s);
         if (o.state === 'loose') slide(o, dt);
         if (Math.abs(o.rel) < 16) near.push(o);
       }
       for (let i = 0; i < list.length; i++) if (list[i].state === 'loose') pileUp(list[i]);
       for (let i = 0; i < bodies.length; i++) if (bodies[i].state === 'loose') pileUp(bodies[i]);
 
-      // The stretch of the stream around the player: new vehicles come in at both ends, far away.
-      const front = way + AHEAD - flow, back = way - BEHIND - flow;
-      hi = Math.min(hi, front + CHUNK); lo = Math.max(lo, back - CHUNK);
-      if (hi < front) { fill(hi, false); hi += CHUNK; }
-      if (lo > back) { lo -= CHUNK; fill(lo, false); }
+      streams(dt);
 
       if (!near.length) return null;
       const hit = contact.step(car, near, 0);
@@ -417,7 +515,7 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
         const mx = o.frame[0] - o.x, mz = o.frame[2] - o.z;
         if (mx || mz) {
           o.x += mx; o.z += mz;
-          if (o.state === 'drive') { const q = track.pointAt(o.s, at); o.lat += mx * q.nx + mz * q.nz; o.s = (o.s + mx * q.tx + mz * q.tz + L) % L; }
+          if (o.state === 'drive') { const q = track.pointAt(o.s, at); o.lat += mx * q.nx + mz * q.nz; o.s = over(o.s + mx * q.tx + mz * q.tz); }
           share(o);
         }
         // ... and left the vehicle's share of the hit in its push.
@@ -437,7 +535,7 @@ export function createTraffic(track, { random = Math.random, works = null } = {}
     settle() { for (let i = 0; i < list.length; i++) { const o = list[i]; if (Math.abs(o.rel) >= 30) o.y = track.heightAt(o.x, o.z); } },
 
     /** 'dense', 'mixed' or 'open': what comes into view next. */
-    get mood() { return mood; },
+    get mood() { return player.road.mood; },
   };
   return traffic;
 }

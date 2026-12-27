@@ -68,7 +68,7 @@ export function createMinimap(track, { zones = [] } = {}) {
   const { points, closed } = track;
   const n = points.length;
   const step = n > 1 ? (points[1].dist ?? 1) - (points[0].dist ?? 0) || 1 : 1;
-  const checkpoints = track.checkpoints ?? [];
+  const checkpoints = track.checkpoints ?? [], branches = track.routes ?? [];
   // The finish: the start line of a circuit, the end of a pass.
   const finishAt = closed ? points[0] : points[n - 1];
   const finishYaw = Math.atan2(finishAt.tx ?? 0, finishAt.tz ?? 1);
@@ -94,7 +94,7 @@ export function createMinimap(track, { zones = [] } = {}) {
       if (z < minZ) minZ = z;
       if (z > maxZ) maxZ = z;
     };
-    for (const p of points) include(p.x, p.z);
+    for (const list of [points, ...branches.map((o) => o.points)]) for (const p of list) include(p.x, p.z);
     for (const r of [track.pad, track.entrance]) if (r) { include(r.minX, r.minZ); include(r.maxX, r.maxZ); }
     const margin = roadW + 4;
     minX -= margin; minZ -= margin; maxX += margin; maxZ += margin;
@@ -124,6 +124,12 @@ export function createMinimap(track, { zones = [] } = {}) {
     // Drift zones: an accent band under the road, wider than it, so it shows as pink edges along the zone.
     for (const [from, to] of runs) {
       for (let i = from; i < to; i += CHUNK) chunk(i, Math.min(i + CHUNK, to), colors.zone, ZONE_WIDTH);
+    }
+    for (const { points: line, def, place } of branches) {
+      p2.strokeStyle = ROAD; p2.lineWidth = Math.max(def.width, meanWidth * 0.62) * scale; p2.beginPath();
+      for (let i = 0; i < line.length; i += 2) p2.lineTo(line[i].x, line[i].z);
+      p2.lineTo(line.at(-1).x, line.at(-1).z); p2.stroke();
+      if (place) { p2.fillStyle = ROAD; p2.beginPath(); p2.arc(place.x, place.z, place.r, 0, 7); p2.fill(); }
     }
     for (let i = 0; i < last; i += CHUNK) chunk(i, Math.min(i + CHUNK, last), ROAD, 1);
     // Wet stretches in a cool tint, a little narrower so the road edge stays one colour.
@@ -200,7 +206,7 @@ export function createMinimap(track, { zones = [] } = {}) {
       const target = car.yaw;
       yaw = yaw === null ? target : yaw + wrapAngle(target - yaw) * YAW_EASE;
       const x = car.pos.x, z = car.pos.z;
-      const progress = race?.progress ?? null;
+      const progress = race?.place ?? race?.progress ?? null;
       const next = race?.nextCheckpoint ?? -1;
       const missed = !!race?.missed;
       if (drawn.valid && drawn.x === x && drawn.z === z && drawn.yaw === yaw && drawn.next === next
@@ -222,15 +228,16 @@ export function createMinimap(track, { zones = [] } = {}) {
 
       // The road ahead, brighter.
       if (progress !== null && Number.isFinite(progress)) {
-        const i0 = Math.round(progress / step), stride = Math.max(1, Math.round(AHEAD_STRIDE / step));
+        const branch = track.routeOf?.(progress) ?? null, line = branch?.points ?? points, m = line.length, open = branch || !closed;
+        const i0 = Math.round((progress - (branch?.base ?? 0)) / (branch?.step ?? step)), stride = Math.max(1, Math.round(AHEAD_STRIDE / step));
         g.strokeStyle = 'rgb(255 255 255 / 0.85)';
-        g.lineWidth = roadW;
+        g.lineWidth = branch ? roadW * Math.max(branch.def.width / meanWidth, 0.62) : roadW;
         g.lineJoin = g.lineCap = 'round';
         g.beginPath();
         for (let j = 0; j <= AHEAD / step; j += stride) {
           const i = i0 + j;
-          if (!closed && i >= n) { g.lineTo(points[n - 1].x, points[n - 1].z); break; }
-          const p = points[((i % n) + n) % n];
+          if (open && i >= m) { g.lineTo(line[m - 1].x, line[m - 1].z); break; }
+          const p = line[((i % m) + m) % m];
           g.lineTo(p.x, p.z);
         }
         g.stroke();

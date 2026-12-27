@@ -80,8 +80,8 @@ export function createWater(mood) {
       attribute vec3 aFlow;
       varying vec3 vFlow, vN, vTo; varying vec2 vM;
       void main() {
-        vFlow = aFlow; vM = uv; vN = normal; vTo = cameraPosition - position;
-        vec4 mvPosition = viewMatrix * vec4(position, 1.0);
+        vec4 at = modelMatrix * vec4(position, 1.0); vFlow = aFlow; vM = uv; vN = normal; vTo = cameraPosition - at.xyz;
+        vec4 mvPosition = viewMatrix * at;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
@@ -145,6 +145,8 @@ export function createWater(mood) {
   });
   return {
     water, spray,
+    /** The mood has changed in place (js/world/expressway/day.js): sun, sky and light follow. */
+    follow(m) { sun.set(m.sunColor).multiplyScalar(m.sunIntensity); light.copy(m.skyLight).add(hemi.set(m.hemi[0]).multiplyScalar(m.hemi[2])); for (const o of [water, spray]) { const u = o.uniforms; u.uSunDir.value = m.sunDir; u.uHorizon.value.copy(m.sky.horizon); u.uAway.value.copy(m.sky.away); u.uZenith.value.copy(m.sky.zenith); } },
     /** Seconds of flow; every water shader reads it. */
     time,
     update(dt) { if (dt > 0) time.value = (time.value + dt) % 600; },

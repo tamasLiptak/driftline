@@ -106,7 +106,8 @@ export function contourLoops(discs, shapes, bounds) {
       prev = cur;
       cur = next;
     } while (cur !== first);
-    loops.push(simplify(loop));
+    const line = simplify(loop);
+    if (line.length > 2) loops.push(line); // less is a single grid point that the outline just touches
   }
   return loops;
 }
@@ -133,7 +134,8 @@ function simplify(loop) {
   // The last segment can be a tiny leftover.
   const p = out[out.length - 1];
   if (out.length > 4 && Math.hypot(p[0] - out[0][0], p[1] - out[0][1]) < MIN_LENGTH) out.pop();
-  return out;
+  // A contour right through a grid point has that point twice, and the sharp nose between two roads has some almost on each other.
+  return out.filter((q, i) => i === 0 || Math.hypot(q[0] - out[i - 1][0], q[1] - out[i - 1][1]) > 0.2);
 }
 
 /**

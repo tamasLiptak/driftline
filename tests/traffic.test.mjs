@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { TRACK_DEFS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { createTraffic, laneAt, AHEAD, BEHIND, CLEAR_AHEAD, CLEAR_BACK, GAP, HARD, MOST } from '../js/game/traffic.js';
+import { overlap } from '../js/game/contact.js';
 import { createCar } from '../js/physics/car.js';
 import { buildSpec } from '../js/physics/specs.js';
 
@@ -54,13 +55,15 @@ test('two minutes at 160 km/h: always a free lane, no two in one place, dense an
     assert.ok(t.list.length <= MOST);
     for (const o of t.list) {
       assert.equal(o.state, 'drive');
+      const fork = track.routes.some((r) => [r.def.from.at, r.def.to?.at].some((at) => at < L && Math.abs(wrap(o.s - at)) < 900));
+      if (fork || o.road.route) continue; // there they change over: next test
       assert.ok(Math.abs(o.lat - laneAt(o.lane, lanes)) < 0.01);
       assert.ok(o.v > 8 && o.v < 34, `speed ${o.v}`);
       let used = 0;
       for (const p of t.list) {
-        const d = wrap(p.s - o.s);
-        if (p !== o && p.lane === o.lane) assert.ok(Math.abs(d) > (p.spec.length + o.spec.length) / 2, 'two in one place');
-        if (d >= 0 && d < 9) used |= 1 << p.lane;
+        const d = track.gap(o.s, p.s);
+        if (p !== o && p.road === o.road && p.lane === o.lane) assert.ok(Math.abs(d) > (p.spec.length + o.spec.length) / 2, 'two in one place');
+        if (p.road === o.road && d >= 0 && d < 9) used |= 1 << p.lane;
       }
       assert.notEqual(used, 15, `four abreast at ${i * DT} s`);
     }
@@ -68,6 +71,54 @@ test('two minutes at 160 km/h: always a free lane, no two in one place, dense an
   counts.sort((a, b) => a - b);
   assert.ok(counts[Math.floor(counts.length * 0.1)] <= 8, `open road: ${counts[Math.floor(counts.length * 0.1)]}`);
   assert.ok(counts[Math.floor(counts.length * 0.9)] >= 12, `dense: ${counts[Math.floor(counts.length * 0.9)]}`);
+});
+
+test('from the ring on to the route in the mountains and back: some turn off, all merge, nobody jumps, touches another or drives too fast for the bends', () => {
+  const r = track.routes[0], step = 1 / 60;
+  let off = 0, back = 0;
+  for (const [seed, v] of [[1, 35], [2, 24], [3, 45]]) {
+    const c = carrier(3400, 0, 0), t = createTraffic(track, { random: seeded(seed) }), was = new Map();
+    let s = 3400, crowd = 0, n = 0;
+    const put = () => { c.s = s; c.v = v; c.put(); c.car.pos.y += 40; };
+    put(); t.reset(c.car.pos.x, c.car.pos.z);
+    for (let i = 0; s < 9400 || s > L; i++) {
+      s += v * step;
+      if (s > r.def.from.at + 10 && s < 5000) s = r.base + 10;
+      if (s > r.base + r.length - 10) s = r.def.to.at;
+      put(); t.step(c.car, step);
+      if (s > r.base) { n++; crowd += t.list.filter((o) => o.road.route && o.rel > 0 && o.rel < 250).length; }
+      const box = (o) => ({ x: o.x, z: o.z, fx: Math.sin(o.yaw), fz: Math.cos(o.yaw), hl: o.spec.length / 2, hw: o.spec.width / 2 });
+      for (const o of t.list) {
+        const w = was.get(o.id);
+        if (w) {
+          assert.ok(Math.hypot(o.x - w.x, o.z - w.z) < o.v * step * 1.35 + 0.05, `a jump at ${o.s.toFixed(0)}`);
+          if (!w.route && o.road.route) off++;
+          if (w.route && !o.road.route) back++;
+        }
+        was.set(o.id, { x: o.x, z: o.z, route: o.road.route });
+        if (o.road.route) assert.ok(Math.abs(track.pointAt(o.s).curvature) * o.v * o.v < 6, `too fast at ${o.s.toFixed(0)}`);
+        if (i % 30 === 0) for (const p of t.list) if (p.id < o.id && Math.hypot(p.x - o.x, p.z - o.z) < 20) assert.ok(!overlap(box(o), box(p)), `two in one place at ${o.s.toFixed(0)}`);
+      }
+    }
+    assert.ok(crowd / n > 1.5 && crowd / n < 12, `${(crowd / n).toFixed(1)} ahead in the mountains`);
+  }
+  assert.ok(off >= 3, `${off} turned off`); assert.ok(back >= 6, `${back} merged`);
+});
+
+test('on the road over the summit: now and then a single car, no lorry, none that jumps', () => {
+  const r = track.routes[1], step = 1 / 60; let met = 0;
+  for (const [seed, v] of [[1, 25], [4, 22]]) {
+    const c = carrier(r.def.from.at - 700, 0, 0), t = createTraffic(track, { random: seeded(seed) }), was = new Map(), ids = new Set(); let s = r.def.from.at - 700, crowd = 0, n = 0;
+    const put = () => { c.s = s; c.v = v; c.put(); c.car.pos.y += 40; }; put(); t.reset(c.car.pos.x, c.car.pos.z);
+    while (s < r.base || s < r.base + r.length - 10) {
+      s += v * step; if (s < r.base && s > r.def.from.at + 5) s = r.base + 5; put(); t.step(c.car, step);
+      const there = t.list.filter((o) => o.road.route === r); if (s > r.base) { n++; crowd += there.length; }
+      for (const o of there) { ids.add(o.id); assert.ok(!o.spec.slow, 'a lorry on the summit road'); assert.ok(Math.abs(track.pointAt(o.s).curvature) * o.v * o.v < 6, `too fast at ${o.s.toFixed(0)}`); }
+      for (const o of t.list) { const w = was.get(o.id); if (w) assert.ok(Math.hypot(o.x - w[0], o.z - w[1]) < o.v * step * 1.35 + 0.05, `a jump at ${o.s.toFixed(0)}`); was.set(o.id, [o.x, o.z]); }
+    }
+    met += ids.size; assert.ok(crowd / n < 3.5, `${(crowd / n).toFixed(1)} around`);
+  }
+  assert.ok(met >= 2 && met < 20, `${met} met`);
 });
 
 test('a car that stands in a lane: the others brake behind it or pass', () => {
@@ -133,6 +184,27 @@ test('a hard hit throws a car off its line: it slides, stays on the road, stops 
     assert.ok(!t.list.some((v) => v.id === id), 'gone once the player is far off');
   }
   assert.ok(thrown >= 12, `${thrown} thrown`);
+});
+
+test('a hard hit in the mountains: it slides, stays between the rails and stops', () => {
+  const r = track.routes[0]; let thrown = 0;
+  for (let k = 1; k <= 14; k++) {
+    const c = carrier(r.base + 900 + k * 380, 0, 14), t = createTraffic(track, { random: seeded(k) });
+    t.reset(c.car.pos.x, c.car.pos.z);
+    const o = t.list.find((v) => v.rel > 90 && v.kind !== 'truck' && v.kind !== 'bus');
+    if (!o) continue;
+    c.s = o.s - o.spec.length / 2 - 2.05; c.lat = o.lat + 0.6; c.v = o.v + 18;
+    let hit = null;
+    for (let i = 0; i < 60 && !hit; i++) { c.s += c.v * DT; c.put(); hit = t.step(c.car, DT); }
+    assert.ok(hit?.hard && hit.vehicle === o, 'a hard hit'); assert.equal(o.state, 'loose'); thrown++; const { id } = o;
+    c.v = 0; c.lat = 40; c.put(); c.car.pos.y += 30;
+    for (let i = 0; i < 12 * 120; i++) {
+      t.step(c.car, DT);
+      for (const v of t.list) if (v.state !== 'drive') { const p = track.pointAt(v.s); assert.ok(Math.abs((v.x - p.x) * p.nx + (v.z - p.z) * p.nz) < 6.5, `outside at ${v.s.toFixed(0)}`); }
+    }
+    assert.ok(o.id !== id || o.state === 'wreck', o.state); // or it was taken away
+  }
+  assert.ok(thrown >= 8, `${thrown} thrown`);
 });
 
 test('a truck hardly moves, but stops', () => {

@@ -28,7 +28,7 @@ test('no house and no street of the city lies over a carriageway, a tunnel or a 
       if (Math.abs(x - 800) > 2600) continue;
       const near = land.roadNear(x, z); if (near > 110) continue;
       const p = track.project(x, z, undefined, at);
-      assert.ok(p.lateral > 12 || p.lateral < -32, `${o.street ? 'street' : o.front} at ${p.dist}, ${p.lateral}`);
+      assert.ok(p.lateral > 12 || p.lateral < (track.routeOf(p.dist) ? -12 : -32), `${o.street ? 'street' : o.front} at ${p.dist}, ${p.lateral}`);
       if (o.street) continue;
       assert.ok(depthIn(def.tunnels, p.dist) < -20 || Math.abs(p.lateral) > 60, `house at a tunnel, ${p.dist}`);
       for (const y of track.stations) if (p.lateral > 0 && Math.abs(p.dist - y.at) < STATION.long) assert.ok(p.lateral > STATION.depth, `house on ${y.name}`);
@@ -49,7 +49,7 @@ test('the plan is the same every time and grows with the tier', () => {
 });
 
 test('gantries, noise walls, blades and joints leave the road free', () => {
-  for (const [d] of GANTRIES) { assert.ok(depthIn(def.tunnels, d) < -30, `gantry in a tunnel at ${d}`); for (const s of track.stations) assert.ok(Math.abs(d - s.at) > STATION.long, `gantry at ${s.name}`); }
+  for (const [d] of GANTRIES) { assert.ok(depthIn(def.tunnels, d) < -30, `gantry in a tunnel at ${d}`); for (const s of track.stations) assert.ok(Math.abs(d - s.at) > STATION.split + 10, `gantry at ${s.name}`); }
   for (const [a, b, side] of SCREENS) { assert.ok(depthIn(def.tunnels, a) < 0 && depthIn(def.tunnels, b) < 0); if (side > 0) for (const s of track.stations) assert.ok(b < s.at - STATION.long || a > s.at + STATION.long, `noise wall ${a} at ${s.name}`); }
   const group = new THREE.Group(), flat = new THREE.DataTexture(new Uint8Array(4), 1, 1), r = createRoadside(group, track, { map: null, noise: flat, lit: true, onDam: land.onDam });
   const v = new THREE.Vector3(), m = new THREE.Matrix4(), tall = Math.max(...Object.values(KINDS).map((k) => k.height)); let seen = 0;
@@ -57,7 +57,7 @@ test('gantries, noise walls, blades and joints leave the road free', () => {
     if (!o.isMesh) return; const P = o.geometry.attributes.position;
     for (let k = 0; k < (o.isInstancedMesh ? o.count : 1); k++) { if (o.isInstancedMesh) o.getMatrixAt(k, m); else m.identity(); for (let i = 0; i < P.count; i += 1) {
       v.fromBufferAttribute(P, i).applyMatrix4(m); const p = track.project(v.x, v.z, undefined, at), up = v.y - track.pointAt(p.dist, {}).y; seen++;
-      if (up > 0.2 && up < tall + 0.6) assert.ok(p.lateral > 9.2 || (p.lateral < -9.2 && p.lateral > -10.6) || p.lateral < -29, `in the road at ${p.dist.toFixed(0)}, ${p.lateral.toFixed(1)}, ${up.toFixed(1)}`);
+      if (up > 0.2 && up < tall + 0.6) assert.ok(track.routeOf(p.dist) ? Math.abs(p.lateral) > track.routeOf(p.dist).half + track.routeOf(p.dist).def.runoff + 0.2 : p.lateral > 9.2 || (p.lateral < -9.2 && p.lateral > -10.6) || p.lateral < -29, `in the road at ${p.dist.toFixed(0)}, ${p.lateral.toFixed(1)}, ${up.toFixed(1)}`);
     } }
   });
   assert.ok(seen > 5000); r.dispose(); assert.equal(group.children.length, 0);

@@ -2,6 +2,8 @@
 // Circuit: the start line is the finish line (the last gate), `track.laps` laps.
 // Pass: the clock starts at `track.startDist`, the last gate at the end of the road is the finish.
 
+import { ROUTE } from '../track/routes.js';
+
 const GATE_MARGIN = 10;      // a gate reaches this far beyond the road edge, m
 const TELEPORT = 10;         // a larger move in one step is a reset, not driving, m
 const WRONG_WAY_SPEED = 3;   // m/s against the track
@@ -23,12 +25,14 @@ export function createRace(track) {
   let prev = null;       // lap distance in the last step, null = unknown
   let lastPassed = -1;   // index of the last gate passed in order
   let against = 0;       // s driven against the track
+  let away = null;       // the last place on a route beside the ring (js/track/routes.js), or null: { dist }
   let opening = false;   // after launch() on a circuit: the next finish gate is the start line, not a lap
 
   const race = {
     laps: track.laps ?? (closed ? 3 : 1),
     running: false, finished: false, lap: 1, lapTime: 0, totalTime: 0, lastLap: null, bestLap: null,
-    nextCheckpoint: closed ? finish : 0, missed: false, wrongWay: false, progress: 0,
+    nextCheckpoint: closed ? finish : 0, missed: false, wrongWay: false, progress: 0, place: 0, // progress: m along the lap; place: the same as project() gives it, on a route its own number
+    run: { dist: 0, time: 0 }, // free driving in traffic: m driven and s since the car first rolled, whatever road it is on and wherever it began
 
     /**
      * Once per fixed step, after stepCars.
@@ -37,11 +41,17 @@ export function createRace(track) {
      */
     update(car, dt) {
       const p = track.project(car.pos.x, car.pos.z, undefined, spot);
-      race.progress = p.dist;
+      const route = track.routeOf?.(p.dist) ?? null;
+      race.place = p.dist;
+      race.progress = route ? track.lapDist(p.dist) : p.dist;
+      const pace = Math.hypot(car.vel.x, car.vel.z);
+      if (race.run.time > 0 || pace > 1) { race.run.time += dt; race.run.dist += pace * dt; }
       if (race.finished) {
         race.wrongWay = false;
         return null;
       }
+      if (route) return onRoute(route, p, car, dt);
+      if (away) comeBack(p);
       const road = track.points[p.index];
       // Whoever drives through a fuel station misses no gate.
       const inGate = Math.abs(p.lateral) <= road.width / 2 + GATE_MARGIN || !!track.stationNear?.(p.dist, p.lateral);
@@ -95,6 +105,10 @@ export function createRace(track) {
 
     /** Where to put the car back: the last gate passed in order, else `home`. */
     respawn(home = track.spawn) {
+      if (away) {
+        const { base, length } = track.routeOf(away.dist), u = Math.max(12, Math.min(length - 12, away.dist - base - 8)), { x, y, z, tx, tz } = track.pointAt(base + u);
+        return { pos: { x, y, z }, yaw: Math.atan2(tx, tz) };
+      }
       if (lastPassed < 0) return { pos: { ...home.pos }, yaw: home.yaw };
       const { x, y, z, yaw } = gates[lastPassed];
       return { pos: { x, y, z }, yaw };
@@ -113,7 +127,9 @@ export function createRace(track) {
       race.missed = false;
       race.wrongWay = false;
       race.progress = 0;
-      prev = null;
+      race.run.dist = race.run.time = 0;
+      prev = away = null;
+      race.place = 0;
       lastPassed = -1;
       against = 0;
       opening = false;
@@ -160,6 +176,27 @@ export function createRace(track) {
     race.lap++;
     race.lapTime = since;
     return { type: 'lap', time, best };
+  }
+
+  /** On a route: the clock runs, no gate is due. */
+  function onRoute(route, p, car, dt) {
+    if (race.running) { race.lapTime += dt; race.totalTime += dt; }
+    const road = track.pointAt(p.dist), along = car.vel.x * road.tx + car.vel.z * road.tz, inside = Math.abs(p.lateral) <= route.half + GATE_MARGIN;
+    updateWrongWay(along, inside && !(car.gear < 0), dt);
+    if (!away || Math.floor(away.dist / ROUTE) !== Math.floor(p.dist / ROUTE)) away = { dist: p.dist };
+    if (inside) away.dist = p.dist;
+    prev = null; race.missed = false;
+    return null;
+  }
+
+  /** Back on the ring: whoever took the whole route missed none of the gates it passes by. */
+  function comeBack(p) {
+    const { def, base, length } = track.routeOf(away.dist), end = away.dist - base > length / 2;
+    if (end) {
+      const next = gates[race.nextCheckpoint]?.dist ?? 0;
+      if (next > def.from.at && next <= p.dist) { race.nextCheckpoint = gates.findIndex((g) => g.dist > p.dist); lastPassed = race.nextCheckpoint - 1; }
+    }
+    away = null;
   }
 
   function updateWrongWay(speedAlong, onTrack, dt) {

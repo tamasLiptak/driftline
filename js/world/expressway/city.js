@@ -15,7 +15,7 @@ const METAL = [0.28, 0.29, 0.3];
  * @param {THREE.Group} group @param {object} track contract Track @param {object} land createLand()
  * @param {{ map, noise: THREE.Texture, mood: object, lamps: object, time: { value: number }, detail: { city: number, cast: boolean } }} o
  */
-export function createCity(group, track, land, { map, noise, mood, lamps, time, detail }) {
+export function* citySteps(group, track, land, { map, noise, mood, lamps, time, detail }) {
   const plan = cityPlan(track, land, detail.city), root = new THREE.Group(), rnd = seeded(77), glows = [], pieces = [], cells = new Map(), geometries = [];
   const sheet = citySheet(), mat = cityMaterial({ map, noise, sheet, on: lamps.city, windows: lamps.windows, time, mood }), ground = plan.ground - 0.8;
   root.name = 'city'; group.add(root);
@@ -23,6 +23,7 @@ export function createCity(group, track, land, { map, noise, mood, lamps, time, 
   /** Whatever fn draws belongs to one place: its lamps go out and come back together (power.js). */
   const lot = (c, x, z, fn) => { const from = [c.big, c.small].map((s) => s.pos.length / 3); fn(); [c.big, c.small].forEach((s, i) => { (s.lots ??= []).push([from[i], s.pos.length / 3, x, z]); }); };
   for (const o of plan.houses) {
+    yield;
     const c = cell(o.x, o.z), level = o.d === undefined ? 14 : track.pointAt(o.d, {}).y, n = Math.cos(o.yaw), s = Math.sin(o.yaw), at = (x, y, z) => ({ x: o.x + x * n + z * s, y, z: o.z - x * s + z * n });
     // Along a row x runs with the road, so z looks to its side: the road lies at -side.
     lot(c, o.x, o.z, () => c.big.place(o.x, 0, o.z, o.yaw, () => c.small.place(o.x, 0, o.z, o.yaw, () => buildHouse(c.big, c.small, o, { ground, level, rnd, glows, place: at, fit: detail.fittings ?? 1 }))));
@@ -36,6 +37,7 @@ export function createCity(group, track, land, { map, noise, mood, lamps, time, 
     });
   }
   for (const c of cells.values()) for (const [k, s] of [['big', c.big], ['small', c.small]]) {
+    yield;
     if (!s.idx.length) continue; const g = s.geometry(), lots = new Int16Array(s.pos.length / 3 * 2); for (const [a, b, x, z] of s.lots) for (let i = a; i < b; i++) { lots[i * 2] = x; lots[i * 2 + 1] = z; }
     g.setAttribute('aLot', new THREE.BufferAttribute(lots, 2)); geometries.push(g);
     const mesh = new THREE.Mesh(g, mat); mesh.name = `city ${k}`; mesh.renderOrder = -2; mesh.receiveShadow = true; mesh.castShadow = k === 'big' && detail.cast; root.add(mesh); if (k === 'small') pieces.push({ mesh, x: c.x, z: c.z });

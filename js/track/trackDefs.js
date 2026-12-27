@@ -172,6 +172,13 @@ const HAGANE = {
 /** Width of a marked lane (TrackDef.lanes), m. */
 export const LANE = 3.6;
 
+/** The lane of a small fuel station on the left of the road over the summit, which it leaves and joins at these places. Nobody else drives there. */
+const STOP = { l: 5.1, yard: 13.8 };
+const stop = (id, name, from, to, heights) => ({
+  id, name, width: 7.4, lanes: 1, runoff: 0.9, traffic: 0, from: { at: from, l: STOP.l, taper: 42 }, to: { at: to, l: STOP.l, taper: 46 },
+  corners: [{ name: 'In', at: from + 14, l: STOP.l, r: 75 }, { name: 'Yard in', at: from + 58, l: STOP.yard, r: 75 }, { name: 'Yard out', at: to - 58, l: STOP.yard, r: 75 }, { name: 'Out', at: to - 14, l: STOP.l, r: 75 }], heights,
+});
+
 /**
  * City expressway at dusk: a ring of four lanes, driven clockwise and on the left like in Japan, so the sea lies on the left and
  * the other carriageway on the right. Coast, great bridge, long tunnel under the bay, city, short tunnel, coast again.
@@ -190,19 +197,23 @@ const AKAGANE = {
     { from: 3240, to: 4330, name: 'Bay Tunnel', light: 'sodium' },
     { from: 7960, to: 8380, name: 'Hill Gate Tunnel', light: 'white', shape: 'box' },
   ],
-  roofed: [[3240, 4330], [7960, 8380]],
+  roofed: [[3240, 4330], [7960, 8380], [101470, 101700]],
   dams: [[8440, 1385], [2570, 3226]], // from, to: the road lies on a dam, not on pillars
   bridges: [[1405, 2566]], // from, to: high over the water
   stations: [
-    { at: 10240, name: 'Umikaze', ground: 'shore', start: true },
-    { at: 2900, name: 'Hoshimi', ground: 'shore' },
-    { at: 5000, name: 'Akatsuki', ground: 'city' },
+    { at: 10240, name: 'Umikaze', ground: 'shore' },
+    { at: 2905, name: 'Hoshimi', ground: 'shore' },
+    { at: 5290, name: 'Akatsuki', ground: 'city' },
     { at: 7500, name: 'Yamabiko', ground: 'city' },
+    { at: 300322, name: 'Kazemine', ground: 'hill', house: 3, rest: { from: -88, to: 146, terrace: 13.6, tilt: 1.5 } }, // the rest area below the pass
+    { at: 400139, name: 'Kumoi', ground: 'hill', house: 4, rest: { from: -84, to: 88 } }, { at: 500145, name: 'Mizukagami', ground: 'hill', house: 5, rest: { from: -84, to: 88 } }, // on the road over the summit
   ],
   width: 17,
   runoff: 1,
   runoffOutside: 1.4,
   start: { x: 0, z: 0 },
+  // A run starts at the foot of the mountain route (the user, 2026-12-26; before: { start: true } at the station Umikaze).
+  spawn: { d: 100190, l: -3.6 },
   checkpoints: 20,
   corners: [
     { name: 'Lighthouse left', x: 420, z: 0, r: 230, y: 7 },
@@ -230,6 +241,104 @@ const AKAGANE = {
     { name: 'Pine left', x: -1130, z: 250, r: 160, y: [10, 9] },
     { name: 'Cape right', x: -960, z: -90, r: 150, y: [8, 7] },
     { name: 'Home shore', x: -520, z: 0, r: 260, y: 7 },
+  ],
+  // Roads beside the ring (routes.js), one after the other from 100000 m on. traffic: share of the usual, 0: none.
+  routes: [
+    {
+      id: 'mountain', name: 'Kazemine Pass', width: 11, lanes: 3, runoff: 1,
+      from: { at: 4460, l: 12.9, taper: 110 }, to: { at: 8680, l: 12.9, taper: 180 },
+      bridges: [[0, 900], [3230, 3490, 'own']], view: [3620, 4760],
+      wild: [[915, 1425], [1745, 2565], [2800, 3215], [3505, 3800], [4640, 4800], [5080, 5365], [5590, 5690], [6365, 7930]],
+      // Walls where the road is cut into the slope (js/world/expressway/cuts.js); the first one carries a roof against snow and rocks.
+      cuts: [{ kind: 'gallery', from: 1432, to: 1738, side: 1, high: 6.9, roof: [1470, 1700] }, { kind: 'grid', from: 2575, to: 2790, side: 1, high: 13 }, { kind: 'rock', from: 5375, to: 5580, side: -1, high: 15 }, { kind: 'rock', from: 6262, to: 6352, side: 1, high: 14 }],
+      corners: [
+        { name: 'Valley exit', run: 140, r: 600 },
+        { name: 'Canal left', x: 2158, z: 1232, r: 140 },
+        { name: 'Tower bend', x: 2017, z: 1523, r: 180 },
+        { name: 'Cedar left', x: 2085, z: 1840, r: 110 },
+        { name: 'Cedar hairpin', x: 2470, z: 1880, r: 58 },
+        { name: 'Cedar top', x: 2480, z: 2025, r: 58 },
+        { name: 'Mill right', x: 2130, z: 2050, r: 150 },
+        { name: 'Mill left', x: 1880, z: 1925, r: 160 },
+        { name: 'Lake left', x: 1660, z: 1935, r: 110 },
+        { name: 'Dam right', x: 1650, z: 2290, r: 110 },
+        { name: 'Rock gate', x: 1255, z: 2355, r: 88 },
+        { name: 'Rock bend', x: 1300, z: 2150, r: 105 },
+        { name: 'Larch left', x: 1120, z: 2040, r: 110 },
+        { name: 'Scree', x: 872, z: 2005, r: 78 },
+        { name: 'Sky bridge', x: 925, z: 2220, r: 140 },
+        { name: 'Pass', x: 810, z: 2335, r: 90 },
+        { name: 'Beech left', x: -230, z: 2350, r: 170 },
+        { name: 'Beech hairpin', x: -570, z: 2430, r: 58 },
+        { name: 'Beech foot', x: -585, z: 2280, r: 58 },
+        { name: 'Moss right', x: -240, z: 2190, r: 58 },
+        { name: 'Moss hairpin', x: -235, z: 2055, r: 58 },
+        { name: 'Shrine left', x: -560, z: 2015, r: 150 },
+        { name: 'Shrine right', x: -860, z: 2110, r: 62 },
+        { name: 'Maple gate', x: -880, z: 1880, r: 90 },
+        { name: 'Maple left', x: -640, z: 1760, r: 85 },
+        { name: 'Maple bend', x: -650, z: 1560, r: 95 },
+        { name: 'Sea view', x: -985, z: 1450, r: 105 },
+        { name: 'Sea bend', x: -932, z: 964, r: 500 },
+        { name: 'Shore joint', run: 130, r: 700 },
+      ],
+      heights: [[180, 8.3], [300, 15], [900, 61], [1260, 92], [1400, 99], [2000, 153], [2700, 214], [3190, 256], [3480, 274], [3820, 296], [4010, 302.5], [4300, 305],
+        [4520, 298.5], [5070, 252], [5320, 238], [5550, 219], [5780, 206], [6270, 161], [6540, 139], [7220, 75], [7560, 43], [7660, 34], [7760, 26], [7830, 21.5]],
+    },
+    {
+      id: 'lookout', name: 'Kazemine Summit', width: 7.5, lanes: 2, runoff: 0.9, traffic: 0.07,
+      // Up on the northern flank, over the place on the summit, down through the meadows and the forest behind it.
+      from: { at: 104930, l: 9.35, taper: 114 }, to: { at: 106155, l: 9.35, taper: 92 }, place: { x: 566, z: 2691, y: 444, r: 30, parked: [[42, 'saloon', 0.36, 1], [58, 'hatch', 0.55, 0], [74, 'tall', 0.12, 3], [98, 'saloon', 0.9, 0], [112, 'van', 0.03, 2], [134, 'hatch', 0.2, 4]] }, view: [1760, 2690], viewSide: 1,
+      wild: [[330, 1740], [2560, 5640], [5820, 6440]], cuts: [{ kind: 'crag', from: 3338, to: 3452, side: -1, high: 9 }, { kind: 'crag', from: 3604, to: 3752, side: -1, high: 14 }, { kind: 'crag', from: 3622, to: 3724, side: 1, high: 7.5 }, { kind: 'crag', from: 4398, to: 4520, side: 1, high: 11 }, { kind: 'crag', from: 4650, to: 4766, side: 1, high: 10 }],
+      corners: [
+        { name: 'Way up', at: 105020, l: 9.35, r: 130 },
+        { name: 'Fir hairpin', x: -545, z: 2462, r: 34 },
+        { name: 'Fir top', x: -515, z: 2542, r: 34 },
+        { name: 'Pine bend', x: 90, z: 2462, r: 110 },
+        { name: 'Moor bend', x: 330, z: 2482, r: 110 },
+        { name: 'Crag hairpin', x: 640, z: 2490, r: 32 },
+        { name: 'Crag top', x: 640, z: 2566, r: 32 },
+        { name: 'Larch bend', x: 100, z: 2575, r: 32 },
+        { name: 'Summit bend', x: 104, z: 2690, r: 32 },
+        { name: 'Meadow gate', x: 765, z: 2692, r: 90 },
+        { name: 'High meadow', x: 785, z: 2885, r: 85 },
+        { name: 'Flower bend', x: 462, z: 2930, r: 88 },
+        { name: 'Rock gate', x: 338, z: 2800, r: 60 },
+        { name: 'Gentian bend', x: 214, z: 2938, r: 56 },
+        { name: 'The Narrows', x: 100, z: 2790, r: 58 },
+        { name: 'Barn bend', x: -10, z: 2838, r: 110 },
+        { name: 'Lake shore', x: -200, z: 2806, r: 700 },
+        { name: 'Lake bend', x: -395, z: 2838, r: 62 },
+        { name: 'Larch corner', x: -492, z: 2722, r: 54 },
+        { name: 'Cliff bend', x: -604, z: 2852, r: 56 },
+        { name: 'Eagle corner', x: -716, z: 2726, r: 54 },
+        { name: 'Forest edge', x: -842, z: 2838, r: 60 },
+        { name: 'Cedar hairpin', x: -1000, z: 2760, r: 36 },
+        { name: 'Cedar foot', x: -1000, z: 2670, r: 36 },
+        { name: 'Moss hairpin', x: -720, z: 2620, r: 34 },
+        { name: 'Moss foot', x: -720, z: 2535, r: 34 },
+        { name: 'Gorge bend', x: -1000, z: 2480, r: 60 },
+        { name: 'Red bridge', x: -1010, z: 2250, r: 70 },
+        { name: 'Fern bend', x: -760, z: 2185, r: 120 },
+        { name: 'Spring hairpin', x: -462, z: 2168, r: 38 },
+        { name: 'Spring foot', x: -462, z: 2075, r: 38 },
+        { name: 'Way back', at: 106055, l: 9.35, r: 130 },
+      ],
+      bridges: [[5669, 5789, 'arch']], heights: [[175, 251], [2150, 435.5], [2521, 444], [3800, 370.5], [4180, 367.5], [4944, 322.1]],
+    },
+    {
+      id: 'rest', name: 'Kazemine Rest Area', width: 7.4, lanes: 1, runoff: 0.9, traffic: 0,
+      from: { at: 103890, l: -6.8, taper: 62 }, to: { at: 104606, l: -6.8, taper: 78 }, view: [130, 640],
+      corners: [
+        { name: 'Way out', at: 103968, l: -6.8, r: 210 },
+        { name: 'Terrace in', at: 104092, l: -62, r: 130 },
+        { name: 'Terrace out', at: 104398, l: -62, r: 130 },
+        { name: 'Way back', at: 104516, l: -6.8, r: 210 },
+      ],
+      heights: [[95, 301.6], [250, 295.6], [500, 295.6], [625, 298]],
+    },
+    // Two small fuel stations on the road over the summit: right below the top, and before the lake.
+    stop('kumoi', 'Kumoi', 202192, 202475, [[62, 438.7], [225, 440.6]]), stop('mizukagami', 'Mizukagami', 203800, 204083, [[62, 368.9], [225, 368.4]]),
   ],
   pad: null,
   entrance: null,

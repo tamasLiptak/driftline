@@ -17,7 +17,9 @@ const def = ALL_TRACKS.find((d) => d.tunnels), track = buildTrack(def);
 
 test('two tunnels, dry inside, none on the older tracks', () => {
   assert.deepEqual(ALL_TRACKS.filter((d) => d.tunnels).map((d) => d.id), ['akagane-expressway']);
-  assert.deepEqual(def.roofed, def.tunnels.map((t) => [t.from, t.to]));
+  // The gallery beside the road over the mountains keeps the rain off as well.
+  const roofs = track.routes.flatMap((o) => (o.def.cuts ?? []).filter((c) => c.roof).map((c) => c.roof.map((u) => o.base + u)));
+  assert.equal(roofs.length, 1); assert.deepEqual(def.roofed, [...def.tunnels.map((t) => [t.from, t.to]), ...roofs]);
   const [a, b] = def.tunnels;
   assert.ok(a.to - a.from > 800 && b.to - b.from > 300 && a.to < b.from && b.to < track.length);
   assert.equal(depthIn(def.tunnels, a.from), 0);

@@ -8,7 +8,7 @@ const COUNT = { low: 2400, medium: 5200, high: 7600, ultra: 9400 };
 /** Chance that a spot is used, by section. */
 const DENSE = { cedar: 1, blossom: 0.7, bamboo: 1, cherry: 0.6, village: 0.22 };
 /** Leaf tone per species: [brightness from, to, red against green]. */
-const TONE = { cedar: [0.72, 1.12, 0.1], broadleaf: [0.75, 1.15, 0.22], maple: [0.75, 1.15, 0.2], cherry: [0.88, 1.06, 0.04], bamboo: [0.8, 1.15, 0.12] };
+const TONE = { cedar: [0.72, 1.12, 0.1], broadleaf: [0.75, 1.15, 0.22], maple: [0.75, 1.15, 0.2], cherry: [0.88, 1.06, 0.04], bamboo: [0.8, 1.15, 0.12], fir: [0.72, 1.12, 0.12], pine: [0.8, 1.12, 0.1] };
 
 /** Shape, tone and height of one tree; `shape` picks among those that suit the place. */
 export function dressTree(species, rnd, overhang = false) {
@@ -81,23 +81,12 @@ function profileOf(species, shape) {
 }
 
 /**
- * Every tree of a pass, ready to draw: the near row of planRoadside and the forest behind it. A tree whose crown would hang
- * too low over a road turns its high side (local -z) to it, then grows taller or stays smaller; if nothing helps it is left out.
- * @param {object[]} near items of kind 'treeNear'
+ * Keeps crowns out of the way of the cars. @param {(put: (x, y, z) => void) => void} each calls put for places on the asphalt, about every metre
+ * @returns {{ fit(t: object, facing: number): boolean }} fit: whether a tree clears the road; it may turn its high side to it, grow or shrink for that
  */
-export function plantTrees(track, near, quality, heightAt, taken) {
-  const rnd = seeded(808), road = new Map(), CELL = 4, at = {}, pts = track.points;
-  const row = near.map((it) => ({ x: it.x, y: it.y, z: it.z, yaw: it.yaw + (rnd() - 0.5) * (it.overhang ? 0.5 : 0.9), facing: it.yaw, scale: it.scale, ...dressTree(it.species, rnd, it.overhang) }));
-  for (let i = 0, last = -9; i < pts.length; i++) {
-    const p = pts[i];
-    if (p.dist - last < 1.2) continue;
-    last = p.dist;
-    for (let k = -4; k <= 4; k++) {
-      const x = p.x + p.nx * p.width * k / 8, z = p.z + p.nz * p.width * k / 8, key = Math.floor(x / CELL) * 10007 + Math.floor(z / CELL);
-      if (!road.has(key)) road.set(key, []);
-      road.get(key).push(x, heightAt(x, z), z);
-    }
-  }
+export function roadRoom(each) {
+  const road = new Map(), CELL = 4;
+  each((x, y, z) => { const key = Math.floor(x / CELL) * 10007 + Math.floor(z / CELL); if (!road.has(key)) road.set(key, []); road.get(key).push(x, y, z); });
   const clear = (t, yaw, scale, tall) => {
     const low = profileOf(t.species, t.shape), reach = Math.ceil(REACH * scale / CELL), ci = Math.floor(t.x / CELL), cj = Math.floor(t.z / CELL);
     for (let i = ci - reach; i <= ci + reach; i++) for (let j = cj - reach; j <= cj + reach; j++) {
@@ -112,16 +101,36 @@ export function plantTrees(track, near, quality, heightAt, taken) {
     }
     return true;
   };
-  return [...row, ...planForest(track, quality, heightAt, taken)].filter((t) => {
-    track.project(t.x, t.z, undefined, at);
-    const p = pts[at.index];
-    if (Math.abs(at.lateral) > REACH * 1.5 + p.width / 2 || clear(t, t.yaw, t.scale, t.tall)) return true;
-    const facing = t.facing ?? Math.atan2(p.nx * Math.sign(at.lateral), p.nz * Math.sign(at.lateral));
+  return { fit(t, facing) {
+    if (clear(t, t.yaw, t.scale, t.tall)) return true;
     for (const [size, tall] of [[1, 1], [1, 1.08], [1, 1.16], [1, 1.25], [1, 1.35], [0.9, 1.35], [0.8, 1.4]]) {
       if (!clear(t, facing, t.scale * size, t.tall * tall)) continue;
       t.yaw = facing; t.scale *= size; t.tall *= tall;
       return true;
     }
     return false;
+  } };
+}
+
+/**
+ * Every tree of a pass, ready to draw: the near row of planRoadside and the forest behind it. A tree whose crown would hang
+ * too low over a road turns its high side (local -z) to it, then grows taller or stays smaller; if nothing helps it is left out.
+ * @param {object[]} near items of kind 'treeNear'
+ */
+export function plantTrees(track, near, quality, heightAt, taken) {
+  const rnd = seeded(808), at = {}, pts = track.points;
+  const row = near.map((it) => ({ x: it.x, y: it.y, z: it.z, yaw: it.yaw + (rnd() - 0.5) * (it.overhang ? 0.5 : 0.9), facing: it.yaw, scale: it.scale, ...dressTree(it.species, rnd, it.overhang) }));
+  const room = roadRoom((put) => {
+    for (let i = 0, last = -9; i < pts.length; i++) {
+      const p = pts[i];
+      if (p.dist - last < 1.2) continue;
+      last = p.dist;
+      for (let k = -4; k <= 4; k++) { const x = p.x + p.nx * p.width * k / 8, z = p.z + p.nz * p.width * k / 8; put(x, heightAt(x, z), z); }
+    }
+  });
+  return [...row, ...planForest(track, quality, heightAt, taken)].filter((t) => {
+    track.project(t.x, t.z, undefined, at);
+    const p = pts[at.index];
+    return Math.abs(at.lateral) > REACH * 1.5 + p.width / 2 || room.fit(t, t.facing ?? Math.atan2(p.nx * Math.sign(at.lateral), p.nz * Math.sign(at.lateral)));
   });
 }

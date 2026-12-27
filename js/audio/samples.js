@@ -94,6 +94,8 @@ export const SAMPLES = {
   // Nature of the pass (js/audio/nature.js). Water at 32 kHz, seamless between `loop` like the engines; birds at 22 kHz, `cuts` as above.
   /** Small waterfall from close by, 5 s; the gains bring both waters to the same RMS. */
   waterfall: { url: 'audio/waterfall.wav', gain: 1.16, loop: [0.02, 5.02] },
+  /** Large waterfall in the mountains, 8 s: deep and wide (Akagane Expressway). */
+  cascade: { url: 'audio/cascade.wav', gain: 0.95, loop: [0.02, 8.02], place: 'expressway' },
   /** Small quiet brook, 5 s. */
   creek: { url: 'audio/creek.wav', gain: 0.87, loop: [0.02, 5.02] },
   /** Japanese bush warbler: a long whistle and a quick turn, three songs. The gains bring all birds to the same loudness. */

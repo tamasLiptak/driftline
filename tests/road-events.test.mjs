@@ -24,7 +24,7 @@ function carrier(s, lat, v, high = 0.5) {
 
 test('there are several hundred places, on both sides, in tunnels and on the bridge', () => {
   const spots = eventSpots(track);
-  assert.ok(spots.length >= 300, `${spots.length} places`);
+  assert.ok(spots.filter((p) => p.s < L).length >= 300, `${spots.length} places`); assert.ok(spots.filter((p) => p.s >= L).length >= 200, 'and in the mountains');
   for (const where of ['open', 'bridge', 'tunnel']) assert.ok(spots.filter((p) => p.where === where).length >= 30, where);
   for (const side of ['left', 'right']) assert.ok(spots.filter((p) => p[side]).length >= 200, side);
   for (const p of spots) assert.equal(p.s % GRID, 0);
@@ -54,11 +54,27 @@ test('at least two lanes stay free, and nobody who works stands on them', () => 
     if (!(side > 0 ? spot.left : spot.right)) continue;
     w.clear(); const e = w.make(spot, { kind, side, count: 2, length: 200 }); let shut = 0; for (let k = 0; k < N; k++) if (e.zone.mask & (1 << k)) shut++;
     assert.ok(shut >= 1 && shut <= 2, `${shut} lanes shut`);
-    const edge = 9.5 - 2.3 - 3.6 * shut + 0.4; // where the free lanes begin, with a little room for cones on the line
+    if (spot.s >= L) assert.equal(shut, 1, 'one of three'); const edge = spot.s < L ? 9.5 - 2.3 - 3.6 * shut + 0.4 : 2.2; // where the free lanes begin, with a little room for cones on the line
     for (const o of [...e.people, ...w.bodies]) assert.ok((o.l ?? o.lat) * side > edge, `${kind} ${o.pose ?? o.look} at ${(o.l ?? o.lat).toFixed(1)}`);
     for (const o of e.things) assert.ok(shapes[o.model] && LOOSE[o.kind], o.model);
     for (const o of e.people) assert.ok(shapes[`${o.pose}-${o.wear}`], `${o.pose}-${o.wear}`);
   }
+});
+
+test('in the mountains: two to four on the way, on that road, none at its ends, and the traffic gets past', () => {
+  const r = track.routes[0], rnd = seeded(11), counts = []; let checked = 0;
+  for (let run = 0; run < 3; run++) {
+    const w = createRoadEvents(track, { random: rnd }), t = createTraffic(track, { random: rnd, works: w }), known = new Set(), v = 30, c = carrier(3500, -1.8, v, 50); let s = 3500, inHills = 0;
+    w.reset(c.car.pos.x, c.car.pos.z); t.reset(c.car.pos.x, c.car.pos.z);
+    while (s < 4460 || s >= r.base) {
+      s += v * DT; if (s >= 4460 && s < 5000) s = r.base + 1; if (s > r.base + r.length - 1) break;
+      c.s = s; c.put(); w.step(c.car, t.list, DT); t.step(c.car, DT);
+      for (const e of w.list) if (!known.has(e.id)) { known.add(e.id); assert.ok(track.gap(s, e.s0) > 500, 'built out of sight'); if (e.s0 >= L) { inHills++; const u = e.s0 - r.base; assert.ok(u > 250 && e.s2 < r.base + r.length - 450); } }
+      for (const o of t.list) for (const z of w.zones) { if (z.from < L || o.state !== 'drive' || o.road.route !== r) continue; const d = o.s - z.from; if (d < 0 || d > z.length) continue; checked++; assert.ok(!(z.mask & (1 << o.lane)), `through closed lanes at ${o.s.toFixed(0)}`); }
+    }
+    counts.push(inHills);
+  }
+  assert.ok(counts.every((n) => n >= 1 && n <= 5), counts.join()); assert.ok(counts.reduce((a, b) => a + b) >= 6, counts.join()); assert.ok(checked > 500, `${checked}`);
 });
 
 test('traffic never drives through closed lanes and never into each other there', () => {

@@ -1,5 +1,6 @@
 // Ground height baked into a grid and read back through a uniform cubic B-spline.
 // The spline is C2, so the road has no facets or steps for the suspension to find.
+import { atOnce } from './steps.js';
 
 const CELL = 2.5;       // grid spacing, m
 const CORE = 5;         // blur of the road profile along the road, m
@@ -22,7 +23,7 @@ const rectDist = (r, x, z) => Math.hypot(
 
 /**
  * @param {{ x, z, nx, nz, y, bank: Float64Array, n: number }} line centerline samples;
- *   `bank` is the rise per meter toward the left side
+ *   `bank` is the rise per meter toward the left side; `share` 0..1 (long rings only) how much a sample counts
  * @param {{ minX, maxX, minZ, maxZ }} bounds
  * @param {Array<{ minX, maxX, minZ, maxZ }>} flats areas forced to `flatHeight`
  * @param {number} flatHeight
@@ -31,7 +32,9 @@ const rectDist = (r, x, z) => Math.hypot(
  * @returns {{ heightAt(x: number, z: number): number,
  *   normalAt(x: number, z: number, out?: object): {x: number, y: number, z: number} }}
  */
-export function bakeTerrain(line, bounds, flats, flatHeight, tilt = null) {
+export const bakeTerrain = (line, bounds, flats, flatHeight, tilt = null) => atOnce(terrainSteps(line, bounds, flats, flatHeight, tilt));
+/** The same in steps (steps.js). */
+export function* terrainSteps(line, bounds, flats, flatHeight, tilt = null) {
   const x0 = bounds.minX - 2 * CELL, z0 = bounds.minZ - 2 * CELL;
   const nx = Math.ceil((bounds.maxX - x0) / CELL) + 4;
   const nz = Math.ceil((bounds.maxZ - z0) / CELL) + 4;
@@ -42,7 +45,7 @@ export function bakeTerrain(line, bounds, flats, flatHeight, tilt = null) {
   const pick = (arr) => Float64Array.from({ length: m }, (_, k) => arr[k * 2]);
   const sx = pick(line.x), sz = pick(line.z), sy = pick(line.y);
   const lx = pick(line.nx), lz = pick(line.nz), sb = pick(line.bank);
-  const se = tilt ? pick(line.edge) : null;
+  const se = tilt ? pick(line.edge) : null, share = line.share ? pick(line.share) : null;
   // Ends of an open line: beyond them the distance along the road counts as lateral distance too.
   const n1 = line.n - 1;
   const t0x = line.x[1] - line.x[0], t0z = line.z[1] - line.z[0], t0 = Math.hypot(t0x, t0z);
@@ -81,7 +84,7 @@ export function bakeTerrain(line, bounds, flats, flatHeight, tilt = null) {
       let sum = 0, wsum = 0;
       for (let q = 0; q < count; q += skip) {
         const k = some[q], dx = x - sx[k], dz = z - sz[k];
-        const near = 1 / (dx * dx + dz * dz + CORE2), w = near * near * near;
+        const near = 1 / (dx * dx + dz * dz + CORE2), w = near * near * near * (share ? share[k] : 1);
         const lat = dx * lx[k] + dz * lz[k];
         sum += w * (sy[k] + sb[k] * Math.max(-BANK_REACH, Math.min(BANK_REACH, lat)));
         wsum += w;
@@ -92,7 +95,7 @@ export function bakeTerrain(line, bounds, flats, flatHeight, tilt = null) {
     };
     const every = Int32Array.from({ length: m }, (_, k) => k);
     for (let rj = 0; rj < nz; rj += SIDE) for (let ri = 0; ri < nx; ri += SIDE) {
-      const inRegion = pickNear(every, m, wide, ri, rj, SIDE);
+      yield; const inRegion = pickNear(every, m, wide, ri, rj, SIDE);
       for (let bj = rj; bj < Math.min(nz, rj + SIDE); bj += BLOCK) for (let bi = ri; bi < Math.min(nx, ri + SIDE); bi += BLOCK) {
         const count = pickNear(wide, inRegion, some, bi, bj, BLOCK), J = Math.min(nz, bj + BLOCK), I = Math.min(nx, bi + BLOCK);
         if (min > AWAY) {
@@ -102,6 +105,7 @@ export function bakeTerrain(line, bounds, flats, flatHeight, tilt = null) {
       }
     }
   } else for (let j = 0; j < nz; j++) {
+    if (!(j & 7)) yield;
     for (let i = 0; i < nx; i++) {
       const x = x0 + i * CELL, z = z0 + j * CELL;
       let flat = Infinity;

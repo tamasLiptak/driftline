@@ -61,7 +61,7 @@ test('nothing jumps while the day goes by, not even where the moon takes over', 
     }
     for (let i = 1; i < rows.length; i++) for (const [k, v] of Object.entries(rows[i][1])) {
       if (/^\.sunDir|^\.lamps|^\.sky\.(cover|front)|bank\.phase/.test(k)) continue; // the clouds change by their front, seen below; // changes from sun to moon while neither gives light
-      const wide = Math.max(range[k][1] - range[k][0], /bank\.top/.test(k) ? 50 : /bank\.density/.test(k) ? 0.0165 : 0); // some mornings the fog hardly shows: its full height and density count
+      const wide = Math.max(range[k][1] - range[k][0], /bank\.top/.test(k) ? 50 : /bank\.density/.test(k) ? 0.0165 : /deck\.density/.test(k) ? 0.03 : /^\.(clouds|thunder)$/.test(k) ? 1 : 0); // some mornings the fog hardly shows: its full height and density count
       assert.ok(Math.abs(v - rows[i - 1][1][k]) <= wide * (k.startsWith('lamp ') ? 0.12 : 0.06) + 1e-6, `${weather} ${rows[i][0].toFixed(2)} h ${k}: ${rows[i - 1][1][k]} -> ${v}`);
     }
   }

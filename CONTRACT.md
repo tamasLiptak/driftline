@@ -40,6 +40,7 @@ export const TRACK_DEFS: TrackDef[];              // the tracks of the game: Kur
 export const ARCHIVED_TRACKS: TrackDef[];         // Redline Circuit, Proving Ground: kept and tested, never loaded by the game
 export const ALL_TRACKS: TrackDef[];              // both lists, for tests and dev pages
 export function buildTrack(def: TrackDef): Track; // deterministic
+export function* buildTrackSteps(def: TrackDef);  // the same in steps, see js/track/steps.js
 
 /** Track */
 {
@@ -308,7 +309,7 @@ speeds; if one is missing, or until they arrive, three noise bands play. `thunde
 a synthesized rumble, near strikes crack first. `splash` picks one of three recordings, never the last one again. Wipers are synthesized:
 `wipe(sweep)` is called by the glass drops at the start of every sweep and is heard only in the cockpit view.
 
-Nature (`js/audio/nature.js`, user, 2026-12-25): `audio.setNature(world.nature)` on every track load, `{ water: [{ kind, points }], birds: 0..1, time }` or null
+Nature (`js/audio/nature.js`, user, 2026-12-25): `audio.setNature(world.nature)` on every track load, `{ water: [{ kind, points }], birds: 0..1, time, live?(ear) -> { birds, time } }` or null
 (archived tracks); `audio.updateNature(ear, world.kite)` once per frame while driving. `stopEngine`, `suspend` or missing calls silence it.
 Water (`WATER`): one looping voice per kind inside its range, at the point nearest to the camera. Birds (`BIRDS`): single calls from a perch around the
 car with 3-9 s between visits (longer in drizzle), chosen by `pickBird` and never the same bird twice in a row; none at night, in heavy rain and in a
@@ -784,9 +785,28 @@ Debug: `DRIFTLINE.ghost()`.
 `TrackDef.lanes` makes a closed track an expressway: marked lanes (`LANE` m wide, lane 0 on the left), no zones, no clock, endless laps, no ghost.
 Spec: docs/superpowers/specs/2026-12-25-akagane-expressway-design.md.
 
+`TrackDef.routes` are roads that leave the ring or another route (`from`) and come back to it (`to`); `place`: a round place on the way; `traffic`: share of the usual traffic, 0 none; `viewSide`: 1 left, -1 right. Spec: docs/superpowers/specs/2026-12-26-mountain-route-design.md.
+The ring keeps its metres 0 .. length; a place on route k (1..) is `ROUTE * k + m` (ROUTE = 100000). `project()` gives that number, `pointAt()` takes it. Never wrap a distance with
+`track.length` before asking `track.routeOf(dist)`; compare two places with `track.apart(a, b)`. `project().index` belongs to `track.points` (the ring) only while `routeOf(dist)` is null. `track.points` is the ring alone.
+
+```js
+// js/track/routes.js: ROUTE, buildRoute(def, number, lineAt, beside, parent), parentOf(def, routeDef) -> { half, runoff, lanes, number } the road it leaves (0: the ring), sideOf(routeDef) 1 left | -1 right (from.l < 0), openings(track) -> [from, to, side][] stretches of a road that are open there, crossings(track): where its line is broken and may be crossed,
+//   flares(def) -> [from, to, edge(dist), side, routeDef][], flareAt(list, dist, side): the lanes of a route open and close beside the road it leaves over `taper` m. A route def has corners with y, or `heights` [m, y][]; a corner is { x, z, r } or { at, l, r } beside its parent; `view` [from, to]: the land falls away on the lower side and the wall is a rail of wire ropes (js/world/walls.js)
+// track.routes: { id, def, base, length, n, step, points, half, lat (m left of the ring near both ends, else Infinity), open: [m, m] }[]   routeOf(dist) -> route | null   split: [m, m] from the ends where the lines of both roads part; share: weight in the terrain
+// track.ringDist(dist): the place on the ring where the route leaves or joins, whichever is nearer (lamps, the other carriageway); through(dist): the place on the road beside it that goes with one on a road without traffic (rest area); gap(a, b): m to drive from a forward to b, also over fork and joint, else Infinity; over(dist): round the ring, held at the ends of a route; lapDist(dist): even share of the lap (race.progress)
+// race.place: dist as project() gives it (map); on a route respawn() puts the car back there; the whole route counts as having passed the gates beside it
+// stations may lie on a route (at >= ROUTE): `shift` m nearer to the narrower road, `house` whose buildings and signs it has; `rest` { from, to, terrace, tilt }: the route is its lane; the yard reaches from..to m, `terrace` m of bays lie on the right of the lane and slope `tilt` m down to the edge
+// js/world/expressway/routeRoads.js: dashed(...) the broken line of the ring; createRoutes(group, track, land, { tex, map, concrete, mood }) -> { root, follow(scene), update(focus), dispose() }   deck, flares, pillars, round place
+// js/world/expressway/junctions.js: junctions(track), edgeAt(track, dist) m to the left where the paved ground ends, drawJunctions(track, tools): chevrons, rubber posts, arrows and words, red guide line, rough bands, crash cushion, exit plate, merge sign of forks, joints and stations, on either side
+// js/world/expressway/shore.js: the land rises to the routes (not under their `bridges`); land.routeNear(x, z); massif(x, z): the mountain; reach(m, y): how far something is drawn from the height y (all of the map from the pass)
+// day.up 0..1 (world.update from the car's height): the air gets clearer; look.haze.top: the mist lies on the low land. world.far: m the camera sees (12000 here, else 1500)
+// createAutopilot(track, { route: id }) takes that route; DRIFTLINE.autopilot({ route: 'mountain' })
+```
+
 ```js
 // js/game/traffic.js, pure JS
 createTraffic(track, { random?, works? }) -> {   // works: createRoadEvents(); vehicles slow down, change lanes in time and never enter closed ones
+// The ring and every route from ring to ring has a stream of its own (vehicle.road.route: null on the ring). Vehicles on a route keep to the speed its bends allow. Lane -1 of the ring runs beside it at fork and joint: some turn off there, all of a route merge there.
   list,                       // vehicles there now (reused): { id, kind, paint 0..1, spec, x, y, z, yaw, v, vel, state 'drive'|'loose'|'wreck', braking, hazard, rel }
   reset(x, z), makeRoom(x, z),  // new traffic around a start; room around a respawn
   step(car, dt),              // after stepCars; changes the car by contact.js; -> null or { impact, hard, pos, nx, nz, vehicle } (reused)
@@ -794,7 +814,7 @@ createTraffic(track, { random?, works? }) -> {   // works: createRoadEvents(); v
 }
 // js/game/roadEvents.js, pure JS: eventSpots(track), MACHINES, createRoadEvents(track, { random? }) -> {   roadworks, breakdowns, accidents; not in rooms
 //   list,        // { id, kind 'roadworks'|'breakdown'|'accident', job, side, lanes, s0, s1, s2, things, people, strips, balloons, zone, rel }
-//   zones,       // { from, length, mask of closed lanes, speed } for the traffic
+//   zones,       // { from, length, mask of closed lanes, speed } for the traffic; places on a route are distances >= ROUTE, there (HILLS) one lane of three is closed
 //   bodies,      // vehicles and machines that stand there: like those of traffic.js, and { look, fixed, arrow?, bonnet?, bent? }; a hit on a fixed one is a hit on a wall
 //   hits, hitSpeed, hitKind,       // cones and boards knocked over in this step; they cost nothing
 //   spots, reset(x, z) new run, call it before the traffic's; make(spot, { kind, job, side, count, length }), clear(), step(car, vehicles, dt) before the traffic's }
@@ -802,7 +822,7 @@ createTraffic(track, { random?, works? }) -> {   // works: createRoadEvents(); v
 // js/world/expressway/works.js: createWorksView(group, track, {…}) all of that on screen, made by cars.js; workShapes.js: SKIN, workShapes() -> name: [geometry, room]; workSheet.js: signs and lettering
 // js/world/expressway/cars.js: createTrafficView(scene, track, tubes?, noise?) -> { setHeadlights(on), update(dt, eye, lists, back, works?), beacon, dispose() }
 // js/world/expressway/oncoming.js: createOncoming(track) -> { list, update(dt, dist) }   the other carriageway, for the eye only
-// js/world/expressway/expressway.js: createExpressway(scene, track, tex, day, detail = tierSettings(tier).expressway)   the world of def.place 'expressway', same shape as port.js
+// js/world/expressway/expressway.js: function* expresswaySteps(scene, track, tex, day, detail = tierSettings(tier).expressway)   the world of def.place 'expressway', same shape as port.js
 //   and { tubes, openAt(x, z) 1 outside .. 0 in a tunnel, closedAt(x, z) nothing of the outside shows, eyeAt(x, z) exposure, flash(flames) their light on road and walls, beacon(b) that of a patrol car }; world.tunnels = { tubes, closedAt, eyeAt, flash, beacon, noise } | null
 // js/world/expressway/tubeLight.js: LAMP, depthIn(tunnels, dist) m behind the nearest mouth, tubeUniforms(tunnels, track), inTubes(material, uniforms, {…}), createTubeLights()
 // js/world/expressway/tunnel.js: createTunnels(group, track, uniforms, {…}) -> { setClosed(closed), dispose() }
@@ -814,8 +834,9 @@ createTraffic(track, { random?, works? }) -> {   // works: createRoadEvents(); v
 // js/world/expressway/weather.js: createWeather({ weather, rainOf, windOf, random }) -> { from, to, sky, rain, wind, storm, water, start(), turn(to, seconds), step(dt, hour) }
 //   goes only to a neighbouring state, the hour says which way is likely; clouds and wind first, then rain, then the road. createDay().weather is one;
 //   day.turn(weather, seconds) and DRIFTLINE.world.day.turn(...) change it now. It runs and stands with the clock (rooms stand still).
-// js/world/expressway/special.js: createSpecial({ random }) -> { on, fog, waves, spray, out: { x, z, r, left }, start(now), step(dt, now) -> changed, strike(x, z, r), force('fog'|'waves', s) }
+// js/world/expressway/special.js: createSpecial({ random }) -> { on, fog, waves, spray, clouds, thunder, out: { x, z, r, left }, start(now), step(dt, now) -> changed, strike(x, z, r), force('fog'|'waves'|'clouds', s) }
 //   weather that happens now and then: fog over the bay in the morning (BANK, bankOf(fog)), a heavy sea at the bridge in a storm, a dark quarter after a strike. day.special is one;
+//   clouds 0..1: a sea of clouds around the mountains (CLOUDS, early morning); thunder 0..1: storm clouds at the summit (THUNDER); never both; deckOf(clouds, thunder, out) -> the layer of js/world/haze.js (uDeck);
 //   sea and power go on while the clock is held, fog needs a running clock; on = false (rooms): nothing. day.step() -> whether the look has changed; world.day.moved the same.
 // js/world/expressway/sea.js: createSea(mood, { time, noise, inland, detail, fire, piers, renderer }) -> { mesh, follow(look), update(dt, focus), foam, ocean, shore, region }; in a storm (Mood.waves > 0) the water around the bridge (PATCH) is a grid with the real waves of ocean.js; seasAt(x, z, t, inland) -> { y, sx, sz } the same waves for boats. Mood.haze.low: height of the water, where the mist lies then (sky.js)
 // js/world/expressway/ocean.js: createOcean(renderer, { time, size }) -> { uniforms, step(dt), dispose }   a spectrum of waves summed on the graphics card into TILES (movement + foam, slope + stretch), OCEAN_GLSL reads them; height(x, z, t) the long waves for the game
@@ -828,8 +849,10 @@ createTraffic(track, { random?, works? }) -> {   // works: createRoadEvents(); v
 //   then the state of the moment, and a chain counts for the road it is banked on.
 // js/world/expressway/look.js: seaAir(mood) -> mood with clearer air in dry weather and `clear` 0..1, darker nights, round halos (`grade.bloom.round`) and round stars (`sky.roundStars`)
 // js/world/expressway/shore.js: SEA, inland(x, z) m from the water's edge (< 0 at sea), createLand(track) -> { heightAt(x, z), inland, onDam(dist), roadNear, wild }   pure
-// js/world/expressway/coast.js: createCoast(group, track, tex, mood, detail) -> { land, root, glows, update(focus), dispose() }   ground, forest, tetrapods, lighthouse
+// js/world/expressway/coast.js: function* coastSteps(group, track, tex, mood, detail) -> { land, root, glows, update(focus), dispose() }   ground, forest, tetrapods, lighthouse
 // js/world/expressway/sea.js: FAR_DEPTH, createSea(mood, { time, noise, inland, detail }) -> { mesh, dispose() }
+//   FAR_SLICE: GLSL depth shared by the sea and the far mountains: the nearer covers the farther, both stay behind the land.
+// js/world/expressway/surfaces.js barrierMaterial(map, noise, deck): deck true = side and top of a bridge, 'portal' = the poured front of a tunnel. tunnel.js draws its hill with the material of the land (o.land).
 // js/world/expressway/mountain.js: PEAK, flank(r km, angle) km, rangeAt(range, degrees, t) km, createMountain(mood, noise, clear, columns) -> { mesh, dispose() }   with the ranges behind the bay
 // js/world/expressway/bridgeShow.js: ARCH, CARP, archPlaces(), archAt(k), createBridgeShow(group, track, { map, noise, lit, dark, wind, share }) -> { root, poles, update(dt), dispose() }   arches, light on the cables, carp in the wind
 // js/world/expressway/bay.js: GATE, BOATS, boatPlan(track, inland), boatAt(boat, t, out), createBay(group, track, land, { map, noise, lit, mood, share }) -> { root, glows, update(dt, focus), dispose() }   boats and wakes, red gate, balloons (fair weather), gulls (daylight)
@@ -840,26 +863,60 @@ createTraffic(track, { random?, works? }) -> {   // works: createRoadEvents(); v
 // js/world/expressway/streetLamps.js: STREET, lampPosts(track), postLamps(track), lampMap(lamps, track, { on, level }) -> { uniforms, dispose() } light of all street lamps in one map, lampLit(material, map) a matte material takes it, createPosts(…)
 // js/world/expressway/surfaces.js: FACE, OVER (blending for see-through things: leaves alpha, the mark of wet ground, alone), builtMaterial({ map, noise, on, key, head, light, more, uniforms, far, side }) steel, ribs, plates, stone for `Steel` geometry (uv in m, aSkin); barrierMaterial(map, noise, deck)
 // js/world/expressway/canopy.js: dense(…) 0..1, createCanopy(root, { noise, map, cells, clear }) -> { add(…), dispose() }   the closed forest on the hills
+//   add(px, pz, size, n, step, H, S, E, wildAt, near, high, same) collects one piece of ground, take() makes the mesh of all that was added. march = quality.js crowns: steps the eye takes into the crowns near by (0: none).
 // js/world/expressway/cityPlan.js: CITY, FRONT, cityPlan(track, land, far) -> { houses, streets, ground }, touch(a, b)   pure; nothing over a carriageway, a tunnel or a station. FRONT: ten kinds of house { id, bay, floor, floors, wide, share: [first row, behind] }
 // js/world/expressway/waysPlan.js: WAYS, waysPlan(track) -> ways with points, wayAt(way, s, out), wayGround(ways)   roads and railways that cross above the city; pure
 // js/world/expressway/ways.js: createWays(group, ways, { map, noise, lit, ground }) -> { root, glows, cars (for the traffic view), update(dt, focus), dispose() }
 // js/world/expressway/landmarks.js: WHEEL, TURBINES, createLandmarks(group, track, land, { map, noise, lit, ground }) -> { root, glows, update(dt), dispose() }   tower, wheel, wind turbines
 // js/world/expressway/village.js: VILLAGES, villagePlan(track, land) (pure; coast.js keeps the forest off it), createVillages(group, plan, …)
 // js/world/expressway/roadDetail.js: createRoadDetail(group, track, { map, noise, lit, share }) -> { root, update(focus), dispose() }   paint, patches, drains, rails, plates, arrow boards
-// js/world/expressway/city.js: createCity(group, track, land, { map, noise, mood, lamps, time, detail }) -> { root, glows, plan, update(focus), dispose() }; citySigns.js: citySheet(), signUv(name)
+// js/world/expressway/city.js: function* citySteps(group, track, land, { map, noise, mood, lamps, time, detail }) -> { root, glows, plan, update(focus), dispose() }; citySigns.js: citySheet(), signUv(name)
 // js/world/expressway/houses.js: buildHouse(big, small, o, { ground, level, rnd, glows, place, fit })   shape of one house: outline, ledges, balconies, plants, roof, signs; fronts.js: FACE, SIDE, cityMaterial({ map, noise, sheet, on, time, mood })   windows with rooms, one shader for all kinds
 // js/world/expressway/roadside.js: GANTRIES, SCREENS, createRoadside(group, track, { map, noise, lit, onDam }) -> { root, update(focus), dispose() }   gantries, noise walls, glare blades, joints
+// js/world/expressway/summitGate.js: summitGantries(track) -> [m, board ahead, board of the summit road][], leftOf(track, dist), summitLamps(track) for lampMap() and glows, buildSummitGate(track, build, plate): lit gate and lamps where the summit road leaves
+// js/world/expressway/range.js (pure): the mountains south of the city, carved by water: carve(base, own), createRange(base, own) -> { grid, share, height, flow, hollow, sun(x, z) -> [from, till] in hours };
+//   shore.js asks it: land.alp(x, z) 0..1 (0 along the roads, at the lake, in the city), land.range. js/world/expressway/sunWay.js (pure): sunHeight, sunAt, moonAt.
+// js/world/expressway/alps.js: alpineGround(tex, map) (attributes aAlp = share, water, hollow, forest; aDay = hours of sun), shaded(material, key), sunHour, belt(x, z, y, slope, flow), treeLine(x, z), createSpruces(root, land, o).
+//   coast.setSun(hour, shines). quality.js expressway: alps (m between two places; 14 and less reads the photos of rock and meadow in two sizes), firs (share).
+// js/world/expressway/passNature.js (pure): STRETCHES (what grows where along the route 'mountain'), stretchAt(u), FALLS, shapeFalls, clearFalls, onWing(falls, x, z) (nothing grows in the wall beyond the bowl), POLES, poleRuns(), planNature(track, land, { trees, under }) -> { trees, under: { kind: [{ x, y, z, k, yaw, c }] }, stones }. land.falls: the falls of a track.
+// js/world/expressway/passNatureBuild.js: createPassNature(group, track, land, plan, { noise, mood, ground, share, cast }) -> { root, follow(), update(dt, focus), dispose() }; coast.nature is the plan, coast.js plants its trees.
+// js/world/expressway/passBridge.js: GREAT; createPassBridge(group, track, land, { map, noise, on, cast }) -> { root, glows, update(focus), dispose() }. TrackDef routes[].bridges [from, to, 'own']: routeRoads.js draws no pillars there.
+// js/world/expressway/passVillage.js (pure): HAMLET, RICE, hamletOf(track) (= land.hamlet: spot(s, l), local(x, z), roadY(s), rail), shapeHamlet, clearHamlet(v, x, z, room), railAt(rail, s, out), gardenPlaces, hamletPlan(track, land) -> { homes, tiled, pools, beds, lanterns, strips }, hamletLamps(track, land). createLand(track) is worked out once for each track.
+// js/world/expressway/passVillageBuild.js: createPassVillage(group, track, land, { map, noise, on, mood, time, share, cast }) -> { root, glows, follow(), update(focus), dispose() }: thatched houses, hot spring with steam, terraces of rice with water that mirrors the sky.
+// js/world/expressway/passRailway.js: VIADUCT, TRAIN, createTimetable(length) (pure), createPassRailway(group, land, { map, noise, on, cast }) -> { root, glows, timetable, update(dt, focus), dispose() }: viaduct, girder over the road, portals, the red train. village.js: home(steel, h), HOUSE_SKINS.
+// js/world/forest.js: roadRoom(each) -> { fit(tree, facing) } keeps crowns off a road.
+// js/world/expressway/cuts.js (pure): TrackDef routes[].cuts = { kind: 'gallery' | 'grid' | 'rock', from, to, side, high, roof? } (m along the route): walls beside the road; highAt, topOut, cutOf, cutLand; land.bare(x, z, room): nothing grows there. kind 'crag': the bare rock of the old road; cutLand(c, u, out, h, y): the land above a wall.
+// js/world/expressway/relief.js: RELIEF, reliefAt(x, z) m, signOf(rawAt)   what water took from the mountains and left there, read from reliefData.js (made by dev/range.mjs). land.heightAt = rawAt + relief + banks (bankAt) + rock at the road.
+//   After any change of a mountain road, its cuts, def.wild or range.js: `node dev/range.mjs`, then `ONLY=range node dev/play.mjs --script=dev/surfaces.mjs` (range-n/-t.webp); tests/mountain-wild.test.mjs fails until then.
+// js/world/expressway/alpsSurfaces.js: LAYERS, ALPS_FILES, alpsTextures(), alpsReady(size, maxMs, sharp), alpsUniforms(), ALPINE_GLSL (alpineSurface)   photographed rock, scree, meadow, forest floor and earth as texture arrays (dev/surfaces.mjs); stand-in colours until they are there.
+// js/world/expressway/alps.js createFirs(root, land, { share, map, clear, box }): the far forest as flat pictures of the grown firs (firs.webp, dev/conifers.mjs STEP=far; again after a change of the fir or pine).
+// js/world/trees.js species fir and pine have `free` shapes: branches down to the ground on all sides, only for places clear of the road by their reach. Their leaves: foliageMaterial({ atlas: 'conifers' }).
+// js/world/expressway/passEdge.js (pure): EDGES, wildAt(road, u) 0..1, edgeAt(road, u, side) -> 'stone'|'steel'|'timber'|'rock'|null, bankAt(road, u, side, l)   the old mountain road inside def.wild = [[from, to], ...] (mountain and lookout); walls.js, routeRoads.js and cuts.js (kind 'crag') follow it. passEdgeBuild.js: createPassEdge(...) -> { root, update, dispose } draws it.
+// js/world/expressway/rockwork.js (pure): craggy(x, y, z) m a wall stands out or back at a place, breakUp(m, from, first, long): splits the steep triangles of a piece of ground beside a mountain road and moves the corners by it. coast.js lays that ground in tiles of 105 m; quality.js expressway.close: size of the triangles.
+// js/world/expressway/cascade.js: cascadeMaterial(flow), curtain(at, { high, wide, arms }), rockBowl({ at, r, lean, bottom, lip, open, stretch, water, wings }), mistMaterial(flow)   falling water and the half bowl of rock behind it (drawn with the material of the land). passNature.js shapeFalls(falls, x, z, h, down): down = only where it lowers the land, laid over the dam of a road.
+// js/world/expressway/passSites.js: createPassSites(group, track, land, { mat, geometryOf, ground, cast }) -> { root, glows, update(focus), dispose() }; galleryCover(track)(dist) 0..1, galleryRoof(track), galleryLamps(track).
+// js/world/expressway/wisps.js: airOf(now) -> [valley, walls, forest] 0..1, dripOf(u, now), wispPlan(track, land, share) (pure); createWisps(root, track, land, o) -> { mesh, show, update(dt), dispose() }.
+//   world.coverAt(x, z) 0..1: under a roof open to one side (dry, 0.55 of the tunnel's sound); world.dripAt(x, z) 0..1: drops from wet trees after rain. A roof also needs its stretch in TrackDef.roofed.
+// js/world/expressway/heights.js: createHeights(group, track, land, { map, noise, level, mood, day, time, share }) -> { root, glows, follow(), update(dt, focus, lit), strike(bolt, strength, focus) -> brightness or 0, pace(), dispose() }:
+//   what happens at the summit at its hour or in its weather: observatory (DOME; opens on clear nights), guide star, shooting stars, lightning into the peaks. world.stormPace = pace(): how much faster lightning follows up there.
+//   cloudSea.js: createClouds(root, { mood, noise, time, heightAt, city, share }): skin of the sea of clouds, belly of the storm, shreds. balloons.js: createBalloons(root, { mat, heightAt, day, mood }): fine mornings and before sunset.
+//   Meshes that move by their matrix need something in userData, or js/world/bundle.js takes them for still ones.
+// js/world/expressway/highland.js (pure): what lies along the road over the summit: MEADOW, FOREST, GORGE (m from its start), LAKE, FALL, BROOK, ROPE, lakeAt(x, z), ropeAt(x, z), highlandOf(track) -> { road, near, shape(x, z, h), cover, clear, trees(land, share) } or null; shore.js shapes the land with it and returns it as land.high, coast.js keeps its forest clear of it
+// js/world/expressway/highlandBuild.js: createHighland(group, track, land, { map, noise, on, mood, day, share, cast }) -> { root, glows, parked, near(), follow(), update(dt, focus), dispose() }: huts, fences, flowers, shrine, red bridge, fall, light in the forest, deer, cows, birds, fireflies; highlandLamps(track) for lampMap(). Shapes in highlandShapes.js, the lake in highlandWater.js
+// js/world/expressway/summitLife.js: createSummitLife(kit) -> { parked, update(dt, focus), dispose() }: rocks, plants, snow poles, benches, ropeway, deck and kiosk on the summit, paragliders
+// js/world/expressway/mountainHouses.js: lodge and farmhouse of the stations Kumoi and Mizukagami (house 4 and 5 in stationHouses.js). js/world/water.js createWater().follow(mood): sun and sky after the mood changed in place
+// TrackDef.routes[k].place.parked: [degrees, kind, paint 0..1, people][] cars at the rim, noses out: placeCars(track), placeWalls(track) in js/track/stations.js. routes[k].bridges: [from, to, own?]: with `own` no concrete pillars, highlandBuild.js draws the bridge
 // js/world/expressway/carShapes.js: trafficShapes() -> kind: [near, far][], LAMPS_AT; carSheet.js: the painted sheet of the vehicles; trafficLights.js: createTrafficLights(group)
-// js/track/stations.js: STATION, YARD, wayOf(u), rimOf(u, side), stationAt(track, station, u, l), solidWalls, addStations(track)   u m along the road from the station, l m to its left; pure
+// js/track/stations.js: STATION { long, full, split, taper }: its lane opens from |u| 320 to 272, runs beside the road to 212 and parts to 66; YARD, REST (hotel, bays, parked cars of a rest area), spanOf(s), laneOf(u, s), innerOf, outerOf, tiltOf(l, u, s), lineOf(u, side), wayOf(u, s), rimOf(u, side, s), stationAt(track, station, u, l), solidWalls, addStations(track)   u m along the road from the station, l m to its left; pure
 // js/world/expressway/station.js: createStations(group, track, tex, mood, lamps, ground) -> { parked (cars for the traffic view), update(focus), light(list, dist, lateral), dispose() }
-// js/world/expressway/stationHouses.js: LOOKS, canopy(s, i), shop(s, glass, i), garage(s, i), mast(s, i), island(s, i, number)   one house per station, i = its place in track.stations; stationSigns.js: HOUSES, AT, uvOf(name), stationSheet(); stationYard.js: wearMaterial(noise), lampChain(s, house, corner, rim)
+// js/world/expressway/stationHouses.js: LOOKS, canopy(s, i), shop(s, glass, i), garage(s, i), mast(s, i), island(s, i, number)   one house per station, i = its place in track.stations; stationSigns.js: HOUSES, AT, uvOf(name), stationSheet(); stationYard.js: wearMaterial(noise), lampChain(s, house, corner, rim); stationRest.js: hotel(s, glass), viewDeck(put, glass), DECK
 ```
 
 `TrackDef.tunnels` (two at most, with the same stretches in `roofed`): the ceiling lamps are not lights of three.js. Road, walls and traffic work them out
 in their shaders from their place along the road (`inTubes`); four point lights follow the player's car and are left out by those materials. A new
 material that shall stand in a tunnel has to go through `inTubes`, or the sky lights it there. `scene.userData.tube` tells the mirrors without a picture.
 
-`TrackDef.stations` ({ at, name, ground: 'shore' | 'city', start? }): fuel stations left of the road; a track with one marked `start` spawns between its pumps.
+`TrackDef.stations` ({ at, name, ground: 'shore' | 'city', start? }): fuel stations left of the road; a track with one marked `start` spawns between its pumps. `TrackDef.spawn` ({ d, l }: place on any road) comes before both; the expressway starts at the foot of its mountain route.
 `track.stations` and `track.stationNear(dist, lateral)` (else null) tell the race and the autopilot that a car is off the road on purpose. Walls with `solid: true`
 are the things of a station: the car hits them, `walls.js` does not draw them. `TrackDef.dams` ([from, to], may wrap): the road lies on a dam, elsewhere on pillars. `TrackDef.bridges` ([from, to]): where bridge repairs may stand.
 Far things are clamped in depth (`FAR_DEPTH`: sky > mountain > sea > land). Whatever uses it may have no part near the road, or it covers the road.
@@ -987,7 +1044,7 @@ Spec `docs/superpowers/specs/2026-12-19-online-race-design.md`. The host starts 
 // js/net/protocol.js: RACE_COUNTDOWN, RACE_GRACE, RACE_MAX (ms)
 // js/net/client.js: race = { go, slots: [id], done: Map(id -> { time, score }) } | null; events 'grid', 'result', 'over'; player.raced
 // js/game/grid.js: gridSpot(track, i, n) -> { pos, yaw } like track.spawn; GRID_FRONT, GRID_PITCH
-// js/game/race.js: launch() starts the clock where the car stands (the first line crossing is then no lap), raced = m in race order, respawn(home)
+// js/game/race.js: run { dist, time } = m and s since the car first rolled (HUD in traffic); launch() starts the clock where the car stands (the first line crossing is then no lap), raced = m in race order, respawn(home)
 // js/game/roomRace.js (pure): isRacing(race, id), standings(race, players), gapText(raced, own), countText(msToGo)
 // js/ui/raceHud.js: createRaceHud(); hud.setPlace({ place, of } | null), hud.setCount(text), hud.setResult(rows | null, { over, note });
 //   setPlayers entries may carry info, shown instead of the score
@@ -1014,7 +1071,9 @@ the choice is saved and used by the next run there. Rain and storm wet the road 
 // track (buildTrack): road ('dry' at build), puddles, setRoad(road, withPuddles): paved surfaces read 'damp' | 'wet', puddle spots 'puddle'
 // js/world/moods.js: MOODS + morning, night (sky.stars, edgeMarkers, headlights, lamps); conditionsMood(time, weather) -> frozen Mood with
 //   wet, rain, wind 0..1, lightning, fog cap, darkening; clear = the time's base mood
-// js/world/world.js: createWorld(scene, track, { quality, time, weather }) -> + look (Mood), conditions, flash(power), streaks, streetLights
+// js/track/steps.js: long builds are generators that yield where they may be interrupted (a yielded text: what comes next, for the loading note). atOnce(build) runs one in one go, await inSteps(build, { ms = 40, say }) gives the page its turn in between.
+//   buildTrackSteps, nearestSteps, terrainSteps, worldSteps, expresswaySteps, coastSteps, citySteps, planNatureSteps. main.js buildInSteps(id, force, say): the game loop rests meanwhile (`building`).
+// js/world/world.js: worldSteps, createWorld(scene, track, { quality, time, weather }) -> + look (Mood), conditions, flash(power), streaks, streetLights
 //   streetLights[i].userData.streak = [r, g, b, power per intensity], when a lamp is not a warm street lamp (main.js wetSpots)
 // js/world/port/look.js: portLook(mood) = the mood darkened for the port at night (moods.js stays as it is)
 // createWorld().roof / .rainAt: the hall over the port's road for createRain, else null
@@ -1086,6 +1145,8 @@ Additions for the pass. Where they differ from the sections above, these win. Ci
 //   pickSpecies(dist, r), VIEWS + inView(dist, side, pad): stretches without trees on the valley side.
 // js/world/trees.js: SPECIES, SHAPES, growTree(species, shape, 'near'|'mid'|'far'|'dot') -> cached BufferGeometry (never dispose), limits in
 //   TRIANGLES; aTree = sway, shade, leaf. Local -z looks to the road; nothing hangs lower than 5.35 m there.
+// PHOTOS.bamboo: eight canes side by side, three joints high; trees.js puts one cane of it on each cane (branch.cane, branch.joint). The
+// bamboo cell of the atlas hangs to its right: trees.js turns that side of the card down.
 // js/world/foliage.js: wind, setWind(0..1), stepWind(dt), foliageMaterial({ bark, wood, leaf, through }).
 // js/world/treeField.js: createTreeField(parent, trees, { at: [near, mid, far, dot] m, cast }): one level of detail per tree.
 // js/world/forest.js: planForest(track, quality, heightAt, taken), dressTree(species, rnd, overhang), plantTrees(track, near, quality, heightAt,

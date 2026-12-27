@@ -1466,7 +1466,7 @@ export function createAudio(opts = {}) {
     updateNature(ear, kite = null, inside = 0) {
       if (!running() || !wantedSpec || !surroundings) return;
       if (!nature) {
-        nature = createNature(ac, { noise: g.noise, water: g.view.waterLp, birds: g.view.birdsLp, samples: () => samples, random: seededRandom(Math.floor(Math.random() * 1e6) + 1) });
+        nature = createNature(ac, { noise: g.noise, water: g.view.waterLp, birds: g.view.birdsLp, samples: () => { if (placeSamples.cascade) samples.cascade ??= placeSamples.cascade; return samples; }, random: seededRandom(Math.floor(Math.random() * 1e6) + 1) });
         nature.set(surroundings);
       }
       const t = ac.currentTime;

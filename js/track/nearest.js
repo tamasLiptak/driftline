@@ -1,4 +1,5 @@
 // Exact nearest-sample lookup on the centerline in near constant time.
+import { atOnce } from './steps.js';
 
 const CELL = 5;
 const BLOCK = 16; // cells per side of a block
@@ -11,7 +12,9 @@ const PART = 4;   // cells per side of a part of it
  * @param {{ minX, maxX, minZ, maxZ }} bounds
  * @returns {(x: number, z: number) => number} index of the nearest sample
  */
-export function createNearest(px, pz, bounds) {
+export const createNearest = (px, pz, bounds) => atOnce(nearestSteps(px, pz, bounds));
+/** The same in steps (steps.js). */
+export function* nearestSteps(px, pz, bounds) {
   const n = px.length;
   const { minX, minZ } = bounds;
   const nx = Math.ceil((bounds.maxX - minX) / CELL), nz = Math.ceil((bounds.maxZ - minZ) / CELL);
@@ -34,6 +37,7 @@ export function createNearest(px, pz, bounds) {
   };
   let total = 0;
   for (let bj = 0; bj < nz; bj += BLOCK) for (let bi = 0; bi < nx; bi += BLOCK) {
+    if (!bi) yield;
     const inBlock = pick(null, n, wide, bi, bj, BLOCK);
     for (let pj = bj; pj < Math.min(nz, bj + BLOCK); pj += PART) for (let pi = bi; pi < Math.min(nx, bi + BLOCK); pi += PART) {
       const m = pick(wide, inBlock, some, pi, pj, PART);
@@ -58,16 +62,24 @@ export function createNearest(px, pz, bounds) {
     near.set(lists[c], at);
     first[c + 1] = at += lists[c].length;
   }
-  const all = Int32Array.from({ length: n }, (_, k) => k);
+  // Outside the grid all samples are looked at, but for the runs of them whose box is farther away than one that is known.
+  const RUN = 64, runs = Math.ceil(n / RUN), box = new Float64Array(runs * 4), away = new Float64Array(runs);
+  for (let r = 0; r < runs; r++) { let a = Infinity, b = -Infinity, c = Infinity, e = -Infinity; for (let k = r * RUN; k < Math.min(n, r * RUN + RUN); k++) { a = Math.min(a, px[k]); b = Math.max(b, px[k]); c = Math.min(c, pz[k]); e = Math.max(e, pz[k]); } box.set([a, b, c, e], r * 4); }
+  const outside = (x, z) => {
+    let start = 0; for (let r = 0; r < runs; r++) { const dx = Math.max(box[r * 4] - x, 0, x - box[r * 4 + 1]), dz = Math.max(box[r * 4 + 2] - z, 0, z - box[r * 4 + 3]); away[r] = dx * dx + dz * dz; if (away[r] < away[start]) start = r; }
+    const least = (from, bound) => { for (let k = from; k < Math.min(n, from + RUN); k++) { const dx = px[k] - x, dz = pz[k] - z, dd = dx * dx + dz * dz; if (dd < bound) bound = dd; } return bound; };
+    const bound = least(start * RUN, Infinity); let best = 0, bd = Infinity;
+    for (let r = 0; r < runs; r++) { if (away[r] > bound) continue; for (let k = r * RUN; k < Math.min(n, r * RUN + RUN); k++) { const dx = px[k] - x, dz = pz[k] - z, dd = dx * dx + dz * dz; if (dd < bd) { bd = dd; best = k; } } }
+    return best;
+  };
 
   return function nearest(x, z) {
     const i = Math.floor((x - minX) / CELL), j = Math.floor((z - minZ) / CELL);
-    const known = i >= 0 && j >= 0 && i < nx && j < nz;
-    const list = known ? near : all;
-    const from = known ? first[j * nx + i] : 0, to = known ? first[j * nx + i + 1] : n;
+    if (!(i >= 0 && j >= 0 && i < nx && j < nz)) return outside(x, z);
+    const from = first[j * nx + i], to = first[j * nx + i + 1];
     let best = 0, bd = Infinity;
     for (let k = from; k < to; k++) {
-      const id = list[k], dx = px[id] - x, dz = pz[id] - z, dd = dx * dx + dz * dz;
+      const id = near[k], dx = px[id] - x, dz = pz[id] - z, dd = dx * dx + dz * dz;
       if (dd < bd) {
         bd = dd;
         best = id;

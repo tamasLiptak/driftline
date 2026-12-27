@@ -38,14 +38,21 @@ export function createBolt(group, { random = Math.random } = {}) {
   const wild = (k) => (random() - 0.5) * k;
   function segment(i, p, q, power) { for (let j = 0; j < 4; j++) { const k = (i * 4 + j) * 3; from[k] = p[0]; from[k + 1] = p[1]; from[k + 2] = p[2]; to[k] = q[0]; to[k + 1] = q[1]; to[k + 2] = q[2]; form[k + 2] = power; } }
   return {
-    /** A strike at x, y, z (the top of a roof). */
-    strike(x, y, z) {
+    /** A strike at x, y, z (the top of a roof or a mountain) out of clouds at `top`. */
+    strike(x, y, z, top = TOP) {
       const line = [[x, y, z]], lean = [wild(220), wild(220)]; let i = 0;
-      for (let k = 1; k <= STEPS; k++) { const u = k / STEPS, p = line[k - 1], pull = 0.25; line.push([p[0] + wild(46) + (x + lean[0] * u - p[0]) * pull, y + (TOP - y) * u, p[2] + wild(46) + (z + lean[1] * u - p[2]) * pull]); segment(i++, p, line[k], 1); }
+      for (let k = 1; k <= STEPS; k++) { const u = k / STEPS, p = line[k - 1], pull = 0.25; line.push([p[0] + wild(46) + (x + lean[0] * u - p[0]) * pull, y + (top - y) * u, p[2] + wild(46) + (z + lean[1] * u - p[2]) * pull]); segment(i++, p, line[k], 1); }
       for (let b1 = 0; b1 < BRANCHES; b1++) {
         let p = line[8 + Math.floor(random() * (STEPS - 9))]; const way = [wild(2), wild(2)];
         for (let k = 0; k < TWIG; k++) { const q = [p[0] + way[0] * 17 + wild(20), Math.max(y + 60, p[1] - 9 - 13 * random()), p[2] + way[1] * 17 + wild(20)]; segment(i++, p, q, 0.55 * (1 - k / TWIG)); p = q; }
       }
+      a.needsUpdate = b.needsUpdate = c.needsUpdate = true; t = 0;
+    },
+    /** From cloud to cloud: a to b, [x, y, z]. */
+    cross(a1, b1) {
+      const line = [a1]; let i = 0;
+      for (let k = 1; k <= STEPS; k++) { const u = k / STEPS, p = line[k - 1], at = (j) => p[j] + wild(j === 1 ? 26 : 44) + (a1[j] + (b1[j] - a1[j]) * u - p[j]) * 0.45; line.push(k === STEPS ? b1 : [at(0), at(1), at(2)]); segment(i++, p, line[k], 0.9); }
+      for (let n1 = 0; n1 < BRANCHES; n1++) { let p = line[4 + Math.floor(random() * (STEPS - 8))]; const way = [wild(2), wild(1.6), wild(2)]; for (let k = 0; k < TWIG; k++) { const q = p.map((v, j) => v + way[j] * 15 + wild(18)); segment(i++, p, q, 0.55 * (1 - k / TWIG)); p = q; } }
       a.needsUpdate = b.needsUpdate = c.needsUpdate = true; t = 0;
     },
     update(dt) { if (t < 0) return; material.uniforms.uShow.value = glow(t); mesh.visible = t <= BURNS; if (t > BURNS) t = -1; else t += Math.min(dt, 0.05); },

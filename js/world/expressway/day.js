@@ -2,11 +2,12 @@
 // as fixed points; between them all values are blended, with a red dawn, an afterglow and a deep blue where a plain blend would be grey.
 // The look is one object whose colours and numbers change in place, so whoever holds one of its colours sees it change.
 // Spec: docs/superpowers/specs/2026-12-25-living-expressway-design.md
+import { sunHeight, sunAt, moonAt } from './sunWay.js';
 import * as THREE from 'three';
 import { MOODS, moodOf, weatherMood } from '../moods.js';
 import { WEATHERS } from '../conditions.js';
 import { createWeather } from './weather.js';
-import { createSpecial, bankOf } from './special.js';
+import { CLOUDS, createSpecial, bankOf, deckOf } from './special.js';
 import { seaAir } from './look.js';
 import { SEA } from './shore.js';
 
@@ -36,23 +37,9 @@ export function minutesAt(hour) {
 }
 
 // ---- sun and moon
-const RISE = 5.7, SET = 18.3, NOON_AT = 201, TURN = 15.13;  // hours; direction at noon and way in an hour in degrees (atan2(z, x)): it sets behind the mountain
 /** Between these hours the sun gives the light, else the moon. At both the sky looks the same all around, so nobody sees the change. */
 export const SWAP = Object.freeze({ dawn: 4.7, dusk: 19.25 });
-const HIGH = { sun: 40, moon: 34 };
-/** Height over the horizon in degrees. */
-export function sunHeight(hour, high = HIGH.sun) {
-  const h = wrap(hour, 24);
-  if (h >= RISE && h <= SET) return high * Math.sin(Math.PI * (h - RISE) / (SET - RISE));
-  return -high * Math.sin(Math.PI * wrap(h - SET, 24) / (24 - SET + RISE));
-}
-const RAD = Math.PI / 180;
-/** Unit vector to the sun; the full moon stands opposite, twelve hours behind. */
-export function sunAt(hour, out, high = HIGH.sun) {
-  const up = sunHeight(hour, high) * RAD, a = (NOON_AT + (wrap(hour, 24) - 12) * TURN) * RAD, c = Math.cos(up);
-  return out.set(Math.cos(a) * c, Math.sin(up), Math.sin(a) * c);
-}
-export const moonAt = (hour, out) => sunAt(hour + 12, out, HIGH.moon);
+export { sunHeight, sunAt, moonAt };
 
 // ---- the looks between the looks
 const { morning, dusk, night } = MOODS;
@@ -93,6 +80,8 @@ const NUMBERS = ['sunIntensity', 'hemi.2', 'fog.near', 'fog.far', 'haze.mist', '
   ...['exposure', 'contrast', 'saturation', 'lift.0', 'lift.1', 'lift.2', 'gain.0', 'gain.1', 'gain.2', 'vignette', 'bloom.strength', 'bloom.radius', 'bloom.threshold'].map((k) => `grade.${k}`)];
 const path = (p) => { const way = p.split('.'), last = way.pop(); return { way, last }; };
 const COLOR_AT = COLORS.map(path), NUMBER_AT = NUMBERS.map(path), SIZE = COLORS.length * 3 + NUMBERS.length;
+/** m: the mist lies on the low land, not on the mountain. */
+const MIST_TOP = 45;
 const COVER = COLORS.length * 3 + NUMBERS.indexOf('sky.cover.0');
 const holder = (o, way) => { for (const k of way) o = o?.[k]; return o; };
 const tmp = new THREE.Color();
@@ -139,27 +128,29 @@ const HEADLIGHTS = 9;
 export function createDay({ time = 'dusk', weather = 'clear', random = Math.random } = {}) {
   const look = blank(), out = lamps(), base = Object.fromEntries(WEATHERS.map((w) => [w, weatherMood(MOODS.day, w)]));
   const all = Object.fromEntries(WEATHERS.map((w) => [w, KEYS.map((k) => pack({ ...seen(weatherMood(k.look, w)), eye: k.eye }))])), row = new Float32Array(SIZE);
-  const sky = createWeather({ weather, rainOf: (w) => base[w].rain, windOf: (w) => base[w].wind, random }), special = createSpecial({ random }), now = { hour: 0, weather: sky, running: true }, bank = { phase: 0 };
+  const sky = createWeather({ weather, rainOf: (w) => base[w].rain, windOf: (w) => base[w].wind, random }), special = createSpecial({ random }), now = { hour: 0, weather: sky, running: true }, bank = { phase: 0 }, deck = {};
   Object.assign(look, { sunDir: new THREE.Vector3(), moonDir: new THREE.Vector3(), lightning: false, headlights: false, lamps: 0 });
   // The moon keeps its own colour while the disc of the sun changes.
   Object.assign(look.sky, { coverOld: [0, 0], coverNew: [0, 0], front: 0, side: 1, moonColor: new THREE.Color().copy(night.sky.disc), moonGlow: new THREE.Color().copy(night.sky.glow) });
   const day = {
-    look, lamps: out, weather: sky, special, hour: 0, minutes: 0, running: false, rate: 1,
+    look, lamps: out, weather: sky, special, /** 0..1: how high above the city the car is; its height in m. */ up: 0, y: 0, hour: 0, minutes: 0, running: false, rate: 1,
     start(at = time) { sky.start(); day.minutes = minutesAt(HOUR[at] ?? HOUR.dusk); now.hour = hourAt(day.minutes); now.running = day.running; special.start(now); show(); },
     set(hour) { day.minutes = minutesAt(hour); show(); },
     /** @returns {boolean} whether the look has changed */
     step(dt) {
       if (!(dt > 0)) return false;
+      const risen = Math.abs(day.up - shown) > 0.004 || Math.abs(day.y - seenAt) > 3;
       if (day.running) { day.minutes = wrap(day.minutes + dt * day.rate / 60, DAY); sky.step(dt * day.rate, day.hour); }
       // What happens in a storm happens in one that stands still too.
       now.hour = day.hour; now.running = day.running; bank.phase = (bank.phase + dt * 0.11) % 251.32;
       const moved = special.step(dt * Math.max(1, day.rate), now);
-      if (day.running || moved) show();
-      return day.running || moved;
+      if (day.running || moved || risen) show();
+      return day.running || moved || risen;
     },
     /** Another weather, in so many seconds of play. */
     turn(to, seconds) { sky.turn(to, seconds); show(); },
   };
+  let shown = 0, seenAt = 0;
   function show() {
     const hour = day.hour = hourAt(day.minutes), n = KEYS.length;
     let i = n - 1;
@@ -169,18 +160,24 @@ export function createDay({ time = 'dusk', weather = 'clear', random = Math.rand
     for (let q = 0; q < SIZE; q++) { const x = mix(A[q], B[q], k); row[q] = s > 0 ? mix(x, mix(C[q], D[q], k), s) : x; }
     for (let j = 0; j < COLOR_AT.length; j++) { const { way, last } = COLOR_AT[j], c = holder(look, way)[last], q = j * 3; c.r = row[q]; c.g = row[q + 1]; c.b = row[q + 2]; }
     for (let j = 0, q = COLOR_AT.length * 3; j < NUMBER_AT.length; j++, q++) { const { way, last } = NUMBER_AT[j]; holder(look, way)[last] = row[q]; }
+    // High above the city the air is clearer, the more so the drier it is: one looks down on the haze.
+    shown = day.up; seenAt = day.y; const thin = shown * (0.3 + 2.5 * look.clear); look.fog.near *= 1 + 2 * thin; look.fog.far *= 1 + thin;
     // The new clouds come over as a front (sky.js), else the whole sky would close within seconds.
     const { coverOld, coverNew } = look.sky; for (let q = 0; q < 2; q++) { coverOld[q] = mix(A[COVER + q], B[COVER + q], k); coverNew[q] = mix(C[COVER + q], D[COVER + q], k); }
     look.sky.front = s;
     // Where sun and moon take turns the clouds are lit from no side, so nobody sees it.
     look.sky.side = smooth(Math.min(Math.abs(hour - SWAP.dawn), Math.abs(hour - SWAP.dusk)), 0.02, 0.8);
     // Rain, wind and the wet road keep their own time in a change.
-    look.haze.bank = bankOf(special.fog, bank); look.haze.low = SEA; look.waves = special.waves; sky.water.spray = special.spray;
+    const top = smooth(day.y, 330, 420), under = special.clouds * (1 - smooth(day.y, CLOUDS.low - 10, CLOUDS.top + 8)); look.haze.deck = deckOf(special.clouds, special.thunder * top, deck); /* from below only a veil */ deck.density *= 1 - 0.65 * under; look.up = top; look.clouds = special.clouds; look.thunder = special.thunder * top;
+    look.sky.milky = smooth(day.y, 120, 330) * look.clear * (1 - clamp01(sky.rain * 4));
+    look.haze.bank = bankOf(special.fog, bank); look.haze.low = SEA; look.haze.top = MIST_TOP; look.waves = special.waves; sky.water.spray = special.spray;
     look.rain = sky.rain; look.wind = sky.wind; look.wet = sky.water.film; look.lightning = sky.storm > 0.55;
     const sunny = hour >= SWAP.dawn && hour < SWAP.dusk, up = sunHeight(hour);
     moonAt(hour, look.moonDir);
     if (sunny) { sunAt(hour, look.sunDir); look.sunIntensity *= smooth(up, -0.4, 3.6); } else look.sunDir.copy(look.moonDir);
-    lampsAt(hour, out, Math.max(clamp01(sky.rain * 1.25), 1.5 * special.fog));
+    look.sunIntensity *= 1 - 0.5 * under;
+    if (look.thunder > 0) { const k = 1 - 0.42 * look.thunder; look.fog.color.multiplyScalar(k); look.skyLight.multiplyScalar(k); look.hemi[2] *= k; look.sky.horizon.multiplyScalar(k); look.sky.away.multiplyScalar(k); }
+    lampsAt(hour, out, Math.max(clamp01(sky.rain * 1.25), 1.5 * special.fog, 0.8 * under));
     look.lamps = out.street.value > 0 ? 8 : 0; look.headlights = up < HEADLIGHTS || sky.rain > 0.6 || special.fog > 0.3;
   }
   day.start();

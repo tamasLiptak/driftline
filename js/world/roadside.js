@@ -110,7 +110,7 @@ function flatUv(g, u = 0.999, v = 0.001) {
 }
 
 /** A clump of leaning cards of one foliage cell: `cards` around a middle, tips outward. aTree as in foliage.js. */
-function plantGeometry(cell, { w, h, cards = 5, lean = 0.45, out = 0.25, seed = 1 }) {
+export function plantGeometry(cell, { w, h, cards = 5, lean = 0.45, out = 0.25, seed = 1 }) {
   const [u, v] = foliageCell(cell), rnd = seeded(seed), pos = [], nrm = [], uv = [], tree = [], idx = [];
   for (let k = 0; k < cards; k++) {
     const a = (k / cards) * Math.PI * 2 + rnd() * 0.7, dx = Math.cos(a), dz = Math.sin(a), s = 0.75 + rnd() * 0.5, tip = lean * (0.5 + rnd());

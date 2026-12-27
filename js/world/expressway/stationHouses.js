@@ -1,41 +1,45 @@
-// The four fuel stations are four houses: by the sea a white wing (0), under the stars two round roofs and an observatory (1), in the
-// city a diner of the seventies with neon (2) and a tea house of timber under tiles (3). Roof over the pumps, shop, garage, mast.
+// The fuel stations are houses of their own: by the sea a white wing (0), under the stars two round roofs and an observatory (1), in the
+// city a diner of the seventies with neon (2) and a tea house of timber under tiles (3); a lodge (4) and a farmhouse (5) on the road over
+// the summit are in mountainHouses.js. Roof over the pumps, shop, garage, mast.
 // Local axes as in station.js: x away from the road, y up, z along it. The shop looks along -x. `s` is a Parts of station.js,
 // `glass` another one for the panes.
 import { YARD } from '../../track/stations.js';
 import { SKIN, bollard, bush, cooler, stand } from './stationParts.js';
+import { farmCanopy, farmShop, garageRoof, lodgeCanopy, lodgeShop, mastRoof } from './mountainHouses.js';
 
 const ALONG = [0, 0, 1], BACK = [0, 0, -1], IN = [-1, 0, 0], OUT = [1, 0, 0];
 const STEEL = [0.3, 0.31, 0.32], DARK = [0.035, 0.037, 0.042], CAP = [0.36, 0.37, 0.38], LED = [5.2, 5.1, 4.8], WARM = [5.0, 3.6, 2.0], STONE = [0.36, 0.36, 0.35];
 const { paint: PAINT, glow: GLOW, lit: LIT, wood: WOOD, tile: TILE, inside: INSIDE, metal: METAL, plaster: PLASTER, ribs: RIBS, floor: FLOOR } = SKIN;
 
-/** Colours of the four houses: columns, field of the brand, second colour, line of light, walls and roof of the shop. */
+/** Colours of the houses: columns, field of the brand, second colour, line of light, walls and roof of the shop. */
 export const LOOKS = [
   { column: [0.62, 0.64, 0.64], field: [0.0, 0.22, 0.2], second: [0.62, 0.13, 0.09], line: [0.06, 1.5, 1.35], wall: [0.6, 0.6, 0.57], base: [0.2, 0.2, 0.2], beam: [0.52, 0.53, 0.53], lamp: LED },
   { column: [0.09, 0.1, 0.13], field: [0.012, 0.022, 0.085], second: [0.5, 0.3, 0.06], line: [1.9, 1.3, 0.5], wall: [0.085, 0.09, 0.11], base: [0.05, 0.05, 0.06], beam: [0.12, 0.13, 0.16], lamp: [4.6, 4.7, 5.2] },
   { column: [0.6, 0.54, 0.42], field: [0.5, 0.025, 0.015], second: [0.02, 0.26, 0.25], line: [2.4, 0.42, 0.22], wall: [0.6, 0.54, 0.42], base: [0.5, 0.025, 0.015], beam: [0.6, 0.54, 0.42], lamp: [5.0, 4.5, 3.6] },
   { column: [0.17, 0.085, 0.04], field: [0.035, 0.07, 0.025], second: [0.34, 0.14, 0.04], line: [1.9, 1.05, 0.38], wall: [0.56, 0.51, 0.41], base: [0.2, 0.19, 0.17], beam: [0.2, 0.1, 0.045], lamp: WARM },
+  { column: [0.16, 0.085, 0.042], field: [0.03, 0.055, 0.1], second: [0.4, 0.07, 0.045], line: [2.0, 1.25, 0.5], wall: [0.5, 0.46, 0.38], base: [0.24, 0.235, 0.22], beam: [0.135, 0.072, 0.036], lamp: WARM },
+  { column: [0.14, 0.08, 0.045], field: [0.015, 0.1, 0.1], second: [0.36, 0.22, 0.06], line: [1.9, 1.15, 0.45], wall: [0.55, 0.5, 0.4], base: [0.24, 0.235, 0.22], beam: [0.11, 0.062, 0.034], lamp: [4.6, 3.1, 1.6] },
 ];
 
 // ---- shared shapes
 /** A lamp in a ceiling: a round-cornered glass in a sunk frame. */
-function downlight(s, x, y, z, c, k = 1) {
+export function downlight(s, x, y, z, c, k = 1) {
   const ring = (a, e, h) => Array.from({ length: 8 }, (_, i) => { const f = [[1, -e], [1, e], [e, 1], [-e, 1], [-1, e], [-1, -e], [-e, -1], [e, -1]][i]; return [x + f[0] * a * k, h, z + f[1] * a * 0.7 * k]; }), o = ring(0.5, 0.78, y - 0.07), p = ring(0.4, 0.8, y - 0.055), q = ring(0.54, 0.78, y);
   for (let i = 0; i < 8; i++) { const j = (i + 1) % 8; s.quad(o[i], o[j], p[j], p[i], CAP); s.quad(q[i], q[j], o[j], o[i], CAP); }
   for (let i = 1; i < 7; i += 2) s.quad(p[0], p[i], p[i + 1], p[Math.min(7, i + 2)], c, GLOW);
 }
 /** A paper lantern on a cord. */
-function lantern(s, x, y, z, r = 0.2, h = 0.5, c = [2.6, 0.75, 0.28]) { s.tube([[x, y + h + 0.35, z], [x, y + h, z]], 0.008, DARK, 4); s.tube([[x, y, z], [x, y + 0.03, z], [x, y + h * 0.25, z], [x, y + h * 0.5, z], [x, y + h * 0.75, z], [x, y + h - 0.03, z], [x, y + h, z]], [r * 0.5, r * 0.62, r * 0.93, r, r * 0.93, r * 0.62, r * 0.5], c, 14, GLOW); for (const q of [-0.02, h]) s.tube([[x, y + q, z], [x, y + q + 0.05, z]], r * 0.62, DARK, 12); for (let k = 1; k < 6; k++) { const q = Math.sin(k / 6 * Math.PI) * 0.4 + 0.62; s.tube([[x, y + h * k / 6 - 0.006, z], [x, y + h * k / 6 + 0.006, z]], r * q + 0.005, [0.3, 0.06, 0.03], 14); } }
+export function lantern(s, x, y, z, r = 0.2, h = 0.5, c = [2.6, 0.75, 0.28]) { s.tube([[x, y + h + 0.35, z], [x, y + h, z]], 0.008, DARK, 4); s.tube([[x, y, z], [x, y + 0.03, z], [x, y + h * 0.25, z], [x, y + h * 0.5, z], [x, y + h * 0.75, z], [x, y + h - 0.03, z], [x, y + h, z]], [r * 0.5, r * 0.62, r * 0.93, r, r * 0.93, r * 0.62, r * 0.5], c, 14, GLOW); for (const q of [-0.02, h]) s.tube([[x, y + q, z], [x, y + q + 0.05, z]], r * 0.62, DARK, 12); for (let k = 1; k < 6; k++) { const q = Math.sin(k / 6 * Math.PI) * 0.4 + 0.62; s.tube([[x, y + h * k / 6 - 0.006, z], [x, y + h * k / 6 + 0.006, z]], r * q + 0.005, [0.3, 0.06, 0.03], 14); } }
 /** Lathe around an upright axis: [radius, height] from the bottom up; seen from outside. */
 const lathe = (s, x, z, line, n, c, skin = PAINT, flip = false) => s.sheet(n, line.length - 1, (i, j) => { const t = (flip ? 1 : -1) * i / n * Math.PI * 2; return [x + Math.cos(t) * line[j][0], line[j][1], z + Math.sin(t) * line[j][0]]; }, () => c, false, skin);
 /** A roof plane with rows of round tiles, from its eave (a, b) up to the ridge (c, d). */
-function tiled(s, a, b, c, d, color) {
+export function tiled(s, a, b, c, d, color) {
   s.quad(a, b, c, d, color, TILE); const len = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.round(len / 0.5), mix = (p, q, t) => p.map((v, i) => v + (q[i] - v) * t);
   for (let i = 0; i <= n; i++) { const p = mix(a, b, i / n), q = mix(d, c, i / n); s.tube([[p[0], p[1] + 0.05, p[2]], [q[0], q[1] + 0.05, q[2]]], 0.075, color, 5, TILE); s.tube([[p[0], p[1] - 0.04, p[2]], [p[0], p[1] + 0.13, p[2]]], 0.085, color.map((v) => v * 1.3), 6); }
 }
 /** Someone: legs, coat, arms, head, hair. */
-function person(s, x, z, turn, [coat, legs, hair], skin = INSIDE, arm = 0.5) {
-  s.place(x, 0.03, z, turn, (t) => { for (const e of [-0.09, 0.09]) t.tube([[e, 0, 0], [e, 0.45, 0.01], [e, 0.86, 0]], [0.055, 0.065, 0.085], legs, 8, skin); t.tube([[0, 0.82, 0], [0, 1.05, 0], [0, 1.32, 0.01], [0, 1.45, 0], [0, 1.5, 0]], [0.16, 0.165, 0.19, 0.12, 0.055], coat, 10, skin); for (const e of [-1, 1]) t.tube([[e * 0.19, 1.4, 0], [e * 0.25, 1.12, 0.03], [e * 0.2, 1.12 - 0.22 * (1 - arm), 0.28 * arm + 0.04]], [0.055, 0.048, 0.036], coat, 7, skin); t.tube([[0, 1.48, 0.01], [0, 1.54, 0.015], [0, 1.63, 0.015], [0, 1.7, 0.01], [0, 1.74, 0]], [0.05, 0.085, 0.1, 0.085, 0.02], [0.42, 0.26, 0.18], 10, skin); t.tube([[0, 1.6, -0.035], [0, 1.68, -0.02], [0, 1.77, -0.01]], [0.095, 0.108, 0.03], hair, 10, skin); });
+export function person(s, x, z, turn, [coat, legs, hair], skin = INSIDE, arm = 0.5, y = 0.03) {
+  s.place(x, y, z, turn, (t) => { for (const e of [-0.09, 0.09]) t.tube([[e, 0, 0], [e, 0.45, 0.01], [e, 0.86, 0]], [0.055, 0.065, 0.085], legs, 8, skin); t.tube([[0, 0.82, 0], [0, 1.05, 0], [0, 1.32, 0.01], [0, 1.45, 0], [0, 1.5, 0]], [0.16, 0.165, 0.19, 0.12, 0.055], coat, 10, skin); for (const e of [-1, 1]) t.tube([[e * 0.19, 1.4, 0], [e * 0.25, 1.12, 0.03], [e * 0.2, 1.12 - 0.22 * (1 - arm), 0.28 * arm + 0.04]], [0.055, 0.048, 0.036], coat, 7, skin); t.tube([[0, 1.48, 0.01], [0, 1.54, 0.015], [0, 1.63, 0.015], [0, 1.7, 0.01], [0, 1.74, 0]], [0.05, 0.085, 0.1, 0.085, 0.02], [0.42, 0.26, 0.18], 10, skin); t.tube([[0, 1.6, -0.035], [0, 1.68, -0.02], [0, 1.77, -0.01]], [0.095, 0.108, 0.03], hair, 10, skin); });
 }
 
 // ---- roofs over the pumps
@@ -81,12 +85,13 @@ const CANOPIES = [
     for (let z = -17; z <= 17.1; z += 2.43) lantern(s, -eave + 0.35, high - 0.72, z, 0.2, 0.46); const y = high + 0.62; s.box(-eave - 0.1, y - 0.56, -4.3, -eave + 0.02, y + 0.56, 4.3, L.beam, WOOD); const [u0, v0, u1, , , v1] = s.at('edge'), a = u0 + (u1 - u0) * 0.06, b = u0 + (u1 - u0) * 0.26; s.quad([-eave - 0.11, y - 0.46, -4.1], [-eave - 0.11, y - 0.46, 4.1], [-eave - 0.11, y + 0.46, 4.1], [-eave - 0.11, y + 0.46, -4.1], [0.7, 0.66, 0.58], LIT, [a, v0, b, v0, b, v1, a, v1]);
   },
 ];
+CANOPIES.push((s, L) => lodgeCanopy(s, L), (s, L) => farmCanopy(s, L));
 export const canopy = (s, i) => CANOPIES[i](s, LOOKS[i]);
 
 // ---- the shop
 /** What one sees through the panes: shelves with single things on them, fridges, counter, coffee, people, signs under the ceiling. */
 function interior(s, i, front, g) {
-  const { hu, hl } = YARD.shop, back = hl - 0.2, wood = i === 3, wall = wood ? [0.46, 0.36, 0.22] : i === 1 ? [0.3, 0.32, 0.4] : [0.55, 0.54, 0.5], shelf = wood ? [0.24, 0.13, 0.06] : [0.5, 0.49, 0.46], lit = [0.7, 0.68, 0.64], HUES = [[0.5, 0.08, 0.05], [0.56, 0.36, 0.05], [0.06, 0.26, 0.12], [0.05, 0.14, 0.42], [0.56, 0.54, 0.48], [0.4, 0.12, 0.3], [0.08, 0.36, 0.42], [0.55, 0.24, 0.32]];
+  const { hu, hl } = YARD.shop, back = hl - 0.2, wood = i > 2, wall = wood ? [0.46, 0.36, 0.22] : i === 1 ? [0.3, 0.32, 0.4] : [0.55, 0.54, 0.5], shelf = wood ? [0.24, 0.13, 0.06] : [0.5, 0.49, 0.46], lit = [0.7, 0.68, 0.64], HUES = [[0.5, 0.08, 0.05], [0.56, 0.36, 0.05], [0.06, 0.26, 0.12], [0.05, 0.14, 0.42], [0.56, 0.54, 0.48], [0.4, 0.12, 0.3], [0.08, 0.36, 0.42], [0.55, 0.24, 0.32]];
   let k = 3; const rnd = () => (k = (k * 16807) % 2147483647) / 2147483647, box = (...a) => s.box(...a, INSIDE);
   for (let z = -hu + 0.2; z < hu - 0.3; z += 1.6) for (let x = front; x < back - 0.1; x += 1.6) { const b = Math.min(back, x + 1.6), d = Math.min(hu - 0.2, z + 1.6), c = i === 2 ? (Math.round((x + z) / 1.6) % 2 ? [0.5, 0.48, 0.43] : [0.07, 0.07, 0.075]) : wood ? [0.26, 0.15, 0.075] : [0.42, 0.41, 0.38].map((v) => v * (0.94 + 0.12 * rnd())); s.quad([x, 0.03, d], [b, 0.03, d], [b, 0.03, z], [x, 0.03, z], c, INSIDE); }
   s.quad([front, g, -hu + 0.2], [back, g, -hu + 0.2], [back, g, hu - 0.2], [front, g, hu - 0.2], wood ? [0.3, 0.18, 0.09] : [0.6, 0.6, 0.58], INSIDE); s.quad([back - 0.01, 0, -hu], [back - 0.01, 0, hu], [back - 0.01, g, hu], [back - 0.01, g, -hu], wall, INSIDE);
@@ -157,21 +162,23 @@ const SHOPS = [
 /** Back, sides and slab of a shop; the front stays open behind the panes. */
 function walls(s, L, f, g, skin, high = YARD.shop.high) { const { hu, hl } = YARD.shop; s.box(hl - 0.2, -0.3, -hu, hl, high, hu, L.wall, skin); for (const z of [-hu, hu - 0.2]) s.box(f, -0.3, z, hl, high, z + 0.2, L.wall, skin); s.box(f, g + 0.12, -hu, hl, high - 0.02, hu, L.wall, skin); for (const z of [-hu - 0.02, hu]) s.box(f, -0.3, z, hl, 0.5, z + 0.02, L.base, FLOOR); }
 
+SHOPS.push((...a) => lodgeShop(...a), (...a) => farmShop(...a));
+
 export function shop(s, glass, i) {
-  const { hu, hl, high } = YARD.shop, f = -hl + 0.35, g = 2.95, L = LOOKS[i]; SHOPS[i](s, glass, L, f, g); interior(s, i, f, g); front(s, glass, f, g, L, i === 3);
+  const { hu, hl, high } = YARD.shop, f = -hl + 0.35, g = 2.95, L = LOOKS[i]; SHOPS[i](s, glass, L, f, g); interior(s, i, f, g); front(s, glass, f, g, L, i > 2);
   // Before the door: posters, bins, a bench with a table, plants, bicycles, bollards, boards.
   [['posterA', 0], ['posterC', 1], ['posterD', 2], ['posterE', 5]].forEach(([p, k]) => s.print(p, f - 0.085, 0.98, -hu + 1.2 + k * 1.94, ALONG, 0.98, 1.4, LIT, [0.62, 0.62, 0.62]));
   for (let k = 0; k < 3; k++) { const z = hu - 3.2 + k * 0.62; s.box(f - 0.62, 0, z, f - 0.12, 0.92, z + 0.54, [[0.1, 0.22, 0.4], [0.12, 0.3, 0.16], [0.36, 0.37, 0.38]][k]); s.box(f - 0.64, 0.92, z - 0.02, f - 0.1, 1.0, z + 0.56, DARK); s.tube([[f - 0.625, 0.7, z + 0.27], [f - 0.632, 0.7, z + 0.27]], [0.12, 0.12], DARK, 14); s.quad([f - 0.625, 0.3, z + 0.14], [f - 0.625, 0.3, z + 0.4], [f - 0.625, 0.5, z + 0.4], [f - 0.625, 0.5, z + 0.14], [0.6, 0.6, 0.58]); }
   for (const q of [0, 0.14, 0.28]) s.box(f - 0.66 + q, 0.42, -hu + 6.4, f - 0.55 + q, 0.46, -hu + 8.6, [0.3, 0.17, 0.08], WOOD); for (const z of [6.6, 8.3]) { s.box(f - 0.62, 0, -hu + z, f - 0.28, 0.42, -hu + z + 0.07, DARK); }
-  for (const z of [-hu - 0.75, hu + 0.75]) for (const x of [0.4, 2.2]) s.place(x, 0, z, Math.PI / 2 * Math.sign(z), (t) => cooler(t, 0, 0, 0)); for (const z of [-0.6, hu - 4.2]) { s.box(f - 0.72, 0, z - 0.3, f - 0.2, 0.5, z + 0.3, i === 3 ? [0.24, 0.12, 0.055] : [0.3, 0.3, 0.29], i === 3 ? WOOD : FLOOR); s.place(f - 0.46, 0.4, z, 0, (t) => bush(t, 0, 0, [0.3, 0.95, 0.32], z * 3)); }
+  for (const z of [-hu - 0.75, hu + 0.75]) for (const x of [0.4, 2.2]) s.place(x, 0, z, Math.PI / 2 * Math.sign(z), (t) => cooler(t, 0, 0, 0)); for (const z of [-0.6, hu - 4.2]) { s.box(f - 0.72, 0, z - 0.3, f - 0.2, 0.5, z + 0.3, i > 2 ? [0.24, 0.12, 0.055] : [0.3, 0.3, 0.29], i > 2 ? WOOD : FLOOR); s.place(f - 0.46, 0.4, z, 0, (t) => bush(t, 0, 0, [0.3, 0.95, 0.32], z * 3)); }
   for (let z = -hu + 1.2; z < hu - 3.4; z += 2.72) bollard(s, f - 1.5, z); stand(s, f - 1.1, 2.6, 'posterC'); stand(s, f - 1.1, -2.2, 'posterA'); s.tube([[-hl + 0.2, high - 0.35, hu + 0.14], [-hl + 0.2, 0, hu + 0.14]], 0.05, CAP, 8);
 }
 
 // ---- the garage beside the pumps: a wash with brushes, two bays with a lift and tyres; its gates look along -x
 export function garage(s, i) {
-  const L = LOOKS[i], { hu, hl } = YARD.garage, f = -hl, g = 3.5, high = 4.5, wood = i === 3, wall = i === 1 ? [0.1, 0.105, 0.13] : L.wall, box = (...a) => s.box(...a, INSIDE), bays = [[-hu + 0.35, -3.3], [-2.9, 2.9], [3.3, hu - 0.35]];
+  const L = LOOKS[i], { hu, hl } = YARD.garage, f = -hl, g = 3.5, high = 4.5, wood = i > 2, wall = i === 1 ? [0.1, 0.105, 0.13] : L.wall, box = (...a) => s.box(...a, INSIDE), bays = [[-hu + 0.35, -3.3], [-2.9, 2.9], [3.3, hu - 0.35]];
   s.box(hl - 0.2, -0.3, -hu, hl, high, hu, wall, PLASTER); for (const z of [-hu, hu - 0.25]) s.box(f, -0.3, z, hl, high, z + 0.25, wall, PLASTER); for (const z of [-3.3, 2.9]) s.box(f, 0, z, hl - 0.2, high, z + 0.4, wall, PLASTER); s.box(f, g, -hu, hl, high, hu, wall, PLASTER); s.box(f - 0.06, 0, -hu - 0.02, f + 0.4, 0.6, -hu + 0.35, L.field); 
-  if (wood) { const grey = [0.1, 0.105, 0.115], y = high - 0.1, r = high + 2.1, w = hu + 0.6; tiled(s, [f - 0.9, y, -w], [f - 0.9, y, w], [0, r, w], [0, r, -w], grey); tiled(s, [hl + 0.5, y, w], [hl + 0.5, y, -w], [0, r, -w], [0, r, w], grey); s.tube([[0, r + 0.1, -w], [0, r + 0.1, w]], 0.18, grey, 9, TILE); s.quad([f - 0.9, y - 0.08, w], [f - 0.9, y - 0.08, -w], [0, r - 0.08, -w], [0, r - 0.08, w], [0.26, 0.15, 0.07], WOOD); for (const q of [-1, 1]) { const [a, b] = q > 0 ? [f, hl] : [hl, f]; s.quad([a, high - 0.02, q * hu], [b, high - 0.02, q * hu], [b * 0.1, r - 0.3, q * hu], [a * 0.1, r - 0.3, q * hu], wall, PLASTER); } for (const z of [-hu + 0.1, -3.1, 3.1, hu - 0.1]) s.box(f - 0.08, 0, z - 0.14, f + 0.1, g + 0.6, z + 0.14, L.beam, WOOD); s.box(f - 0.1, g - 0.1, -hu, f + 0.1, g + 0.2, hu, L.beam, WOOD); }
+  if (i > 3) garageRoof(s, L, i, f, g, high); else if (wood) { const grey = [0.1, 0.105, 0.115], y = high - 0.1, r = high + 2.1, w = hu + 0.6; tiled(s, [f - 0.9, y, -w], [f - 0.9, y, w], [0, r, w], [0, r, -w], grey); tiled(s, [hl + 0.5, y, w], [hl + 0.5, y, -w], [0, r, -w], [0, r, w], grey); s.tube([[0, r + 0.1, -w], [0, r + 0.1, w]], 0.18, grey, 9, TILE); s.quad([f - 0.9, y - 0.08, w], [f - 0.9, y - 0.08, -w], [0, r - 0.08, -w], [0, r - 0.08, w], [0.26, 0.15, 0.07], WOOD); for (const q of [-1, 1]) { const [a, b] = q > 0 ? [f, hl] : [hl, f]; s.quad([a, high - 0.02, q * hu], [b, high - 0.02, q * hu], [b * 0.1, r - 0.3, q * hu], [a * 0.1, r - 0.3, q * hu], wall, PLASTER); } for (const z of [-hu + 0.1, -3.1, 3.1, hu - 0.1]) s.box(f - 0.08, 0, z - 0.14, f + 0.1, g + 0.6, z + 0.14, L.beam, WOOD); s.box(f - 0.1, g - 0.1, -hu, f + 0.1, g + 0.2, hu, L.beam, WOOD); }
   else { s.box(f - 0.5, high - 0.05, -hu - 0.25, hl + 0.2, high + 0.35, hu + 0.25, CAP); s.box(f - 0.53, high - 0.1, -hu - 0.27, f - 0.45, high - 0.05, hu + 0.27, L.line, GLOW); chiller(s, 1.6, high + 0.35, -6); s.tube([[2.6, high + 0.3, 4], [2.6, high + 1.6, 4], [2.2, high + 1.9, 4]], 0.22, STEEL, 10, METAL); }
   const [u0, v0, u1, , , v1] = s.at('edge'), a = u0 + (u1 - u0) * 0.058, b = u0 + (u1 - u0) * 0.262; s.box(f - 0.16, g + 0.06, -3.6, f, g + 0.84, 3.6, CAP); s.quad([f - 0.165, g + 0.1, -3.5], [f - 0.165, g + 0.1, 3.5], [f - 0.165, g + 0.8, 3.5], [f - 0.165, g + 0.8, -3.5], [0.8, 0.8, 0.8], LIT, [a, v0, b, v0, b, v1, a, v1]);
   bays.forEach(([z0, z1], k) => {
@@ -190,17 +197,17 @@ export function garage(s, i) {
 
 // ---- the tall sign at the entry
 export function mast(s, i) {
-  const L = LOOKS[i], list = [['fuel', 12.6, 3.4], ['shop', 9.0, 3.4], ['prices', 5.7, 2.6]], skin = i === 3 ? WOOD : PAINT;
+  const L = LOOKS[i], list = [['fuel', 12.6, 3.4], ['shop', 9.0, 3.4], ['prices', 5.7, 2.6]], skin = i > 2 ? WOOD : PAINT;
   if (i === 1) { s.tube([[0, -0.3, 0], [0, 14.9, 0]], [0.34, 0.22], L.column, 18); lathe(s, 0, 0, [[0.24, 14.8], [0.42, 15.0], [0.42, 15.3], [0.05, 15.6]], 18, L.line, GLOW); } else if (i === 2) { s.box(-0.24, -0.3, -0.16, 0.24, 16.4, 0.16, L.column); for (const e of [-1, 1]) s.beam([e * 1.7, 15.0, 0], [0, 16.4, 0], 0.16, 0.3, L.field); s.tube([[-1.95, 4.2, 0.3], [-1.95, 14.6, 0.3], [0, 16.6, 0.3], [1.95, 14.6, 0.3], [1.95, 4.2, 0.3]], 0.05, L.line, 6, GLOW); s.tube([[-1.95, 4.2, -0.3], [-1.95, 14.6, -0.3], [0, 16.6, -0.3], [1.95, 14.6, -0.3], [1.95, 4.2, -0.3]], 0.05, L.line, 6, GLOW); }
-  else { for (const x of [-0.95, 0.95]) s.box(x - 0.14, -0.3, -0.14, x + 0.14, 14.7, 0.14, L.column, skin); if (i === 3) { s.box(-2.4, 14.6, -0.22, 2.4, 14.86, 0.22, L.beam, WOOD); s.box(-2.8, 14.86, -0.5, 2.8, 14.98, 0.5, [0.1, 0.105, 0.115]); for (const x of [-2.1, 2.1]) for (const y of [13.5, 10]) lantern(s, x, y, 0, 0.26, 0.66); } }
+  else { for (const x of [-0.95, 0.95]) s.box(x - 0.14, -0.3, -0.14, x + 0.14, 14.7, 0.14, L.column, skin); if (i > 3) mastRoof(s, L, i); else if (i === 3) { s.box(-2.4, 14.6, -0.22, 2.4, 14.86, 0.22, L.beam, WOOD); s.box(-2.8, 14.86, -0.5, 2.8, 14.98, 0.5, [0.1, 0.105, 0.115]); for (const x of [-2.1, 2.1]) for (const y of [13.5, 10]) lantern(s, x, y, 0, 0.26, 0.66); } }
   s.box(-0.8, -0.1, -0.5, 0.8, 0.5, 0.5, STONE, FLOOR);
-  for (const [name, y, h] of list) { const w = h; s.box(-w / 2 - 0.1, y - h / 2 - 0.1, -0.26, w / 2 + 0.1, y + h / 2 + 0.1, 0.26, i === 3 ? L.beam : CAP, i === 3 ? WOOD : METAL); s.print(name, 0, y, -0.27, IN, w, h, LIT, [1.15, 1.15, 1.15]); s.print(name, 0, y, 0.27, OUT, w, h, LIT, [1.15, 1.15, 1.15]); }
+  for (const [name, y, h] of list) { const w = h; s.box(-w / 2 - 0.1, y - h / 2 - 0.1, -0.26, w / 2 + 0.1, y + h / 2 + 0.1, 0.26, i > 2 ? L.beam : CAP, i > 2 ? WOOD : METAL); s.print(name, 0, y, -0.27, IN, w, h, LIT, [1.15, 1.15, 1.15]); s.print(name, 0, y, 0.27, OUT, w, h, LIT, [1.15, 1.15, 1.15]); }
 }
 
 // ---- a pump on its island, the column behind it
 export function island(s, i, number) {
   const L = LOOKS[i], high = YARD.canopy.high; s.box(-0.55, -0.1, -3.4, 0.55, 0.18, 3.4, STONE, FLOOR); for (const z of [-3.41, 3.31]) s.box(-0.56, -0.1, z, 0.56, 0.185, z + 0.1, [0.62, 0.42, 0.02]); for (const e of [-1, 1]) s.box(e * 0.55 - 0.012, 0.02, -3.4, e * 0.55 + 0.012, 0.19, 3.4, CAP, METAL);
-  if (i === 1) { s.tube([[0, 0.1, -2.5], [0, high - 1.1, -2.5], [0, high - 0.5, -2.5], [0, high + 0.1, -2.5]], [0.2, 0.2, 0.26, 0.5], L.column, 20); s.tube([[0, 1.15, -2.5], [0, 1.2, -2.5]], 0.212, L.line, 20, GLOW); } else if (i === 3) { s.box(-0.2, 0.3, -2.7, 0.2, high, -2.3, L.column, WOOD); s.box(-0.3, 0.1, -2.8, 0.3, 0.42, -2.2, STONE, FLOOR); for (const e of [-1, 1]) { s.beam([0, high - 1.0, -2.5], [e * 0.95, high - 0.12, -2.5], 0.14, 0.16, L.beam, WOOD); s.beam([0, high - 1.0, -2.5], [0, high - 0.12, -2.5 + e * 0.95], 0.14, 0.16, L.beam, WOOD); } }
+  if (i === 1) { s.tube([[0, 0.1, -2.5], [0, high - 1.1, -2.5], [0, high - 0.5, -2.5], [0, high + 0.1, -2.5]], [0.2, 0.2, 0.26, 0.5], L.column, 20); s.tube([[0, 1.15, -2.5], [0, 1.2, -2.5]], 0.212, L.line, 20, GLOW); } else if (i > 2) { s.box(-0.2, 0.3, -2.7, 0.2, high, -2.3, L.column, WOOD); s.box(-0.3, 0.1, -2.8, 0.3, 0.42, -2.2, STONE, FLOOR); for (const e of [-1, 1]) { s.beam([0, high - 1.0, -2.5], [e * 0.95, high - 0.12, -2.5], 0.14, 0.16, L.beam, WOOD); s.beam([0, high - 1.0, -2.5], [0, high - 0.12, -2.5 + e * 0.95], 0.14, 0.16, L.beam, WOOD); } }
   else { s.box(-0.22, 0.1, -2.76, 0.22, high + (i === 2 ? 0.9 : 0.1), -2.24, L.column); s.box(-0.24, 0.1, -2.78, 0.24, 1.1, -2.22, L.field); s.box(-0.245, 1.1, -2.785, 0.245, 1.15, -2.215, L.line, GLOW); }
   // Number of the pump, on both faces of the column.
   const DIGIT = [['b', 'c'], ['a', 'b', 'g', 'e', 'd'], ['a', 'b', 'g', 'c', 'd'], ['f', 'g', 'b', 'c']][number % 4], SEG = { a: [0, 0.5, 0.2, 0.05], d: [0, 0, 0.2, 0.05], g: [0, 0.25, 0.2, 0.05], b: [0.1, 0.27, 0.05, 0.26], c: [0.1, 0.02, 0.05, 0.26], f: [-0.1, 0.27, 0.05, 0.26], e: [-0.1, 0.02, 0.05, 0.26] };

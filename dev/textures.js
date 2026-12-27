@@ -62,6 +62,43 @@ function stronger(c, k) {
   return c;
 }
 
+/** Eight bamboo canes side by side, 64 px each, cut from a photo of a wall of canes. Every cane shows three joints, all at the same
+    height (1/6, 3/6, 5/6), so the geometry can count joints (js/world/trees.js). [left, right, joints from the top] in the 1024 px original. */
+const CANES = [[293, 332, [143, 480, 828]], [421, 461, [164, 507, 845]], [463, 503, [14, 352, 690]], [591, 631, [250, 598, 939]], [720, 760, [148, 478, 825]], [806, 844, [75, 416, 767]], [378, 419, [182, 527, 868]], [933, 972, [73, 413, 746]]];
+/** Per cane: hue turn in degrees, saturation, brightness, white bloom under the joints 0..1, grey lichen 0..1. */
+const CANE_LOOK = [[26, 0.95, 0.72, 0.85, 0], [20, 0.9, 0.82, 0.7, 0.1], [32, 0.85, 0.62, 0.95, 0.05], [14, 0.85, 0.88, 0.45, 0.2], [24, 0.8, 0.7, 0.6, 0.45], [2, 0.85, 0.95, 0.25, 0.25], [12, 0.55, 0.78, 0.35, 0.9], [-14, 0.62, 1.05, 0.1, 0.35]];
+async function canes() {
+  const W = 64, H = 1024, img = await image('Bamboo001A_2K-JPG_Color.jpg'), z = img.width / 1024, [c, g] = canvas(W * 8, H), rnd = seeded(77), cell = H / 3; g.imageSmoothingQuality = 'high';
+  CANES.forEach(([a, b, joints], i) => {
+    const [hue, sat, bright, bloom, lichen] = CANE_LOOK[i], [one, o] = canvas(W, H); o.imageSmoothingQuality = 'high'; o.filter = `hue-rotate(${hue}deg) saturate(${sat}) brightness(${bright})`;
+    const x = (a + 4) * z, w = (b - a - 8) * z, [tall, t] = canvas(img.width, img.height * 2); t.drawImage(img, 0, 0); t.drawImage(img, 0, img.height); // the photo repeats downwards
+    for (let k = 0; k < 3; k++) { const from = joints[k], to = k < 2 ? joints[k + 1] : joints[0] + 1024, y = (k + 0.5) * cell; for (const up of [0, -H]) o.drawImage(tall, x, from * z, w, (to - from) * z, 0, y + up, W, cell + 0.5); }
+    o.filter = 'none';
+    // Fine streaks along the cane, lichen in soft spots.
+    for (let k = 0; k < 90; k++) { const l = 60 + rnd() * 260, y = rnd() * H; o.fillStyle = rnd() < 0.5 ? 'rgba(20,30,8,0.10)' : 'rgba(235,240,190,0.09)'; o.fillRect(rnd() * W, y, 0.6 + rnd() * 1.6, l); }
+    for (let k = 0; k < 130 * lichen; k++) { const px = rnd() * W, py = rnd() * H, r = 2 + rnd() * 9, f = o.createRadialGradient(px, py, 0, px, py, r); f.addColorStop(0, `rgba(188,194,172,${0.2 + rnd() * 0.3})`); f.addColorStop(1, 'rgba(188,194,172,0)'); o.fillStyle = f; o.save(); o.translate(px, py); o.scale(1, 2.2); o.translate(-px, -py); o.fillRect(px - r, py - r, r * 2, r * 2); o.restore(); }
+    for (let k = 0; k < 3; k++) {
+      const y = (k + 0.5) * cell, f = o.createLinearGradient(0, y, 0, y + 74); f.addColorStop(0, `rgba(222,230,210,${0.75 * bloom})`); f.addColorStop(0.3, `rgba(214,224,200,${0.42 * bloom})`); f.addColorStop(1, 'rgba(210,220,196,0)'); o.fillStyle = f; o.fillRect(0, y, W, 74); // wax
+      const d = o.createLinearGradient(0, y - 26, 0, y); d.addColorStop(0, 'rgba(24,30,8,0)'); d.addColorStop(1, 'rgba(24,30,8,0.34)'); o.fillStyle = d; o.fillRect(0, y - 26, W, 26);
+      o.fillStyle = 'rgba(232,236,196,0.5)'; o.fillRect(0, y - 9, W, 4); o.fillStyle = 'rgba(38,30,16,0.85)'; o.fillRect(0, y - 4, W, 5); o.fillStyle = 'rgba(236,238,214,0.55)'; o.fillRect(0, y + 1, W, 3); // ridge, scar, rim
+    }
+    g.drawImage(one, i * W, 0);
+  });
+  return c;
+}
+
+/** Leaves of bamboo, shaped from the photo of a blade of grass: a short stalk, widest near it, a long tip, a pale rib. */
+function spears(blades) {
+  return blades.map((b, i) => {
+    const W = 30, H = 170, [c, g] = canvas(W, H), side = i % 2 ? 1 : -1, w = 10 + (i % 3) * 1.6;
+    g.beginPath(); g.moveTo(15, H); g.lineTo(15 - 1.4, H - 9); g.bezierCurveTo(15 - w * 1.25, H - 42, 15 - w * 0.95, H * 0.42, 15 + side * 2, 0); g.bezierCurveTo(15 + w * 0.95, H * 0.42, 15 + w * 1.25, H - 42, 15 + 1.4, H - 9); g.closePath(); g.clip();
+    g.fillStyle = '#5c7a24'; g.fillRect(0, 0, W, H); g.globalAlpha = 0.75; g.drawImage(b, b.width * 0.2, b.height * 0.25, b.width * 0.6, b.height * 0.5, 0, 0, W, H); g.globalAlpha = 1;
+    g.fillStyle = 'rgba(8,22,2,0.26)'; g.fillRect(side > 0 ? 15 : 0, 0, 15, H);
+    g.strokeStyle = 'rgba(222,232,150,0.6)'; g.lineWidth = 1.3; g.beginPath(); g.moveTo(15, H); g.quadraticCurveTo(15, H * 0.5, 15 + side * 2, 0); g.stroke();
+    return c;
+  });
+}
+
 /** Cut single leaves out of a leaf photo: boxes [x, y, w, h] in the 1024 px original, stem at the bottom. */
 async function cutLeaves(id, boxes) {
   const colour = await image(`${id}_1K-JPG_Color.jpg`), alpha = await image(`${id}_1K-JPG_Opacity.jpg`);
@@ -178,10 +215,22 @@ const CELLS = [
     }
     g.shadowColor = 'transparent';
   },
-  // bamboo: long narrow blades in hanging fans
+  // bamboo: a thin arching branch, at every joint a side twig that ends in fans of pointed leaves. They hang to the right of the
+  // picture: the trees turn that side to the ground (js/world/trees.js).
   (g, rnd, { blade }) => {
-    const s = twig(g, rnd, { stems: 9, reach: 190, colour: '#6d7a3c', width: 4 });
-    leafy(g, rnd, s, tones(blade, [[-6, 0.8, 0.6], [-14, 0.95, 0.95], [-20, 1, 1.3]]), [80, 135], 1, 0.85, 2.1);
+    const leaf = spears(blade), layers = tones(leaf, [[14, 0.8, 0.5], [6, 0.9, 0.78], [-4, 0.95, 1.08]]), dry = tones(leaf, [[-28, 0.75, 1.15]])[0], fans = [], N = 11;
+    const main = (t) => [C / 2 - 34 * Math.sin(t * 2.5) + 14 * t * t, C - 8 - t * 385]; g.lineCap = 'round';
+    for (let i = 0; i < 30; i++) { const [x, y] = main(i / 30), [u, v] = main((i + 1) / 30); g.strokeStyle = '#7d8a3e'; g.lineWidth = 5.5 * (1 - i / 34); g.beginPath(); g.moveTo(x, y); g.lineTo(u, v); g.stroke(); }
+    for (let k = 0; k < N; k++) {
+      const t = 0.12 + 0.86 * k / (N - 1), [x, y] = main(t), s = k % 2 ? 1 : -1, reach = (s > 0 ? 165 : 175) * (1 - 0.6 * t) * (0.8 + rnd() * 0.4) + 14, a = -Math.PI / 2 + s * (1.15 - 0.45 * t);
+      let px = x, py = y, d = a; for (let j = 1; j <= 10; j++) { const u = px + Math.cos(d) * reach / 10, v = py + Math.sin(d) * reach / 10; g.strokeStyle = '#74823a'; g.lineWidth = 2.6 * (1 - j / 13); g.beginPath(); g.moveTo(px, py); g.lineTo(u, v); g.stroke(); px = u; py = v; d += (0 - d) * (s > 0 ? 0.03 : 0.015); if (j === 5 || j === 8 || j === 10) fans.push([px, py, d]); }
+    }
+    { const [x, y] = main(1); fans.push([x, y, -1.1], [x - 6, y + 14, -0.7]); }
+    layers.forEach((set, layer) => {
+      g.shadowColor = 'rgba(8,18,2,0.6)'; g.shadowBlur = 5; g.shadowOffsetX = 2.5; g.shadowOffsetY = 1;
+      for (const [x, y, a] of fans) { const n = layer === 1 ? 4 : 3; for (let i = 0; i < n; i++) { const own = a + (0.12 - a) * (x < C / 2 - 20 ? rnd() * 0.3 : 0.25 + rnd() * 0.4), q = own + (i - (n - 1) / 2) * 0.42 + (rnd() - 0.5) * 0.36, from = rnd() < 0.05 ? dry : set; hang(g, from[Math.floor(rnd() * from.length)], x + (rnd() - 0.5) * 12, y + (rnd() - 0.5) * 12, q, 62 + rnd() * 48, 0.62 + rnd() * 0.45); } }
+    });
+    g.shadowColor = 'transparent';
   },
   // fern: five fronds from the bottom centre
   (g, rnd) => {
@@ -242,6 +291,7 @@ export async function foliage() {
 }
 
 window.TEXTURES = {
+  canes, foliage,
   /** Every shipped file as a WebP data URL. */
   async bake() {
     const out = {};
@@ -258,6 +308,7 @@ window.TEXTURES = {
       out[`${file}.webp`] = grey(shrink(await image(`${id}_Diffuse.jpg`), size), CABIN_MEAN).toDataURL('image/webp', 0.8);
       out[`${file}-n.webp`] = pack(stronger(shrink(await image(`${id}_nor_gl.jpg`), size), relief), shrink(await image(`${id}_Rough.jpg`), size)).toDataURL('image/webp', 0.86);
     }
+    out['bamboo.webp'] = (await canes()).toDataURL('image/webp', 0.86);
     const [colour, cover] = await foliage();
     out['foliage.webp'] = colour.toDataURL('image/webp', 0.84);
     out['foliage-a.webp'] = cover.toDataURL('image/webp', 0.7);

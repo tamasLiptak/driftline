@@ -6,6 +6,7 @@ import { depthIn } from './expressway/tubeLight.js';
 import { seeded, noise2, fbm2, smooth, clamp01 } from './noise.js';
 import { rockMaterial, ribbon } from './ground.js';
 import { matteMaterial } from './matte.js';
+import { edgeAt } from './expressway/passEdge.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 
@@ -73,12 +74,24 @@ function rockFaces(track, segments) {
   return pieces;
 }
 
+/** Four ropes of wire, one metre long, for a rail one looks through: heights as a share of the wall's. */
+function ropeGeometry() {
+  const pos = [], nrm = [], idx = [], R = 0.013;
+  for (const y of [-0.42, -0.26, -0.1, 0.06]) for (let k = 0; k < 6; k++) { const c = k / 6 * Math.PI * 2, d = c + Math.PI / 3, b = pos.length / 3; for (const [t, z] of [[c, 0], [d, 0], [d, 1], [c, 1]]) { pos.push(Math.cos(t) * R, y + Math.sin(t) * R, z); nrm.push(Math.cos(t), Math.sin(t), 0); } idx.push(b, b + 1, b + 2, b, b + 2, b + 3); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx); return g;
+}
+/** Whether a wall stands where one is to look far (`view` of a route, js/track/trackDefs.js). */
+function atView(track, x, z) {
+  const p = track.project(x, z), o = track.routeOf?.(p.dist), v = o?.def.view, u = p.dist - (o?.base ?? 0);
+  return !!v && u > v[0] && u < v[1] && p.lateral * (o.def.viewSide ?? -1) > 0;
+}
+
 /** Build all walls with instancing. concrete(map): another material for the concrete blocks (port/materials.js). */
 export function createWalls(scene, track, concrete = null) {
   const group = new THREE.Group();
   const trash = [];
   const keep = (x) => { trash.push(x); return x; };
-  const rails = [], posts = [], blocks = [], stacks = [], rocks = [];
+  const rails = [], posts = [], ropes = [], poles = [], blocks = [], stacks = [], rocks = [];
   const rnd = seeded(91);
   const dir = new THREE.Vector3(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), X = new THREE.Vector3();
   const basis = new THREE.Matrix4();
@@ -95,6 +108,8 @@ export function createWalls(scene, track, concrete = null) {
     if (len < 0.05 || w.solid) continue; // solid: whatever stands there is drawn by its owner (track/stations.js)
     // In a tunnel the barrier is part of its walls (expressway/tunnel.js).
     if (track.def?.tunnels && depthIn(track.def.tunnels, track.project((w.x1 + w.x2) / 2, (w.z1 + w.z2) / 2).dist) > len) continue;
+    // Beside an old mountain road stands something else (expressway/passEdgeBuild.js).
+    if (w.kind === 'rail' && track.routes?.some((o) => o.def.wild)) { const p = track.project((w.x1 + w.x2) / 2, (w.z1 + w.z2) / 2), o = track.routeOf(p.dist); if (o?.def.wild && Math.abs(Math.abs(p.lateral) - o.half - (o.def.runoff ?? track.def.runoff)) < 0.7 && edgeAt(o, p.dist - o.base, p.lateral)) continue; }
     const at = (u) => {
       const x = w.x1 + (w.x2 - w.x1) * u, z = w.z1 + (w.z2 - w.z1) * u;
       return { x, y: track.heightAt(x, z), z };
@@ -112,12 +127,12 @@ export function createWalls(scene, track, concrete = null) {
     if (w.rock) {
       rocks.push(w);
     } else if (w.kind === 'rail') {
-      const n = Math.max(1, Math.round(len / 4));
-      for (let i = 0; i < n; i++) piece(i / n, (i + 1) / n, w.h - 0.17, 1, 0.03, rails, tone(0.86 + rnd() * 0.14));
+      const free = atView(track, (w.x1 + w.x2) / 2, (w.z1 + w.z2) / 2), n = Math.max(1, Math.round(len / 4));
+      for (let i = 0; i < n; i++) piece(i / n, (i + 1) / n, w.h - 0.17, 1, 0.03, free ? ropes : rails, tone(0.86 + rnd() * 0.14));
       for (let i = 0; i < Math.max(1, Math.round(len / 2)); i++) {
         const c = at((i + 0.5) / Math.max(1, Math.round(len / 2)));
         q.setFromAxisAngle(Y, Math.atan2(w.x2 - w.x1, w.z2 - w.z1));
-        posts.push({ m: new THREE.Matrix4().compose(p.set(c.x, c.y - 0.2, c.z), q, s.set(1, w.h + 0.16, 1)) });
+        (free ? poles : posts).push({ m: new THREE.Matrix4().compose(p.set(c.x, c.y - 0.2, c.z), q, s.set(1, w.h + 0.16, 1)) });
       }
     } else if (w.kind === 'tires') {
       tireH = w.h;
@@ -137,13 +152,18 @@ export function createWalls(scene, track, concrete = null) {
   const sets = [];
   // A pass is long and narrow: bigger cells (fewer draw calls), nothing drawn deep in the fog.
   const pass = track.def?.kind === 'pass';
-  const opts = pass ? { cell: 220, hideAt: 480 } : {}, long = track.def?.lanes ? { cell: 300, hideAt: 900 } : {};
+  const lanes = !!track.def?.lanes, opts = pass ? { cell: 220, hideAt: 480 } : lanes ? { cell: 300, hideAt: 1000 } : {}, long = lanes ? { cell: 300, hideAt: 900 } : {};
   if (rails.length) {
     const steel = keep(new THREE.MeshStandardMaterial({ color: '#aab0b4', metalness: 0.85, roughness: 0.42 }));
     const post = keep(matteMaterial({ color: '#5c6165' }));
     const postGeo = keep(new THREE.BoxGeometry(0.06, 1, 0.1).translate(0, 0.5, 0));
     sets.push(scatter(group, [{ geometry: keep(beamGeometry()), material: steel }], rails, opts));
-    sets.push(scatter(group, [{ geometry: postGeo, material: post, cast: !pass }], posts, opts));
+    sets.push(scatter(group, [{ geometry: postGeo, material: post, cast: !pass }], posts, lanes ? { cell: 300, hideAt: 480 } : opts)); // farther away a post is thinner than a pixel
+  }
+  if (ropes.length) {
+    const wire = keep(new THREE.MeshStandardMaterial({ color: '#c9ced0', metalness: 0.7, roughness: 0.45 })), white = keep(matteMaterial({ color: '#c4c6c2' }));
+    sets.push(scatter(group, [{ geometry: keep(ropeGeometry()), material: wire }], ropes, { cell: 200, hideAt: 500 }));
+    sets.push(scatter(group, [{ geometry: keep(new THREE.CylinderGeometry(0.057, 0.057, 1, 10).translate(0, 0.5, 0)), material: white }], poles, { cell: 200, hideAt: 700 }));
   }
   if (blocks.length) {
     const tex = keep(concreteTexture());

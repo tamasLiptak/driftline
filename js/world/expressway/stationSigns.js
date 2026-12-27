@@ -1,25 +1,31 @@
-// The picture sheet of the fuel stations. Four houses, each with an invented fuel brand and an invented shop: their signs, pumps and
+// The picture sheet of the fuel stations. Six houses, each with an invented fuel brand and an invented shop: their signs, pumps and
 // prices; shelves, posters and machines they share; the road signs. Painted once with a canvas when a world first needs it.
 import * as THREE from 'three';
 
-const W = 2048, H = 2048;
-const NAMES = ['Umikaze', 'Hoshimi', 'Akatsuki', 'Yamabiko'];
-/** The four houses in the order of their names: brand, shop and its second word, colours of the brand (field, letters, stripe) and of the shop. */
+const W = 2048, H = 2944;
+const NAMES = ['Umikaze', 'Hoshimi', 'Akatsuki', 'Yamabiko', 'Kazemine'], HIGH = ['Kumoi', 'Mizukagami']; // the last two on the road over the summit
+/** The houses, the first four in the order of their names: brand, shop and its second word, colours of the brand (field, letters, stripe) and of the shop. */
 export const HOUSES = [
   { brand: 'SORANE', shop: 'YORU', word: '24', field: '#00a19a', ink: '#ffffff', stripe: '#7fe0d6', plate: '#f4f8f8', back: '#3b1f78', paper: '#fff3dc', hot: '#ff5a4a', sun: '#ffb03a', mark: 'moon', style: 'italic' },
   { brand: 'TENKA', shop: 'HOSHIYA', word: 'ALL NIGHT', field: '#14224f', ink: '#ffd873', stripe: '#c79a3a', plate: '#1a2a5e', back: '#101a3e', paper: '#e9e4d2', hot: '#ffd873', sun: '#c79a3a', mark: 'star', style: '' },
   { brand: 'HIBANA', shop: 'DINER AKA', word: 'SINCE 79', field: '#c8261c', ink: '#fff1d6', stripe: '#ffb43a', plate: '#fff1d6', back: '#c8261c', paper: '#fff1d6', hot: '#ffb43a', sun: '#1f8f8a', mark: 'spark', style: 'italic' },
   { brand: 'MORINO', shop: 'KINO CHAYA', word: 'TEA HOUSE', field: '#2f4a2a', ink: '#f2e7cc', stripe: '#a8642c', plate: '#efe4c8', back: '#26351f', paper: '#f2e7cc', hot: '#c0502c', sun: '#a8642c', mark: 'leaf', style: '' },
+  { brand: 'KUMONE', shop: 'MINE GOYA', word: 'LODGE', field: '#26364f', ink: '#f4ead2', stripe: '#c98a3c', plate: '#efe4c8', back: '#3a2416', paper: '#f4ead2', hot: '#e0a04a', sun: '#d98a52', mark: 'peak', style: '' },
+  { brand: 'MINAMO', shop: 'KOHAN CHAYA', word: 'BY THE LAKE', field: '#17504f', ink: '#f2ead0', stripe: '#c9a24a', plate: '#e9e2c6', back: '#123c40', paper: '#f2ead0', hot: '#d9b45a', sun: '#8fb0a0', mark: 'drop', style: '' },
 ];
 /** Place of every picture on the sheet: x, y, width, height in px. Those of a house have its number before them. */
-export const AT = { fridge: [0, 0, 1024, 176], goods: [1024, 0, 1024, 176], menu: [1724, 1324, 320, 200], tools: [1724, 1528, 320, 86] };
+export const AT = { hotel: [0, 1240, 252, 80], spa: [512, 1240, 252, 80], 'summit/far': [1024, 1240, 188, 80], fridge: [0, 0, 1024, 176], goods: [1024, 0, 1024, 176], menu: [1724, 1324, 320, 200], tools: [1724, 1528, 320, 86] };
 HOUSES.forEach((_, i) => {
+  if (i > 3) { // below the rest
+    const x = (i - 4) * 512, y = 2048 + (i - 4) * 68; AT[`${i}/fascia`] = [0, y, 2048, 64]; AT[`${i}/edge`] = [0, y + 136, 2048, 64]; AT[`${i}/shop`] = [x, 2324, 252, 252]; AT[`${i}/fuel`] = [x + 256, 2324, 252, 252]; AT[`${i}/prices`] = [x, 2582, 252, 252]; AT[`${i}/pump`] = [x + 256, 2582, 190, 336]; return;
+  }
   AT[`${i}/fascia`] = [0, 180 + i * 68, 2048, 64]; AT[`${i}/edge`] = [0, 452 + i * 68, 2048, 64];
   AT[`${i}/shop`] = [i * 512, 726, 252, 252]; AT[`${i}/fuel`] = [i * 512 + 256, 726, 252, 252]; AT[`${i}/prices`] = [i * 512, 984, 252, 252]; AT[`${i}/pump`] = [i * 512 + 256, 984, 190, 336];
 });
 ['posterA', 'posterB', 'posterC', 'posterD', 'posterE', 'posterF'].forEach((n, i) => { AT[n] = [i * 204, 1324, 200, 288]; });
 ['vendA', 'vendB', 'vendC'].forEach((n, i) => { AT[n] = [1228 + i * 164, 1324, 160, 288]; });
-NAMES.forEach((n, i) => { AT[`${n}/far`] = [i * 512, 1618, 500, 211]; AT[`${n}/exit`] = [i * 512, 1834, 500, 211]; });
+NAMES.forEach((n, i) => { AT[`${n}/far`] = [i * 409, 1618, 400, 169]; AT[`${n}/exit`] = [i * 409, 1834, 400, 169]; });
+HIGH.forEach((n, i) => { AT[`${n}/far`] = [1032 + i * 409, 2324, 400, 169]; AT[`${n}/exit`] = [1032 + i * 409, 2500, 400, 169]; });
 
 /** Corners of a picture for a quad from its lower left corner, a little inside so neighbours do not show. */
 export function uvOf(name) {
@@ -42,8 +48,10 @@ function paint(g) {
     g.fillStyle = c; g.beginPath();
     if (kind === 'star') for (let k = 0; k < 16; k++) { const q = k % 4 === 0 ? r * 1.25 : k % 2 ? r * 0.3 : r * 0.62, t = k / 16 * Math.PI * 2 - Math.PI / 2; g.lineTo(x + Math.cos(t) * q, y + Math.sin(t) * q); }
     else if (kind === 'spark') { g.moveTo(x + r * 0.25, y - r * 1.2); g.lineTo(x - r * 0.75, y + r * 0.2); g.lineTo(x - r * 0.05, y + r * 0.2); g.lineTo(x - r * 0.3, y + r * 1.2); g.lineTo(x + r * 0.8, y - r * 0.25); g.lineTo(x + r * 0.08, y - r * 0.25); }
+    else if (kind === 'peak') { g.moveTo(x - r * 1.3, y + r); g.lineTo(x - r * 0.15, y - r * 1.05); g.lineTo(x + r * 0.4, y - r * 0.15); g.lineTo(x + r * 0.65, y - r * 0.5); g.lineTo(x + r * 1.35, y + r); }
+    else if (kind === 'drop') { g.moveTo(x, y - r * 1.25); g.bezierCurveTo(x + r * 0.3, y - r * 0.6, x + r * 0.85, y - r * 0.05, x + r * 0.85, y + r * 0.35); g.arc(x, y + r * 0.35, r * 0.85, 0, Math.PI); g.bezierCurveTo(x - r * 0.85, y - r * 0.05, x - r * 0.3, y - r * 0.6, x, y - r * 1.25); }
     else { g.moveTo(x, y + r * 1.1); g.bezierCurveTo(x - r * 1.3, y + r * 0.2, x - r * 0.7, y - r, x, y - r * 1.25); g.bezierCurveTo(x + r * 0.7, y - r, x + r * 1.3, y + r * 0.2, x, y + r * 1.1); }
-    g.fill(); if (kind === 'leaf') { g.strokeStyle = back; g.lineWidth = r * 0.12; g.beginPath(); g.moveTo(x, y + r); g.lineTo(x, y - r * 0.7); for (const k of [-0.3, 0.1, 0.5]) { g.moveTo(x - r * 0.5, y + (k - 0.3) * r); g.lineTo(x, y + k * r); g.lineTo(x + r * 0.5, y + (k - 0.3) * r); } g.stroke(); }
+    g.fill(); if (kind === 'peak') { g.fillStyle = back; g.beginPath(); g.moveTo(x - r * 0.62, y - r * 0.2); g.lineTo(x - r * 0.3, y + r * 0.1); g.lineTo(x - r * 0.08, y - r * 0.18); g.lineTo(x + r * 0.16, y + r * 0.12); g.lineTo(x + r * 0.32, y - r * 0.12); g.lineTo(x + r * 0.2, y + r * 0.02); g.lineTo(x - r * 0.08, y - r * 0.34); g.lineTo(x - r * 0.3, y - r * 0.06); g.fill(); } if (kind === 'drop') { g.strokeStyle = back; g.lineWidth = r * 0.14; for (const k of [0.25, 0.6]) { g.beginPath(); g.moveTo(x - r * 0.6, y + r * k); g.quadraticCurveTo(x - r * 0.3, y + r * (k - 0.2), x, y + r * k); g.quadraticCurveTo(x + r * 0.3, y + r * (k + 0.2), x + r * 0.6, y + r * k); g.stroke(); } } if (kind === 'leaf') { g.strokeStyle = back; g.lineWidth = r * 0.12; g.beginPath(); g.moveTo(x, y + r); g.lineTo(x, y - r * 0.7); for (const k of [-0.3, 0.1, 0.5]) { g.moveTo(x - r * 0.5, y + (k - 0.3) * r); g.lineTo(x, y + k * r); g.lineTo(x + r * 0.5, y + (k - 0.3) * r); } g.stroke(); }
   };
 
   // Rows of bottles behind glass doors along the back wall.
@@ -99,14 +107,24 @@ function paint(g) {
   poster('posterE', '#120c2e', '#c02a6a', 'NIGHT', 'drift meet, saturday', () => { disc(142, 104, 26, '#ffe9a8'); g.fillStyle = '#0a0812'; g.fillRect(0, 216, 200, 40); g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(22, 214); g.lineTo(28, 186); g.lineTo(66, 178); g.lineTo(92, 154); g.lineTo(142, 154); g.lineTo(164, 180); g.lineTo(182, 188); g.lineTo(182, 214); g.fill(); g.fillStyle = '#1a1430'; g.beginPath(); g.moveTo(76, 178); g.lineTo(96, 160); g.lineTo(138, 160); g.lineTo(152, 178); g.fill(); disc(56, 214, 17, '#0a0812'); disc(148, 214, 17, '#0a0812'); disc(56, 214, 8, '#ffb43a'); disc(148, 214, 8, '#ffb43a'); for (let k = 0; k < 7; k++) disc(16 - k * 2, 210 - k * 9, 12 + k * 3, 'rgba(255,255,255,0.16)'); });
   poster('posterF', '#0c4a7a', '#9ae0f0', 'WASH', 'shine in 5 minutes', () => { g.fillStyle = '#f4b321'; g.beginPath(); g.roundRect(34, 158, 132, 50, 16); g.fill(); g.beginPath(); g.roundRect(58, 128, 84, 44, 16); g.fill(); rect('#123a5a', 66, 138, 30, 24); rect('#123a5a', 104, 138, 30, 24); disc(64, 208, 16, '#15181c'); disc(136, 208, 16, '#15181c'); for (let k = 0; k < 22; k++) disc(22 + (k * 47) % 160, 88 + (k * 31) % 130, 5 + (k * 7) % 11, 'rgba(255,255,255,0.6)'); });
 
+  box('hotel', (w, h) => { rect('#171310', 0, 0, w, h); text('KAZEMINE', w / 2, 30, 46, '#ffe7bd', w - 20, { stretch: 1.3 }); rect('#c98a3c', 24, 54, 60, 2); rect('#c98a3c', w - 84, 54, 60, 2); text('HOTEL', w / 2, 63, 24, '#ffcf87', 80, { stretch: 1.2 }); });
+  box('spa', (w, h) => { rect('#2b1d12', 0, 0, w, h); g.strokeStyle = '#ffcf87'; g.lineWidth = 4; for (const x of [30, 44, 58]) { g.beginPath(); g.moveTo(x, 18); g.bezierCurveTo(x + 9, 28, x - 9, 34, x, 46); g.stroke(); } g.beginPath(); g.ellipse(44, 56, 28, 9, 0, 0, Math.PI); g.stroke(); text('OPEN AIR BATH', 88, 30, 27, '#ffe7bd', 154, { align: 'left' }); text('6 F   RESTAURANT 1 F', 88, 57, 19, '#ffcf87', 154, { align: 'left' }); });
+  box('summit/far', (wide) => { // a brown board: something to look at
+    const w = 500, h = 211; g.scale(wide / w, wide / w); rect('#6a3a1c', 0, 0, w, h); g.strokeStyle = '#f6efe4'; g.lineWidth = 6; g.strokeRect(9, 9, w - 18, h - 18); text('Summit', 30, 62, 78, '#f6efe4', 300, { align: 'left', weight: 700 }); text('view point  200 m', 30, 150, 58, '#f6efe4', 440, { align: 'left', weight: 600 });
+    g.fillStyle = '#f6efe4'; g.beginPath(); g.moveTo(330, 104); g.lineTo(390, 26); g.lineTo(414, 58); g.lineTo(430, 42); g.lineTo(472, 104); g.fill(); });
+
   // Road signs: green boards with white rims.
-  for (const name of NAMES) for (const kind of ['far', 'exit']) box(`${name}/${kind}`, (w, h) => {
-    rect('#0a6b45', 0, 0, w, h); g.strokeStyle = '#eef7f0'; g.lineWidth = 6; g.strokeRect(9, 9, w - 18, h - 18); text(name, 30, 62, 78, '#eef7f0', 400, { align: 'left', weight: 700 });
+  for (const name of [...NAMES, ...HIGH]) for (const kind of ['far', 'exit']) box(`${name}/${kind}`, (wide) => {
+    const w = 500, h = 211; g.scale(wide / w, wide / w); // five names side by side
+    const high = HIGH.includes(name); rect(high ? '#5a3218' : '#0a6b45', 0, 0, w, h); // timber brown in the mountains
+    g.strokeStyle = '#eef7f0'; g.lineWidth = 6; g.strokeRect(9, 9, w - 18, h - 18); text(name, 30, 62, 78, '#eef7f0', 400, { align: 'left', weight: 700 });
     const at = (i) => 30 + i * 84; for (let i = 0; i < 3; i++) rect('#1757b5', at(i), 112, 72, 72); // pump, cup, P
     rect('#fff', at(0) + 16, 126, 28, 46); rect('#1757b5', at(0) + 21, 131, 18, 14); g.strokeStyle = '#fff'; g.lineWidth = 5; g.beginPath(); g.moveTo(at(0) + 44, 134); g.lineTo(at(0) + 55, 142); g.lineTo(at(0) + 55, 164); g.lineTo(at(0) + 46, 164); g.stroke();
     rect('#fff', at(1) + 16, 134, 30, 30); g.strokeRect(at(1) + 44, 140, 12, 14); rect('#fff', at(1) + 12, 168, 40, 5); text('P', at(2) + 36, 151, 64, '#fff', 60);
-    if (kind === 'far') text('400 m', w - 28, 150, 74, '#eef7f0', 200, { align: 'right', weight: 700 });
-    else { g.fillStyle = '#eef7f0'; g.save(); g.translate(w - 92, 148); g.rotate(-0.75); g.beginPath(); g.moveTo(0, -46); g.lineTo(36, -4); g.lineTo(12, -8); g.lineTo(12, 46); g.lineTo(-12, 46); g.lineTo(-12, -8); g.lineTo(-36, -4); g.fill(); g.restore(); }
+    if (name === 'Kazemine') { rect('#1757b5', at(3), 112, 72, 72); rect('#fff', at(3) + 10, 126, 6, 46); rect('#fff', at(3) + 10, 152, 52, 9); rect('#fff', at(3) + 56, 146, 6, 26); rect('#fff', at(3) + 32, 140, 28, 14); disc(at(3) + 24, 145, 6, '#fff'); } // a bed
+    if (kind === 'far') text(high ? '250 m' : '400 m', w - 28, name === 'Kazemine' ? 66 : 150, 74, '#eef7f0', name === 'Kazemine' ? 130 : 200, { align: 'right', weight: 700 });
+    else { g.fillStyle = '#eef7f0'; g.save(); g.translate(w - 92, 148); g.rotate(name === 'Kazemine' ? 0.75 : -0.75); // the only one on the right
+      g.beginPath(); g.moveTo(0, -46); g.lineTo(36, -4); g.lineTo(12, -8); g.lineTo(12, 46); g.lineTo(-12, 46); g.lineTo(-12, -8); g.lineTo(-36, -4); g.fill(); g.restore(); }
   });
 }
 

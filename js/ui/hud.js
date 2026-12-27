@@ -540,9 +540,9 @@ export function createHud(root, track, { zones = [] } = {}) {
 
       const done = raceDone(race);
       set.pctLabel(place ? 'Position' : chain ? 'Distance' : 'Progress');
-      set.pct(place ? String(place.place) : chain ? (Math.max(0, race.raced ?? 0) / 1000).toFixed(1) : String(Math.floor(done * 100)));
+      set.pct(place ? String(place.place) : chain ? ((race.run?.dist ?? 0) / 1000).toFixed(1) : String(Math.floor(done * 100)));
       set.pctUnit(place ? `/${place.of}` : chain ? 'km' : '%');
-      set.time(toCentis(race.totalTime ?? race.lapTime));
+      set.time(toCentis(chain ? race.run?.time ?? 0 : race.totalTime ?? race.lapTime));
       if (chain) {
         set.lapNow(formatInt(bestChain));
         set.lapOf('');

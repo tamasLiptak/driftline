@@ -6,6 +6,8 @@ import { REGION, SEA } from './shore.js';
 import { createOcean, height, groupsAt, OCEAN_GLSL, TILES, WIND, SHARP } from './ocean.js';
 
 /** Depth of far things in front of the sky dome (0.99999, js/world/sky.js), as a share of w: the nearer, the smaller. */
+/** Beyond about 4.8 km sea and mountains share a thin slice of the depth in which the nearer still covers the farther: GLSL for gl_Position.z. */
+export const FAR_SLICE = 'min(gl_Position.z, gl_Position.w * 0.9999895 - 0.0696)';
 export const FAR_DEPTH = { mountain: 0.999987, sea: 0.999975, land: 0.99997 };
 /** Water with real waves in a storm: around the great bridge. Its edges in m, and over how many m the waves rise from them. */
 const PATCH = { x0: 1150, x1: 2790, z0: -960, z1: 190, rise: 170 };
@@ -68,7 +70,7 @@ export function shoreMap(inland, step = 8) {
  * @param {{ time: { value: number }, noise: THREE.Texture, inland: Function, detail: number, piers?: object }} o detail: layers of small waves, 1..3; piers: piersOf() (breakers.js)
  */
 /** How far the sea can be seen: to the horizon in clear air, in rain not much farther than the land. */
-const seen = (far) => { const k = Math.min(1, Math.max(0, (far - 560) / 200)); return far * 2.4 + (5200 - far * 2.4) * k * k * (3 - 2 * k); };
+const seen = (far) => { const k = Math.min(1, Math.max(0, (far - 560) / 200)); return far * 2.4 + (9800 - far * 2.4) * k * k * (3 - 2 * k); };
 const SEA_LOOK = (mood) => ({ uRough: 0.75 + 1.3 * (mood.wind ?? 0) + 0.4 * (mood.rain ?? 0), uAir: seen(mood.fog.far) * (1 - 0.45 * (mood.waves ?? 0)), uDull: Math.min(1, mood.rain ?? 0), uBig: mood.waves ?? 0 });
 
 export function createSea(mood, { time, noise, inland, detail, fire = null, piers = null, renderer = null }) {
@@ -95,7 +97,7 @@ export function createSea(mood, { time, noise, inland, detail, fire = null, pier
         vAt += uBig * full * vec3(${n4(SHARP)}, 1.0, ${n4(SHARP)}) * move; vFrom = vec4(position.xz, uBig * full * move.y, uBig * full);
         ${piers ? welling(piers.go.length) : ''}` : `vAt = vec3(position.x + cameraPosition.x, ${SEA.toFixed(2)}, position.z + cameraPosition.z); vFrom = vec4(vAt.xz, 0.0, 0.0);`}
         gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (vAt - cameraPosition), 1.0);
-        gl_Position.z = min(gl_Position.z, gl_Position.w * ${FAR_DEPTH.sea});
+        gl_Position.z = ${FAR_SLICE};
       }`,
     fragmentShader: /* glsl */`
       ${SKY_AT}
@@ -118,7 +120,8 @@ export function createSea(mood, { time, noise, inland, detail, fire = null, pier
         float shore = (texture2D(uShore, (p - uRegion.xy) * uRegion.zw).r - 0.5) * ${(2 * SHORE_RANGE).toFixed(1)}, swell = smoothstep(4.0, -60.0, shore);
         vec2 s = vec2(0.0);
         float far1 = 1.0 - smoothstep(9.0, 40.0, px), far2 = 1.0 - smoothstep(2.0, 11.0, px), far3 = 1.0 - smoothstep(0.5, 3.0, px);
-        s += (wave(p, vec2(0.62, 0.785), 61.0, 0.045, 1.0) + wave(p, vec2(-0.31, 0.951), 38.0, 0.05, 1.25) + wave(p, vec2(0.93, 0.367), 23.0, 0.05, 1.6)) * far1 * (0.35 + 0.65 * swell);
+        // In groups, and each wave only while a pixel is finer than it is: else they beat with the picture.
+        s += (wave(p, vec2(0.62, 0.785), 61.0, 0.045, 1.0) * (1.0 - smoothstep(6.0, 20.0, px)) + wave(p, vec2(-0.31, 0.951), 38.0, 0.05, 1.25) * (1.0 - smoothstep(4.0, 12.0, px)) + wave(p, vec2(0.93, 0.367), 23.0, 0.05, 1.6) * (1.0 - smoothstep(2.0, 7.0, px))) * (0.35 + 0.65 * swell) * smoothstep(0.25, 0.7, texture2D(uNoise, p * 0.0021 + uTime * 0.0004).r) * 1.3;
         s += (ripple(p * 0.012 + uTime * vec2(0.0021, 0.0034), 0.0) * 0.11) * far1;
         ${detail > 1 ? 's += (ripple(p.yx * 0.043 + uTime * vec2(-0.006, 0.009), 0.0) * 0.12) * far2;' : ''}
         ${detail > 2 ? 's += (ripple(p * 0.17 + uTime * vec2(0.021, 0.013), 0.0) * 0.1) * far3;' : ''}
@@ -141,7 +144,9 @@ export function createSea(mood, { time, noise, inland, detail, fire = null, pier
         vec3 light = uSunLight * max(uSunDir.y, 0.0) + uSkyLight * 0.32;
         float shallow = smoothstep(-34.0, 2.0, shore);
         vec3 body = light * mix(vec3(0.004, 0.022, 0.031), vec3(0.03, 0.105, 0.1), shallow * shallow);
-        vec3 col = mix(body, mirrored, fres);
+        // Far out the wind draws dull and bright lanes over the water, and currents run through them.
+        vec2 lane = vec2(dot(p, vec2(0.86, 0.51)), dot(p, vec2(-0.51, 0.86))); float still = texture2D(uNoise, lane * vec2(0.00011, 0.00052) + 0.0006 * uTime * vec2(0.3, 1.0)).r * 0.6 + texture2D(uNoise, lane.yx * vec2(0.0019, 0.00047) + 0.37).g * 0.4; float calm = smoothstep(0.4, 0.6, still) - 0.5; lost *= 1.0 - 0.55 * calm * (1.0 - uBig);
+        vec3 col = mix(body, mirrored, fres * (1.0 + 0.3 * calm)) * (1.0 + 0.16 * calm);
         // The path of the sun or the moon.
         vec3 h = normalize(uSunDir - v); float rough = lost * 0.8 + 0.004, nh = max(dot(n, h), 0.0), t = (1.0 - nh * nh) / (nh * nh);
         float glint = exp(-t / rough) / (rough * 3.14159);
@@ -174,7 +179,7 @@ export function createSea(mood, { time, noise, inland, detail, fire = null, pier
         col = mix(col, light * 0.62, clamp(foam, 0.0, 1.0) * 0.85 * (1.0 - smoothstep(6.0, 40.0, px) * 0.6));
         vec3 flat3 = normalize(vec3(v.x, 0.0, v.z));
         col = mix(col, skyAt(flat3), 1.0 - exp(-dist / uAir));
-        if (uBank.x > 0.0) { float gone = bankAlong(cameraPosition, to); col = mix(col, hazeColor(uFog, v) * bankTone, gone); }
+        if (uBank.x + uDeck.x > 0.0) { float gone = bankAlong(cameraPosition, to); col = mix(col, hazeColor(uFog, v) * bankTone, gone); }
         gl_FragColor = vec4(col, 1.0);
       }`,
   });

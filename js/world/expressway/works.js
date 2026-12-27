@@ -131,7 +131,7 @@ export function createWorksView(group, track, { tubes, on, lights, noise, coatOf
     for (const e of list) for (const o of e.strips) {
       if (n >= STRIPS) break;
       const left = Math.max(o.a, o.b), wide = Math.abs(o.a - o.b), long = o.s1 - o.s0;
-      for (let i = 0; i <= ROWS; i++) { const along = long * i / ROWS, p = track.pointAt(((o.s0 + along) % L + L) % L, at); for (let j = 0; j <= COLS; j++) { const k = (n * (ROWS + 1) + i) * (COLS + 1) + j, l = left - wide * j / COLS, x = p.x + p.nx * l, z = p.z + p.nz * l; P.setXYZ(k, x, track.heightAt(x, z) + 0.012, z); N.setXYZ(k, 0, 1, 0); U.setXY(k, wide * j / COLS, along); A.setXYZ(k, STRIP[o.kind], wide, long); R.setXYZW(k, o.s0 + along, l, p.tx, p.tz); } }
+      for (let i = 0; i <= ROWS; i++) { const along = long * i / ROWS, p = track.pointAt(track.over(o.s0 + along), at); for (let j = 0; j <= COLS; j++) { const k = (n * (ROWS + 1) + i) * (COLS + 1) + j, l = left - wide * j / COLS, x = p.x + p.nx * l, z = p.z + p.nz * l; P.setXYZ(k, x, track.heightAt(x, z) + 0.012, z); N.setXYZ(k, 0, 1, 0); U.setXY(k, wide * j / COLS, along); A.setXYZ(k, STRIP[o.kind], wide, long); R.setXYZW(k, o.s0 + along, l, p.tx, p.tz); } }
       n++;
     }
     sg.setDrawRange(0, n * ROWS * COLS * 6); strips.visible = n > 0; for (const a of [P, N, U, A, R]) a.needsUpdate = true;

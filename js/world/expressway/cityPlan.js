@@ -4,6 +4,7 @@ import { STATION } from '../../track/stations.js';
 import { seeded, noise2, smooth } from '../noise.js';
 import { depthIn } from './tubeLight.js';
 import { FLAT } from './shore.js';
+import { clearFalls } from './passNature.js';
 import { wayGround, waysPlan } from './waysPlan.js';
 
 /** The landmark tower: middle and m around it that stay free. */
@@ -49,7 +50,7 @@ export function cityPlan(track, land, far = 500, ways = waysPlan(track)) {
   const yards = (track.stations ?? []).filter((s) => s.ground === 'city');
   const clear = (o, room) => {
     const c = o.corners; for (let e = 0; e < 4; e++) { const [a, b] = [c[e], c[(e + 1) % 4]], n = Math.ceil(Math.hypot(a[0] - b[0], a[1] - b[1]) / 5); for (let k = 0; k < n; k++) { const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n, near = land.roadNear(x, z); if (near < room) return false;
-      if (near < 120) { const p = track.project(x, z, undefined, at); if (depthIn(tunnels, p.dist) > -34) return false; if (p.lateral > 0) for (const s of yards) { const u = p.dist - s.at - L * Math.round((p.dist - s.at) / L); if (Math.abs(u) < STATION.long + 8 && p.lateral < STATION.depth + 9) return false; } } } }
+      if (near < 120) { const p = track.project(x, z, undefined, at); if (depthIn(tunnels, p.dist) > -34) return false; if (p.lateral > 0) for (const s of yards) { const u = track.apart(p.dist, s.at); if (Math.abs(u) < STATION.long + 8 && p.lateral < STATION.depth + 9) return false; } } } }
     return land.inland(o.x, o.z) > 45 && land.wild(o.x, o.z) < 0.35;
   };
   // The tower stays in sight along two lines from the road: houses in them stay low.
@@ -71,7 +72,7 @@ export function cityPlan(track, land, far = 500, ways = waysPlan(track)) {
     const p = track.pointAt(d, {}), yaw = Math.atan2(p.tx, p.tz);
     for (const side of [1, -1]) {
       let long = 0; const l0 = side > 0 ? 13 : 33;
-      while (long < 330) { const l = side * (l0 + long + 10); const x = p.x + p.nx * l, z = p.z + p.nz * l; if (long > 24 && land.roadNear(x, z) < 34) break; long += 10; }
+      while (long < 330) { const l = side * (l0 + long + 10); const x = p.x + p.nx * l, z = p.z + p.nz * l; if ((long > 24 && land.roadNear(x, z) < 34) || land.routeNear(x, z) < 26) break; long += 10; }
       if (long < 60) continue;
       const l = side * (l0 + long / 2), o = { x: p.x + p.nx * l, z: p.z + p.nz * l, yaw, w: long, deep: 15, street: true, side, d }; o.corners = corners(o);
       if (all.some((b) => !b.way && touch(o, b))) continue; all.push(o); streets.push(o);
@@ -91,5 +92,5 @@ export function cityPlan(track, land, far = 500, ways = waysPlan(track)) {
     const x = -620 + rnd() * 3500, z = 480 + rnd() * 1650, near = land.roadNear(x, z); if (near < 110 || rnd() > 0.35 + core(x, z) + 0.3 * smooth(900, 250, near)) continue;
     const o = house(x, z, 0.16 + (rnd() < 0.5 ? 0 : Math.PI / 2) + 0.03 * (noise2(x * 0.01, z * 0.01, 0, 5) - 0.5), 18 + rnd() * 26, 16 + rnd() * 20, 5, 0); if (add(o, 60)) { houses.push(o); n++; }
   }
-  return { houses, streets, ways, ground: FLAT };
+  return { houses: houses.filter((o) => !clearFalls(land.falls ?? [], o.x, o.z, 22)), streets, ways, ground: FLAT };
 }

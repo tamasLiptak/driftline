@@ -30,17 +30,18 @@ const WIND = /* glsl */`
   #endif
   transformed += blow;`;
 
-const BARKS = { cedarBark: ['#6b4a38', [1, 0.95, 0.9]], bark: ['#5d5249', [0.58, 0.54, 0.5]] };
+const BARKS = { cedarBark: ['#6b4a38', [1, 0.95, 0.9]], bark: ['#5d5249', [0.58, 0.54, 0.5]], bamboo: ['#6f8a3a', [0.72, 0.7, 0.66]] };
 
 /**
  * @param {object} o
  * @param {string} [o.bark] photo key of the wood, or null: plain `wood` colour
  * @param {[number, number, number]} [o.wood] tint of the wood
  * @param {[number, number, number]} [o.leaf] tint of the leaves
+ * @param {'foliage'|'conifers'} [o.atlas] photo key of the leaves
  * @param {number} [o.through] 0..1 light from behind that shines through the leaves
  */
-export function foliageMaterial({ bark = null, wood = null, leaf = [1, 1, 1], through = 0.5 } = {}) {
-  const map = photo('foliage', { standIn: foliageStandIn(false) }), alphaMap = photo('foliageAlpha', { standIn: foliageStandIn(true) });
+export function foliageMaterial({ bark = null, wood = null, leaf = [1, 1, 1], through = 0.5, atlas = 'foliage' } = {}) {
+  const map = photo(atlas, { standIn: foliageStandIn(false) }), alphaMap = photo(`${atlas}Alpha`, { standIn: foliageStandIn(true) });
   const uBark = { value: bark ? photo(bark, { standIn: flatStandIn(BARKS[bark][0]) }) : null };
   const uWood = { value: new THREE.Color().setRGB(...(wood ?? BARKS[bark]?.[1] ?? [0.3, 0.25, 0.2])) }, uLeaf = { value: new THREE.Color().setRGB(...leaf) }, uThrough = { value: through };
   // Leaves are lit by the crown's normal on both sides.

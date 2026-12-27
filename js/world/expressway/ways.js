@@ -6,6 +6,7 @@ import { builtMaterial, FACE } from './surfaces.js';
 import { FAR_DEPTH } from './sea.js';
 import { wayAt } from './waysPlan.js';
 import { seeded } from '../noise.js';
+import { reach } from './shore.js';
 
 const STONE = [0.33, 0.33, 0.32], STEEL = [0.3, 0.315, 0.32], DARK = [0.06, 0.065, 0.07], GIRDER = [[0.2, 0.27, 0.27], [0.27, 0.29, 0.31], [0.3, 0.25, 0.2]];
 const WINDOW = 6;                // skin of the trains beside FACE
@@ -105,7 +106,7 @@ export function createWays(group, ways, { map, noise, on, ground }) {
   return {
     root, glows, cars: shown,
     update(dt, focus) {
-      for (const o of pieces) { const dx = o.x - focus.x, dz = o.z - focus.z; o.mesh.visible = dx * dx + dz * dz < SHOW * SHOW; }
+      const far = reach(SHOW, focus.y) ** 2; for (const o of pieces) { const dx = o.x - focus.x, dz = o.z - focus.z; o.mesh.visible = dx * dx + dz * dz < far; }
       shown.length = 0;
       for (const o of all) {
         o.run += o.dir * 17 * dt; if (o.run > o.w.length) o.run -= o.w.length; else if (o.run < 0) o.run += o.w.length;

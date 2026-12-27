@@ -4,8 +4,13 @@ import * as THREE from 'three';
 import { Steel } from '../port/build.js';
 import { builtMaterial, FACE } from './surfaces.js';
 import { seeded, noise2 } from '../noise.js';
+import { reach } from './shore.js';
 
 export const VILLAGES = [{ d: 820, l: -128, long: 165, wide: 74, count: 46 }, { d: 9860, l: -122, long: 185, wide: 70, count: 50 }];
+/** Skins of the houses beside FACE: 6 paper windows with bars, 7 rows of tiles. */
+export const HOUSE_SKINS = `if (skin == 6) { vec2 w = max(fwidth(vM), vec2(1e-3)); float bars = max(1.0 - smoothstep(0.03, 0.03 + w.x, abs(fract(vM.x / 0.95 + 0.5) - 0.5) * 0.95), 1.0 - smoothstep(0.03, 0.03 + w.y, abs(vM.y - 0.62))), paper = 0.75 + 0.25 * texture2D(uNoise, vAt.xy * 0.13 + vAt.z * 0.1).r;
+      shine = vColor * uOn * 0.95 * (1.0 - bars * 0.85) * paper; diffuseColor.rgb = mix(vec3(0.035, 0.042, 0.05), vec3(0.09, 0.06, 0.04), bars); }
+      else if (skin == 7) { vec2 w = max(fwidth(vM), vec2(1e-3)); float row = fract(vM.y / 0.3), wave = 0.5 + 0.5 * cos(vM.x / 0.27 * 6.2832), fine = 1.0 - smoothstep(0.3, 0.9, max(w.x / 0.27, w.y / 0.3)); diffuseColor.rgb *= mix(1.0, (0.55 + 0.75 * wave) * (0.6 + 0.5 * smoothstep(0.0, 0.3, row)), fine) * (0.75 + 0.5 * cloud.r); }`;
 const WINDOW = 6, TILES = 7, SHOW = 1500;
 const WALLS = [[0.46, 0.44, 0.4], [0.4, 0.34, 0.26], [0.2, 0.13, 0.085], [0.5, 0.5, 0.48], [0.34, 0.36, 0.36]], ROOFS = [[0.075, 0.085, 0.1], [0.1, 0.105, 0.11], [0.15, 0.075, 0.055], [0.06, 0.09, 0.12]], WOOD = [0.13, 0.085, 0.055], STONE = [0.27, 0.265, 0.25], GREY = [0.3, 0.3, 0.3];
 
@@ -17,7 +22,7 @@ export function villagePlan(track, land) {
     const { p } = v, spot = (u, l) => [p.x + p.tx * u + p.nx * l, p.z + p.tz * u + p.nz * l], start = houses.length;
     for (let k = 0; k < 2600 && houses.length - start < v.count; k++) {
       const u = (rnd() * 2 - 1) * v.long, l = v.l + (rnd() * 2 - 1) * v.wide; if ((u / v.long) ** 2 + ((l - v.l) / v.wide) ** 2 > 1) continue;
-      const [x, z] = spot(u, l), [gx, gz] = slope(x, z), steep = Math.hypot(gx, gz); if (steep > 0.62 || land.inland(x, z) < 26 || track.project(x, z, undefined, at).lateral > -43) continue;
+      const [x, z] = spot(u, l), [gx, gz] = slope(x, z), steep = Math.hypot(gx, gz); if (steep > 0.62 || land.inland(x, z) < 26 || track.project(x, z, undefined, at).lateral > -43 || at.dist >= 100000) continue;
       const w = 8.5 + rnd() * 4, deep = 7 + rnd() * 2.4; if (houses.some((h) => Math.hypot(h.x - x, h.z - z) < (h.w + w) / 2 + 3.2)) continue;
       const yaw = (steep > 0.1 ? Math.atan2(-gx, -gz) : Math.atan2(p.nx, p.nz)) + (noise2(x * 0.02, z * 0.02, 0, 9) - 0.5) * 0.6, c = Math.cos(yaw), s = Math.sin(yaw); let low = Infinity, high = -Infinity;
       for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const y = land.heightAt(x + (a * w * c + b * deep * s) / 2, z + (-a * w * s + b * deep * c) / 2); low = Math.min(low, y); high = Math.max(high, y); }
@@ -33,7 +38,8 @@ export function villagePlan(track, land) {
     clear(x, z, room = 9) { for (const v of frames) if (Math.hypot(x - v.x, z - v.z) < v.long + 40) for (const h of houses) { const dx = h.x - x, dz = h.z - z, r = h.w * 0.6 + room; if (dx * dx + dz * dz < r * r) return true; } return false; } };
 }
 
-function home(s, h) {
+/** A house with a tiled roof, `h` as in villagePlan(); its material needs HOUSE_SKINS. */
+export function home(s, h) {
   const w = h.w / 2, d = h.deep / 2, H = h.floors * 2.8, wall = WALLS[Math.floor(h.seed * 41) % WALLS.length], roof = ROOFS[Math.floor(h.seed * 67) % ROOFS.length], rnd = seeded(Math.floor(h.seed * 1e6)), over = 0.75;
   s.box(-w - 0.7, h.low - h.y, -d - 0.7, w + 0.7, 0, d + 1.6, STONE, FACE.stone); s.box(-w, 0, -d, w, H, d, wall, FACE.stone, { open: true });
   const lid = (a, b, y, up, ridge) => { // hipped roof with its eaves
@@ -65,9 +71,7 @@ function yardOf(s, h, w, d, H, roof, rnd) {
 export function createVillages(group, plan, { map, noise, on }) {
   const root = new THREE.Group(), glows = [], pieces = [], trash = []; root.name = 'villages'; group.add(root);
   const mat = builtMaterial({ map, noise, on, key: '-village', light: 'irradiance += uOn * vec3(1.0, 0.62, 0.3) * 0.10;',
-    more: `if (skin == 6) { vec2 w = max(fwidth(vM), vec2(1e-3)); float bars = max(1.0 - smoothstep(0.03, 0.03 + w.x, abs(fract(vM.x / 0.95 + 0.5) - 0.5) * 0.95), 1.0 - smoothstep(0.03, 0.03 + w.y, abs(vM.y - 0.62))), paper = 0.75 + 0.25 * texture2D(uNoise, vAt.xy * 0.13 + vAt.z * 0.1).r;
-      shine = vColor * uOn * 0.95 * (1.0 - bars * 0.85) * paper; diffuseColor.rgb = mix(vec3(0.035, 0.042, 0.05), vec3(0.09, 0.06, 0.04), bars); }
-      else if (skin == 7) { vec2 w = max(fwidth(vM), vec2(1e-3)); float row = fract(vM.y / 0.3), wave = 0.5 + 0.5 * cos(vM.x / 0.27 * 6.2832), fine = 1.0 - smoothstep(0.3, 0.9, max(w.x / 0.27, w.y / 0.3)); diffuseColor.rgb *= mix(1.0, (0.55 + 0.75 * wave) * (0.6 + 0.5 * smoothstep(0.0, 0.3, row)), fine) * (0.75 + 0.5 * cloud.r); }` });
+    more: HOUSE_SKINS });
   VILLAGES.forEach((_, i) => {
     const s = new Steel(), own = plan.houses.filter((h) => h.site === i), centre = own[own.length >> 1]; if (!centre) return;
     for (const h of own) s.place(h.x, h.y, h.z, h.yaw, (t) => home(t, h));
@@ -80,5 +84,5 @@ export function createVillages(group, plan, { map, noise, on }) {
     const g = plan.gates[i], RED = [0.42, 0.07, 0.03]; if (g) s.place(g.x, g.y, g.z, g.yaw, (t) => { for (const e of [-2.1, 2.1]) t.tube([[e * 1.06, -1, 0], [e, 5, 0]], 0.24, RED, 10, FACE.plain); t.box(-2.9, 3.9, -0.13, 2.9, 4.25, 0.13, RED, FACE.plain); t.box(-3.5, 5, -0.26, 3.5, 5.4, 0.26, RED, FACE.plain); t.box(-3.75, 5.4, -0.34, 3.75, 5.62, 0.34, [0.05, 0.05, 0.055], FACE.plain); });
     const geo = s.geometry(), mesh = new THREE.Mesh(geo, mat); trash.push(geo); mesh.name = 'village'; mesh.receiveShadow = true; mesh.castShadow = false; mesh.renderOrder = -2; root.add(mesh); pieces.push({ mesh, x: centre.x, z: centre.z });
   });
-  return { root, glows, update(f) { for (const o of pieces) { const dx = o.x - f.x, dz = o.z - f.z; o.mesh.visible = dx * dx + dz * dz < SHOW * SHOW; } }, dispose() { root.removeFromParent(); for (const t of trash) t.dispose(); mat.dispose(); } };
+  return { root, glows, update(f) { const far = reach(SHOW, f.y) ** 2; for (const o of pieces) { const dx = o.x - f.x, dz = o.z - f.z; o.mesh.visible = dx * dx + dz * dz < far; } }, dispose() { root.removeFromParent(); for (const t of trash) t.dispose(); mat.dispose(); } };
 }

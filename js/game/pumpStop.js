@@ -18,7 +18,7 @@ export function createPumpStop(ids) {
     update(track, car, dt) {
       const p = track.stationNear ? track.project(car.pos.x, car.pos.z, undefined, at) : null, station = p && track.stationNear(p.dist, p.lateral), flat = Math.hypot(car.forward.x, car.forward.z) || 1;
       const road = station ? track.pointAt(p.dist, on) : null, along = road ? (car.forward.x * road.tx + car.forward.z * road.tz) / flat : 0;
-      const spot = station && Math.abs(car.speed) < SLOW && Math.abs(along) > ALONG ? pumpAt(station.u, p.lateral) : null;
+      const spot = station && Math.abs(car.speed) < SLOW && Math.abs(along) > ALONG ? pumpAt(station.u, p.lateral + (station.shift ?? 0)) : null;
       still = spot && Math.abs(car.speed) < STILL ? still + dt : 0;
       stop.spot = spot && { ...spot, station, back: along < 0 };
       stop.ready = still >= WAIT;

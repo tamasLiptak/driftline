@@ -55,7 +55,7 @@ export function createLife(scene, track, quality, conditions) {
 // ---- birds
 
 /** One bird, wingspan 1 m, nose toward +z: a slim body, a tail fan and two swept wings with a joint at the wrist. */
-function birdGeometry() {
+export function birdGeometry() {
   const pos = [
     0, 0, 0.27, 0.045, 0, 0.1, 0, 0.045, 0.06, -0.045, 0, 0.1, 0, -0.04, 0.05, 0, 0.005, -0.2,   // body 0-5
     0.075, 0, -0.34, 0, 0, -0.31, -0.075, 0, -0.34,                                             // tail 6-8
@@ -195,7 +195,7 @@ function makeFlock(rnd, from, size, ahead, radius, speed) {
 
 // ---- fireflies
 
-const FLY_VERT = /* glsl */`
+export const FLY_VERT = /* glsl */`
   attribute vec2 aCorner; attribute vec4 aSeed;
   uniform float uLifeTime;
   varying vec2 vCorner; varying float vGlow;
@@ -215,7 +215,7 @@ const FLY_VERT = /* glsl */`
     mv.xy += aCorner * max(0.12, far * 0.004);
     gl_Position = projectionMatrix * mv;
   }`;
-const FLY_FRAG = /* glsl */`
+export const FLY_FRAG = /* glsl */`
   varying vec2 vCorner; varying float vGlow;
   void main() {
     float r = dot(vCorner, vCorner);

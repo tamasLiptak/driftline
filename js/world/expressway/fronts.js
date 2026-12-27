@@ -127,6 +127,7 @@ export function cityMaterial({ map, noise, sheet, on, windows, time, mood }) {
           Front o = front(skin, vM, seed, vec3(dot(to, side), to.y, -dot(to, N)), diffuseColor.rgb, uOn);
           vec3 grain = skin == ${FRONT.brick.id} ? vec3(1.0) * mix(0.75, dot(bricks.rgb, vec3(0.45, 0.35, 0.2)), 0.9) * mix(vec3(1.0), bricks.rgb / max(dot(bricks.rgb, vec3(0.33)), 0.1), 0.18) : vec3(mix(1.0, pow(slab.g, 1.3), skin == 0 || skin == ${FRONT.site.id} ? 0.2 : 0.75));
           vec3 wall = o.wall * grain * (0.86 + 0.26 * cloud) * (1.0 - (skin == ${FACE.side} ? 0.5 : 0.3) * smoothstep(0.5, 0.8, stain));
+          wall *= mix(0.42, 1.0, smoothstep(-8.0, 26.0, vAt.y)) * mix(vec3(1.0), vec3(1.1, 0.98, 0.86), h1(vec2(floor(seed * 97.0), 4.0)) * 0.8); // little of the sky reaches down between the houses
           // Every pane hangs a little out of line: the picture of the sky breaks from one to the next.
           vec2 tilt = vec2(h1(floor(vM / BAY[skin]) + seed), h1(floor(vM / BAY[skin]) + seed + 5.0)) - 0.5; vec3 back = reflect(to, normalize(N + side * tilt.x * 0.035 + vec3(0.0, tilt.y * 0.03, 0.0)));
           float edge = 1.0 - max(dot(-to, N), 0.0), mirror = o.mirror > 0.0 ? o.mirror + (1.0 - o.mirror) * edge * edge * edge * edge * edge : 0.0;

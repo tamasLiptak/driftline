@@ -25,7 +25,9 @@ const LOOK = {
   broadleaf: { bark: 'bark', leaf: [0.8, 0.86, 0.72], through: 0.5 },
   maple: { bark: 'bark', leaf: [0.85, 1.0, 0.95], through: 0.6 },
   cherry: { bark: 'bark', wood: [0.5, 0.42, 0.4], leaf: [1, 0.96, 0.97], through: 0.55 },
-  bamboo: { wood: [0.16, 0.24, 0.07], leaf: [0.95, 1.05, 0.8], through: 0.6 },
+  bamboo: { bark: 'bamboo', leaf: [0.98, 1.0, 0.85], through: 0.8 },
+  fir: { bark: 'bark', wood: [0.62, 0.52, 0.45], leaf: [0.92, 1.0, 0.86], through: 0.3, atlas: 'conifers' },
+  pine: { bark: 'cedarBark', leaf: [0.95, 1.0, 0.85], through: 0.35, atlas: 'conifers' },
 };
 
 /**
