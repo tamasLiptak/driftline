@@ -219,7 +219,7 @@ export function createInput(target = window): {
     throttle, brake, steer, handbrake, boost: boolean, shift: -1|0|1,   // held values, steer smoothed
     lookX, lookY,                                                       // looking around, -1..1, + = right and up; swings back by itself
     lookBack: boolean,                                                  // held
-    camera, reset, restart, pause, back },                               // edges, true for exactly one read
+    camera, reset, restart, pause, back, radio, song },                               // edges, true for exactly one read
   lookSpeed: number /* sensitivity of looking around, 1 = normal */,
   device: 'keyboard'|'gamepad', release() /* drop all held input */, dispose() };
 ```
@@ -235,6 +235,8 @@ export function createInput(target = window): {
 | Camera | V | D-pad up |
 | Look around | move the mouse | right stick |
 | Look back (hold) | C | press the right stick |
+| Radio on / off | R | D-pad left (at an open pump: the choice) |
+| Radio: next song (turns it on too) | N | D-pad right (the same) |
 | Reset | Backspace | B |
 | Restart | T | Y |
 | Pause | Esc / P | Start |
@@ -244,13 +246,15 @@ export function createInput(target = window): {
 
 ```js
 export function createAudio(opts?: { context?: BaseAudioContext /* offline tests */,
-                                      samples?: object|Promise<object> /* instead of loadSamples(); {} = synth only */ }): {
+                                      samples?: object|Promise<object> /* instead of loadSamples(); {} = synth only */,
+                                      onSong?: (title|null) => void /* the radio went on by itself; null: no song loads */ }): {
   unlock(),                         // call from a user gesture; builds the graph and starts loadSamples() once
   startEngine(spec), stopEngine(),
   update(car, dt),                  // engine, tires, wind, boost from CarState
   sfx(name: 'wall'|'contact'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click', intensity = 1),
   setVolume(v 0..1), suspend(), resume(),
   playMusic('menu'), stopMusic(), setMusicVolume(v 0..1), hushMusic(hidden), // js/audio/music.js: intro once, then the loop; remembered before unlock()
+  setRadio(on), nextSong(), radio: { on, station, title, playing }, // js/audio/radio.js, see below; remembered before unlock()
   setTunnel(inside 0..1),   // every frame on a track with tunnels: exhaust and turbo louder and harder (TUNNEL), own reverb and echo
   setEnvironment(kind: 'open'|'forest'|'rock'|'stands'|'hall', tunnels = false /* prepare the reverb for setTunnel */),  // reverb surroundings; unknown -> 'open'; remembered before unlock()
   pop(intensity 0..1, when, first, lift), // one exhaust pop (from js/car/backfire.js); lift: a hard shot, the engine steps back (LIFT in engine.js); no-op before unlock or without an engine
@@ -267,6 +271,11 @@ export const ENVIRONMENTS: { open, forest, rock, stands, hall };   // { length, 
 export function makeImpulse(kind, sampleRate, random?): [Float32Array, Float32Array];  // unit energy
 ```
 Everything is a safe no-op before `unlock()`.
+
+Car radio (`js/audio/radio.js`): `RADIO_SONGS` one after the other through one streaming media element, loaded when it first plays. It plays only between `stopMusic()` (a run
+begins) and `playMusic()` (menus), so never together with the menu music; `suspend()` holds the song in the pause, it runs on through restart, result and a car change.
+Outside: the clean stereo song. `setView('cockpit')`: through `createCabin(ac, RADIOS[carId])`, the speakers of the car set by `startEngine(spec)`; every car needs an entry in `RADIOS`
+(`level` makes them equally loud). Own path past the limiter (`RADIO_LEVEL`), then one last guard limiter for the sum; while it plays everything else steps back by up to 8 dB (`RADIO_DUCK`); under the Music and the master volume. `save.get().radio`, default false. Rooms: nobody hears the radio of the others.
 
 Engine voice (`js/audio/engine.js`, used by audio.js): `createEngineVoice(ac, dest, noise, spec /* .parts optional */, samples = {}, { intake?, turbo?, valves? }) -> { update(car, dt), stop(), setSamples(samples), pop(intensity), setParts(parts) }`.
 It no longer schedules lift-off pops itself: they come from `js/car/backfire.js` through `audio.pop`. Shifts and the limiter only tick quietly.

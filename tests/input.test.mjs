@@ -233,6 +233,18 @@ test('gamepad: triggers, deadzone, response curve and buttons', () => {
   }
 });
 
+test('radio: R and N, D-pad left and right, once per press', () => {
+  const t = fakeTarget(), pad = fakePad();
+  t.pads.push(pad);
+  const input = createInput(t);
+  input.read(DT, 20);
+  for (const [name, start] of [['radio', () => t.down('KeyR')], ['song', () => t.down('KeyN')], ['radio', () => press(pad, 14)], ['song', () => press(pad, 15)]]) {
+    start();
+    const r = input.read(DT, 20), other = name === 'radio' ? 'song' : 'radio';
+    assert.deepEqual([r[name], r[other], input.read(DT, 20)[name]], [true, false, false]);
+  }
+});
+
 test('device follows the last used one and survives a disconnect', () => {
   const t = fakeTarget();
   const input = createInput(t);

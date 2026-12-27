@@ -13,7 +13,7 @@ const HELD_KEYS = {
 };
 const EDGE_KEYS = {
   KeyE: 'shiftUp', KeyQ: 'shiftDown', KeyV: 'camera', Backspace: 'reset',
-  KeyT: 'restart', Escape: ['pause', 'back'], KeyP: 'pause', Enter: 'use', NumpadEnter: 'use',
+  KeyT: 'restart', KeyR: 'radio', KeyN: 'song', Escape: ['pause', 'back'], KeyP: 'pause', Enter: 'use', NumpadEnter: 'use',
   // Also held keys: a press moves the choice at a pump.
   KeyA: 'prev', ArrowLeft: 'prev', KeyD: 'next', ArrowRight: 'next'
 };
@@ -22,8 +22,8 @@ const FORM_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
 
 // Standard gamepad mapping.
 const PAD = { handbrake: 0, boost: 2, brake: 6, throttle: 7, lookBack: 11 };
-// B is "reset car" while driving and "back" in menus; whoever reads the input picks one.
-const PAD_EDGES = { 0: 'accept', 13: 'use', 14: 'prev', 15: 'next', 5: 'shiftUp', 4: 'shiftDown', 12: 'camera', 1: ['reset', 'back'], 3: 'restart', 9: 'pause' };
+// B is "reset car" while driving and "back" in menus, D-pad left and right are the radio or the choice at a pump; whoever reads the input picks one.
+const PAD_EDGES = { 0: 'accept', 13: 'use', 14: ['prev', 'radio'], 15: ['next', 'song'], 5: 'shiftUp', 4: 'shiftDown', 12: 'camera', 1: ['reset', 'back'], 3: 'restart', 9: 'pause' };
 /** Add one edge name or a list of them. */
 const addEdges = (edges, names) => { for (const n of [].concat(names)) edges.add(n); };
 const STICK_DEADZONE = 0.12;
@@ -240,6 +240,7 @@ export function createInput(target = window) {
         boost: isHeld('boost'),
         lookX: 0, lookY: 0, lookBack: isHeld('lookBack'),
         shift: 0, camera: false, reset: false, restart: false, pause: false, back: false,
+        radio: false, song: false,
         use: false, accept: false, choose: 0
       };
       const current = pollPads();
@@ -261,6 +262,8 @@ export function createInput(target = window) {
       out.restart = edges.has('restart');
       out.pause = edges.has('pause');
       out.back = edges.has('back');
+      out.radio = edges.has('radio');
+      out.song = edges.has('song');
       out.use = edges.has('use');
       out.accept = out.use || edges.has('accept');
       out.choose = (edges.has('next') ? 1 : 0) - (edges.has('prev') ? 1 : 0);

@@ -60,6 +60,8 @@ const CONTROLS = [
   ['Camera', ['V'], 'D-pad up'],
   ['Look around', ['Mouse'], 'Right stick'],
   ['Look back (hold)', ['C'], 'Right stick press'],
+  ['Radio on, off', ['R'], 'D-pad left'],
+  ['Radio: next song', ['N'], 'D-pad right'],
   ['Reset car', ['Backspace'], 'B'],
   ['Restart', ['T'], 'Y'],
   ['Switch car at a pump', ['Enter'], 'D-pad down'],

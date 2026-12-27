@@ -76,6 +76,8 @@ Open http://localhost:5174. No `npm install` needed, Three.js is included in `ve
 | Camera (chase, drift, far, bonnet, cockpit) | V | D-pad up |
 | Look around (every camera but bonnet), swings back by itself | move the mouse | right stick |
 | Look back (hold) | C | press the right stick |
+| Radio on / off (Kurogane FM 88.6; from the cockpit through the speakers of the car) | R | D-pad left |
+| Radio: next song (turns it on too) | N | D-pad right |
 | Reset to last checkpoint | Backspace | B |
 | Restart | T | Y |
 | Pause | Esc / P | Start |
@@ -119,4 +121,4 @@ Fonts: Barlow and Barlow Condensed by The Barlow Project Authors, SIL Open Font 
 [`fonts/LICENSE-barlow.txt`](fonts/LICENSE-barlow.txt) and [`fonts/LICENSE-barlow-condensed.txt`](fonts/LICENSE-barlow-condensed.txt).
 
 Sound: Recordings from OpenGameArt and Freesound under CC0, CC-BY 3.0 and CC-BY 4.0 (engine loops at four speeds for every car, tire squeals and chirps, nitro ignition and hisses, handbrake, shifter,
-thud, fire roar, rain, thunder, puddle splashes, waterfall, creek, birds, fireworks), see [`audio/CREDITS.md`](audio/CREDITS.md). Every other sound is synthesized in code.
+thud, fire roar, rain, thunder, puddle splashes, waterfall, creek, birds, fireworks), see [`audio/CREDITS.md`](audio/CREDITS.md). Every other sound is synthesized in code. The music was composed for DRIFTLINE by its author.

@@ -123,7 +123,8 @@ chase.fov = saved.fov;
 const fx = createFx(scene);
 const input = createInput(window);
 input.lookSpeed = saved.lookSpeed;
-const audio = createAudio();
+const audio = createAudio({ onSong: (title) => { if (game.state === 'run') radioNotice(title); } });
+audio.setRadio(save.get().radio);
 audio.setVolume(save.get().volume);
 audio.setMusicVolume(save.get().music);
 /** Map and gauge size from the save, as CSS variables the HUD reads (css/hud.css). */
@@ -517,6 +518,21 @@ function ghostSplit(e, time) {
 function startDay() {
   if (!world.day) return;
   world.day.clock = online.clock; world.day.special.on = online.clock ? true : !roomConditions; world.day.running = online.clock ? true : !roomConditions && save.get().dayRuns !== false; world.day.start(); followDay(0, true);
+}
+
+/** What the radio does, as a line on the HUD. title null: no song could be loaded. */
+function radioNotice(title = audio.radio.title) {
+  const { on, station } = audio.radio;
+  if (!on) hud.notice('Radio off');
+  else hud.notice(station, title === null ? 'No signal' : save.get().music === 0 ? 'Music volume is 0 in the settings' : title);
+}
+
+function radioKeys(controls) {
+  if (!controls.radio && !controls.song) return;
+  if (controls.song) audio.nextSong();
+  audio.setRadio(controls.song || !audio.radio.on);
+  save.set({ radio: audio.radio.on });
+  radioNotice();
 }
 
 /** Start a race with this setup on the loaded track. */
@@ -1592,6 +1608,7 @@ function frame(now) {
     if (controls.pause) pause();
     if (controls.restart) restart();
     else if (controls.reset) respawn();
+    radioKeys(controls);
     if (controls.camera) {
       showView(chase.cycle());
       hud.notice(VIEW_NAMES[chase.mode] ?? chase.mode, 'V or D-pad up: next camera');
@@ -1897,7 +1914,7 @@ window.DRIFTLINE = {
     return {
       state: game.state, screen: menu.screen, track: track.def.id, car: c.spec.id, mode: c.mode, kmh: Math.round(c.speed * 3.6), gear: c.gear,
       slipDeg: Math.round(c.slipAngle * 57.3), pos: { ...c.pos }, boost: drift.boost,
-      score: drift.score, lap: race.lap, lapTime: race.lapTime, finished: game.finished,
+      score: drift.score, lap: race.lap, lapTime: race.lapTime, finished: game.finished, radio: audio.radio,
       frameMs: +frameMs.toFixed(1), workMs: +workMs.toFixed(2), resolution: +resolution.scale.toFixed(2),
       calls: post ? post.sceneInfo.calls : renderer.info.render.calls,
       triangles: post ? post.sceneInfo.triangles : renderer.info.render.triangles,

@@ -5,7 +5,7 @@ import { createSave, DEFAULT_GRAPHICS, TRACK_LAYOUTS } from '../js/save.js';
 import { CAR_IDS, defaultBuild } from '../js/car/build.js';
 import { TRACK_DEFS, ARCHIVED_TRACKS } from '../js/track/trackDefs.js';
 
-const DEFAULTS = { dayRuns: true, trackId: 'kurogane-pass', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, music: 0.7, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, gpuHint: true, nick: '' };
+const DEFAULTS = { dayRuns: true, trackId: 'kurogane-pass', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, music: 0.7, radio: false, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, gpuHint: true, nick: '' };
 
 /** Minimal stand-in for localStorage. */
 function fakeStorage(entries = {}) {
@@ -328,6 +328,13 @@ test('broken storage never throws: garage, setGarage, best and record keep worki
   const evil = { get turbo() { throw new Error('boom'); }, paint: 4 };
   save.setGarage('brawlerV8', evil);
   assert.deepEqual(save.garage('brawlerV8'), { ...defaultBuild('brawlerV8'), paint: 4 });
+});
+
+test('save: the radio stays on or off, off at first', () => {
+  const storage = fakeStorage(), s = createSave(storage);
+  assert.equal(s.get().radio, false);
+  s.set({ radio: true }); s.set({ radio: 'no' });
+  assert.equal(createSave(storage).get().radio, true);
 });
 
 test('save: music volume 0..1, default 0.7, 0 is kept as off', () => {

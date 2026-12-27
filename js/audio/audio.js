@@ -11,6 +11,7 @@ import { createOthers } from './others.js';
 import { createNature } from './nature.js';
 import { createHarbour } from './harbour.js';
 import { createMusic } from './music.js';
+import { createRadio, STATION, RADIO_SONGS } from './radio.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clamp01 = (v) => clamp(Number.isFinite(v) ? v : 0, 0, 1);
@@ -29,6 +30,12 @@ const GRAIN_RATE = [0.7, 1.3]; // playback rate range of the squeal recording (b
 
 /** Least time between two plays of a nitro moment (feathering the throttle must not machine-gun). */
 const NITRO_GAP = { start: 0.3, resume: 0.15, end: 0.15, empty: 0.4 };
+const MENU_TAIL = 1500, RADIO_TAIL = 100; // ms until the menu music and the radio have faded out
+const RADIO_LEVEL = 3.8;    // the radio passes the limiter by: the engine does not make it pump, and it does not push the engine down
+/** The Music setting for the radio: 0.7 stays 0.7, more adds less (there the songs are at full level), a low setting stays audible. */
+const radioVolume = (v) => Math.sqrt(0.7 * v);
+/** Everything but the radio steps back while it plays: at most by this share (0.6 = -8 dB), reached at the default Music setting. */
+const RADIO_DUCK = 0.6;
 const VIEW_FADE = 0.15;    // s, crossfade between outside and cockpit sound
 /**
  * Curb stripe length in m: one red or one white block of the curb texture (js/world/road.js maps the
@@ -301,6 +308,8 @@ export function createAudio(opts = {}) {
   let hasTunnels = false, tunnel = 0, inTunnel = false; // setEnvironment(), setTunnel()
   let music = null;      // js/audio/music.js, built on unlock()
   const tune = { song: null, volume: 0.7, hushed: false }; // remembered before unlock()
+  let radio = null;      // js/audio/radio.js, built on unlock()
+  let radioOn = false, handover = 0; // the player's switch, remembered before unlock(); timer between menu music and radio
   const weather = { rain: 0, wet: false }; // setWeather(), remembered before unlock()
   let rainVoice = null;  // { out, srcs, recorded, light, heavy } while rain plays
   const splashes = [];   // the last few splash recordings played
@@ -348,7 +357,16 @@ export function createAudio(opts = {}) {
       curve[i] = a < 0.7 ? x : Math.sign(x) * (0.7 + 0.28 * Math.tanh((a - 0.7) / 0.28));
     }
     ceiling.curve = curve;
-    ceiling.connect(ac.destination);
+    // Last guard for radio and engine together: nothing below -2 dB (0.79) is touched; engine and turbo without the radio stay at about 0.65.
+    const guard = ac.createDynamicsCompressor();
+    guard.threshold.value = -2;
+    guard.knee.value = 0;
+    guard.ratio.value = 20;
+    guard.attack.value = 0.001;
+    guard.release.value = 0.12;
+    guard.connect(gain(0.877, ac.destination)); // takes back the built-in make-up gain
+    const under = gain(1, guard);
+    ceiling.connect(under);
     const limiter = ac.createDynamicsCompressor();
     limiter.threshold.value = -10;
     limiter.knee.value = 8;
@@ -364,7 +382,7 @@ export function createAudio(opts = {}) {
 
     const room = gain(1, master); // engine and tyres step back for a moment under the burst of a firework
     const loops = gain(0, room);
-    g = { master, noise, loops, room, sfx: gain(1.5, master), layers: [], grains: null, envKind: null, impulses: new Map() };
+    g = { master, under, noise, loops, room, sfx: gain(1.5, master), radio: gain(volume, gain(RADIO_LEVEL, guard)), layers: [], grains: null, envKind: null, impulses: new Map() };
 
     // Reverb send: both buses -> highpass (keeps engine rumble dry) -> convolver -> return.
     g.verb = ac.createConvolver();
@@ -1313,6 +1331,12 @@ export function createAudio(opts = {}) {
         music.hush(tune.hushed);
         music.setVolume(tune.volume);
         if (tune.song) music.play(tune.song);
+        radio = createRadio(ac, g.radio, { open: opts.radio, onSong: opts.onSong, onLevel: (v) => set(g.under.gain, 1 - RADIO_DUCK * Math.min(1, v / 0.7), 0.25) });
+        radio.setVolume(radioVolume(tune.volume));
+        radio.hush(tune.hushed);
+        radio.setInside(view === 'cockpit');
+        radio.setCar(wantedSpec?.id ?? null);
+        radio.power(radioOn);
       }
       applyWeather();
       audio.resume();
@@ -1363,7 +1387,7 @@ export function createAudio(opts = {}) {
      */
     get debug() {
       const previewing = !!preview && ac.currentTime < preview.end;
-      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0, recorded: !!rainVoice?.recorded, splashes: [...splashes] }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, nature: nature?.debug ?? null, harbour: harbour?.debug ?? null, music: music?.playing ?? null, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
+      return { weather: { ...weather, voices: rainVoice?.srcs.length ?? 0, recorded: !!rainVoice?.recorded, splashes: [...splashes] }, graph: g, habit, env: g?.envKind ?? envKind, view, parts: { ...parts }, counts, nature: nature?.debug ?? null, harbour: harbour?.debug ?? null, music: music?.playing ?? null, radio: radio?.debug ?? null, previewing, previewVoices: previewVoices.size, others: others?.count ?? 0 };
     },
 
     /**
@@ -1376,6 +1400,7 @@ export function createAudio(opts = {}) {
       if (parts) audio.setParts(parts);
       Object.assign(drive, { burn: 0, curbPhase: 0.999, lastGear: null, whineCut: 0, hbUp: false, hbPlayed: false, comp: null });
       wantedSpec = spec;
+      radio?.setCar(spec.id);
       ensureEngine();
     },
 
@@ -1511,6 +1536,7 @@ export function createAudio(opts = {}) {
       if (next === view) return;
       view = next;
       if (g) { applyView(false); tuneRasp(); }
+      radio?.setInside(view === 'cockpit');
       applyEcho();
     },
 
@@ -1575,31 +1601,54 @@ export function createAudio(opts = {}) {
     /** Song of js/audio/music.js from its intro; goes on if it already plays. Remembered if called before unlock(). */
     playMusic(song) {
       tune.song = song;
-      music?.play(song);
+      clearTimeout(handover);
+      radio?.setActive(false);
+      if (radio?.audible) handover = setTimeout(() => music.play(song), RADIO_TAIL);
+      else music?.play(song);
     },
 
-    /** Fade the music out. */
+    /** Fade the music out: out of the menus, from now on the radio may play. The two are never heard together. */
     stopMusic() {
       tune.song = null;
+      clearTimeout(handover);
+      const wait = music?.playing ? MENU_TAIL : 0;
       music?.stop();
+      if (wait) handover = setTimeout(() => radio.setActive(true), wait);
+      else radio?.setActive(true);
+    },
+
+    /** Car radio on or off. Remembered if called before unlock(); it plays only between stopMusic() and playMusic(). */
+    setRadio(on) {
+      radioOn = !!on;
+      radio?.power(radioOn);
+    },
+
+    /** The next song of the radio, from its start. */
+    nextSong() { radio?.next(); },
+
+    /** { on, station, title, playing }; time of the song in s, speakers (car id) and inside (cockpit) for debugging. */
+    get radio() {
+      return { on: radioOn, station: STATION, title: radio?.title ?? RADIO_SONGS[0].title, playing: !!radio?.playing, time: radio?.debug.time ?? 0, speakers: radio?.debug.car ?? null, inside: !!radio?.debug.inside };
     },
 
     /** Music volume 0..1 under the master volume; 0 is off. */
     setMusicVolume(v) {
       tune.volume = clamp01(v);
       music?.setVolume(tune.volume);
+      radio?.setVolume(radioVolume(tune.volume));
     },
 
     /** Music silent while the tab is hidden. */
     hushMusic(on) {
       tune.hushed = !!on;
       music?.hush(tune.hushed);
+      radio?.hush(tune.hushed);
     },
 
     /** Master volume 0..1. */
     setVolume(v) {
       volume = clamp01(v);
-      if (g) set(g.master.gain, volume, 0.03);
+      if (g) for (const bus of [g.master, g.radio]) set(bus.gain, volume, 0.03);
     },
 
     /** Fade out and stop the audio clock, for pause and hidden tabs. */
@@ -1609,7 +1658,8 @@ export function createAudio(opts = {}) {
       if (!ac) return;
       stopPreview();
       muteLoops();
-      set(g.master.gain, 0, 0.015);
+      radio?.hold(true);
+      for (const bus of [g.master, g.radio]) set(bus.gain, 0, 0.015);
       pauseTimer = setTimeout(() => ac.suspend().catch(() => {}), 90);
     },
 
@@ -1618,8 +1668,9 @@ export function createAudio(opts = {}) {
       paused = false;
       clearTimeout(pauseTimer);
       if (!ac) return;
-      set(g.master.gain, volume, 0.03);
+      for (const bus of [g.master, g.radio]) set(bus.gain, volume, 0.03);
       if (ac !== opts.context) ac.resume().catch(() => {});
+      radio?.hold(false);
     }
   };
   return audio;

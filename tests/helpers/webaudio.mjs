@@ -486,6 +486,11 @@ class DynamicsCompressorNode extends AudioNode {
   }
 }
 
+/** Mono stand-in: both halves of a split carry the same, a merge is their mean. */
+class ChannelMergerNode extends AudioNode {
+  _process(b) { const x = this._sumInputs(b), o = this._out; for (let i = 0; i < Q; i++) o[i] = x[i] / 2; }
+}
+
 class AudioDestinationNode extends AudioNode {}
 
 export class TestAudioContext {
@@ -507,6 +512,8 @@ export class TestAudioContext {
   createBufferSource() { return new AudioBufferSourceNode(this); }
   createOscillator() { return new OscillatorNode(this); }
   createConstantSource() { return new ConstantSourceNode(this); }
+  createChannelSplitter() { return new AudioNode(this); }
+  createChannelMerger() { return new ChannelMergerNode(this); }
   createConvolver() { return new ConvolverNode(this); }
   createDynamicsCompressor() { return new DynamicsCompressorNode(this); }
   createBuffer(numberOfChannels, length, sampleRate) { return new AudioBuffer({ numberOfChannels, length, sampleRate }); }
