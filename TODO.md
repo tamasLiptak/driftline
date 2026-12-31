@@ -16,9 +16,6 @@ Nothing built yet, no order decided.
 
 Other players (online):
 
-- Hear the cars of other players better.
-- Hear and see the pops, exhaust flames, nitro and car lights of other players.
-- Make the smoke of other players a tiny bit more see-through.
 - Maybe: sit in a friend's car.
 
 Cars:
@@ -30,7 +27,6 @@ Cars:
   - Porsche GT3 RS
   - Mazda RX-7
 - Underbody lighting.
-- Flash the headlights (Lichthupe) and turn signals.
 - Cockpit: windows that can be rolled down, which lets in more sound from outside.
 
 Akagane Expressway:

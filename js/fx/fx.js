@@ -11,6 +11,8 @@ const G = 9.81;
 const OTHERS_NEAR = 35, OTHERS_FAR = 110;
 /** Puffs of another car against the own one: fewer, a little bigger. */
 const OTHERS_RATE = 0.6, OTHERS_SIZE = 1.15;
+/** Their tire smoke is a touch thinner than the own one. */
+const OTHERS_ALPHA = 0.85;
 /** Tire smoke on a damp road against a dry one: water cools the rubber, so fewer and thinner puffs. */
 const DAMP_RATE = 0.6, DAMP_ALPHA = 0.45;
 /** Lamps in the smoke: both head lamps of a car as one beam (candela, half angle, m), the tail lamps, m to a lamp that still counts. */
@@ -176,7 +178,7 @@ export function createFx(scene) {
           kick = 1 + 3 * slip;
         }
       }
-      if (!own) size *= OTHERS_SIZE;
+      if (!own) { size *= OTHERS_SIZE; if (type === SMOKE) alpha *= OTHERS_ALPHA; }
       w.debt = Math.min(24, w.debt + rate * (0.4 + 0.9 * gust + 0.4 * swell) * room * dt);
       const n = w.debt | 0;
       if (n > 0) { w.debt -= n; puffs(type, n, w, car, c, size, alpha, r, g, b, kick, 0.5 + 1.5 * gust); }

@@ -200,6 +200,11 @@
 .g-gearbox { top: 76%; }
 .g-gear { font-size: 2.1em; font-style: italic; font-weight: 800; line-height: 1; }
 .is-shift .g-gear { color: var(--alert); }
+/* Turn signals: an arrow on either side over the speed, there only while its lamp burns. */
+.g-turn { position: absolute; top: 20.5%; width: 1.15em; height: 1.05em; opacity: 0; background: #4be37a; filter: drop-shadow(0 0 0.25em rgb(0 0 0 / 0.6)); }
+.g-turn.is-left { left: 30%; clip-path: polygon(0 50%, 52% 0, 52% 28%, 100% 28%, 100% 72%, 52% 72%, 52% 100%); }
+.g-turn.is-right { left: 49%; clip-path: polygon(100% 50%, 48% 0, 48% 28%, 0 28%, 0 72%, 48% 72%, 48% 100%); }
+.g-turn.is-lit { opacity: 1; }
 .g-mode { margin-top: 0.15em; font: 600 max(8px, 0.58em)/1.2 var(--body); letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); }
 
 /* Online (js/ui/hud.js setRoom / setPlayers): a small list at the right edge under the race box, the room

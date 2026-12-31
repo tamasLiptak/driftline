@@ -175,10 +175,11 @@ function createGauge() {
     boostValue);
 
   const speed = h('span.g-speed'), gear = h('span.g-gear'), modeLine = h('span.g-mode');
+  const turnLeft = h('span.g-turn.is-left', { 'aria-hidden': 'true' }), turnRight = h('span.g-turn.is-right', { 'aria-hidden': 'true' }); // turn signals
   const el = h('div.hud-gauge', { role: 'img', 'aria-label': 'Speed, gear, rpm and boost' },
     fixed, live,
     h('div.g-read', null, speed, h('span.g-unit', null, 'km/h')),
-    h('div.g-gearbox', null, gear, modeLine));
+    h('div.g-gearbox', null, gear, modeLine), turnLeft, turnRight);
 
   /** Redraw the scale for another engine: ticks every 500 rpm, numbers every 1000. */
   function setRedline(redline) {
@@ -207,7 +208,7 @@ function createGauge() {
     return { zone: zone / top, scale: redline / 1000 / top };
   }
 
-  return { el, rpmFill, zoneFill, boostFill, boostValue, speed, gear, modeLine, setRedline };
+  return { el, rpmFill, zoneFill, boostFill, boostValue, speed, gear, modeLine, turnLeft, turnRight, setRedline };
 }
 
 /**
@@ -402,6 +403,7 @@ export function createHud(root, track, { zones = [] } = {}) {
     drifting: classSetter(driftBox, 'is-on'), chainLow: classSetter(driftBox, 'is-low'),
     chainLeft: onChange((v) => { chainLeft.style.transform = `scaleX(${v})`; }),
     gear: textSetter(g.gear), speed: textSetter(g.speed), modeLine: textSetter(g.modeLine),
+    turnLeft: classSetter(g.turnLeft, 'is-lit'), turnRight: classSetter(g.turnRight, 'is-lit'),
     redline: onChange((r) => { dial = g.setRedline(r); }),
     // One class string for the gauge, so its states cost one write per frame at most.
     state: onChange((cls) => { g.el.className = cls; }),
@@ -502,7 +504,7 @@ export function createHud(root, track, { zones = [] } = {}) {
     notice(title, detail = '') { post(PRIO.lap, title, detail, 'info'); }, // asked for: never dropped
 
     /** Refresh all values. Call once per frame. */
-    update({ car, drift, race, manual, mode: driveMode }) {
+    update({ car, drift, race, manual, mode: driveMode, signals = null }) {
       liveRace = race;
       set.redline(car.spec?.redline ?? 7000);
       set.speed(Math.round(Math.abs(car.speed) * 3.6));
@@ -511,6 +513,9 @@ export function createHud(root, track, { zones = [] } = {}) {
       set.rpm(Math.min(rpm, SHIFT_ZONE) / SHIFT_ZONE * 100);
       set.zone((rpm * dial.scale - dial.zone) / (1 - dial.zone) * 100);
       set.modeLine(`${driveMode === 'sim' ? 'Sim' : 'Arcade'} · ${manual ? 'Manual' : 'Auto'}`);
+
+      set.turnLeft((signals?.left ?? 0) > 0.5);
+      set.turnRight((signals?.right ?? 0) > 0.5);
 
       const boost = percent(drift.boost);
       set.boost(boost);

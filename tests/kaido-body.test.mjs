@@ -25,7 +25,8 @@ const { BODY_PARTS, defaultBuild } = await import('../js/car/build.js');
 const ID = 'kaido86', d = DESIGNS[ID], body = new Body(d), L = body.outline.length;
 const make = (parts = {}) => buildModel(CAR_SPECS[ID], '#e8e4da', true, { ...defaultBuild(ID), ...parts });
 const stock = make();
-const geometries = (m) => { const list = []; m.group.traverse((o) => { if (o.isMesh && o.geometry.attributes.position) list.push(o.geometry); }); return list; };
+// Without the lit copies of the turn signals: they are drawn only while they blink.
+const geometries = (m) => { const list = []; m.group.traverse((o) => { if (o.isMesh && !o.name.startsWith('turn') && o.geometry.attributes.position) list.push(o.geometry); }); return list; };
 const points = (g) => { const p = g.attributes.position; return Array.from({ length: p.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(p, i)); };
 const lamps = (m, material) => { let g; m.group.traverse((o) => { if (o.isMesh && o.material === material) g = o.geometry; }); return points(g); };
 

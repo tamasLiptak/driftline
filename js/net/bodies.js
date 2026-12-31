@@ -2,11 +2,15 @@
 // needs one: views and name tags (js/net/remote.js, through frameAt), tandem rule, contact, smoke and sound.
 // net.predictAt() gives the newest snapshot moved on to the present; it jumps a little with every snapshot (20 a second),
 // and the tracker here turns those jumps into small, quick corrections.
+// What a car does is worked out here once as well: exhaust pops, nitro moments, blinking lamps. So picture and sound agree.
 // Spec: docs/superpowers/specs/2026-12-19-online-contact-design.md. Pure JS: no three.js, no DOM.
 import { buildSpec, CAR_SPECS } from '../physics/specs.js';
 import { createCar } from '../physics/state.js';
 import { FRAME_SIZE, applyFrame } from '../physics/frame.js';
 import { cleanBuild } from '../car/build.js';
+import { createBackfire } from '../car/backfire.js';
+import { createBlinker } from '../car/signals.js';
+import { createNitro } from '../fx/nitro.js';
 
 /** 1/s: how fast the drawn position closes in on the predicted one. */
 export const FOLLOW = 10;
@@ -28,11 +32,13 @@ export function createBodies() {
   const bodies = new Map();
   const list = [];
   const target = new Array(FRAME_SIZE).fill(0);
+  const QUIET = [];
   let gen = 0;
 
   function create(p) {
     return { id: p.id, carId: '', look: null, spec: null, car: null, frame: new Array(FRAME_SIZE).fill(0), shown: false,
-      solid: false, clear: false, ghost: false, gen: 0, yaw: 0, yawRate: 0, vel: { x: 0, z: 0 }, push: { x: 0, z: 0 } };
+      solid: false, clear: false, ghost: false, gen: 0, yaw: 0, yawRate: 0, vel: { x: 0, z: 0 }, push: { x: 0, z: 0 },
+      engine: { rpm: 0, throttle: 0, gear: 1, boosting: 0 }, pops: QUIET, backfire: null, nitro: createNitro(), moment: null, lamps: createBlinker() };
   }
 
   /** Follow the player's car and garage parts. */
@@ -42,6 +48,8 @@ export function createBodies() {
     const id = CAR_SPECS[p.car] ? p.car : 'kaido86', spec = buildSpec(id, cleanBuild(id, p.look));
     if (spec === b.spec) return;
     b.spec = spec;
+    // Another seed per car, so two of the same kind do not pop in step.
+    b.backfire = createBackfire(spec, 1 + Math.floor(Math.random() * 1e6));
     b.car = createCar(spec, 'arcade', { pos: { x: 0, y: 0, z: 0 }, yaw: 0 });
   }
 
@@ -86,8 +94,28 @@ export function createBodies() {
     b.solid = age < SOLID_AGE;
   }
 
+  /**
+   * Engine, pops, nitro and lamps of this frame. The throttle is the one that was sent, not the smoothed one of the picture: a lift that
+   * is stretched over a tenth of a second is no lift, and never pops.
+   */
+  function live(b, lamps, dt) {
+    const e = b.engine, f = b.frame;
+    e.rpm = f[11]; e.throttle = target[12]; e.boosting = f[15]; e.gear = f[DISCRETE];
+    b.pops = b.backfire.update(e, dt);
+    b.moment = b.nitro.update(target[15] > 0.05, false, 1, dt).moment;
+    b.lamps.update(lamps, dt);
+  }
+
+  /** Out of sight: what comes back starts fresh. */
+  function rest(b) {
+    b.shown = b.solid = false;
+    b.pops = QUIET; b.moment = null;
+    b.backfire.reset(); b.nitro.reset(); b.lamps.reset();
+  }
+
   return {
-    /** The cars that are there now: { id, spec, car, vel, push, yawRate, solid, clear, ghost }. Reused array; ghost is
+    /** The cars that are there now: { id, spec, car, vel, push, yawRate, solid, clear, ghost, engine: { rpm, throttle, gear, boosting } as sent,
+     * pops: events of js/car/backfire.js in this frame, moment: of js/fx/nitro.js, lamps: js/car/signals.js }. Reused array; ghost is
      * the caller's: true = never solid for the own car. */
     list,
 
@@ -106,8 +134,9 @@ export function createBodies() {
         b.gen = gen;
         dress(b, p);
         const age = net.predictAt(p.id, target);
-        if (age < 0) { b.shown = b.solid = false; continue; }
+        if (age < 0) { if (b.shown) rest(b); continue; }
         track(b, age, dt);
+        live(b, p.lamps ?? 0, dt);
         list.push(b);
       }
       for (const [id, b] of bodies) if (b.gen !== gen) bodies.delete(id);
@@ -120,6 +149,9 @@ export function createBodies() {
       for (let i = 0; i < FRAME_SIZE; i++) out[i] = b.frame[i];
       return true;
     },
+
+    /** The entry of `list` for a player, or null when the car is not there. */
+    of(id) { const b = bodies.get(id); return b?.shown ? b : null; },
 
     /** No car is solid until it has been clear of the own car once (start, respawn). */
     release() { for (const b of bodies.values()) b.clear = false; },

@@ -6,6 +6,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { CAR_SPECS } from '../js/physics/car.js';
 import { createAudio, whinePitch, CURB_STRIPE, squealSources, rainMix, ENVIRONMENTS, ECHOES, PREVIEW } from '../js/audio/audio.js';
 import { createOthers } from '../js/audio/others.js';
+import { createBackfire } from '../js/car/backfire.js';
 import { SAMPLES, loadSamples } from '../js/audio/samples.js';
 import { TestAudioContext, seeded, withRandom, diff, rms, peak, db, nanCount, onsets, levels, bandPower, peakFrequency } from './helpers/webaudio.mjs';
 
@@ -750,12 +751,14 @@ test('others: their pops are heard near, less far away, and not without a lift',
     const ac = new TestAudioContext({ sampleRate: 22050 }), noise = ac.createBuffer(1, 22050, 22050);
     const o = createOthers(ac, { noise, out: ac.destination, samples: () => ({}), squeal: () => [] });
     const car = { ...makeCar({ rpm: 0.95, throttle: 1 }), pos: { x: 0, y: 0, z: d }, vel: { x: 0, y: 0, z: 0 } };
-    const list = [{ id: 7, car, spec: SPEC }], ear = { x: 0, y: 0, z: 0, rx: 1, rz: 0, vx: 0, vz: 0 };
+    const backfire = createBackfire(SPEC, 3), o7 = { id: 7, car, spec: SPEC, pops: [] }; // as js/net/bodies.js hands them over
+    const list = [o7], ear = { x: 0, y: 0, z: 0, rx: 1, rz: 0, vx: 0, vz: 0 };
     let pops = 0;
     const start = ac.createBufferSource.bind(ac);
     for (let i = 0; i < 90; i++) {
       if (i === 60) ac.createBufferSource = () => { pops++; return start(); };
       if (lift && i > 60) car.throttle = 0;
+      o7.pops = backfire.update(car, 1 / 60);
       o.update(list, ear, 1 / 60);
       ac.advance(1 / 60);
     }
@@ -763,7 +766,23 @@ test('others: their pops are heard near, less far away, and not without a lift',
   });
   assert.equal(run(10, false).pops, 0);
   assert.ok(run(10, true).pops >= 3);
-  assert.ok(run(70, true).pops < run(10, true).pops, 'small ones are lost with the distance');
+  assert.ok(run(115, true).pops < run(10, true).pops, 'small ones are lost with the distance');
+});
+
+test('others: nitro is heard as a start and a burn, far cars less, and a crowd is not louder than its limit', () => {
+  const run = (at, boosting) => withRandom(seeded(8), () => {
+    const ac = new TestAudioContext({ sampleRate: 22050 }), noise = ac.createBuffer(1, 22050, 22050), moments = [];
+    noise.getChannelData(0).forEach((_, i, a) => { a[i] = Math.random() * 2 - 1; });
+    const o = createOthers(ac, { noise, out: ac.destination, samples: () => ({}), squeal: () => [], nitro: (m, bus) => { assert.ok(bus); moments.push(m); } });
+    const list = at.map((d, i) => ({ id: i + 2, spec: SPEC, pops: [], moment: null, car: { ...makeCar({ rpm: 0.5, throttle: 1 }), pos: { x: i, y: 0, z: d }, vel: { x: 0, y: 0, z: 0 } }, engine: { rpm: 0.5 + 0.07 * i, throttle: 1, gear: 3, boosting } })); // other revs: engines in step would add up
+    for (let i = 0; i < 60; i++) { for (const c of list) c.moment = boosting && i === 5 ? 'start' : null; o.update(list, { x: 0, y: 0, z: 0, rx: 1, rz: 0, vx: 0, vz: 0 }, 1 / 60); ac.advance(1 / 60); }
+    return { moments, level: rms(ac.output, 22050) };
+  });
+  const quiet = run([12], 0), burn = run([12], 1), far = run([90], 1), crowd = run([8, 8, 8], 0), one = run([8], 0);
+  assert.deepEqual([quiet.moments, burn.moments], [[], ['start']]);
+  assert.ok(burn.level > 1.1 * quiet.level, `burn ${burn.level} against ${quiet.level}`);
+  assert.ok(far.level < 0.4 * burn.level, `far ${far.level}`);
+  assert.ok(crowd.level < 1.5 * one.level, `crowd ${crowd.level} against ${one.level}`);
 });
 
 // ---- Tires by surface, the chirp, the cars side by side (2026-12-24) ----

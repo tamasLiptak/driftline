@@ -76,6 +76,9 @@ Open http://localhost:5174. No `npm install` needed, Three.js is included in `ve
 | Camera (chase, drift, far, bonnet, cockpit) | V | D-pad up |
 | Look around (every camera but bonnet), swings back by itself | move the mouse | right stick |
 | Look back (hold) | C | press the right stick |
+| Flash the headlights (hold or tap) | H | D-pad down (not at a pump) |
+| Turn signal left / right, off by itself after the bend | J / L | LB / RB (automatic gearbox only) |
+| Hazard lights | K | LB and RB together (automatic gearbox only) |
 | Radio on / off (Kurogane FM 88.6; from the cockpit through the speakers of the car) | R | D-pad left |
 | Radio: next song (turns it on too) | N | D-pad right |
 | Reset to last checkpoint | Backspace | B |

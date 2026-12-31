@@ -171,8 +171,9 @@ export function squareLamp(k, c, { set = 0.011, depth = 0.07, round = 0.008, rib
 /**
  * Round lamp deep in a black bowl of its own: the bowl with a rolled edge, a bright ring at its floor and a lens in the middle, all under a
  * clear dome. The middle is a projector, or with `reflector` a dished mirror with its bulb. `set`: metres from the skin to the edge of the bowl.
+ * `turn`: the light ring is also the turn signal (bucket `turn`, js/car/model.js).
  */
-export function bowlLamp(k, s, y, r, { set = 0.03, reflector = false } = {}) {
+export function bowlLamp(k, s, y, r, { set = 0.03, reflector = false, turn = false } = {}) {
   const { body, out } = k, at = new THREE.Vector3(), n = new THREE.Vector3();
   body.wall(s, y, -set, at); body.wallNormal(s, y, n);
   const yaw = Math.atan2(n.x, n.z) * 0.6, put = (g) => place(g, at, yaw), add = (bucket, pts, cell, full, seg = 44) => out[bucket].add(put(turned(pts, cell, full, seg)), true);
@@ -180,7 +181,7 @@ export function bowlLamp(k, s, y, r, { set = 0.03, reflector = false } = {}) {
   add('gloss', [[r * 1.02, 0.003], [r * 0.99, -0.008], [r * 0.955, -0.02]], 'left', r);
   add('chrome', [[r * 0.965, -0.02], [r * 0.955, -0.0165], [r * 0.935, -0.016]], 'left', r);
   // The light ring: the picture is bright in the middle of the lens cell, dark at its edge.
-  add('head', [[r * 0.94, -0.018], [r * 0.925, -0.0135], [r * 0.875, -0.012], [r * 0.825, -0.0135], [r * 0.81, -0.019]], 'right', r * 3);
+  for (const bucket of turn ? ['head', 'turn'] : ['head']) add(bucket, [[r * 0.94, -0.018], [r * 0.925, -0.0135], [r * 0.875, -0.012], [r * 0.825, -0.0135], [r * 0.81, -0.019]], 'right', r * 3);
   if (reflector) {
     add('head', bowl(r * 0.81, r * 0.15, r * 0.6).map(([a, z]) => [a, z - 0.019]), 'left', r * 0.81);
     add('chrome', [[r * 0.24, -0.03], [r * 0.2, -0.0265], [0.001, -0.024]], 'left', r, 20);
@@ -196,9 +197,9 @@ export function bowlLamp(k, s, y, r, { set = 0.03, reflector = false } = {}) {
 /**
  * Closed light bar: an even glowing tube around the four corners `c` ([s, y], as for Body.patch, s from the middle of the tail) with a smoked pane
  * in its middle. Upper half of the tail picture across the tube, lower half on the pane. `wide`: width of the tube, `high`: how far it stands
- * out of the floor that lies `set` behind the skin.
+ * out of the floor that lies `set` behind the skin. `turn`: the pane is also the turn signal.
  */
-export function lightLoop(k, c, { round = 0.024, wide = 0.014, high = 0.011, set = 0.026 } = {}) {
+export function lightLoop(k, c, { round = 0.024, wide = 0.014, high = 0.011, set = 0.026, turn = false } = {}) {
   const { body, out } = k, L = body.outline.length, line = [], at = new THREE.Vector3(), n = new THREE.Vector3(), up = new THREE.Vector3(), side = new THREE.Vector3(), near = new THREE.Vector3();
   // The line as [s, y, inward s, inward y]: rounded corners with straight pieces between them.
   for (let q = 0; q < 4; q++) {
@@ -223,7 +224,7 @@ export function lightLoop(k, c, { round = 0.024, wide = 0.014, high = 0.011, set
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), 0.52 + 0.46 * uv.getY(i));
   out.tail.add(tube, true);
   const inner = c.map(([s, y], i) => [s + (i % 3 ? -wide : wide) * 0.8, y + (i < 2 ? wide : -wide) * 0.8]);
-  ribbed(k, 'tail', inner, { off: -set + 0.002, ribs: 5, lying: true, rear: true, edge: 0, rect: [0, 0.02, 0.9, 0.46] });
+  for (const bucket of turn ? ['tail', 'turn'] : ['tail']) ribbed(k, bucket, inner, { off: -set + 0.002, ribs: 5, lying: true, rear: true, edge: 0, rect: [0, 0.02, 0.9, 0.46] });
 }
 
 /**
@@ -272,7 +273,8 @@ export function bracketLamp(k, cut, { depth = 0.07, eyes, lines, set = 0.022 }) 
     out.head.add(put(turned(dome(r * 0.95, -0.004, r * 0.34), 'right', r * 0.95, 28)), true);
   }
   // The middle of the lens in the lamp picture is its brightest place.
-  for (const path of lines) lightLine(k, 'head', path, { wide: 0.0125, high: 0.009, set, round: 0.014, across: () => [CELL.right, MID] });
+  // The brackets are the turn signals as well.
+  for (const path of lines) for (const bucket of ['head', 'turn']) lightLine(k, bucket, path, { wide: 0.0125, high: 0.009, set, round: 0.014, across: () => [CELL.right, MID] });
   clear(k, cut, -0.0008);
 }
 

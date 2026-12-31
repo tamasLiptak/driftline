@@ -374,6 +374,7 @@ export function createFlames(tips, parent, { light = true } = {}) {
 
   let lampBlue = 0; // how much of the light of the balls is the blue one of an ignition
   let shine = 0;    // of all flames, also while they are hidden
+  let blueness = 0; // share of nitro in it
   let time = 0, burn = 0, offTime = Infinity, flash = 0, hidden = false, flickAt = 0;
   const jetLook = {}, popLook = {};
 
@@ -464,6 +465,8 @@ export function createFlames(tips, parent, { light = true } = {}) {
     light: lamp,
     /** How bright the flames are, about 0..2, also from the cockpit: for walls that work out this light themselves (world.tunnels.flash). */
     get shine() { return shine; },
+    /** Colour of that light: 0 the orange of the pops, 1 the blue of the nitro. */
+    get blueness() { return blueness; },
 
     /**
      * Other exhaust tips (a body part change): one flame per tip, the light moves to their middle and stays the only one.
@@ -531,12 +534,13 @@ export function createFlames(tips, parent, { light = true } = {}) {
       }
       embers.visible = !hidden && embersAlive > 0;
       shine = (0.35 * burn * (1 + 0.5 * flash) + lampPop) * flick;
+      blueness = burn + lampPop > 0 ? Math.min(1, (burn + lampBlue) / (burn + lampPop)) : 0;
 
       if (lamp) {
         const sum = burn + lampPop;
         if (sum < 0.004) lamp.intensity = 0;
         else {
-          lamp.color.copy(popLamp).lerp(nitroLamp, Math.min(1, (burn + lampBlue) / sum));
+          lamp.color.copy(popLamp).lerp(nitroLamp, blueness);
           lamp.intensity = hidden ? 0 : (LIGHT_NITRO * burn * (1 + 0.5 * flash) + LIGHT_POP * lampPop) * flick;
         }
       }

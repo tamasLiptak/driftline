@@ -9,11 +9,11 @@ const HELD_KEYS = {
   KeyD: 'right', ArrowRight: 'right',
   Space: 'handbrake',
   ShiftLeft: 'boost', ShiftRight: 'boost', KeyF: 'boost',
-  KeyC: 'lookBack'
+  KeyC: 'lookBack', KeyH: 'flash'
 };
 const EDGE_KEYS = {
   KeyE: 'shiftUp', KeyQ: 'shiftDown', KeyV: 'camera', Backspace: 'reset',
-  KeyT: 'restart', KeyR: 'radio', KeyN: 'song', Escape: ['pause', 'back'], KeyP: 'pause', Enter: 'use', NumpadEnter: 'use',
+  KeyT: 'restart', KeyR: 'radio', KeyN: 'song', KeyJ: 'signalLeft', KeyL: 'signalRight', KeyK: 'signalBoth', Escape: ['pause', 'back'], KeyP: 'pause', Enter: 'use', NumpadEnter: 'use',
   // Also held keys: a press moves the choice at a pump.
   KeyA: 'prev', ArrowLeft: 'prev', KeyD: 'next', ArrowRight: 'next'
 };
@@ -21,9 +21,12 @@ const PREVENT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRig
 const FORM_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
 
 // Standard gamepad mapping.
-const PAD = { handbrake: 0, boost: 2, brake: 6, throttle: 7, lookBack: 11 };
+const PAD = { handbrake: 0, boost: 2, brake: 6, throttle: 7, lookBack: 11, flash: 13, left: 4, right: 5 };
+/** s in which LB and RB count as pressed together. */
+const BUMPER_WAIT = 0.12;
+// LB and RB shift by hand and are the turn signals of an automatic; D-pad down is also the headlight flash.
 // B is "reset car" while driving and "back" in menus, D-pad left and right are the radio or the choice at a pump; whoever reads the input picks one.
-const PAD_EDGES = { 0: 'accept', 13: 'use', 14: ['prev', 'radio'], 15: ['next', 'song'], 5: 'shiftUp', 4: 'shiftDown', 12: 'camera', 1: ['reset', 'back'], 3: 'restart', 9: 'pause' };
+const PAD_EDGES = { 0: 'accept', 13: 'use', 14: ['prev', 'radio'], 15: ['next', 'song'], 5: ['shiftUp', 'bumperRight'], 4: ['shiftDown', 'bumperLeft'], 12: 'camera', 1: ['reset', 'back'], 3: 'restart', 9: 'pause' };
 /** Add one edge name or a list of them. */
 const addEdges = (edges, names) => { for (const n of [].concat(names)) edges.add(n); };
 const STICK_DEADZONE = 0.12;
@@ -77,6 +80,7 @@ export function createInput(target = window) {
   let steer = 0;
   let lastDir = 0;        // most recently pressed direction
   let countering = false; // moving from one side to the other without a stop in the center
+  let bumper = null, bumperWait = 0; // a bumper that was pressed, s until it counts alone
   let activePad = -1;
   let device = 'keyboard';
   let lookX = 0, lookY = 0; // -1..1, + = right and up
@@ -89,6 +93,7 @@ export function createInput(target = window) {
     padStates.clear(); // buttons held right now will not count as fresh presses
     steer = 0;
     countering = false;
+    bumper = null;
     lookX = lookY = lookIdle = 0;
   }
 
@@ -240,7 +245,7 @@ export function createInput(target = window) {
         boost: isHeld('boost'),
         lookX: 0, lookY: 0, lookBack: isHeld('lookBack'),
         shift: 0, camera: false, reset: false, restart: false, pause: false, back: false,
-        radio: false, song: false,
+        radio: false, song: false, flash: isHeld('flash'), signal: null, bumper: null,
         use: false, accept: false, choose: 0
       };
       const current = pollPads();
@@ -255,6 +260,11 @@ export function createInput(target = window) {
         if (buttonValue(current.pad, PAD.handbrake) > 0.5) out.handbrake = 1;
         if (buttonValue(current.pad, PAD.boost) > 0.5) out.boost = true;
         if (buttonValue(current.pad, PAD.lookBack) > 0.5) out.lookBack = true;
+        if (buttonValue(current.pad, PAD.flash) > 0.5) out.flash = true;
+        // The first bumper waits a moment for the other one: two thumbs never come down in the same frame.
+        const left = edges.has('bumperLeft'), right = edges.has('bumperRight');
+        if ((left && right) || (left && bumper === 'right') || (right && bumper === 'left')) { out.bumper = 'hazard'; bumper = null; } else if (left || right) { bumper = left ? 'left' : 'right'; bumperWait = BUMPER_WAIT; }
+        else if (bumper && (bumperWait -= dt) <= 0) { out.bumper = bumper; bumper = null; }
       }
       out.shift = (edges.has('shiftUp') ? 1 : 0) - (edges.has('shiftDown') ? 1 : 0);
       out.camera = edges.has('camera');
@@ -264,6 +274,7 @@ export function createInput(target = window) {
       out.back = edges.has('back');
       out.radio = edges.has('radio');
       out.song = edges.has('song');
+      out.signal = edges.has('signalBoth') ? 'hazard' : edges.has('signalLeft') ? 'left' : edges.has('signalRight') ? 'right' : null;
       out.use = edges.has('use');
       out.accept = out.use || edges.has('accept');
       out.choose = (edges.has('next') ? 1 : 0) - (edges.has('prev') ? 1 : 0);

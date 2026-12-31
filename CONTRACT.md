@@ -219,6 +219,9 @@ export function createInput(target = window): {
     throttle, brake, steer, handbrake, boost: boolean, shift: -1|0|1,   // held values, steer smoothed
     lookX, lookY,                                                       // looking around, -1..1, + = right and up; swings back by itself
     lookBack: boolean,                                                  // held
+    flash: boolean,                                                     // headlight flash, held
+    signal: 'left'|'right'|'hazard'|null,                               // turn signal key, one read
+    bumper: 'left'|'right'|'hazard'|null,                               // the same from LB and RB; main.js drops it with a manual gearbox
     camera, reset, restart, pause, back, radio, song },                               // edges, true for exactly one read
   lookSpeed: number /* sensitivity of looking around, 1 = normal */,
   device: 'keyboard'|'gamepad', release() /* drop all held input */, dispose() };
@@ -235,6 +238,9 @@ export function createInput(target = window): {
 | Camera | V | D-pad up |
 | Look around | move the mouse | right stick |
 | Look back (hold) | C | press the right stick |
+| Headlight flash (held) | H | D-pad down (at a pump: opens the choice) |
+| Turn signal left / right | J / L | LB / RB (automatic gearbox) |
+| Hazard lights | K | LB and RB together (automatic gearbox) |
 | Radio on / off | R | D-pad left (at an open pump: the choice) |
 | Radio: next song (turns it on too) | N | D-pad right (the same) |
 | Reset | Backspace | B |
@@ -251,7 +257,7 @@ export function createAudio(opts?: { context?: BaseAudioContext /* offline tests
   unlock(),                         // call from a user gesture; builds the graph and starts loadSamples() once
   startEngine(spec), stopEngine(),
   update(car, dt),                  // engine, tires, wind, boost from CarState
-  sfx(name: 'wall'|'contact'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click', intensity = 1),
+  sfx(name: 'wall'|'contact'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click'|'relay', intensity = 1), // relay: of the turn signals, 1 closes, 0 opens
   setVolume(v 0..1), suspend(), resume(),
   playMusic('menu'), stopMusic(), setMusicVolume(v 0..1), hushMusic(hidden), // js/audio/music.js: intro once, then the loop; remembered before unlock()
   setRadio(on), nextSong(), radio: { on, station, title, playing }, // js/audio/radio.js, see below; remembered before unlock()
@@ -345,7 +351,7 @@ pure-JS renderer in `tests/helpers/webaudio.mjs`.
 
 ```js
 export function createHud(root, track): {
-  update({ car, drift, race, manual, mode }), onDriftEvent(e), onRaceEvent(e), clear() /* drop the running message */, setVisible(v), dispose() };
+  update({ car, drift, race, manual, mode, signals? /* lamps of js/car/signals.js: the arrows */ }), onDriftEvent(e), onRaceEvent(e), clear() /* drop the running message */, setVisible(v), dispose() };
 hud.setTrack(track, { record }?)   // phase 3: switch the minimap and lap display to another track
 hud.setRecord(time|null)
 // js/ui/startPanel.js was replaced by createMenu (Phase 3).
@@ -983,9 +989,10 @@ relays (`npm start`, WebSocket `/net`; same Wi-Fi: `http://<host-ip>:5174`). No 
 // js/net/protocol.js (pure, shared by browser and server)
 NET_PATH, MAX_PLAYERS, NAME_MAX, CODE_LENGTH, STATE_HZ, MAX_MESSAGE_BYTES, MAX_MSGS_PER_SEC, CODE_ALPHABET, TRACK_IDS
 makeCode(random), isCode(s), cleanName(s), cleanLook(look, carId), cleanFrame(f), parseClient(text), parseServer(text)
-// client -> server: create {name,car,look,track} | join {code,name,car,look} | state {f,d,s,p} | zone {zone,grade,points} | car {car,look} | ping {c} | race {on} | finish {time,score}
+// client -> server: create {name,car,look,track} | join {code,name,car,look} | state {f,d,s,p,l?} | zone {zone,grade,points} | car {car,look} | ping {c} | race {on} | finish {time,score}
 // server -> client: welcome {id,code,track,host,players[] incl. self} | joined {player} | left {id} | host {id}
-//                   | state {id,f,d,s,p,ts} | grid {go,slots} | result {id,time,score} | over {results} | zone {id,...} | car {id,...} | pong {c,ts} | error {code: full|no-room|bad-name|bad-message}
+//                   | state {id,f,d,s,p,ts,l?} | grid {go,slots} | result {id,time,score} | over {results} | zone {id,...} | car {id,...} | pong {c,ts} | error {code: full|no-room|bad-name|bad-message}
+// l: turn signals and headlight flash, bits of js/car/signals.js (1 left, 2 right, 4 flash), left out while all is off; nonsense counts as off
 // server/rooms.mjs: createRooms({now, random}) -> { connect(send, close) -> { receive(text), disconnect() }, stats() }
 // server/ws.cjs: attachWebSocket(server, path, onConnection, {maxPayload, idleMs}); server/index.cjs: startServer(port), lanUrls(port)
 // GET /net/info -> { lan: ['http://<ip>:<port>', ...] }; any path segment starting with '.' -> 403
@@ -995,7 +1002,7 @@ createNetClient({ url }) -> { connect(), create(o), join(o), sendState(frame, dr
 // create/join reject after REQUEST_TIMEOUT (10 s) with code 'closed'; drifting(id) is false once its newest state is DRIFT_STALE (500 ms) old
 // js/net/remote.js
 // one shared model per car and look (paint, finish, carbon, livery, wheels, the four body parts); a look change builds the new one, frees the old
-createRemoteCars(scene, overlay) -> { sync(players, selfId), update(net, camera, dt, look?), settle(), dispose(), count }
+createRemoteCars(scene, overlay, { glow }?) -> { sync(players, selfId), update(net, camera, dt, look?), settle(), dispose(), count }
 // settle(): finish the coarse shapes now (tests, pictures); in the game update() makes them bit by bit, for about 100 frames after a new look came.
 // lookKey(carId, build): which cars share a model. A new build key that can be seen belongs in it (a test watches).
 // js/game/tandem.js
@@ -1067,7 +1074,7 @@ Spec `docs/superpowers/specs/2026-12-19-online-contact-design.md`. Remote cars a
 
 ```js
 // js/net/client.js: predictAt(id, out) -> age of the newest snapshot in ms | -1. sendState() sends the position half a round trip ahead.
-// js/net/bodies.js: createBodies() -> { list: [{ id, spec, car, frame, vel, push, yawRate, solid, clear }], update(net, dt), frameAt(id, out),
+// js/net/bodies.js: createBodies() -> { list: [{ id, spec, car, frame, vel, push, yawRate, solid, clear, engine, pops, moment, lamps }], update(net, dt), frameAt(id, out), of(id),
 //   release(), clear() }: the one pose per remote car that views, tags, tandem, contact, smoke and sound use. release() after any teleport.
 // js/game/contact.js: createContact() -> { step(car, bodies.list, back) -> { id, impact, pos, nx, nz } | null }, after stepCars; changes only the own car
 // js/fx/fx.js: update(..., others): [{ car }], smoke, spray and dust of other cars, no skid marks
@@ -1075,6 +1082,24 @@ Spec `docs/superpowers/specs/2026-12-19-online-contact-design.md`. Remote cars a
 ```
 
 Contact is not a wall event: it does not end a drift.
+
+### Other players heard and seen better, turn signals, headlight flash (2026-12-31)
+
+```js
+// js/car/signals.js (pure): LEFT, RIGHT, FLASH (bits), createSignals() -> { lamps, bits, press('left'|'right'|'hazard'), update(yaw, flashHeld, dt), reset() } for the
+//   own car; createBlinker() -> { left, right, flash 0..1, tick, update(bits, dt), reset() } for any car. Only the bits travel, every client blinks by itself.
+// js/net/bodies.js works out once per car and frame what picture and sound share: engine { rpm, throttle, gear, boosting } as sent (a smoothed throttle never
+//   lifts fast enough to pop), pops (events of js/car/backfire.js), moment ('start' ... of js/fx/nitro.js), lamps (a blinker).
+// js/audio/others.js: reads those; levels HEAR_RANGE, NEAR, LEVEL, TURBO, POPS, NITRO, and MOST = the limit of all of them together, so a crowd does not drown the own car.
+// js/car/model.js: model.turn = { left, right: lit copies of the amber glass, drawn only while they burn, front, rear: [x, y, z] of the left lamps }, model.tailAt: the same for the tail lamp, lightTurn(mesh, v).
+//   A lamp part joins with the option turn (js/car/lamps.js). js/car/beam.js: setFlash(v).
+// js/car/carView.js: view.signals = lamps | null, view.glowAt = glowPlace(model, spec, drop), headGlow(on, flash).
+// js/fx/lampGlow.js: createLampGlow(group, { most, sheets, size }): lamps as points and light on the road, two draw calls. Used by trafficLights.js and
+// js/car/carGlow.js: createCarGlow(scene) -> { begin(camera, lights, heightAt), put(state, place, signals, other?), end(), count, dispose() }: head, tail and brake lamps, turn
+//   signals, flash and flames of the other cars; of the own car the turn signals alone. Made once in main.js, so the warm-up compiles it. No light sources.
+// js/net/remote.js: every record has flames (js/car/flames.js without its light, drawn up to FLAME_DISTANCE = 150 m), own head, tail and turn materials, shown.
+// js/fx/fx.js: OTHERS_ALPHA thins the tire smoke of the others.
+```
 
 ### Online race (2026-12-19)
 

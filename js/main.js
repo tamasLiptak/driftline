@@ -11,6 +11,8 @@ import { createRace } from './game/race.js';
 import { createCarView, LAMPS } from './car/carView.js';
 import { loadArms } from './car/arm.js';
 import { lampColor } from './car/beam.js';
+import { createCarGlow } from './car/carGlow.js';
+import { createSignals } from './car/signals.js';
 import { createCarCube, applySurroundings } from './car/carCube.js';
 import { createMirrors, showMirrors } from './car/mirrors.js';
 import { wetMarks } from './world/road.js';
@@ -121,6 +123,7 @@ const chase = createChaseCamera(camera);
 chase.mode = saved.camera;
 chase.fov = saved.fov;
 const fx = createFx(scene);
+const carGlow = createCarGlow(scene); // here from the start, so the warm-up of every track compiles it
 const input = createInput(window);
 input.lookSpeed = saved.lookSpeed;
 const audio = createAudio({ onSong: (title) => { if (game.state === 'run') radioNotice(title); } });
@@ -434,6 +437,7 @@ function setupCar(config, stay = null) {
   inputs[0].manual = !!game.config.manual;
   applyHeadlights();
   online.remotes?.setHeadlights(!!world.headlights);
+  signals.reset();
   drift.reset(!!stay);
   if (!stay) race.reset();
   zoneJudge?.reset();
@@ -533,6 +537,16 @@ function radioKeys(controls) {
   audio.setRadio(controls.song || !audio.radio.on);
   save.set({ radio: audio.radio.on });
   radioNotice();
+}
+
+/** Turn signals and headlight flash of the own car (js/car/signals.js). LB and RB belong to the gears when they are shifted by hand. */
+const signals = createSignals();
+const roadHeight = (x, z) => track.heightAt(x, z);
+function signalStep(controls, dt) {
+  const side = controls.signal ?? (game.config.manual ? null : controls.bumper);
+  if (side) signals.press(side);
+  signals.update(cars[0].yaw, !!controls.flash && !pump.spot, dt); // D-pad down opens the choice at a pump
+  if (signals.lamps.tick) audio.sfx('relay', signals.lamps.tick > 0 ? 1 : 0);
 }
 
 /** Start a race with this setup on the loaded track. */
@@ -686,7 +700,7 @@ const online = {
   counts: new Map(),
 };
 /** What js/net/remote.js reads: the players, at the tracked poses. */
-const roomPlayers = { id: null, players: null, frameAt: (id, out) => bodies.frameAt(id, out) };
+const roomPlayers = { id: null, players: null, frameAt: (id, out) => bodies.frameAt(id, out), of: (id) => bodies.of(id) };
 function roomView(net) { roomPlayers.id = net.id; roomPlayers.players = net.players; return roomPlayers; }
 /**
  * Race in the room (docs/superpowers/specs/2026-12-19-online-race-design.md). net.race is the server's side of it.
@@ -777,7 +791,7 @@ function enterSession() {
   ghost.player = null;                                // no ghost and no recording in a session
   ghost.view?.setVisible(false);
   online.tandem = createTandem(track);
-  online.remotes ??= createRemoteCars(scene, tagLayer);
+  online.remotes ??= createRemoteCars(scene, tagLayer, { glow: carGlow });
   online.remotes.setHeadlights(!!world.headlights);
   online.remotes.sync(net.players, net.id);
   hud.setSession?.(true);
@@ -1016,7 +1030,7 @@ function sessionFrame(dt) {
   const raced = roomRace.on ? race.raced : 0;
   const self = net.players.get(net.id);
   if (self) self.raced = raced;
-  net.sendState(packFrame(cars[0], online.frame), drift.active ? 1 : 0, sessionScore(), raced, traffic?.sim.room?.pack ?? null, traffic?.works.room?.pack ?? null); // the client sends at most 20 per second
+  net.sendState(packFrame(cars[0], online.frame), drift.active ? 1 : 0, sessionScore(), raced, traffic?.sim.room?.pack ?? null, traffic?.works.room?.pack ?? null, signals.bits); // the client sends at most 20 per second
   raceFrame(dt);
   sessionOthers();
   hearOthers(dt);
@@ -1609,6 +1623,7 @@ function frame(now) {
     if (controls.restart) restart();
     else if (controls.reset) respawn();
     radioKeys(controls);
+    signalStep(controls, dt);
     if (controls.camera) {
       showView(chase.cycle());
       hud.notice(VIEW_NAMES[chase.mode] ?? chase.mode, 'V or D-pad up: next camera');
@@ -1675,12 +1690,17 @@ const airLights = { beam: null, spotLight: null, flash: 0 };
 function present(dt) {
   const car = shownCar();
   const filming = game.state === 'attract' || game.state === 'result' || game.state === 'showroom';
+  if (filming) signals.reset();
+  game.view.signals = signals.lamps;
   game.view.update(car, dt);
   if (dt > 0) fx.update(car, dt, camera, online.active && !filming ? bodies.list : null, lightSmoke());
   if (filming) attract.update(car, dt);
   else if (dt > 0) chase.update(car, dt, track);
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
+  carGlow.begin(camera, !!world.headlights, roadHeight);
+  if (!filming && chase.mode !== 'cockpit' && chase.mode !== 'hood') carGlow.put(car, game.view.glowAt, signals.lamps);
   if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt, world.look);
+  carGlow.end();
   if (world.day) { world.day.running = dayRuns(); world.day.special.on = daySpecial(); }
   world.update(dt, car.pos);
   if (dt > 0 && world.day?.moved) followDay(dt, world.day.leapt);
@@ -1712,7 +1732,7 @@ function present(dt) {
   surroundings?.update(scene, car.pos, dt);
   if (inside) mirrors?.update(scene, car, dt);
   wetMarks.value = post?.ssr ? 1 : 0;
-  if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode });
+  if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode, signals: signals.lamps });
   if (post) {
     airLights.beam = game.view.beam; airLights.spotLight = game.view.spotLight; airLights.flash = world.flashLevel;
     post.render(scene, camera, {

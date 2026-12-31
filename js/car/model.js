@@ -125,11 +125,47 @@ const BUILD = {
   valkor: buildValkor,
 };
 
+/** Colour (linear) and strength of a lit turn signal. */
+const TURN = { color: [1, 0.33, 0.02], glow: 4.2 };
+/**
+ * What lights up when a car signals: its amber lamps and what lies in the bucket `turn` (lamps that are white or red otherwise), one
+ * bucket per side. +x is the left side of a car. The lit copy lies exactly on the lamp and is drawn only while it burns.
+ */
+function turnSides(lampAmber, turn) {
+  const sides = [new Bucket(), new Bucket()];
+  for (const b of [lampAmber, turn]) {
+    const seen = new Map();
+    for (let i = 0; i < b.i.length; i += 3) {
+      const to = sides[b.p[b.i[i] * 3] > 0 ? 0 : 1];
+      for (let q = i; q < i + 3; q++) {
+        const v = b.i[q];
+        if (!seen.has(v)) seen.set(v, to.vert(...b.p.slice(v * 3, v * 3 + 3), ...b.n.slice(v * 3, v * 3 + 3), 0, 0));
+        to.i.push(seen.get(v));
+      }
+    }
+  }
+  return sides;
+}
+/** Where the glow of the left signals at the very front (`end` 1) or back (-1) sits, [x, y, z]: their middle, just in front of them. */
+function lampAt({ p }, end) {
+  let tip = -Infinity, n = 0;
+  const at = [0, 0, 0];
+  for (let i = 2; i < p.length; i += 3) tip = Math.max(tip, p[i] * end);
+  for (let i = 0; i < p.length; i += 3) if (p[i] > 0 && p[i + 2] * end > tip - 0.25) { n++; for (let k = 0; k < 3; k++) at[k] += p[i + k]; }
+  return [at[0] / n, at[1] / n, (tip + 0.02) * end];
+}
+
 let blank = null;
 /** Picture for chrome without one: every car's chrome is one program, so nothing compiles when another car comes into view. */
 function white() {
   if (!blank) { blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); blank.colorSpace = THREE.SRGBColorSpace; blank.needsUpdate = true; }
   return blank;
+}
+
+/** Brightness 0..1 of a turn signal mesh (model.turn, or a clone with a material of its own); dark ones are not drawn. */
+export function lightTurn(mesh, v) {
+  mesh.visible = v > 0.02;
+  mesh.material.emissiveIntensity = TURN.glow * v;
 }
 
 /**
@@ -143,14 +179,14 @@ export function buildModel(spec, color, livery = false, parts) {
   const id = DESIGNS[spec.id] ? spec.id : 'kaido86';
   const d = DESIGNS[id];
   const body = new Body(d);
-  const NAMES = ['paint', 'trim', 'gloss', 'carbon', 'dark', 'chrome', 'mirror', 'grille', 'head', 'tail', 'reverse', 'lampAmber', 'cooler', 'lens', 'plate', 'bonnetParts', 'sticker', 'cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage'];
+  const NAMES = ['paint', 'trim', 'gloss', 'carbon', 'dark', 'chrome', 'mirror', 'grille', 'head', 'tail', 'reverse', 'lampAmber', 'turnLeft', 'turnRight', 'cooler', 'lens', 'plate', 'bonnetParts', 'sticker', 'cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage'];
   const textures = [], extra = [];
   const art = (name, ...args) => { const t = ART[name](...args); textures.push(t); return t; };
   const tex = {}; // pictures, made once: a rebuild with other parts finds them here
 
   /** All geometry of the car with these parts, in buckets by material. */
   function shape(p) {
-  const out = Object.fromEntries([...NAMES, 'wipers'].map((n) => [n, new Bucket()])); // wipers: the front ones, they join the trim below
+  const out = Object.fromEntries([...NAMES, 'wipers', 'turn'].map((n) => [n, new Bucket()])); // wipers: the front ones, they join the trim below; turn: see turnSides()
   for (const g of body.skin()) out.paint.add(g, true);
   for (const g of body.liners(d.size.trackWidth / 2 - d.tireWidth / 2 - 0.06)) out.dark.add(g, true);
   underbody(out.dark, d);
@@ -190,6 +226,7 @@ export function buildModel(spec, color, livery = false, parts) {
     },
   };
   const tips = BUILD[id](kit), wipersAt = out.trim.i.length;
+  [out.turnLeft, out.turnRight] = turnSides(out.lampAmber, out.turn);
   if (out.wipers.size) out.trim.add(out.wipers.build()); // last, so that showWipers() can leave them out
   return { out, cabin, seat, tips, wipersAt };
   }
@@ -211,6 +248,8 @@ export function buildModel(spec, color, livery = false, parts) {
   const reverseMat = M(S, { color: '#d9dcde', emissive: '#ffffff', emissiveIntensity: 0, roughness: 0.25 });
   const inside = cabinLight(seat), shade = [seat.floor - 0.1, seat.belt + 0.3]; // cabin surfaces (cabinMaterial.js): lit through the windows only
   const cabinMat = (kind, o) => { const m = cabinSurface(inside, kind, { per: 9, shade, ...o }); extra.push(m); return m; };
+  // Same program as the lamps without a picture; the offset keeps it in front of the lamp it lies on.
+  const turnMat = () => M(S, { color: '#1c0a02', emissive: new THREE.Color(...TURN.color), emissiveIntensity: 0, roughness: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
   const mats = {
     paint, cabinPaint: paint, trim, cabinTrim: trim, carbon,
     gloss: M(S, { color: '#0c0d0f', roughness: 0.12 }),
@@ -221,6 +260,7 @@ export function buildModel(spec, color, livery = false, parts) {
     head: M(S, { map: tex.head, emissiveMap: CABIN[id].headGlow ? art(CABIN[id].headGlow) : tex.head, emissive: '#fff4dc', emissiveIntensity: 0.55, metalness: 0.2, roughness: 0.2 }),
     tail: tailMat, reverse: reverseMat,
     lampAmber: M(S, { color: '#e07a16', emissive: '#a34a00', emissiveIntensity: 0.25, roughness: 0.3 }),
+    turnLeft: turnMat(), turnRight: turnMat(),
     cooler: M(S, { color: '#8d9297', map: tex.cooler ?? null, roughness: 0.45, metalness: 0.5 }),
     plate: M(S, { map: tex.plate ?? tex.sticker ?? null, roughness: 0.5 }),
     sticker: paint,   // livery stickers: Kaido, Raijin and Valkor on the paint atlas; the cockpit lining must not copy them (it would cover the windscreen banner)
@@ -241,6 +281,7 @@ export function buildModel(spec, color, livery = false, parts) {
   group.add(cabinGroup);
   inside.bind(group, true);
   const IN_CABIN = new Set(['cabinPaint', 'cabinTrim', 'glass', 'interior', 'seatCloth', 'seatAccent', 'cage']);
+  const TURNS = new Set(['turnLeft', 'turnRight']);
   const CAST = new Set(['paint', 'cabinPaint', 'cabinTrim', 'gloss', 'carbon', 'dark', 'glass']);
   // One mesh per material, also for a bucket that is empty with these parts (hidden then): a part change only swaps
   // geometry, so meshes, materials and the scene stay as they are and nothing compiles.
@@ -250,7 +291,8 @@ export function buildModel(spec, color, livery = false, parts) {
     const b = first.out[name], g = geometryOf(b), mesh = new THREE.Mesh(g, mats[name]);
     built[name] = g;
     meshes[name] = mesh;
-    mesh.visible = b.size > 0;
+    mesh.visible = b.size > 0 && !TURNS.has(name);
+    if (TURNS.has(name)) mesh.name = name;
     if (name === 'mirror') mesh.name = 'mirrorGlass';
     if (name === 'bonnetParts') mesh.name = name;
     if (name === 'dark') mesh.name = 'underbody'; // with the wheel arch liners
@@ -281,6 +323,10 @@ export function buildModel(spec, color, livery = false, parts) {
 
   return {
     group, cabin: cabinGroup, inner, seat, paint, tail: tailMat, reverse: reverseMat, head: mats.head, design: d, id, sticker, gaps, carbon: meshes.carbon,
+    /** Turn signals: { left, right } meshes for lightTurn(), front and rear: middle of the left ones there in body space (the right ones mirrored). */
+    turn: { left: meshes.turnLeft, right: meshes.turnRight, front: lampAt(first.out.turnLeft, 1), rear: lampAt(first.out.turnLeft, -1) },
+    /** The same for the left tail lamp. */
+    tailAt: lampAt(first.out.tail, -1),
     /** Exhaust tip positions in body space; new ones after setParts(). */
     get tips() { return tips; },
     /** The body parts on show. */
@@ -299,7 +345,7 @@ export function buildModel(spec, color, livery = false, parts) {
         const b = s.out[name], g = geometryOf(b), old = built[name];
         meshes[name].geometry = g;
         if (lined[name]) lined[name].geometry = g;
-        meshes[name].visible = b.size > 0 && (name !== 'sticker' || look.livery);
+        if (!TURNS.has(name)) meshes[name].visible = b.size > 0 && (name !== 'sticker' || look.livery);
         built[name] = g;
         old.dispose();
       }

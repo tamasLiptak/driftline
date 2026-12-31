@@ -90,14 +90,10 @@ test('remote cars: shared model per look, no lights, rebuilt on a look change, f
   const a = remote.cars.get(2), b = remote.cars.get(3);
   for (const m of meshesOf(a.group)) if (mirrorsSurroundings(m.material)) assert.ok(m.material.customProgramCacheKey().endsWith('|surroundings'), 'same programs as the own car: nothing compiles when a player joins');
   for (const m of meshesOf(a.group)) assert.equal(m.castShadow, m.material === a.tpl.model.paint, 'the body shell alone throws a shadow');
-  const lens = a.tpl.model.head, day = lens.emissiveIntensity;
-  remote.setHeadlights(true);
-  assert.ok(lens.emissiveIntensity > day * 2, 'the head lamps of the others glow at night');
-  remote.setHeadlights(false);
-  assert.equal(lens.emissiveIntensity, day);
   const matsA = new Set(meshesOf(a.group).map((m) => m.material)), matsB = new Set(meshesOf(b.group).map((m) => m.material));
   const own = [...matsA].filter((m) => !matsB.has(m));
-  assert.deepEqual(own, [a.tail, a.figure.mesh.material], 'only the tail lamps and the driver, who sits in the light of his own cabin, are per car');
+  const named = (list) => [...new Set(list)].map((m) => m.uuid).sort();
+  assert.deepEqual(named(own), named([a.head, a.tail, a.turn.left.material, a.turn.right.material, a.figure.mesh.material, ...meshesOf(a.group).filter((m) => m.material.name === 'flame').map((m) => m.material)]), 'only the lamps, the flames and the driver, who sits in the light of his own cabin, are per car');
 
   const car = createCar(CAR_SPECS.kaido86, 'arcade', { pos: { x: 0, y: 0, z: 0 }, yaw: 0 });
   const net = fakeNet(car, new Map([[2, 3]]));
@@ -107,6 +103,12 @@ test('remote cars: shared model per look, no lights, rebuilt on a look change, f
   remote.update(net, camera, 1 / 60);
   assert.equal(a.group.visible, true);
   assert.ok(Math.abs(a.group.position.x - 3) < 1e-9);
+  assert.deepEqual([a.shown, b.shown], [true, false], 'main.js asks this for the streaks on a wet road');
+  const day = a.head.emissiveIntensity;
+  remote.setHeadlights(true); remote.update(net, camera, 1 / 60);
+  assert.ok(a.head.emissiveIntensity > day * 2, 'the head lamps of the others glow at night');
+  remote.setHeadlights(false); remote.update(net, camera, 1 / 60);
+  assert.equal(a.head.emissiveIntensity, day);
   assert.equal(b.group.visible, false, 'no data: hidden');
   assert.equal(a.el.style.visibility, 'visible');
   assert.equal(b.el.style.visibility, 'hidden');

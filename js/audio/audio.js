@@ -17,7 +17,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clamp01 = (v) => clamp(Number.isFinite(v) ? v : 0, 0, 1);
 
 const LOOP_TIMEOUT = 0.35; // s without update() until engine, tires and wind fade out by themselves
-const MIN_GAP = { wall: 0.07, contact: 0.12, land: 0.08, shift: 0.05, click: 0.03 };
+const MIN_GAP = { relay: 0.1, wall: 0.07, contact: 0.12, land: 0.08, shift: 0.05, click: 0.03 };
 const ROAD = { asphalt: 'dry', curb: 'dry', wet: 'wet', damp: 'damp', puddle: 'puddle', gravel: 'gravel', grass: 'grass' };
 /** Tires letting go: a chirp when the dry slide passes `on` coming from below `off`, at most one per `gap` s, above `speed` m/s of slide or drive. */
 const CHIRP = { on: 0.3, off: 0.1, gap: 0.45, level: 0.5 };
@@ -531,7 +531,7 @@ export function createAudio(opts = {}) {
       [g.view.tires.gain, c ? 0.5 : 1],       // -6 dB
       [g.view.tiresLp.frequency, c ? 2600 : g.open, true],
       [g.view.windLp.frequency, c ? 800 : g.open, true],
-      [g.view.others.frequency, c ? 1300 : g.open, true],
+      [g.view.others.frequency, c ? 2000 : g.open, true], // from outside through the glass
       [g.view.waterLp.frequency, c ? 1200 : g.open, true],
       [g.view.water.gain, c ? 0.7 : 1],
       [g.view.birdsLp.frequency, c ? 2800 : g.open, true], // higher than the water, or nothing would be left of them
@@ -992,13 +992,14 @@ export function createAudio(opts = {}) {
   const spot = () => rand() * 2;
 
   // --- nitro ---------------------------------------------------------------------------------
+  /** `bus`: the own car, or another one of a room (js/audio/others.js). */
   const NITRO = {
     /**
      * Ignition: gas rushes out, catches fire with a swelling "whoomph", and the blast hits at its peak, 50-60 ms after
      * the key. Pitch, balance and timing differ a little every time. Without these recordings: valve "pssht" and thump.
      */
-    start() {
-      const bus = g.nitroBus, { nitroGas, nitroFlame, nitroBang } = samples;
+    start(bus = g.nitroBus) {
+      const { nitroGas, nitroFlame, nitroBang } = samples;
       if (nitroGas && nitroFlame && nitroBang) {
         const gas = rand(), flameRate = 1.1 + 0.3 * rand(), hit = SAMPLES.nitroFlame.peak / flameRate;
         sample(nitroGas, { rate: 0.92 + 0.16 * rand(), type: 'highpass', freq: 900, level: 0.34 + 0.12 * gas, bus });
@@ -1017,13 +1018,13 @@ export function createAudio(opts = {}) {
       burst(0.12, { freq: 260, to: 90, level: 0.18, attack: 0.002, bus, offset: spot() });
     },
     /** A burn picked up again within REIGNITE_GAP: only a soft hiss onset. */
-    resume() {
-      burst(0.3, { type: 'bandpass', freq: 2600, to: 3400, q: 0.8, level: 0.06, attack: 0.07, bus: g.nitroBus, offset: spot() });
+    resume(bus = g.nitroBus) {
+      burst(0.3, { type: 'bandpass', freq: 2600, to: 3400, q: 0.8, level: 0.06, attack: 0.07, bus, offset: spot() });
     },
     /** Burn over: a short release "pfff". */
-    end() {
-      if (samples.nitroEnd) sample(samples.nitroEnd, { rate: 0.98 + 0.04 * rand(), type: 'lowpass', freq: 7000, level: 0.26, bus: g.nitroBus });
-      else burst(0.45, { type: 'bandpass', freq: 3600, to: 900, q: 0.9, level: 0.16, attack: 0.006, bus: g.nitroBus, offset: spot() });
+    end(bus = g.nitroBus) {
+      if (samples.nitroEnd) sample(samples.nitroEnd, { rate: 0.98 + 0.04 * rand(), type: 'lowpass', freq: 7000, level: 0.26, bus });
+      else burst(0.45, { type: 'bandpass', freq: 3600, to: 900, q: 0.9, level: 0.16, attack: 0.006, bus, offset: spot() });
     },
     /** Bar ran dry while the key is held: the hiss sputters out in four quick cuts. */
     empty() {
@@ -1098,6 +1099,11 @@ export function createAudio(opts = {}) {
       tone(120 + 25 * rand(), 0.1 + 0.1 * i, { level: 0.14 + 0.36 * i, to: 55 });
       if (samples.thud) sample(samples.thud, { rate: 1.15 + 0.2 * rand(), level: 0.1 + 0.3 * i });
       if (i > 0.35) for (let k = 0; k < 3; k++) burst(0.03, { type: 'bandpass', freq: 2200 + 1800 * rand(), q: 2, level: 0.12 * i, when: 0.02 + 0.05 * rand(), offset: spot() });
+    },
+    relay(i) { // turn signal: the relay behind the dash closes (1) with a tick and opens with a lower tock; hardly there from outside
+      const k = view === 'cockpit' ? 1 : 0.4, up = i > 0.5;
+      burst(0.009, { type: 'bandpass', freq: (up ? 3100 : 2300) * (0.98 + 0.04 * rand()), q: 2.4, level: 0.2 * k, attack: 0.001, bus: g.mechShot, offset: spot() });
+      tone(up ? 640 : 470, 0.016, { type: 'triangle', level: 0.05 * k, attack: 0.001, bus: g.mechShot });
     },
     shift(i) {
       // Light and quick in the four, a heavy clunk with a thud of the driveline in the V8.
@@ -1463,7 +1469,7 @@ export function createAudio(opts = {}) {
      */
     updateOthers(cars, ear, dt) {
       if (!running() || !wantedSpec) return;
-      others ??= createOthers(ac, { noise: g.noise, out: g.view.others, samples: () => samples, squeal: () => squealSources(samples) });
+      others ??= createOthers(ac, { noise: g.noise, out: g.view.others, samples: () => samples, squeal: () => squealSources(samples), nitro: (moment, bus) => NITRO[moment](bus) });
       const t = ac.currentTime;
       g.others.gain.cancelScheduledValues(t);
       g.others.gain.setTargetAtTime(1, t, 0.05);

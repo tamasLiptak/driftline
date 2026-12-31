@@ -394,3 +394,25 @@ test('at a pump: Enter opens and accepts, A and D choose while they still steer'
   r = input.read(1 / 60, 0); assert.equal(r.choose, 0, 'once per press'); key('keyup', 'KeyD');
   key('keydown', 'ArrowLeft'); assert.equal(input.read(1 / 60, 0).choose, -1); input.dispose();
 });
+
+test('signals: J, L and K, LB and RB, both together are the hazard lights; H and D-pad down flash while held', () => {
+  const t = fakeTarget(), pad = fakePad();
+  t.pads.push(pad);
+  const input = createInput(t);
+  input.read(DT, 20);
+  for (const [code, want] of [['KeyJ', 'left'], ['KeyL', 'right'], ['KeyK', 'hazard']]) {
+    t.down(code);
+    assert.deepEqual([input.read(DT, 20).signal, input.read(DT, 20).signal ?? null], [want, null]);
+    t.up(code);
+  }
+  t.down('KeyH');
+  assert.deepEqual([input.read(DT, 20).flash, input.read(DT, 20).flash], [true, true]);
+  t.up('KeyH');
+  assert.equal(!!input.read(DT, 20).flash, false);
+  press(pad, 13);
+  assert.equal(input.read(DT, 20).flash, true);
+  press(pad, 13, 0);
+  assert.equal(!!input.read(DT, 20).flash, false);
+  const tap = (...buttons) => { const got = []; got.add = (v) => got.push(v); for (const b of buttons) { press(pad, b); for (let i = 0; i < 3; i++) got.add(input.read(DT, 20).bumper); } for (let i = 0; i < 20; i++) got.add(input.read(DT, 20).bumper); for (const b of buttons) press(pad, b, 0); for (let i = 0; i < 20; i++) got.add(input.read(DT, 20).bumper); return got.filter(Boolean); };
+  assert.deepEqual([tap(4), tap(5), tap(4, 5)], [['left'], ['right'], ['hazard']]);
+});

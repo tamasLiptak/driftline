@@ -13,6 +13,9 @@ import * as THREE from 'three';
  */
 export const BEAM = { candela: 45000, near: 40, wide: 50, high: 26, reach: 55, glint: 1.2, graze: 0.35 };
 
+/** Light of a headlight flash, against the low beam. */
+const FLASH = 1.1;
+
 /** Linear colour of the lamps, for an eye used to daylight: about 3000 K halogen, 4000 K, 5500 K. */
 const TINT = { kaido86: [1, 0.66, 0.34], brawlerV8: [1, 0.805, 0.625], raijinGt: [1, 0.96, 0.93], valkor: [0.94, 0.98, 1] };
 
@@ -103,12 +106,14 @@ export function createBeam(carId) {
   const ratio = Math.tan(BEAM.high * Math.PI / 180) / Math.tan(BEAM.wide * Math.PI / 180);
   const size = (px) => shadow.mapSize.set(px, Math.round(px * ratio)); // its sides also give the shape of the picture
   size(1024);
-  let on = false;
-  const update = () => { light.intensity = on ? BEAM.candela : 0; shadow.autoUpdate = on && light.castShadow; shadow.needsUpdate = false; };
+  let on = false, flash = 0;
+  const update = () => { light.intensity = BEAM.candela * ((on ? 1 : 0) + FLASH * flash); shadow.autoUpdate = (on || flash > 0) && light.castShadow; shadow.needsUpdate = false; };
   update();
   return {
     light,
     setOn(v) { on = !!v; update(); },
+    /** Headlight flash 0..1 on top. */
+    setFlash(v) { if (v !== flash) { flash = v; update(); } },
     /** Shadow map of px width, 0 = none. Changes the shader programs of the scene: only while a world loads. */
     setShadow(px) {
       if (px === (light.castShadow ? shadow.mapSize.x : 0)) return;

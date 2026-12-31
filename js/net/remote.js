@@ -3,15 +3,17 @@
 //
 // Each remote car is the real car model in its real look (paint, livery, rims, coilover drop), opaque and lit like
 // the world, built with the ghost view's technique (own model and wheels, no cockpit) but:
-// - no lights at all (the light count never changes, so three.js never recompiles), no flames, no headlight beams;
+// - no light sources (the light count never changes, so three.js never recompiles): lamps and flames shine by glows and a patch of light on
+//   the road (js/car/carGlow.js). Flames, pops and turn signals come from js/net/bodies.js, as the sound does;
 // - no shadow cast (a contact shadow blob under the car instead, as the player's car has);
 // - the model of one look is built once and cloned per car: geometry, textures and materials are shared, and
 //   they are the same material types and settings as the player's car, so a remote car compiles no new program.
-//   Only the tail-lamp material is a per-car copy (brake lights), which shares its program too.
+//   Only the lamp materials are per-car copies (brake, headlight flash, turn signals), which share their programs too.
 // - with distance its parts are hidden and its surfaces drawn with fewer triangles (js/car/coarse.js) over the same vertices.
 // Name tags are DOM elements in `overlay`, moved by CSS transforms only (no layout reads per frame).
 import * as THREE from 'three';
-import { buildModel } from '../car/model.js';
+import { buildModel, lightTurn } from '../car/model.js';
+import { createFlames } from '../car/flames.js';
 import { createWheels } from '../car/wheels.js';
 import { coarsen } from '../car/coarse.js';
 import { createWear } from '../car/wear.js';
@@ -20,7 +22,7 @@ import { PAINTS, cleanBuild } from '../car/build.js';
 import { CAR_SPECS, buildSpec } from '../physics/specs.js';
 import { createCar } from '../physics/state.js';
 import { FRAME_SIZE, applyFrame } from '../physics/frame.js';
-import { COILOVER_DROP, LENS_OFF, LENS_ON, tailGlow } from '../car/carView.js';
+import { COILOVER_DROP, glowPlace, headGlow, tailGlow } from '../car/carView.js';
 import { lampColor } from '../car/beam.js';
 import { cabinLight } from '../car/cabinMaterial.js';
 import { createDriverFigure } from '../car/driverFigure.js';
@@ -41,6 +43,8 @@ export const DETAIL_DISTANCE = 25;
 /** m from the camera beyond which the driver is hidden, and within which he is back. A bright helmet in a dark window is seen from afar: gone at
  * 25 m it changes 160 pixels at 1920x1080, at 90 m 14. He moves all the way there, so no pose has to be caught up. */
 export const DRIVER_DISTANCE = 90, DRIVER_BACK = 85;
+/** m from the camera beyond which no flame is drawn; its glow is seen farther. */
+const FLAME_DISTANCE = 150;
 /** s between two poses of a driver beyond FAR_DISTANCE. */
 const DRIVER_STEP = 1 / 31;
 /** m from the camera beyond which only paint, trim, glass, lamps, tires and rims are drawn. */
@@ -134,10 +138,11 @@ export const lookKey = (carId, b) => `${carId}|${b.paint}|${b.livery}|${b.wheel}
 /**
  * @param {THREE.Scene} scene
  * @param {HTMLElement} overlay element absolutely covering the canvas; tags are appended to it
+ * @param {{ glow?: object }} [o] createCarGlow() of js/car/carGlow.js: the shine of the lamps and flames; the caller begins and ends its frame
  * @returns {{ sync(players: Map<any, object>, selfId?: any): void, update(net: object, camera: THREE.Camera, dt: number): void,
  *   setHeadlights(on: boolean): void, settle(): void, dispose(): void, readonly count: number, readonly cars: Map<any, object> }}
  */
-export function createRemoteCars(scene, overlay) {
+export function createRemoteCars(scene, overlay, { glow = null } = {}) {
   /** look key → { model, wheelSet, refs, shapes, work } */
   const templates = new Map();
   /** player id → car record */
@@ -154,7 +159,7 @@ export function createRemoteCars(scene, overlay) {
     observer.observe(overlay);
   } else if (overlay && typeof window !== 'undefined') window.addEventListener('resize', onResize);
 
-  let lens = LENS_OFF; // glow of the head lamps, for all cars
+  let lights = false;  // headlights, for all cars
   let busy = 0;        // looks whose coarse shapes are not finished
 
   function acquire(carId, b) {
@@ -163,7 +168,6 @@ export function createRemoteCars(scene, overlay) {
     if (!t) {
       const model = buildModel(CAR_SPECS[carId], PAINTS[b.paint].hex, b.livery, b);
       model.head.emissive.copy(lampColor(model.id));
-      model.head.emissiveIntensity = lens;
       // Through the glass there is a driver in a cabin, not a lid at the height of the sills: the skin is left out there as in the
       // player's car, and the lining of the body stands in for the door cards, which belong to the cockpit.
       model.paint.userData.open(model.seat.open);
@@ -254,7 +258,8 @@ export function createRemoteCars(scene, overlay) {
     const drop = stance.drop + (b.suspension === 'coilover' ? COILOVER_DROP : 0);
     const back = spec.axleFront !== undefined ? spec.axleFront - spec.wheelbase / 2 : 0;
     const body = model.group.clone(true);
-    let tail = null;
+    let tail = null, head = null;
+    const turn = { left: null, right: null };
     const detail = [], far = [], shut = [], lists = { detail, far, shut, lining: shut }, parts = [], twins = [];
     model.group.traverse((o) => twins.push(o));
     let at = 0;
@@ -267,10 +272,13 @@ export function createRemoteCars(scene, overlay) {
       o.castShadow = false;
       if (o.material === model.paint) castPart(o, { sun: false }); // in the own headlights; the blob does it in the sun
       if (o.material === model.tail) o.material = tail ??= model.tail.clone();
+      if (o.material === model.head) o.material = head ??= model.head.clone();
+      if (o.name === 'turnLeft' || o.name === 'turnRight') { o.material = o.material.clone(); turn[o.name === 'turnLeft' ? 'left' : 'right'] = o; }
     });
     // The driver has a seat object of his own: the light in his cabin follows this car, not the shared model.
     const figure = createDriverFigure(carId, { ...model.seat }, spec, { wheel: true });
     body.add(figure.mesh);
+    const flames = createFlames(model.tips, body, { light: false });
     lean.position.set(0, -rest - drop, back);
     lean.add(body);
     group.add(lean);
@@ -297,7 +305,7 @@ export function createRemoteCars(scene, overlay) {
     group.visible = false;
     scene.add(group);
     Object.assign(rec, {
-      carId, look: p.look, key: tpl.key, spec, tpl, group, lean, body, tail, wheels, rest, drop, design: d, scale: s, tireR,
+      carId, look: p.look, key: tpl.key, spec, tpl, group, lean, body, tail, head, turn, flames, at: glowPlace(model, spec, drop), wheels, rest, drop, design: d, scale: s, tireR,
       figure, detail, far, shut, parts, near: true, mid: true, closed: true, wear: createWear(),
       car: rec.car && rec.car.spec === spec ? rec.car : createCar(spec, 'arcade', { pos: { x: 0, y: 0, z: 0 }, yaw: 0 }),
       primed: false, wait: 0, roll: 0, pitch: 0, lastF: 0, lastL: 0, lastYaw: 0, brake: 0,
@@ -308,7 +316,9 @@ export function createRemoteCars(scene, overlay) {
   function dropView(rec) {
     scene.remove(rec.group);
     for (const w of rec.wheels) rec.tpl.wheelSet.drop(w);
-    rec.tail?.dispose();
+    rec.tail?.dispose(); rec.head?.dispose();
+    for (const m of [rec.turn.left, rec.turn.right]) m?.material.dispose();
+    rec.flames.dispose();
     rec.figure.dispose();
     release(rec.tpl);
     rec.group = null;
@@ -371,9 +381,10 @@ export function createRemoteCars(scene, overlay) {
   }
 
   function updateOne(rec, id) {
-    if (id === net.id) { rec.group.visible = false; hideTag(rec); return; }
+    if (id === net.id) { rec.group.visible = rec.shown = false; hideTag(rec); return; }
     if (!net.frameAt(id, rec.frame)) {
-      rec.group.visible = false;
+      if (rec.shown) rec.flames.reset();
+      rec.group.visible = rec.shown = false;
       rec.primed = false;
       rec.figure.reset();
       hideTag(rec);
@@ -381,7 +392,10 @@ export function createRemoteCars(scene, overlay) {
     }
     const car = rec.car;
     applyFrame(car, rec.frame);
+    rec.shown = true;
+    const live = net.of?.(id) ?? null;
     drawCar(rec, car, step);
+    drawLamps(rec, car, live, step);
     if (rec.el) drawTag(rec, car, net.players?.get(id), step);
   }
 
@@ -450,7 +464,7 @@ export function createRemoteCars(scene, overlay) {
       // Brake lamps, as carView.js.
       const on = car.brake > 0.05 && !(car.gear < 0 && car.forwardSpeed < 0.3) ? 1 : 0;
       rec.brake += (on - rec.brake) * (1 - Math.exp(-28 * dt));
-      if (rec.tail) rec.tail.emissiveIntensity = tailGlow(rec.brake, lens === LENS_ON);
+      if (rec.tail) rec.tail.emissiveIntensity = tailGlow(rec.brake, lights);
     }
     // Bump stop as in carView.js.
     lean.position.y = -rec.rest - rec.drop;
@@ -463,6 +477,19 @@ export function createRemoteCars(scene, overlay) {
       lift = Math.max(lift, Math.sqrt(dz * dz + dy * dy) + rec.tireR - d.arch - TUCK);
     }
     lean.position.y += Math.min(lift, rec.drop / s.y) * s.y;
+  }
+
+  /** Exhaust flames, turn signals, headlight flash and the shine of it all. live: entry of js/net/bodies.js, or null. */
+  function drawLamps(rec, car, live, dt) {
+    const { flames } = rec, signals = live?.lamps ?? null;
+    if (dt > 0 && live) for (let i = 0; i < live.pops.length; i++) { const e = live.pops[i]; flames.flare(e.intensity, e.first, e.cause === 'lift'); }
+    flames.setHidden(rec.group.position.distanceToSquared(cam.position) > FLAME_DISTANCE * FLAME_DISTANCE);
+    flames.update(dt, car.boosting || 0, car.rpm);
+    if (rec.head) rec.head.emissiveIntensity = headGlow(lights, signals?.flash ?? 0);
+    // Far away the lamp is smaller than a pixel: there only its glow is left.
+    lightTurn(rec.turn.left, rec.mid && signals ? signals.left : 0);
+    lightTurn(rec.turn.right, rec.mid && signals ? signals.right : 0);
+    glow?.put(car, rec.at, signals, rec);
   }
 
   function drawTag(rec, car, p, dt) {
@@ -495,11 +522,8 @@ export function createRemoteCars(scene, overlay) {
   }
 
   return {
-    /** Glow of the head lamps, on at dusk and night. No light source. */
-    setHeadlights(on) {
-      lens = on ? LENS_ON : LENS_OFF;
-      for (const t of templates.values()) t.model.head.emissiveIntensity = lens;
-    },
+    /** Head and tail lamps, on at dusk and night. No light source. */
+    setHeadlights(on) { lights = !!on; },
 
     /**
      * Match the cars to the room's players: a car for every player but `selfId`, rebuilt when its car or look
@@ -517,7 +541,7 @@ export function createRemoteCars(scene, overlay) {
 
     /**
      * Place every remote car at net.frameAt(id) and its name tag. Hidden while there is no data.
-     * @param {{ id: any, frameAt(id, out): boolean, players?: Map }} net
+     * @param {{ id: any, frameAt(id, out): boolean, players?: Map, of?(id): object|null }} net of: entry of js/net/bodies.js, for pops and lamps
      * @param {THREE.Camera} camera the camera that will draw this frame
      * @param {number} dt s since the last update (drives lean, brake lamps, brake heat, dirt and the grade timer)
      * @param {{ wet: number, rain: number }} [look] the world's look: how wet the road and the air are

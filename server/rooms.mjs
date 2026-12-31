@@ -153,7 +153,7 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
       switch (msg.t) {
         case 'state':
           me.score = msg.s; me.raced = msg.p; me.driving = true;
-          broadcast(room, JSON.stringify({ t: 'state', id: me.id, f: msg.f, d: msg.d, s: msg.s, p: msg.p, ts: now(), ...(room.traffic && msg.v ? { v: msg.v } : null), ...(room.traffic && msg.w?.length ? { w: msg.w } : null) }), me.id);
+          broadcast(room, JSON.stringify({ t: 'state', id: me.id, f: msg.f, d: msg.d, s: msg.s, p: msg.p, ts: now(), ...(msg.l ? { l: msg.l } : null), ...(room.traffic && msg.v ? { v: msg.v } : null), ...(room.traffic && msg.w?.length ? { w: msg.w } : null) }), me.id);
           break;
         case 'race':
           if (room.host !== me.id) break;

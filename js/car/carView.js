@@ -1,6 +1,6 @@
 // Draws one car from its CarState: body, wheels, lights, exhaust flames, contact shadow.
 import * as THREE from 'three';
-import { buildModel } from './model.js';
+import { buildModel, lightTurn } from './model.js';
 import { createWheels } from './wheels.js';
 import { createWear } from './wear.js';
 import { createCockpit } from './cockpit.js';
@@ -20,9 +20,25 @@ const TUCK = 0.012;                          // m a compressed tire may rise int
 export const LAMPS = { kaido86: [0.575, 0.637, 2.0], brawlerV8: [0.69, 0.624, 2.33], raijinGt: [0.66, 0.655, 2.11], valkor: [0.7, 0.69, 2.02] };
 /** m the light stands behind the lamp centres, so a wall at the bumper is still in front of it. The own car throws no shadow in it. */
 const BEAM_BACK = 0.6;
-export const LENS_OFF = 0.55, LENS_ON = 3.2;
+export const LENS_OFF = 0.55, LENS_ON = 3.2, LENS_FLASH = 7.5;
+/** Glow of the head lamps: on, and a flash 0..1. */
+export const headGlow = (on, flash) => { const base = on ? LENS_ON : LENS_OFF; return base + (LENS_FLASH - base) * flash; };
 /** m of extra body drop with coilovers (build.suspension === 'coilover'), on top of the stance drop. */
 export const COILOVER_DROP = 0.015;
+
+/**
+ * Where the lamps and pipes of a car sit.
+ * @param {object} model buildModel() @param {object} spec @param {number} drop m the body sits lower than simulated
+ */
+export function glowPlace(model, spec, drop) {
+  // One place per side with pipes: two pipes side by side are one fire.
+  const tips = [1, -1].map((side) => model.tips.filter((t) => t.x * side > 0)).filter((l) => l.length).map((l) => ['x', 'y', 'z'].map((k) => l.reduce((s, t) => s + t[k], 0) / l.length));
+  return {
+    id: model.id, scale: model.group.scale, rest: spec.restHeight ?? 0.5, low: (spec.restHeight ?? 0.5) + drop,
+    back: spec.axleFront !== undefined ? spec.axleFront - spec.wheelbase / 2 : 0,
+    front: model.turn.front, rear: model.turn.rear, tail: model.tailAt, tips,
+  };
+}
 
 function shadowTexture() {
   const c = document.createElement('canvas');
@@ -126,6 +142,7 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
 
   const wear = createWear(); // brake heat and dirt of this run
   const inv = new THREE.Quaternion(), v = new THREE.Vector3(), leanInv = new THREE.Matrix4();
+  let glowAt = null; // made when asked for
   let roll = 0, pitch = 0, brake = 0, lastF = 0, lastL = 0, primed = false;
 
   function showWear() {
@@ -141,6 +158,8 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
     rain: 0,
     /** How wet the road and the air are: the world's look ({ wet, rain }) or null, for the dirt and the brakes. */
     road: null,
+    /** Lamps of js/car/signals.js ({ left, right, flash } 0..1), or null: all off. */
+    signals: null,
     /** Tint of the drops: the light outside. */
     setDropTint(c) { drops.setTint(c); },
     /** Called at the start of every wiper sweep with its length in s, or null. */
@@ -211,6 +230,12 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
       brake += (on - brake) * (dt > 0 ? 1 - Math.exp(-28 * dt) : 1);
       model.tail.emissiveIntensity = tailGlow(brake, lightsOn);
       model.reverse.emissiveIntensity = reversing ? 1.6 : 0;
+      const flash = this.signals?.flash > 0.01 ? this.signals.flash : 0;
+      lightTurn(model.turn.left, this.signals?.left ?? 0);
+      lightTurn(model.turn.right, this.signals?.right ?? 0);
+      lamps.setFlash(flash);
+      model.head.emissiveIntensity = headGlow(lightsOn, flash);
+      beam.power = lightsOn ? 1 + flash : 0;
 
       lamps.light.updateWorldMatrix(true, false);
       const m = lamps.light.matrixWorld;
@@ -248,6 +273,7 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
         drop = d2;
       }
       look = b;
+      glowAt = null;
       return painted || rims || shaped || lowered || raised;
     },
 
@@ -271,6 +297,9 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
 
     /** Flames, embers and their light (debugging). */
     flames: exhaust,
+
+    /** Where the glow of the lamps sits (js/car/carGlow.js). */
+    get glowAt() { return glowAt ??= glowPlace(model, { ...spec, restHeight: rest }, drop); },
 
     /** Low beams: the light and the glowing lenses. */
     setHeadlights(on) {

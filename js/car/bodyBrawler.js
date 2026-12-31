@@ -25,7 +25,7 @@ function nose(k, cut) {
   frame(k, cut('slot'), 0.1);
   k.picture('head', 'lampHead');
   bowlLamp(k, 0.606, 0.6235, 0.055, { set: 0.034, reflector: true });
-  bowlLamp(k, 0.775, 0.6235, 0.055, { set: 0.032 });
+  bowlLamp(k, 0.775, 0.6235, 0.055, { set: 0.032, turn: true });
   k.patch('trim', null, [[0.485, 0.54], [0.93, 0.54], [0.93, 0.71], [0.485, 0.71]], -0.052, { nu: 12, nv: 2 });
   // Black ledges that fall away to the front: the beam starts behind the lamps and would light a level one.
   for (const [lip, back, foot] of [[0.5545, 0.565, 0.548], [0.6985, 0.688, 0.71]]) out.trim.add(k.body.sweep(-0.5, 0.5, [[-0.0105, foot], [-0.0105, lip], [-0.045, back], [-0.045, foot]]));
@@ -166,7 +166,7 @@ function tail(k, cut) {
   k.picture('tail', 'brawlerTail');
   const y0 = 0.733, y1 = 0.846;
   lightLoop(k, [[0.33, y0], [0.594, y0], [0.594, y1], [0.33, y1]]);
-  lightLoop(k, [[0.616, y0], [0.874, y0], [0.862, y1], [0.616, y1]]);
+  lightLoop(k, [[0.616, y0], [0.874, y0], [0.862, y1], [0.616, y1]], { turn: true });
   clear(k, { rear: true, round: 0.03, pts: [[0.312, 0.722], [0.888, 0.722], [0.874, 0.857], [0.312, 0.857]] }, 0.0085);
   // Between the loops: three grooves across the panel, a slim reversing lamp at each end of them.
   for (const y of [0.762, 0.789, 0.816]) across('trim', 0.225, [[-0.029, y - 0.0025], [-0.024, y - 0.0015], [-0.024, y + 0.0015], [-0.029, y + 0.0025]]);

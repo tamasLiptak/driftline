@@ -2,6 +2,7 @@
 // JSON text over one WebSocket at NET_PATH. Pure JS: no DOM, no Node APIs.
 // Spec: docs/superpowers/specs/2026-12-18-online-rooms-design.md (Protocol section).
 import { CAR_IDS, cleanBuild } from '../car/build.js';
+import { ALL_LAMPS } from '../car/signals.js';
 import { FRAME_SIZE } from '../physics/frame.js';
 import { TRACK_DEFS } from '../track/trackDefs.js';
 import { cleanConditions } from '../world/conditions.js';
@@ -189,6 +190,8 @@ const WORKS = { 2: [EVENT, [0, 1]], 11: THING, 17: [...THING, [-12000, 12000], [
   12: [EVENT, [200, 299], [1, MAX_ID], [1, MAX_ID], [0, 1], [0, 1e8], [-1e7, 1e7], [-1e7, 1e7], [-3200, 3200], [-12000, 12000], [-12000, 12000], [-20000, 20000]] };
 /** The road events in a state message: { w: rows }, without the ones that make no sense; {} when there is nothing to say. */
 const works = (o) => (Array.isArray(o.w) ? { w: o.w.slice(0, MAX_WORKS).filter((r) => isRow(r, WORKS)) } : {});
+/** Turn signals and headlight flash in a state message: { l: bits of js/car/signals.js }; {} when all is off, from an old page, or for nonsense. */
+const lamps = (o) => (Number.isInteger(o.l) && o.l > 0 && o.l <= ALL_LAMPS ? { l: o.l } : {});
 /** Does the room have traffic? 1 unless its host said no. */
 const trafficOf = (o) => (o.traffic === 0 ? 0 : 1);
 
@@ -197,7 +200,7 @@ const carAndLook = (o) => { const car = carId(o.car); return { car, look: car ==
 const CLIENT = {
   create: (o) => msg('create', { name: cleanName(o.name), ...carAndLook(o), track: trackId(o.track), ...conditionsFor(o), traffic: trafficOf(o) }),
   join: (o) => msg('join', { code: code(o.code), name: cleanName(o.name), ...carAndLook(o) }),
-  state: (o) => msg('state', { f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p), ...vehicles(o), ...works(o) }),
+  state: (o) => msg('state', { f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p), ...lamps(o), ...vehicles(o), ...works(o) }),
   race: (o) => msg('race', { on: drift(o.on) }),
   finish: (o) => msg('finish', { time: raceTime(o.time), score: points(o.score) }),
   zone: (o) => msg('zone', { zone: cleanText(o.zone, ZONE_MAX), grade: grade(o.grade), points: points(o.points) }),
@@ -243,7 +246,7 @@ const SERVER = {
   joined: (o) => msg('joined', { player: player(o.player) }),
   left: (o) => msg('left', { id: id(o.id) }),
   host: (o) => msg('host', { id: id(o.id) }),
-  state: (o) => msg('state', { id: id(o.id), f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p), ts: time(o.ts), ...vehicles(o), ...works(o) }),
+  state: (o) => msg('state', { id: id(o.id), f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p), ts: time(o.ts), ...lamps(o), ...vehicles(o), ...works(o) }),
   grid: (o) => msg('grid', { go: time(o.go), slots: slots(o.slots) }),
   result: (o) => msg('result', { id: id(o.id), time: raceTime(o.time), score: points(o.score) }),
   over: (o) => msg('over', { results: results(o.results) }),

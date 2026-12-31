@@ -79,7 +79,7 @@ export function createNetClient({
   // State throttle and its reused message.
   const interval = 1000 / STATE_HZ;
   let nextStateAt = -Infinity;
-  const stateMsg = { t: 'state', f: new Array(FRAME_SIZE).fill(0), d: 0, s: 0, p: 0 };
+  const stateMsg = { t: 'state', f: new Array(FRAME_SIZE).fill(0), d: 0, s: 0, p: 0, l: undefined };
 
   const client = {
     id: null, code: null, track: null, host: null,
@@ -150,8 +150,9 @@ export function createNetClient({
      * @param {number} [raced] metres raced, in a race
      * @param {((ahead: number) => number[][])|null} [vehicles] the traffic for this message (js/game/trafficShare.js pack); asked only when one leaves. ahead: s until the server has it
      * @param {(() => number[][])|null} [works] the road events for this message (js/game/eventShare.js pack)
+     * @param {number} [lamps] turn signals and headlight flash, bits of js/car/signals.js
      */
-    sendState(frame, drifting, score, raced = 0, vehicles = null, works = null) {
+    sendState(frame, drifting, score, raced = 0, vehicles = null, works = null, lamps = 0) {
       if (!client.connected || client.id === null) return false;
       const t = now();
       if (t < nextStateAt) return false;
@@ -163,6 +164,7 @@ export function createNetClient({
       stateMsg.d = drifting ? 1 : 0;
       stateMsg.s = round3(score);
       stateMsg.p = Math.round(raced * 10) / 10;
+      stateMsg.l = lamps || undefined; // left out of the text while all is off
       const self = players.get(client.id);
       if (self) self.score = stateMsg.s;
       if (!vehicles) return send(stateMsg);
@@ -428,7 +430,7 @@ export function createNetClient({
         r.ts[i] = m.ts;
         r.d[i] = m.d;
         const p = players.get(m.id);
-        if (p) { p.score = m.s; p.raced = m.p; p.carries = !!m.v; }
+        if (p) { p.score = m.s; p.raced = m.p; p.carries = !!m.v; p.lamps = m.l ?? 0; }
         if (m.v) emit('traffic', { id: m.id, rows: m.v, late: Math.max(0, client.serverNow() - m.ts) / 1000 });
         if (m.w?.length) emit('works', { id: m.id, rows: m.w, late: Math.max(0, client.serverNow() - m.ts) / 1000 });
         break;
