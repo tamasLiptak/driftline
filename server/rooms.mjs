@@ -1,7 +1,7 @@
 // DRIFTLINE online rooms: the room relay logic. Pure, no sockets: a transport calls connect() per
 // connection and feeds it text. Hosts are thin adapters: server/index.cjs (npm start), cloudflare/worker.mjs.
 // Rules: docs/superpowers/specs/2026-12-18-online-rooms-design.md (Server rules), races: 2026-12-19-online-race-design.md.
-import { RACE_COUNTDOWN, RACE_GRACE, RACE_MAX, MAX_PLAYERS, MAX_MSGS_PER_SEC, MAX_MESSAGE_BYTES, MAX_SEED, makeCode, cleanName, parseClient } from '../js/net/protocol.js';
+import { SETUP_COUNTDOWN, RACE_COUNTDOWN, RACE_GRACE, RACE_MAX, MAX_PLAYERS, MAX_MSGS_PER_SEC, MAX_MESSAGE_BYTES, MAX_SEED, makeCode, cleanName, parseClient } from '../js/net/protocol.js';
 
 const RATE_WINDOW_MS = 1000;
 const CODE_TRIES = 1000;
@@ -13,7 +13,7 @@ const TIME_SLACK = 5;
  *   room (a Cloudflare Durable Object is one room) instead of picking codes
  */
 export function createRooms({ now = Date.now, random = Math.random, code: only = null } = {}) {
-  /** @type {Map<string, { code: string, track: string, time: string, weather: string, seed: number, born: number, traffic: 0|1, host: number, players: Map<number, object> }>} */
+  /** @type {Map<string, { code: string, track: string, time: string, weather: string, seed: number, born: number, traffic: 0|1, host: number, players: Map<number, object>, turn: number, at: number }>} turn, at: which setup this is, and from when on it is driven */
   const rooms = new Map();
   let clients = 0;
   let nextId = 1;
@@ -27,7 +27,7 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
     return null;
   }
 
-  const publicPlayer = (p) => ({ id: p.id, name: p.name, car: p.car, look: p.look, score: p.score });
+  const publicPlayer = (p) => ({ id: p.id, name: p.name, car: p.car, look: p.look, score: p.score, ...(p.going ? { drives: 1 } : null) });
 
   /** Send to every player of the room except `exceptId`. */
   function broadcast(room, text, exceptId) {
@@ -38,8 +38,8 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
 
   /** Everyone who drives goes on the grid: new players in the order they came, after the last result reversed. */
   function startRace(room) {
-    const driving = [...room.players.values()].filter((p) => p.driving);
-    if (!driving.length) return;
+    const driving = [...room.players.values()].filter((p) => p.driving && p.turn === room.turn);
+    if (!driving.length || now() < room.at) return; // everyone is about to change
     const last = room.order; // best first
     const rank = (p) => { const i = last.indexOf(p.id); return i < 0 ? 1 : -i; }; // last of the result first, new ones at the back
     driving.sort((a, b) => rank(a) - rank(b));
@@ -94,13 +94,45 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
     let gone = false;
 
     function enter(r, msg) {
-      me = { id: nextId++, name: msg.name, car: msg.car, look: msg.look, score: 0, raced: 0, driving: false, out };
+      me = { id: nextId++, name: msg.name, car: msg.car, look: msg.look, score: 0, raced: 0, going: false, driving: false, turn: r.turn, out }; // going: the track loads or more; driving: goes on the grid; turn: the setup it drives
       room = r;
       r.players.set(me.id, me);
     }
 
+    /** This player drives, or is on the way: a new setup gives time to change. */
+    function goes(driving) {
+      if (driving) me.driving = true;
+      if (me.going) return;
+      me.going = true;
+      broadcast(room, JSON.stringify({ t: 'drive', id: me.id, on: 1 }));
+    }
+    /** The run begins with what the room is for now. Its player waits for the answer. */
+    function sets() {
+      me.turn = room.turn; me.driving = false;
+      if (me.going) out(JSON.stringify({ t: 'drive', id: me.id, on: 1 })); else goes(false);
+    }
+    /** Back in the room, and out of a race. */
+    function parks() {
+      if (!me.going) return;
+      me.going = me.driving = false;
+      const r = room.race;
+      if (r && !r.done.has(me.id)) r.slots = r.slots.filter((id) => id !== me.id);
+      broadcast(room, JSON.stringify({ t: 'drive', id: me.id, on: 0 }));
+    }
+    /** Does this player drive where the others are? Around a change each one comes over when its world is ready. */
+    const inStep = () => me.turn === (now() < room.at ? room.turn - 1 : room.turn);
+
+    const setupText = () => JSON.stringify({ t: 'setup', track: room.track, time: room.time, weather: room.weather, traffic: room.traffic, seed: room.seed, born: room.born, turn: room.turn, at: room.at });
+    /** Host only, not in a race and not twice at once; refused, the host hears what still is. */
+    function setup(msg) {
+      if (room.host !== me.id || room.race || now() < room.at) { out(setupText()); return; }
+      const at = now() + ([...room.players.values()].some((p) => p.going) ? SETUP_COUNTDOWN : 0);
+      Object.assign(room, { turn: room.turn + 1, at, track: msg.track, time: msg.time, weather: msg.weather, traffic: msg.traffic, seed: Math.floor(random() * MAX_SEED), born: now() });
+      broadcast(room, setupText());
+    }
+
     function welcome() {
-      reply({ t: 'welcome', id: me.id, code: room.code, track: room.track, time: room.time, weather: room.weather, seed: room.seed, born: room.born, traffic: room.traffic, host: room.host,
+      reply({ t: 'welcome', id: me.id, code: room.code, track: room.track, time: room.time, weather: room.weather, seed: room.seed, born: room.born, traffic: room.traffic, turn: room.turn, at: room.at, host: room.host,
         players: [...room.players.values()].map(publicPlayer) });
       if (!room.race) return;
       out(gridText(room)); // a race is on: the new player sees it from outside
@@ -129,7 +161,7 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
           if (room) { reply({ t: 'error', code: 'bad-message' }); return; }
           const code = newCode();
           if (!code) { reply({ t: 'error', code: 'full' }); return; }
-          const r = { code, track: msg.track, time: msg.time, weather: msg.weather, seed: Math.floor(random() * MAX_SEED), born: now(), traffic: msg.traffic, host: 0, players: new Map(), race: null, order: [] };
+          const r = { code, track: msg.track, time: msg.time, weather: msg.weather, seed: Math.floor(random() * MAX_SEED), born: now(), traffic: msg.traffic, host: 0, players: new Map(), race: null, order: [], turn: 0, at: 0 };
           rooms.set(code, r);
           enter(r, msg);
           r.host = me.id;
@@ -151,9 +183,18 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
       }
       if (!room) return; // state, zone and car only count inside a room
       switch (msg.t) {
-        case 'state':
-          me.score = msg.s; me.raced = msg.p; me.driving = true;
-          broadcast(room, JSON.stringify({ t: 'state', id: me.id, f: msg.f, d: msg.d, s: msg.s, p: msg.p, ts: now(), ...(msg.l ? { l: msg.l } : null), ...(room.traffic && msg.v ? { v: msg.v } : null), ...(room.traffic && msg.w?.length ? { w: msg.w } : null) }), me.id);
+        case 'state': {
+          if (!inStep()) break;
+          me.score = msg.s; me.raced = msg.p; goes(true);
+          const shares = room.traffic || now() < room.at; // until the change it is still the old road
+          broadcast(room, JSON.stringify({ t: 'state', id: me.id, f: msg.f, d: msg.d, s: msg.s, p: msg.p, ts: now(), ...(msg.l ? { l: msg.l } : null), ...(shares && msg.v ? { v: msg.v } : null), ...(shares && msg.w?.length ? { w: msg.w } : null) }), me.id);
+          break;
+        }
+        case 'drive':
+          if (msg.on === 2) parks(); else if (msg.on === 0) sets(); else goes(true);
+          break;
+        case 'setup':
+          setup(msg);
           break;
         case 'race':
           if (room.host !== me.id) break;
@@ -168,7 +209,6 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
           break;
         case 'car':
           me.car = msg.car; me.look = msg.look;
-          me.driving = true; // the page sends its car when the driving starts, even if it is paused right then
           broadcast(room, JSON.stringify({ t: 'car', id: me.id, car: msg.car, look: msg.look }), me.id);
           break;
         default:

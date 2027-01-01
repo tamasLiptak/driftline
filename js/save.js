@@ -33,7 +33,7 @@ const layoutOf = (trackId) => TRACK_LAYOUTS[trackId] ?? 1;
 /** Record classes (js/car/build.js recordClass): a tuned time never replaces a stock one. */
 export const RECORD_CLASSES = Object.freeze(['stock', 'tuned']);
 
-const DEFAULTS = Object.freeze({ trackId: TRACK_DEFS[0].id, carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, music: 0.7, radio: false, gpuHint: true, hudMap: 1, hudGauge: 1, ghost: true, motionBlur: true, dayRuns: true, nick: '' });
+const DEFAULTS = Object.freeze({ trackId: TRACK_DEFS[0].id, carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, music: 0.7, radio: false, gpuHint: true, hudMap: 1, hudGauge: 1, hudMotion: true, ghost: true, motionBlur: true, traffic: true, dayRuns: true, nick: '' });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
@@ -59,8 +59,10 @@ const VALID = {
   radio: (v) => typeof v === 'boolean', // car radio on
   hudMap: (v) => hudScale(v),
   hudGauge: (v) => hudScale(v),
+  hudMotion: (v) => typeof v === 'boolean',
   ghost: (v) => typeof v === 'boolean',
   motionBlur: (v) => typeof v === 'boolean',
+  traffic: (v) => typeof v === 'boolean', // traffic in a run alone, on a track that has it (expressway)
   dayRuns: (v) => typeof v === 'boolean', // the time of day goes on while driving, on a track that has a day (expressway)
   gpuHint: (v) => typeof v === 'boolean', // false: the hint about the slow graphics chip was closed (js/ui/gpuHint.js)
   // Online nickname (js/net/protocol.js cleans it before sending); '' = none chosen yet.

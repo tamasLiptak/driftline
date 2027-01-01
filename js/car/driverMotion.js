@@ -47,8 +47,8 @@ function pull(s, to, omega, dt) {
 
 /**
  * @returns {{ update(car: object, dt: number): void, reset(): void, calm: number, tight: number,
- *   sway: {x: number, y: number, z: number}, elbow: {left: number, right: number}, hand: {x: number, y: number, z: number} }}
- *   sway: m, the shoulders; elbow: rad, + = away from the body; hand: m, shake at the rim, at most 3 mm;
+ *   sway: {x: number, y: number, z: number}, elbow: {left: number, right: number}, hand: {x: number, y: number, z: number}, force: {x: number, y: number, z: number} }}
+ *   sway: m, the shoulders; elbow: rad, + = away from the body; hand: m, shake at the rim, at most 3 mm; force: m/s², how the car speeds up in body space, smoothed (js/ui/hudMotion.js);
  *   tight 0..1: how firmly the hands grip; calm: 1 = straight or standing with nothing to do.
  */
 export function createDriverMotion() {
@@ -61,7 +61,7 @@ export function createDriverMotion() {
   const still = () => { for (const k of AXES) seat[k] = rim[k] = 0; };
 
   const out = {
-    calm: 0, tight: 0,
+    calm: 0, tight: 0, force: seat,
     sway: { x: 0, y: 0, z: 0 }, elbow: { left: 0, right: 0 }, hand: { x: 0, y: 0, z: 0 },
 
     /** The driver sits still again (a new run). */

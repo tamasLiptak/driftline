@@ -171,6 +171,7 @@ export function createRain(scene, { tier = 'medium', color = '#a9b3bf', random =
   mesh.frustumCulled = false;      // the box always surrounds the camera
   mesh.renderOrder = 20;           // after the sky dome and the opaque world
   mesh.visible = false;
+  mesh.name = 'rain';
   scene.add(mesh);
 
   let splashes = null, spots = null;
@@ -187,6 +188,7 @@ export function createRain(scene, { tier = 'medium', color = '#a9b3bf', random =
     splashes.frustumCulled = false;
     splashes.renderOrder = 19;
     splashes.visible = false;
+    splashes.name = 'rain splashes';
     scene.add(splashes);
   }
 

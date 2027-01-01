@@ -1466,9 +1466,10 @@ export function createAudio(opts = {}) {
      * The other cars of an online room, once per frame while driving (js/audio/others.js). Without calls they fade out.
      * @param {Array<{ id, car, spec, parts? }>} cars
      * @param {{ x, y, z, rx, rz, vx, vz }} ear listener: position, right side, velocity
+     * @param {boolean} [alone] also without an engine of one's own (main menu)
      */
-    updateOthers(cars, ear, dt) {
-      if (!running() || !wantedSpec) return;
+    updateOthers(cars, ear, dt, alone = false) {
+      if (!running() || (!wantedSpec && !alone)) return;
       others ??= createOthers(ac, { noise: g.noise, out: g.view.others, samples: () => samples, squeal: () => squealSources(samples), nitro: (moment, bus) => NITRO[moment](bus) });
       const t = ac.currentTime;
       g.others.gain.cancelScheduledValues(t);

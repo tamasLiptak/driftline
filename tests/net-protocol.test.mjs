@@ -111,6 +111,10 @@ test('parseClient: valid messages of every type, unknown fields dropped', () => 
     { t: 'zone', zone: 'Hairpin', grade: 'S', points: 900 });
   assert.deepEqual(parseClient(J({ t: 'car', car: 'brawlerV8', look: defaultBuild('brawlerV8') })),
     { t: 'car', car: 'brawlerV8', look: defaultBuild('brawlerV8') });
+  for (const on of [0, 1, 2]) assert.deepEqual(parseClient(J({ t: 'drive', on })), { t: 'drive', on });
+  assert.equal(parseClient(J({ t: 'drive', on: 3 })), null);
+  assert.deepEqual(parseClient(J({ t: 'setup', track: 'hagane-harbor', time: 'noon', weather: 'rain', traffic: 0, x: 1 })), { t: 'setup', track: 'hagane-harbor', time: 'noon', weather: 'rain', traffic: 0 });
+  assert.deepEqual([parseClient(J({ t: 'drive' })), parseClient(J({ t: 'setup', track: 'nowhere' }))], [null, null]);
   assert.deepEqual(parseClient(J({ t: 'ping', c: 12345.5 })), { t: 'ping', c: 12345.5 });
 });
 
@@ -159,6 +163,9 @@ test('parseServer: valid messages of every type', () => {
     { t: 'over', results: [{ id: 2, name: 'Bo', score: 10, time: 61.5 }, { id: 1, name: 'Kai', score: 0, time: null }] },
     { t: 'zone', id: 2, zone: 'Hairpin', grade: 'B', points: 120 },
     { t: 'car', id: 2, car: 'brawlerV8', look: defaultBuild('brawlerV8') },
+    { t: 'joined', player: { ...p, id: 2, drives: 1 } },
+    { t: 'drive', id: 2, on: 1 }, { t: 'drive', id: 2, on: 0 },
+    { t: 'setup', track: 'kurogane-pass', time: 'night', weather: 'storm', seed: 7, born: 1734500000000, traffic: 1, turn: 3, at: 1734500005000 },
     { t: 'pong', c: 5, ts: 1734500000000 },
     ...['full', 'no-room', 'bad-name', 'bad-message'].map((code) => ({ t: 'error', code })),
   ];

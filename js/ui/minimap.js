@@ -1,12 +1,14 @@
-// DRIFTLINE map: a round, heading-up window on the road around the car, about 300 m across.
+// DRIFTLINE map: a slanted, heading-up window on the road around the car, about 420 m wide.
 // The whole road is painted once per track and size into an offscreen canvas. Each frame costs one
 // transform, one drawImage, the brighter road ahead as one short polyline and the next checkpoint
-// tick. The disc, ring, fade and car arrow are static DOM. Nothing here reads layout in the frame
+// tick. The window, its edge and the car arrow are static DOM (css/hud.css). Nothing here reads layout in the frame
 // loop: the size comes from a ResizeObserver.
 import { h } from './dom.js';
 
-const SPAN = 300;          // m across the disc
-const CAR_Y = 0.59;        // car position as a share of the disc height (below centre: more road ahead)
+const SPAN = 471;          // m across the window, about 420 of them on the screen
+const CAR_X = 0.519, CAR_Y = 0.66; // car position as shares of the window (below the centre: more road ahead); .map-car in css/hud.css
+const OVER = 5 / 46;       // share of the width beyond the edge of the screen: the display swings (js/ui/hudMotion.js)
+const SLANT = 0.1515;      // the right edge leans by this share of the width
 const AHEAD = 140;         // m of road ahead drawn brighter
 const AHEAD_STRIDE = 3;    // m between points of that polyline
 const WIDEN = 1.35;        // road drawn this much wider than to scale, for reading
@@ -60,7 +62,7 @@ export function zoneRuns(track, zones = []) {
  */
 export function createMinimap(track, { zones = [] } = {}) {
   const canvas = h('canvas.map-canvas', { 'aria-hidden': 'true' });
-  const disc = h('div.map-disc', null, canvas, h('div.map-shade'), h('div.map-car'));
+  const disc = h('div.map-disc', null, canvas, h('div.map-car'));
   const name = track.def?.name ?? track.name ?? '';
   const el = h('div.hud-map', { role: 'img', 'aria-label': name ? `Map, ${name}` : 'Map' },
     disc, h('div.map-name', null, name));
@@ -79,7 +81,7 @@ export function createMinimap(track, { zones = [] } = {}) {
   const g = canvas.getContext('2d');
   let image = null;           // painted road
   let imageX = 0, imageZ = 0, imageW = 0, imageH = 0; // world rectangle it covers, m
-  let size = 0, dpr = 1, k = 1; // css px, device px per css px, device px per m
+  let size = 0, tall = 0, dpr = 1, k = 1; // css px, device px per css px, device px per m
   let roadW = meanWidth;      // drawn road width, m
   let colors = { boost: '#19e6d4', alert: '#ff5a45', zone: ZONE };
   const runs = zoneRuns(track, zones);
@@ -157,12 +159,12 @@ export function createMinimap(track, { zones = [] } = {}) {
   }
 
   function resize() {
-    const css = disc.clientWidth;
+    const css = disc.clientWidth, high = disc.clientHeight;
     const ratio = Math.min(2, window.devicePixelRatio || 1);
-    if (!css || (css === size && ratio === dpr && image)) return;
-    size = css;
+    if (!css || (css === size && high === tall && ratio === dpr && image)) return;
+    size = css; tall = high;
     dpr = ratio;
-    canvas.width = canvas.height = Math.round(size * dpr);
+    canvas.width = Math.round(size * dpr); canvas.height = Math.round(tall * dpr);
     k = canvas.width / SPAN;
     roadW = Math.max(meanWidth * WIDEN, MIN_ROAD_PX * dpr / k);
     const style = getComputedStyle(el);
@@ -213,9 +215,9 @@ export function createMinimap(track, { zones = [] } = {}) {
         && drawn.missed === missed && drawn.progress === progress) return;
       drawn.valid = true; drawn.x = x; drawn.z = z; drawn.yaw = yaw; drawn.next = next; drawn.missed = missed; drawn.progress = progress;
 
-      const W = canvas.width, cx = W / 2, cy = W * CAR_Y;
+      const W = canvas.width, H = canvas.height, cx = W * CAR_X, cy = H * CAR_Y;
       g.setTransform(1, 0, 0, 1, 0, 0);
-      g.clearRect(0, 0, W, W);
+      g.clearRect(0, 0, W, H);
       // Heading up: the car's forward (sin yaw, cos yaw) in x/z maps to screen up.
       const phi = yaw - Math.PI;
       const a = Math.cos(phi) * k, b = Math.sin(phi) * k;
@@ -251,14 +253,15 @@ export function createMinimap(track, { zones = [] } = {}) {
       if (cp && next !== checkpoints.length - 1) {
         const along = cp.yaw ?? Math.atan2(cp.tx ?? 0, cp.tz ?? 1);
         const color = missed ? colors.alert : colors.boost;
-        // Off the disc: a dot on the rim in its direction.
-        const sx = a * (cp.x - x) - b * (cp.z - z), sy = b * (cp.x - x) + a * (cp.z - z);
-        const ox = sx + cx - W / 2, oy = sy + cy - W / 2, out = Math.hypot(ox, oy), rim = W / 2 - 7 * dpr;
-        if (out > rim) {
+        // Outside of the window: a dot at its edge in that direction.
+        const sx = a * (cp.x - x) - b * (cp.z - z), sy = b * (cp.x - x) + a * (cp.z - z), rim = 8 * dpr;
+        const right = W * (1 - SLANT) - rim; // where the leaning edge is narrowest
+        const out = Math.max(sx > 0 ? sx / (right - cx) : -sx / (cx - W * OVER - rim), sy > 0 ? sy / (H - rim - cy) : -sy / (cy - rim));
+        if (out > 1) {
           g.setTransform(1, 0, 0, 1, 0, 0);
           g.fillStyle = color;
           g.beginPath();
-          g.arc(W / 2 + ox / out * rim, W / 2 + oy / out * rim, 3.2 * dpr, 0, 2 * Math.PI);
+          g.arc(cx + sx / out, cy + sy / out, 3.6 * dpr, 0, 2 * Math.PI);
           g.fill();
         } else {
           g.lineCap = 'butt';

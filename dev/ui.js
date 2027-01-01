@@ -1,9 +1,9 @@
 // Bench for HUD, start panel, input and sound with fake state, no physics needed.
-// ?scene=menu|tracks|cars|garage|settings|controls|online|paused|result|loading|idle|drift|full|boost|missed|wrongway|players (default menu),
+// ?scene=title|menu|drive|track|garage|garage-car|garage-paint|garage-wheels|garage-body|garage-parts|settings|controls|online|paused|result|loading|idle|drift|full|boost|missed|wrongway|players (default menu),
 // online: &code=ABCDE opens it as from a ?room link, &latency=ms (default 700) delays create/join, &fail=server makes both fail;
 // join codes FULLX → "Room is full", ZZZZZ → "No room with this code". &online=1 (paused) shows "Leave room".
 // players: 6 players in a session, &board=1 opens the scoreboard (Tab toggles it on this page).
-// &bench=0 hides the bench, &zones=1 adds drift zones (map, result; scene=zones has them always), &zone=enter|S|A|B|C|none|wall|race fires a zone message, &from=title opens the garage from the title, &record=old shows a result without a new record. The car screen has no turntable here (no 3D), only its panel.
+// &bench=0 hides the bench, &zones=1 adds drift zones (map, result; scene=zones has them always), &zone=enter|S|A|B|C|none|wall|race fires a zone message, &record=old shows a result without a new record. There is no picture behind the menu here (no 3D).
 import { createInput } from '../js/input.js';
 import { createAudio } from '../js/audio/audio.js';
 import { createHud } from '../js/ui/hud.js';
@@ -57,7 +57,7 @@ const car = {
 const drift = { active: false, angleDeg: 0, side: 0, time: 0, score: 0, multiplier: 1, boost: 0 };
 const race = { running: true, lap: 1, lapTime: 0, lastLap: null, bestLap: null, nextCheckpoint: 0, missed: false, wrongWay: false, progress: 0 };
 const SCENES = {
-  menu: {}, tracks: {}, cars: {}, garage: {}, settings: {}, controls: {}, online: {}, result: {}, loading: {},
+  title: {}, menu: {}, drive: {}, track: {}, garage: {}, 'garage-car': {}, 'garage-paint': {}, 'garage-wheels': {}, 'garage-body': {}, 'garage-parts': {}, settings: {}, controls: {}, online: {}, result: {}, loading: {},
   players: {
     car: { speed: 27.2, rpm: 0.82, gear: 3 },
     drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, boost: 41 },
@@ -111,27 +111,16 @@ const ALL = [
 const TRACKS = query.get('tracks') === 'all' ? ALL : ALL.filter((t) => t.id === 'kurogane-pass');
 let fov = 90;
 
-// Mock garage: builds live in memory only, stats are rough stand-ins for buildSpec().
+// Mock garage: builds live in memory only, its numbers are rough stand-ins for buildSpec().
 const builds = {};
-const mockStats = (carId, b) => {
-  const s = SPECS[carId];
-  const kw = (x) => Math.round(s.powerKw * (1 + (x.turbo ? 0.14 : 0) + (x.intake === 'cold-air' ? 0.04 : 0)));
-  const grip = (x) => 0.55 + (x.tires === 'grip' ? 0.2 : x.tires === 'drift' ? -0.12 : 0) + (x.suspension === 'coilover' ? 0.08 : 0);
-  const ease = (x) => s.driftEase * (x.tires === 'drift' ? 1.12 : x.tires === 'grip' ? 0.85 : 1) * (x.suspension === 'coilover' ? 1.04 : 1);
-  const kg = (x) => s.mass + (x.turbo ? 14 : 0) - (x.suspension === 'coilover' ? 6 : 0);
-  const stock = defaultBuild(carId);
-  const sign = (d, unit) => (d === 0 ? '' : `${d > 0 ? '+' : '−'}${Math.abs(d)}${unit}`);
-  return [
-    { label: 'Power', value: `${kw(b)} kW`, delta: sign(kw(b) - kw(stock), ' kW'), bar: kw(b) / 400, stockBar: kw(stock) / 400 },
-    { label: 'Grip', value: `${Math.round(grip(b) * 10)}/10`, delta: sign(Math.round((grip(b) - grip(stock)) * 10), ''), bar: grip(b), stockBar: grip(stock) },
-    { label: 'Drift ease', value: `${Math.round(Math.min(1, ease(b)) * 10)}/10`, delta: sign(Math.round((Math.min(1, ease(b)) - Math.min(1, ease(stock))) * 10), ''), bar: ease(b), stockBar: ease(stock) },
-    { label: 'Weight', value: `${kg(b).toLocaleString('en-US')} kg`, delta: sign(kg(b) - kg(stock), ' kg'), bar: kg(b) / 1900, stockBar: kg(stock) / 1900 },
-  ];
-};
+const mockNumbers = (carId, b) => ({
+  hp: Math.round(SPECS[carId].powerKw * 1.36 * (1 + (b.turbo ? 0.14 : 0) + (b.intake === 'cold-air' ? 0.04 : 0))), kg: SPECS[carId].mass + (b.turbo ? 14 : 0),
+  grip: 100 + (b.tires === 'grip' ? 12 : b.tires === 'drift' ? -12 : 0), ease: Math.min(10, Math.round(10 * SPECS[carId].driftEase * (b.tires === 'drift' ? 1.12 : b.tires === 'grip' ? 0.85 : 1))),
+});
 const garage = {
   get: (carId) => ({ ...(builds[carId] ?? defaultBuild(carId)) }),
   set: (carId, build, changed) => { builds[carId] = cleanBuild(carId, build); console.info('garage.set', carId, changed, JSON.stringify(builds[carId])); },
-  stats: mockStats,
+  numbers: mockNumbers,
   recordClass: (b) => (recordClass(b) === 'tuned' ? 'Tuned' : 'Stock'),
   /** The real game zooms the turntable camera; here the calls are only logged (window.UI.focusLog). */
   focus: (part) => { focusLog.push(part); console.info('garage.focus', part); },
@@ -157,7 +146,10 @@ const begin = (config) => {
 const latency = Number(query.get('latency') ?? 700);
 const wait = () => new Promise((r) => setTimeout(r, latency));
 let onlineName = query.get('name') ?? '';
-let inRoom = query.get('online') === '1';
+let inRoom = query.get('online') === '1'; // drives in it
+let room = null;
+const others = [['Mika', 'raijinGt', 11], ['Jun', 'valkor', 8]].map(([name, car, paint], i) => ({ id: i + 2, name, car, look: { paint }, me: false, host: false, drives: false }));
+const enter = (code, host) => { room = { code, link: `${location.origin}/?room=${code}`, track: 'kurogane-pass', time: 'night', weather: 'clear', traffic: true, max: 8, players: others.map((p, i) => ({ ...p, host: !host && !i })) }; room.host = host; };
 const online = {
   name: () => onlineName,
   setName: (n) => { onlineName = n; console.info('online.setName', JSON.stringify(n)); },
@@ -165,7 +157,7 @@ const online = {
     console.info('online.create', JSON.stringify({ name, trackId }));
     await wait();
     if (query.get('fail') === 'server') throw new Error('Server not reachable');
-    inRoom = true;
+    enter('KQXWZ', true);
     return { code: 'KQXWZ', link: `${location.origin}/?room=KQXWZ` };
   },
   async join({ name, code }) {
@@ -174,12 +166,16 @@ const online = {
     if (query.get('fail') === 'server') throw new Error('Server not reachable');
     if (code === 'FULLX') throw new Error('Room is full');
     if (code === 'ZZZZZ') throw new Error('No room with this code');
-    inRoom = true;
+    enter(code, false);
     return { code, trackId: 'kurogane-pass' };
   },
-  drive: () => { console.info('online.drive'); startSession(); begin(null); },
+  room: () => room && { ...room, players: [{ id: 1, name: onlineName, car: panel.picked.carId, look: {}, me: true, host: room.host, drives: false }, ...room.players] },
+  setup(patch) { console.info('online.setup', JSON.stringify(patch)); Object.assign(room, patch); },
+  cancel() { console.info('online.cancel'); room = null; },
+  park() { console.info('online.park'); inRoom = false; live = false; hud.setVisible(false); panel.show('room'); },
+  drive: () => { console.info('online.drive'); inRoom = true; startSession(); begin(null); },
   active: () => inRoom,
-  leave: () => { console.info('online.leave'); inRoom = false; live = false; hud.setRoom(null); hud.setSession(false); hud.setVisible(false); panel.showTitle(); },
+  leave: () => { console.info('online.leave'); inRoom = false; room = null; live = false; hud.setRoom(null); hud.setSession(false); hud.setVisible(false); panel.showHome(); },
 };
 const PLAYERS = [
   { id: 1, name: 'Ana', score: 48210, grade: 'S', me: false, tandem: false, grades: { S: 4, A: 6, B: 2, C: 0 } },
@@ -221,7 +217,7 @@ const panel = createMenu(ui, {
   onQuit: () => console.info('onQuit'),
   onScreen: (name) => console.info('onScreen', name),
   onSound: (name) => audio.sfx(name),
-  onCar: (carId) => console.info('onCar', carId),
+  onHomeCar: (carId) => console.info('onHomeCar', carId),
   garage: query.get('garage') === '0' ? undefined : garage, // &garage=0: an old caller without a garage
   online: query.get('online') === '0' ? undefined : online, // &online=0: an old caller without online
 });
@@ -330,8 +326,8 @@ bench.append(
   h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: 0.8, 'aria-label': 'Volume', on: { input: (e) => audio.setVolume(Number(e.target.value)) } })
 );
 
-const MENU_SCENES = ['menu', 'tracks', 'cars', 'garage', 'settings', 'controls', 'online', 'paused', 'result', 'loading'];
-if (sceneName === 'menu') panel.showTitle();
+const MENU_SCENES = ['title', 'menu', 'drive', 'track', 'garage', 'garage-car', 'garage-paint', 'garage-wheels', 'garage-body', 'garage-parts', 'settings', 'controls', 'online', 'paused', 'result', 'loading'];
+if (sceneName === 'menu') panel.showHome();
 else if (sceneName === 'loading') panel.loading('Building track'); // full-screen note, menu closed
 else if (sceneName === 'paused') panel.showPause({ trackName: 'Kurogane Pass', mode: 'arcade', carName: 'Kaido 86' });
 else if (sceneName === 'result') {
@@ -349,10 +345,6 @@ else if (sceneName === 'result') {
         { name: 'Last corner', grade: 'A', best: 'A', newBest: true },
       ],
     } : {}) });
-} else if (sceneName === 'garage') {
-  // &from=title opens it from the title tile, otherwise from the car screen (G).
-  if (query.get('from') === 'title') { panel.showTitle(); [...document.querySelectorAll('.title-tile')].find((t) => t.textContent.includes('Garage'))?.click(); }
-  else { panel.show('cars'); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG' })); }
 }
 else if (sceneName === 'online') panel.showOnline({ code: query.get('code') ?? undefined });
 else if (MENU_SCENES.includes(sceneName)) panel.show(sceneName);

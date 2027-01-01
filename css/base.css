@@ -58,22 +58,16 @@
 }
 
 /* DRIFTLINE UI (docs/superpowers/specs/2026-12-17-ui-redesign-design.md): white type on the picture, colour only as
-   an accent. pink = highlight and focus accent, teal-blue = boost, yellow = drift points, red = warning and shift zone,
+   an accent. pink = highlight, focus and the time to shift, teal = boost, red = warning,
    violet = best. */
 :root {
   --ink: #0d1013;
-  --plate: rgb(13 16 19 / 0.76);
   --text: #f3f1ea;
   --dim: #bfc1bd;
-  --line: rgb(243 241 234 / 0.22);
-  --drift: #ffd21f;
   --boost: #19e6d4;               /* teal */
   --alert: #ff5a45;
   --best: #cda6ff;
   --accent: #ff3d8b;               /* pink highlight */
-  --panel: rgb(10 12 18 / 0.72);    /* dark, semi-transparent menu panel */
-  --panel-line: rgb(255 255 255 / 0.12);
-  --tile: rgb(14 16 22 / 0.78);     /* unselected menu tile */
   --shadow-text: 0 0.06em 0.35em rgb(0 0 0 / 0.55), 0 0 1.2em rgb(0 0 0 / 0.35);
   --display: "Barlow Condensed", Bahnschrift, "DIN Alternate", "Roboto Condensed", "Segoe UI", system-ui, sans-serif;
   --body: "Barlow", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;

@@ -59,6 +59,10 @@ test('motion blur is on until it is switched off, also for a save from before', 
   assert.equal(save.get().motionBlur, true);
   save.set({ motionBlur: false });
   assert.equal(createSave(storage).get().motionBlur, false);
+  assert.equal(save.get().hudMotion, true);
+  save.set({ hudMotion: false });
+  save.set({ hudMotion: 'yes' });
+  assert.equal(createSave(storage).get().hudMotion, false);
   save.set({ motionBlur: 'yes' });
   assert.equal(createSave(storage).get().motionBlur, false);
 });

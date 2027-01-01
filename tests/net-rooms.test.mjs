@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRooms } from '../server/rooms.mjs';
-import { MAX_PLAYERS, MAX_MSGS_PER_SEC, isCode } from '../js/net/protocol.js';
+import { SETUP_COUNTDOWN, MAX_PLAYERS, MAX_MSGS_PER_SEC, isCode } from '../js/net/protocol.js';
 import { FRAME_SIZE } from '../js/physics/frame.js';
 import { defaultBuild } from '../js/car/build.js';
 import { ARCHIVED_TRACKS } from '../js/track/trackDefs.js';
@@ -109,9 +109,9 @@ test('state: relayed only to others, with id and server ts, score kept for welco
   clock.advance(500);
   const f = frame(); f[0] = 12.34567;
   a.send({ t: 'state', f, d: 1, s: 42, junk: 'x' });
-  assert.equal(a.inbox.length, 0);
+  assert.deepEqual(a.inbox, [{ t: 'drive', id: aId, on: 1 }], 'the first state says that the run began, nothing else comes back');
   for (const x of [b, c]) {
-    assert.equal(x.inbox.length, 1);
+    assert.deepEqual(x.inbox.map((m) => m.t), ['drive', 'state']);
     const m = x.last();
     assert.deepEqual(Object.keys(m).sort(), ['d', 'f', 'id', 'p', 's', 't', 'ts']);
     assert.equal(m.id, aId);
@@ -144,6 +144,87 @@ test('zone and car relay to others; ping answered with pong', () => {
   clock.advance(10);
   a.send({ t: 'ping', c: 77.5 });
   assert.deepEqual(a.last(), { t: 'pong', c: 77.5, ts: 1010 });
+});
+
+test('another car does not start the run; drive does, once for everyone, and new players hear of it', () => {
+  const { create, join } = setup();
+  const a = create(), code = a.last().code, aId = a.last().id, b = join(code);
+  a.take(); b.take();
+  a.send({ t: 'car', car: 'valkor', look: defaultBuild('valkor') });
+  a.send({ t: 'race', on: 1 });
+  assert.deepEqual(b.take().map((m) => m.t), ['car'], 'nobody drives: no race');
+  a.send({ t: 'drive', on: 0 });
+  a.send({ t: 'race', on: 1 });
+  assert.deepEqual(b.take(), [{ t: 'drive', id: aId, on: 1 }], 'still loading: not on the grid');
+  a.send({ t: 'drive', on: 1 });
+  a.send({ t: 'race', on: 1 });
+  assert.deepEqual(b.take().map((m) => m.t), ['grid']);
+  const c = join(code, 'Cy');
+  assert.deepEqual(c.inbox[0].players.map((p) => p.drives), [1, undefined, undefined]);
+});
+
+test('setup: the host changes the room for everyone while nobody drives', () => {
+  const { create, join, clock } = setup();
+  const a = create(), { code, seed } = a.last(), b = join(code);
+  a.take(); b.take();
+  clock.advance(500);
+  const next = { t: 'setup', track: 'akagane-expressway', time: 'night', weather: 'storm', traffic: 0 };
+  b.send(next);
+  assert.equal(a.inbox.length, 0, 'not the host');
+  assert.deepEqual(b.take().map((m) => [m.t, m.track, m.born]), [['setup', 'kurogane-pass', 1000]], 'hears what still is');
+  a.send(next);
+  const m = a.take()[0];
+  assert.deepEqual(b.take(), [m]);
+  assert.deepEqual({ ...m, seed: 0 }, { ...next, seed: 0, born: 1500, turn: 1, at: 1500 }, 'a new world with a clock of its own');
+  assert.ok(Number.isInteger(m.seed) && Number.isInteger(seed));
+  const w = join(code, 'Cy').inbox[0];
+  assert.deepEqual([w.track, w.time, w.weather, w.traffic, w.born], ['akagane-expressway', 'night', 'storm', 0, 1500]);
+});
+
+test('setup while others drive: a countdown, then each one is seen again when its new world is ready', () => {
+  const { create, join, clock } = setup();
+  const a = create(), { code, id: aId } = a.last(), b = join(code), bId = b.last().id, c = join(code, 'Cy'), cId = c.last().id;
+  const state = (who, s) => who.send({ t: 'state', f: frame(), d: 0, s, p: 0 }), from = (who) => who.take().filter((m) => m.t === 'state').map((m) => [m.id, m.s]);
+  const next = { t: 'setup', track: 'hagane-harbor', time: 'noon', weather: 'rain', traffic: 1 };
+  for (const p of [b, c]) { p.send({ t: 'drive', on: 0 }); p.send({ t: 'drive', on: 1 }); state(p, 1); }
+  for (const p of [a, b, c]) p.take();
+  a.send(next);
+  const t0 = clock.now(), said = b.take()[0];
+  assert.deepEqual([said.t, said.track, said.turn, said.at], ['setup', 'hagane-harbor', 1, t0 + SETUP_COUNTDOWN]);
+  a.take(); a.send({ ...next, time: 'night' });
+  assert.deepEqual(a.take().map((m) => m.time), ['noon'], 'not twice at once');
+  a.send({ t: 'race', on: 1 });
+  assert.equal(a.inbox.length, 0, 'no race on the way');
+  a.send({ t: 'drive', on: 0 }); a.send({ t: 'drive', on: 1 }); c.take(); b.take(); // the host goes ahead
+  state(a, 2); state(b, 3);
+  assert.deepEqual([from(c), from(b)], [[[bId, 3]], []], 'until the change the old road goes on, without the host');
+  clock.advance(SETUP_COUNTDOWN); a.take();
+  state(a, 4); state(b, 5);
+  assert.deepEqual([from(c), from(a)], [[[aId, 4]], []], 'from then on only the new road');
+  b.send({ t: 'drive', on: 0 });
+  assert.deepEqual(b.take().filter((m) => m.t === 'drive'), [{ t: 'drive', id: bId, on: 1 }], 'who changes gets an answer');
+  b.send({ t: 'drive', on: 1 }); state(b, 6);
+  assert.deepEqual(from(a), [[bId, 6]]);
+  a.send({ t: 'race', on: 1 });
+  assert.deepEqual(a.take().find((m) => m.t === 'grid').slots, [aId, bId], 'Cy is still loading');
+  a.send({ ...next, time: 'night' });
+  assert.deepEqual(a.take().map((m) => m.time), ['noon'], 'not in a race');
+  assert.ok(cId);
+});
+
+test('back in the room: the others hear it, a race goes on without, the setup changes at once when nobody drives', () => {
+  const { create, join, clock } = setup();
+  const a = create(), { code, id: aId } = a.last(), b = join(code), bId = b.last().id;
+  for (const p of [a, b]) p.send({ t: 'drive', on: 1 });
+  a.send({ t: 'race', on: 1 }); a.take(); b.take();
+  b.send({ t: 'drive', on: 2 }); b.send({ t: 'drive', on: 2 });
+  assert.deepEqual(a.take(), [{ t: 'drive', id: bId, on: 0 }]);
+  const late = join(code, 'Cy');
+  assert.deepEqual([late.inbox[0].players.map((p) => p.drives), late.inbox[1].slots], [[1, undefined, undefined], [aId]]);
+  a.send({ t: 'drive', on: 2 });
+  assert.equal(a.take().at(-1).t, 'over', 'nobody is left racing');
+  a.send({ t: 'setup', track: 'hagane-harbor', time: 'noon', weather: 'rain', traffic: 1 });
+  assert.equal(a.take()[0].at, clock.now());
 });
 
 test('leave: others get left, host handover, empty room deleted', () => {
@@ -201,7 +282,7 @@ test('rate limit: more than 60 messages in a rolling second disconnects', () => 
   // 59 more in the same second (create counted as 1) are fine
   for (let i = 0; i < MAX_MSGS_PER_SEC - 1; i++) a.send({ t: 'state', f: frame(), d: 0, s: i });
   assert.equal(a.closed, 0);
-  assert.equal(b.inbox.length, MAX_MSGS_PER_SEC - 1);
+  assert.equal(b.inbox.filter((m) => m.t === 'state').length, MAX_MSGS_PER_SEC - 1);
   // a second later the window has moved on
   clock.advance(1000);
   for (let i = 0; i < MAX_MSGS_PER_SEC; i++) a.send({ t: 'ping', c: i });

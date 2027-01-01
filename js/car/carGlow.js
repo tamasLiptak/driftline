@@ -87,6 +87,9 @@ export function createCarGlow(scene) {
       if ((on || flash) && d < POOL_FAR) pool(d, lz, 0.7 * on + 0.9 * flash, on + 2 * brake);
     },
 
+    /** Cars seen from close by on a flat place (main menu). */
+    set flat(on) { glow.flat = on; },
+
     /** End of a frame: hand it to the graphics card. */
     end: glow.end,
     /** Points and pools of the last frame (checks). */

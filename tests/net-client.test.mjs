@@ -246,6 +246,45 @@ test('sendZone and sendCar go out and update the own entry', async () => {
   assert.equal(net.players.get(1).car, 'brawlerV8');
 });
 
+test('the own run is told and answered; a setup of the host changes the room', async () => {
+  const { net, ws } = await inRoom();
+  const seen = [];
+  for (const t of ['drive', 'setup']) net.on(t, (e) => seen.push([t, e.id ?? e.track]));
+  net.sendDrive(false);
+  assert.equal(net.players.get(1).drives, true);
+  ws.recv({ t: 'drive', id: 1 });
+  ws.recv({ t: 'drive', id: 2 }); ws.recv({ t: 'drive', id: 2 });
+  assert.equal(net.players.get(2).drives, true);
+  net.sendSetup({ track: 'hagane-harbor', time: 'noon', weather: 'rain', traffic: false });
+  assert.deepEqual(ws.of('setup')[0], { t: 'setup', track: 'hagane-harbor', time: 'noon', weather: 'rain', traffic: 0 });
+  assert.equal(net.track, 'hagane-harbor', 'shown at once');
+  ws.recv({ t: 'setup', track: 'kurogane-pass', time: 'dusk', weather: 'clear', seed: 9, born: 5, traffic: 1 });
+  assert.deepEqual([net.track, net.time, net.weather, net.seed, net.born, net.traffic], ['kurogane-pass', 'dusk', 'clear', 9, 5, true], 'the server has the last word');
+  assert.deepEqual(seen, [['drive', 1], ['drive', 2], ['setup', 'kurogane-pass']]);
+  assert.equal(net.draft, false);
+  net.time = 'night';
+  assert.equal(net.draft, true, 'the host chose something the server does not know');
+});
+
+test('after a change the old road is forgotten; who goes back to the room is out of sight and out of the race', async () => {
+  const { net, ws } = await inRoom(), out = new Array(FRAME_SIZE), f = new Array(FRAME_SIZE).fill(0);
+  f[6] = 1;
+  const at = net.serverNow(), state = (ts) => ws.recv({ t: 'state', id: 2, f, d: 0, s: 1, p: 0, ts });
+  ws.recv({ t: 'setup', track: 'hagane-harbor', time: 'noon', weather: 'rain', seed: 9, born: 5, traffic: 1, turn: 1, at });
+  assert.equal(net.turn, 1);
+  state(at - 20);
+  assert.equal(net.frameAt(2, out), true);
+  net.settle();
+  assert.equal(net.frameAt(2, out), false);
+  state(at - 10);
+  assert.equal(net.frameAt(2, out), false, 'sent before the change');
+  state(at + 1);
+  assert.equal(net.frameAt(2, out), true);
+  ws.recv({ t: 'grid', go: at, slots: [1, 2] });
+  ws.recv({ t: 'drive', id: 2, on: 0 });
+  assert.deepEqual([net.frameAt(2, out), net.players.get(2).drives, net.race.slots], [false, false, [1]]);
+});
+
 test('malformed server messages are ignored', async () => {
   const { net, ws } = await inRoom();
   const before = net.players.size;

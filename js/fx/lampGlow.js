@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import '../world/haze.js';
 
 /** Added to the picture; alpha stays as it is, it marks wet ground (js/fx/ssr.js). */
+/** How far the light on the road is drawn in front of it, so that no bump swallows it. Close by that covers the sills of a car. */
+const LIFT = 0.0012, FLAT_LIFT = 0.0001;
 const ADD = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
 
 /**
@@ -45,13 +47,13 @@ export function createLampGlow(group, { most = 900, sheets = 96, size = 72 } = {
   const sheet = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), k = new THREE.InstancedBufferAttribute(new Float32Array(sheets * 4), 4).setUsage(THREE.DynamicDrawUsage);
   sheet.setAttribute('aPool', k);
   const poolMat = new THREE.ShaderMaterial({
-    name: 'traffic pool', fog: true, ...ADD, uniforms: THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+    name: 'traffic pool', fog: true, ...ADD, uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uLift: { value: LIFT } },
     vertexShader: /* glsl */`
       #include <fog_pars_vertex>
-      attribute vec4 aPool; varying vec2 vP; varying vec4 vPool;
+      attribute vec4 aPool; varying vec2 vP; varying vec4 vPool; uniform float uLift;
       void main() {
         vPool = aPool; vP = vec2(position.x * 9.0, mix(-aPool.x - 5.0, aPool.x + 20.0, position.z + 0.5));
-        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(vP.x, 0.03, vP.y, 1.0); gl_Position = projectionMatrix * mvPosition; gl_Position.z -= 0.0012 * gl_Position.w;
+        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(vP.x, 0.03, vP.y, 1.0); gl_Position = projectionMatrix * mvPosition; gl_Position.z -= uLift * gl_Position.w;
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */`
@@ -75,6 +77,8 @@ export function createLampGlow(group, { most = 900, sheets = 96, size = 72 } = {
     /** Room for so many more points? */
     room(count) { return n + count <= most; },
     begin() { n = m = 0; },
+    /** Cars seen from close by on a flat place: the light lies right on the road. */
+    set flat(on) { poolMat.uniforms.uLift.value = on ? FLAT_LIFT : LIFT; },
     /** A lamp: size in m, colour as light. */
     spark(x, y, z, size, r, g, b) { if (n >= most) return; at[n * 4] = x; at[n * 4 + 1] = y; at[n * 4 + 2] = z; at[n * 4 + 3] = size; col[n * 3] = r; col[n * 3 + 1] = g; col[n * 3 + 2] = b; n++; },
     /** Light on the road. e: matrix of the car, its origin on the ground; front: m from there to the lamps; beam, red: strength of head and tail lamps. */

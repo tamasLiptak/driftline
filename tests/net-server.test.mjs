@@ -88,6 +88,7 @@ test('two clients: create, join, state relay, ping, leave', async () => {
   const f = new Array(FRAME_SIZE).fill(0); f[0] = 5.5; f[6] = 1;
   const t0 = Date.now();
   a.send({ t: 'state', f, d: 1, s: 7 });
+  assert.deepEqual(await b.next(), { t: 'drive', id: wa.id, on: 1 });
   const s = await b.next();
   assert.equal(s.t, 'state');
   assert.equal(s.id, wa.id);

@@ -6,6 +6,8 @@ code. Each file has a drawn stand-in that is used if it fails to load.
 
 `glove-m.webp`, `glove-n.webp`, `sleeve-m.webp` and `sleeve-n.webp` (the driver's arms) are drawn by our own code in `dev/hands/`.
 `range-n.webp` and `range-t.webp` (slopes of the mountains and the traces of water on them) are worked out by our own code in `dev/range.mjs`.
+`menu/*.webp` (the tracks behind the menu) are pictures of our own game, taken with `dev/plates.mjs`;
+`menu/motif-*.webp` (cars and parts in the garage) are drawn from our own models with `dev/motifs.mjs`.
 
 | Files | Original | Authors | Changes |
 |---|---|---|---|

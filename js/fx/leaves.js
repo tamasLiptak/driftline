@@ -222,6 +222,7 @@ export function createLeaves(scene, { tier = 'medium', track, groundAt }) {
   mesh.frustumCulled = false;      // the leaves always surround the camera
   mesh.renderOrder = 18;           // after the world, before rain and smoke
   mesh.visible = false;
+  mesh.name = 'leaves';
   scene.add(mesh);
 
   const road = {}, slope = { x: 0, y: 1, z: 0 }, near = { dist: 0, lateral: 0, index: 0, offRoad: false };   // reused results of the track

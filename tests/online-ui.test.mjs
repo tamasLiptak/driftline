@@ -1,8 +1,9 @@
 // Online UI helpers: nickname and room code cleaning in the menu, player rows, room label, clock,
-// the Back rule of the online screen, grade counts and the session lap title in the HUD.
+// what a room shows and tells, grade counts and the session lap title in the HUD.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanNickname, cleanRoomCode, isRoomCode, defaultNickname, dropRoomOnBack } from '../js/ui/menu.js';
+import { cleanNickname, cleanRoomCode, isRoomCode, defaultNickname } from '../js/ui/menu.js';
+import { setupHeld, setupFor, driveSay, placesText, roomNews } from '../js/ui/menu/online.js';
 import { playerRow, roomLabel, formatClock, gradeCounts, lapTitle } from '../js/ui/hud.js';
 
 test('nicknames are trimmed, freed of control characters and cut to 16 characters', () => {
@@ -84,11 +85,37 @@ test('lap titles: final lap in a race, only "Lap N" in an online session', () =>
   assert.equal(lapTitle(4, 3, true), 'Lap 4');
 });
 
-test('Back from the online screen drops a room not being driven and a running create/join, never a session', () => {
-  const room = { code: 'ABCDE', link: 'http://x/?room=ABCDE' };
-  assert.equal(dropRoomOnBack({ busy: false, room, active: false }), true, 'room made, not driven');
-  assert.equal(dropRoomOnBack({ busy: true, room: null, active: false }), true, 'create/join still running');
-  assert.equal(dropRoomOnBack({ busy: false, room: null, active: false }), false, 'nothing to drop');
-  assert.equal(dropRoomOnBack({ busy: false, room, active: true }), false, 'a running session stays');
-  assert.equal(dropRoomOnBack({ busy: false, room, active: undefined }), true, 'no active() hook counts as no session');
+const room = (me, ...drives) => ({ code: 'ABCDE', track: 'hagane-harbor', time: 'night', weather: 'rain', max: 8,
+  players: ['Kai', 'Mika', 'Jun'].map((name, i) => ({ id: i + 1, name, me: i === me, host: i === 0, drives: drives.includes(i) })) });
+
+test('only the host changes the setup of a room, also while others drive, but not in a race', () => {
+  assert.equal(setupHeld(null), '', 'alone everything can change');
+  assert.equal(setupHeld(room(0)), '');
+  assert.equal(setupHeld(room(1)), 'Kai chooses this for the room.');
+  assert.equal(setupHeld(room(0, 2)), '');
+  assert.equal(setupHeld({ ...room(0, 2), race: true }), 'A race is on. You can change this after it.');
+  assert.equal(setupHeld({ ...room(0, 2), changing: true }), 'Everyone is changing right now.');
+});
+
+test('the room says for whom a change counts and what Drive does', () => {
+  const track = () => 'Hagane Harbor', busy = room(0, 2);
+  assert.deepEqual([setupFor(null), setupFor(room(0)), setupFor(busy)], ['', 'For everyone in the room.', 'Everyone changes when you press Drive.']);
+  assert.equal(driveSay(room(0), track), 'Start any time. Friends can come later.');
+  assert.equal(driveSay(busy, track), 'You start next to the others.');
+  assert.equal(driveSay({ ...busy, draft: true }, track), 'Jun will change with you to Hagane Harbor, night, heavy rain.');
+  const three = { ...busy, draft: true, players: [busy.players[0], ...['Jun', 'Mika', 'Lu'].map((name) => ({ name, me: false, drives: true }))] };
+  assert.equal(driveSay({ ...three, players: three.players.slice(0, 3) }, track), 'Jun and Mika will change with you to Hagane Harbor, night, heavy rain.');
+  assert.equal(driveSay(three, track), 'Jun and 2 others will change with you to Hagane Harbor, night, heavy rain.');
+});
+
+test('places left, and what is told about a room', () => {
+  const track = () => 'Hagane Harbor';
+  assert.equal(placesText(room(0)), 'Room code, 5 places free');
+  assert.equal(placesText({ players: new Array(7), max: 8 }), 'Room code, 1 place free');
+  assert.equal(placesText({ players: new Array(8), max: 8 }), 'Room is full');
+  assert.equal(roomNews({ type: 'joined', name: 'Jun' }, room(0), track), 'Jun is here');
+  assert.equal(roomNews({ type: 'setup' }, room(1), track), 'Kai chose Hagane Harbor, night, heavy rain');
+  assert.equal(roomNews({ type: 'setup' }, room(0), track), '', 'the host knows');
+  assert.equal(roomNews({ type: 'host' }, room(0), track), 'You are the host now');
+  assert.equal(roomNews({ type: 'car', name: 'Jun' }, room(0), track), '', 'the picture says it');
 });

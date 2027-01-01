@@ -392,6 +392,7 @@ export function createCarCube(renderer, set) {
 
   return {
     texture: out.texture,
+    target: out,
     fill(scene, pos) {
       scene.updateMatrixWorld();
       list(scene, pos);

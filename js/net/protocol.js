@@ -29,6 +29,8 @@ export const TRACK_IDS = Object.freeze(TRACK_DEFS.map((d) => d.id));
 
 /** ms from the host's start to GO: the grid, then 3, 2, 1. */
 export const RACE_COUNTDOWN = 6000;
+/** ms from the host's new setup until everyone who drives changes to it. */
+export const SETUP_COUNTDOWN = 5000;
 /** ms after the winner's finish until the race ends for everyone. */
 export const RACE_GRACE = 60000;
 /** ms after GO at which a race ends in any case. */
@@ -172,6 +174,8 @@ const conditionsFor = (o) => cleanConditions({ time: o.time, weather: o.weather 
 /** Largest seed of a room. */
 export const MAX_SEED = 0x7fffffff;
 /** Seed and birth (server time) of a room, and whether it has traffic: what happens in its world by chance is the same for everyone. Left out by a server from before them. */
+/** Which setup of the room this is, counted up with every change, and the server time from which on it is driven. */
+const turnOf = (o) => { const n = Number.isInteger(o.turn) && o.turn >= 0 && o.turn <= MAX_ID ? o.turn : null, at = time(o.at); return n === null || at === null ? {} : { turn: n, at }; };
 const birthOf = (o) => { const seed = Number.isInteger(o.seed) && o.seed >= 0 && o.seed <= MAX_SEED ? o.seed : null, born = time(o.born); return seed === null || born === null ? {} : { seed, born, traffic: o.traffic === 1 ? 1 : 0 }; };
 
 /** Vehicles of the traffic in one state message at most (js/game/trafficShare.js sends fewer). */
@@ -197,6 +201,8 @@ const trafficOf = (o) => (o.traffic === 0 ? 0 : 1);
 
 const carAndLook = (o) => { const car = carId(o.car); return { car, look: car === null ? null : cleanLook(o.look, car) }; };
 
+const setupOf = (o) => ({ track: trackId(o.track), ...conditionsFor(o), traffic: trafficOf(o) });
+
 const CLIENT = {
   create: (o) => msg('create', { name: cleanName(o.name), ...carAndLook(o), track: trackId(o.track), ...conditionsFor(o), traffic: trafficOf(o) }),
   join: (o) => msg('join', { code: code(o.code), name: cleanName(o.name), ...carAndLook(o) }),
@@ -205,6 +211,10 @@ const CLIENT = {
   finish: (o) => msg('finish', { time: raceTime(o.time), score: points(o.score) }),
   zone: (o) => msg('zone', { zone: cleanText(o.zone, ZONE_MAX), grade: grade(o.grade), points: points(o.points) }),
   car: (o) => msg('car', carAndLook(o)),
+  // On the way into the run (0: the track loads), in it (1) or back from it in the room (2). A page from before this word says it by its first state.
+  drive: (o) => msg('drive', { on: o.on === 2 ? 2 : drift(o.on) }),
+  // The host, while no race is on: another track, time, weather or traffic for the room. Who drives changes SETUP_COUNTDOWN later.
+  setup: (o) => msg('setup', setupOf(o)),
   ping: (o) => msg('ping', { c: time(o.c) }),
 };
 
@@ -212,6 +222,7 @@ function player(o) {
   if (!isPlainObject(o)) return null;
   const p = { id: id(o.id), name: cleanName(o.name), ...carAndLook(o), score: score(o.score) };
   for (const k in p) if (p[k] === null) return null;
+  if (o.drives === 1) p.drives = 1; // left out by a server from before it
   return p;
 }
 
@@ -242,7 +253,7 @@ function results(list) {
 }
 
 const SERVER = {
-  welcome: (o) => msg('welcome', { id: id(o.id), code: code(o.code), track: trackId(o.track), ...conditionsFor(o), ...birthOf(o), host: id(o.host), players: players(o.players) }),
+  welcome: (o) => msg('welcome', { id: id(o.id), code: code(o.code), track: trackId(o.track), ...conditionsFor(o), ...birthOf(o), ...turnOf(o), host: id(o.host), players: players(o.players) }),
   joined: (o) => msg('joined', { player: player(o.player) }),
   left: (o) => msg('left', { id: id(o.id) }),
   host: (o) => msg('host', { id: id(o.id) }),
@@ -252,6 +263,8 @@ const SERVER = {
   over: (o) => msg('over', { results: results(o.results) }),
   zone: (o) => msg('zone', { id: id(o.id), zone: cleanText(o.zone, ZONE_MAX), grade: grade(o.grade), points: points(o.points) }),
   car: (o) => msg('car', { id: id(o.id), ...carAndLook(o) }),
+  drive: (o) => msg('drive', { id: id(o.id), on: o.on === 0 ? 0 : 1 }), // 0: back in the room
+  setup: (o) => msg('setup', { ...setupOf(o), ...birthOf(o), ...turnOf(o) }),
   pong: (o) => msg('pong', { c: time(o.c), ts: time(o.ts) }),
   error: (o) => msg('error', { code: ERROR_CODES.includes(o.code) ? o.code : null }),
 };

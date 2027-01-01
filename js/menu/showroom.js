@@ -8,8 +8,24 @@ import { DESIGNS } from '../car/designs.js';
 import { closingAt, createEngineBay, openingAt } from '../car/engineBay.js';
 import { createHall } from './hall.js';
 
-const SPIN = 0.24;            // rad/s of the turntable
+export const SPIN = 0.24;            // rad/s of the turntable
 const SLIDE_TIME = 0.42;      // s for a car change
+export const PHOTO = Object.freeze({ w: 1200, h: 750 }); // px of photo()
+const PHOTO_LIGHT = 1.9;       // brighter than the hall: nothing bright is around it
+/** Develops a photo: exposure, tone curve and sRGB as the post effects do, and the car stays cut out. */
+const DEVELOP = {
+  uniforms: { picture: { value: null }, exposure: { value: 1 } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
+  fragmentShader: /* glsl */`
+    uniform sampler2D picture; uniform float exposure; varying vec2 vUv;
+    vec3 curve( vec3 x ) { return clamp( x * ( 2.51 * x + 0.03 ) / ( x * ( 2.43 * x + 0.59 ) + 0.14 ), 0.0, 1.0 ); }
+    void main() {
+      vec4 c = texture2D( picture, vec2( vUv.x, 1.0 - vUv.y ) ); // upside down: an image starts at the top
+      vec3 v = curve( max( c.rgb / max( c.a, 1e-3 ), 0.0 ) * exposure );
+      gl_FragColor = vec4( mix( v * 12.92, 1.055 * pow( v, vec3( 1.0 / 2.4 ) ) - 0.055, step( 0.0031308, v ) ), min( c.a, 1.0 ) );
+    }`,
+  depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false,
+};
 export const SLIDE_WAY = 9;   // m a car slides in from the side
 /** Picture the floor mirrors, per graphics tier: share of the screen size, samples of the blur. */
 const MIRROR = Object.freeze({ low: { scale: 0.3, taps: 6 }, medium: { scale: 0.5, taps: 10 }, high: { scale: 0.5, taps: 16 }, ultra: { scale: 0.75, taps: 20 } });
@@ -54,8 +70,9 @@ export function createBonnet({ create, prepare, still = () => false }) {
       bay.setParts(build);
       warm(bay);
     },
-    /** Once per frame. `entry`: the car whose bonnet should be up, or null. */
-    update(dt, entry) {
+    /** Once per frame. `entry`: the car whose bonnet should be up, or null. jump: no motion, it is up as soon as it can be.
+     *  shut: build it, but keep the lid down, so that it can open at once later. */
+    update(dt, entry, jump = false, shut = false) {
       if (!bay && entry) {
         bay = create(entry, entry.build); owner = entry;
         compiled = false; rising = false; from = way = 0; time = Infinity;
@@ -72,11 +89,17 @@ export function createBonnet({ create, prepare, still = () => false }) {
       }
       if (time < 0) { if (!want) drop(); return; }
       bay.step(8); // another engine, if one was chosen
-      if (want !== rising) { rising = want; from = way; time = 0; } else time += dt;
-      if (still()) time = Infinity;
+      const lift = want && !shut;
+      if (lift !== rising) { rising = lift; from = way; time = 0; } else time += dt;
+      if (jump || still()) time = Infinity;
       way = rising ? from + (1 - from) * openingAt(time) : from * closingAt(time);
-      if (!rising && way <= 0) drop(); else bay.setOpen(way);
+      if (way < 1e-6) way = 0; // the end of the way down is not quite 0
+      if (!want && way <= 0) drop(); else bay.setOpen(way);
     },
+    /** Built and its programs ready, or a car without an engine. */
+    get ready() { return !!bay && (!bay.available || (compiled && time >= 0)); },
+    /** Down at once, but kept. */
+    shut() { if (bay?.available && way > 0) { way = from = 0; rising = false; bay.setOpen(0); } },
     /** Shut at once and free, or free once its programs are done: the page is left or a race starts. */
     drop,
   };
@@ -87,7 +110,7 @@ export function createBonnet({ create, prepare, still = () => false }) {
 /** Parts the camera can show; anything else means 'overview'. */
 export const FOCUS_PARTS = Object.freeze(['overview', 'paint', 'wheel', 'suspension', 'engine', 'bonnet', 'rear', 'front', 'exhaust']);
 export const FOCUS_TIME = 0.6;  // s for the ease between views
-const FOV = 28;                 // vertical, degrees
+export const FOV = 28;                 // vertical, degrees
 const DEG = Math.PI / 180;
 /** Direction (azimuth around +y, from +z) the camera looks from in the overview; every preset turns the car so it sees its part from here, so the light and floor stay the same. */
 const VIEW_AZ = Math.atan2(7.4, 8.6);
@@ -304,13 +327,29 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
     hall.place(slot, shade);
   }
 
+  // lid: the bonnet stays up in the overview, as it came from the road (js/menu/stage.js). held: the table stands still, 'after' is
+  // the part the screens have asked for meanwhile.
+  let rehearsed = false;
+  /** Where photos are developed: made with the first one. */
+  let dark = null;
+  function darkroom() {
+    const raw = new THREE.WebGLRenderTarget(PHOTO.w, PHOTO.h, { type: THREE.HalfFloatType, samples: 4 }), print = new THREE.WebGLRenderTarget(PHOTO.w, PHOTO.h, { depthBuffer: false });
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial(DEVELOP)), room = new THREE.Scene();
+    sheet.frustumCulled = false; sheet.material.uniforms.picture.value = raw.texture; sheet.material.uniforms.exposure.value = PHOTO_LIGHT;
+    room.add(sheet);
+    return { raw, print, sheet, scene: room, eye: new THREE.PerspectiveCamera(FOV, PHOTO.w / PHOTO.h, 0.1, 60), dispose() { raw.dispose(); print.dispose(); sheet.geometry.dispose(); sheet.material.dispose(); } };
+  }
+  let drawn = false, lid = false, held = false, after = null, spin = 1;
   return {
     get carId() { return currentId; },
+    /** Has this car been built already? */
+    knows(carId) { return shown.has(carId); },
 
     /** Show a car, with `build` (js/car/build.js) applied if given. A different car slides in from the side it was asked for. */
     show(carId, dir = 1, build) {
       if (!specs[carId]) return;
       if (carId === currentId) { applyLook(shown.get(carId), build); return; }
+      lid = false;
       if (currentId) {
         if (leaving && leaving.id !== carId) leaving.holder.visible = false;
         leaving = shown.get(currentId);
@@ -331,13 +370,91 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
      */
     focus(part) {
       const p = FOCUS_PARTS.includes(part) ? part : 'overview';
+      if (held && p !== 'overview') { after = p; return; }
+      after = null;
       if (p === focusPart) return;
+      if (p !== 'overview') lid = false;
       focusPart = p;
       startFocus();
     },
 
     /** The part in view ('overview' when none). */
     get focused() { return focusPart; },
+
+    /** Work out the light of the hall bit by bit, once per frame while something else is drawn. True when it is done. */
+    warm() { return hall.step(); },
+    /** Build a car that nobody sees yet; takes a moment. */
+    build(carId, build) { carEntry(carId, build); },
+    /** Once per frame before arrive(): the car with its bonnet up (open) or shut. True when everything is ready to draw. */
+    prepare(carId, build, open) {
+      const entry = carEntry(carId, build);
+      if (carId !== currentId || leaving) {
+        for (const e of shown.values()) e.holder.visible = e === entry;
+        currentId = carId; leaving = null; slide = 1; hall.place(1, null);
+      }
+      if (JSON.stringify(build) !== JSON.stringify(entry.build)) applyLook(entry, build);
+      entry.holder.visible = true;
+      lid = open;
+      bonnet.update(0, open ? entry : null, true);
+      return hall.step() && (!open || bonnet.way === 1 || bonnet.bay?.available === false);
+    },
+    /**
+     * Any car in any build, in the light of the hall but with nothing around it. What is on screen is not touched.
+     * @returns {Promise<ImageData>|null} null: not now, the hall is on screen or its light is not worked out yet
+     */
+    photo(carId, build) {
+      if (active || !hall.step()) return null;
+      const entry = carEntry(carId, build), own = entry.build, other = JSON.stringify(build) !== JSON.stringify(own), L = specs[carId].length;
+      const wear = (look) => { if (entry.view.setLook(look)) { entry.view.update(entry.state, 0); hall.reflectIn(entry.holder); } };
+      dark ??= darkroom();
+      bonnet.shut();
+      if (other) wear(build);
+      // The lamps stay: another count of them would compile every material again.
+      const hidden = [];
+      hall.group.traverse((o) => { if (o.visible && (o.isMesh || o.isPoints || o.isSprite || o.isLine)) { o.visible = false; hidden.push(o); } });
+      const seen = [...shown.values()].map((e) => [e.holder, e.holder.visible]), at = entry.holder.position.clone(), turned = entry.holder.rotation.y;
+      for (const e of shown.values()) e.holder.visible = e === entry;
+      entry.holder.position.set(0, 0, 0); entry.holder.rotation.y = VIEW_AZ - 50 * DEG;
+      const far = 1.36 * L, aside = -0.035 * L; // the near end of the car looks longer
+      dark.eye.position.set(Math.sin(VIEW_AZ) * far, 1.35, Math.cos(VIEW_AZ) * far);
+      dark.eye.lookAt(Math.cos(VIEW_AZ) * aside, 0.55, -Math.sin(VIEW_AZ) * aside); dark.eye.updateMatrixWorld();
+      const to = renderer.getRenderTarget(), wall = scene.background, alpha = renderer.getClearAlpha();
+      scene.background = null; renderer.setClearAlpha(0);
+      renderer.setRenderTarget(dark.raw); renderer.clear(); renderer.render(scene, dark.eye);
+      renderer.setRenderTarget(dark.print); renderer.render(dark.scene, dark.eye);
+      renderer.setRenderTarget(to); renderer.setClearAlpha(alpha);
+      scene.background = wall;
+      for (const o of hidden) o.visible = true;
+      for (const [holder, on] of seen) holder.visible = on;
+      entry.holder.position.copy(at); entry.holder.rotation.y = turned;
+      if (other) wear(own);
+      const data = new Uint8Array(PHOTO.w * PHOTO.h * 4);
+      return renderer.readRenderTargetPixelsAsync(dark.print, 0, 0, PHOTO.w, PHOTO.h, data).then(() => new ImageData(new Uint8ClampedArray(data.buffer), PHOTO.w, PHOTO.h));
+    },
+    /** Draw the hall once where nobody sees it: the first picture takes a quarter of a second. */
+    rehearse(carId, build) {
+      if (rehearsed || !hall.step()) return;
+      rehearsed = true;
+      this.prepare(carId, build, false);
+      this.render(0);
+      this.pause();
+    },
+    /** The road hands over: the overview at once, the car turned by `angle`, the table still until hold is off. */
+    arrive(angle) {
+      const wanted = focusPart;
+      held = true; spin = 0; yaw = angle; spinVel = 0; dragX = null; yawEasing = false;
+      focusPart = 'overview'; ease = 1; framed = false;
+      after = wanted === 'overview' ? after : wanted;
+    },
+    /** The table stands still for the change to the road and back. */
+    set hold(on) {
+      held = on;
+      if (!on && after) { const p = after; after = null; this.focus(p); }
+    },
+    /** Nothing moves: the change can begin. */
+    get resting() { return ease >= 1 && slide >= 1 && spin < 0.01 && Math.abs(spinVel) < 0.01 && dragX === null && (bonnet.way === 0 || bonnet.way === 1); },
+    get yaw() { return yaw; },
+    get lidUp() { return bonnet.way === 1; },
 
     /** Apply a build to the car on show, at once (garage preview). */
     setLook(build) {
@@ -348,7 +465,7 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
     /** Turn the table and draw. While the light of the hall is still being worked out, the last picture stays on the canvas. */
     render(dt) {
       if (!hall.step()) return;
-      active = true;
+      active = drawn = true;
       renderer.getSize(size);
       const aspect = size.x / Math.max(1, size.y);
       if (Math.abs(camera.aspect - aspect) > 1e-3) { camera.aspect = aspect; camera.updateProjectionMatrix(); }
@@ -368,14 +485,16 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
       right.y = 0;
       right.normalize();
 
+      if (held) dragX = null;
+      spin = held ? Math.max(0, spin - dt / 0.25) : Math.min(1, spin + dt / 1.2);
       if (dragX === null) {
-        spinVel *= Math.exp(-2.5 * dt); // a flick keeps turning for a moment
+        spinVel *= Math.exp((held ? -12 : -2.5) * dt); // a flick keeps turning for a moment
         if (yawEasing) {
           yaw = yawFrom + (yawTo - yawFrom) * k;
           if (ease >= 1) yawEasing = false;
         } else {
           // The table spins on the overview only; back from a part, the spin picks up with the ease.
-          yaw += ((focusPart === 'overview' ? SPIN * k : 0) + spinVel) * dt;
+          yaw += ((focusPart === 'overview' ? SPIN * k * spin : 0) + spinVel) * dt;
         }
       }
       hall.turn(yaw);
@@ -387,17 +506,20 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
         place(1, leaving, -e * SLIDE_WAY * slideDir);
         if (slide >= 1) { leaving.holder.visible = false; leaving = null; hall.place(1, null); }
       }
-      bonnet.update(dt, focusPart === 'engine' ? cur : null);
+      bonnet.update(dt, focusPart === 'engine' || (lid && focusPart === 'overview') ? cur : null);
       hall.mirror(scene, camera, MIRROR[tierOf(post?.tier)]);
       if (post) post.render(scene, camera, { grade: HALL_GRADE });
       else renderer.render(scene, camera);
     },
 
     /** Stop reacting to drags; the bonnet is shut and freed; call when the car screen closes. */
-    pause() { active = false; dragX = null; bonnet.drop(); },
+    pause() { active = drawn = held = lid = false; spin = 1; after = null; dragX = null; bonnet.drop(); },
+    /** A picture has been drawn since the last pause(). */
+    get drawn() { return drawn; },
 
     dispose() {
       bonnet.drop();
+      dark?.dispose();
       blank.dispose();
       canvas.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);

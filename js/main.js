@@ -38,8 +38,15 @@ import { createMenu } from './ui/menu.js';
 import { createSave } from './save.js';
 import { createRain } from './fx/rain.js';
 import { createStorm } from './world/storm.js';
-import { roadOf, hasPuddles } from './world/conditions.js';
-import { createAttract } from './menu/attract.js';
+import { roadOf, hasPuddles, TIME_NAMES, WEATHER_NAMES } from './world/conditions.js';
+import { createAttract, isOnRoad } from './menu/attract.js';
+import { createCompany, ownPlace } from './menu/company.js';
+import { lift } from './ui/menu/motif.js';
+import { createShowroom, createBonnet } from './menu/showroom.js';
+import { createStage } from './menu/stage.js';
+import { createPlate, plateKey, plateNeighbours } from './menu/plate.js';
+import { createEngineBay } from './car/engineBay.js';
+import { DESIGNS } from './car/designs.js';
 import { shareShadowDepth, revealAll, lightCount } from './fx/warmup.js';
 import { FRAME_SIZE } from './physics/frame.js';
 import { createRecorder, encodeGhost, decodeGhost, createGhostPlayer } from './game/ghost.js';
@@ -57,6 +64,8 @@ import { createRoadEvents } from './game/roadEvents.js';
 import { createChain } from './game/chain.js';
 import { createPumpStop } from './game/pumpStop.js';
 import { createPumpPanel } from './ui/pumpPanel.js';
+import { FINISH_TIME, createFinish, finishPace } from './ui/finish.js';
+import { createWipe } from './ui/menu/title.js';
 import { createTrafficView } from './world/expressway/cars.js';
 import { createOncoming } from './world/expressway/oncoming.js';
 import { seeded } from './world/noise.js';
@@ -78,8 +87,9 @@ boot?.step('Building track', 0.72);
 await nextPaint();
 const MAX_STEPS = 12;          // per frame; below 10 fps the game slows down instead of jumping
 const FLIP_RESET_TIME = 2;     // s on the roof or side before the automatic reset
-const RESULT_DELAY = 1.6;      // s between crossing the finish and the result screen
+const WIPE_TIME = 0.29;        // s the pink sweep takes to cover the picture before the result (js/ui/menu/title.js)
 const ARMS_WAIT = 4000;        // ms the first car waits for the arm models
+const FILM_AHEAD = 9;          // s the title drive has already run when it is first seen
 const COMPILE_WAIT = 12000;    // ms the parallel shader compile may take before the warm-up frames go on without it
 /** The garage build of a car (saved), and the car spec its parts give. */
 const buildOf = (carId) => save.garage(carId);
@@ -116,6 +126,7 @@ scene.userData.renderer = renderer;
 const save = createSave();
 const saved = save.get();
 let motionBlurOn = saved.motionBlur !== false; // read every frame
+let hudMotionOn = saved.hudMotion !== false;   // the same
 /** Post effects for every track and the showroom. Without them (no WebGL2 float targets) the scene draws directly. */
 let post = null;
 try { post = createPost(renderer, { tier: saved.graphics }); } catch (e) { console.error('post effects off', e); }
@@ -333,10 +344,60 @@ function* trackSteps(id, force = false) {
  */
 function driveBackground(options) {
   if (!cars[0]) return;
+  if (!game.film && game.state !== 'result') { standBackground(); return; }
+  leaveCompany();
   setMode(cars[0], 'arcade');
   setMode(pose.car, 'arcade');
   attract.setup(track, cars[0], { ...game.config, mode: 'arcade' }, options);
 }
+
+/** Main menu: the chosen car stands at the start, turned a little across the road; js/main.js menuScene() says what else is there. */
+const PARK_TURN = -0.5;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+function standBackground(still = false) {
+  const friends = game.scene === 'online', cabin = game.scene === 'settings';
+  const start = track.spawn, onRoad = isOnRoad(track, start.pos), spot = friends ? ownPlace(track, start, onRoad) : start;
+  resetCar(cars[0], { pos: spot.pos, yaw: friends ? spot.yaw : spot.yaw + PARK_TURN });
+  attract.park(track, cars[0], friends ? 'online' : 'drive', spot.view, still || calm.matches);
+  clearMotion();
+  showView(cabin ? 'cockpit' : 'chase');
+  if (cabin) fromTheSeat(() => chase.snap(shownCar(), track));
+  if (friends) {
+    company ??= createCompany(scene, { glow: carGlow });
+    company.enter({ track, start, onRoad, carId: cars[0].spec.id, lights: !!world.headlights, still });
+  } else leaveCompany();
+}
+// Another track, time or weather than the loaded one: its picture at once, with the real car in it (js/menu/plate.js). The world
+// itself is built on Drive only, so choosing never waits.
+const plate = createPlate(scene, renderer, { still: calm.matches });
+const sameConditions = (a, b) => a.time === b.time && a.weather === b.weather;
+/** Track, time and weather of the next run: the room's, or the player's own choice. */
+function chosenPlace() {
+  const r = onlineHooks.room(), trackId = r?.track ?? menu.picked.trackId;
+  return { trackId, c: r?.time && r.weather ? { time: r.time, weather: r.weather } : save.conditions(trackId) };
+}
+/** The chosen run is not the loaded world: key of its picture, else null. */
+function otherPlace() {
+  const { trackId, c } = chosenPlace();
+  return trackId === track.def.id && world && sameConditions(c, world.conditions) ? null : plateKey(trackId, c);
+}
+/** Before the car of the main menu is drawn: which picture belongs to the choice? */
+function plateFrame(dt) {
+  const key = game.scene === 'drive' && !game.film && !stage.on ? otherPlace() : null;
+  if (key !== plate.wanted) plate.want(key && plate.has(key) === false ? null : key);
+  const was = plate.on;
+  if (plate.update(dt) || was !== plate.on) game.view.setHeadlights(plate.on ? plate.note.lights : !!world.headlights);
+}
+/** The pictures next to the choice, so that a step shows at once. */
+function preparePlates() {
+  const { trackId, c } = chosenPlace();
+  plate.prepare([...plateNeighbours(trackId, c, TRACK_DEFS.map((d) => d.id), (id) => save.conditions(id)), plateKey(trackId, c)]);
+}
+/** The player's camera, but in the driver's seat. */
+function fromTheSeat(fn) { const mode = chase.mode; chase.mode = 'cockpit'; fn(); chase.mode = mode; }
+function leaveCompany() { if (company?.shown) { company.leave(); audio.stopOthers(); } }
+/** The other cars of the main menu's Online picture, js/menu/company.js. */
+let company = null;
 
 /** An expressway comes with traffic, new in every run (js/game/traffic.js). */
 function loadTraffic() {
@@ -348,7 +409,7 @@ function loadTraffic() {
 /** Drifts and close passes in a row among the traffic, js/game/chain.js. */
 const chain = createChain();
 /** Is the player among the traffic? Not in a room without it and not behind the menu. */
-const inTraffic = () => !!traffic && (!online.active || !!traffic.sim.room) && game.state !== 'attract' && game.state !== 'result';
+const inTraffic = () => !!traffic && (online.active ? !!traffic.sim.room : game.traffic) && game.state !== 'attract' && game.state !== 'result';
 
 function applyHeadlights() {
   const on = lightsWere = !!world?.headlights;
@@ -359,11 +420,15 @@ function applyHeadlights() {
 
 const game = {
   state: 'attract',
+  film: true,                  // behind the title the car drives, behind the main menu it stands
+  scene: 'drive',              // main menu: 'drive', 'online' (others come), 'garage' (the hall) or 'settings' (in the seat)
   config: { trackId: defOf(saved.trackId).id, carId: CAR_SPECS[saved.carId] ? saved.carId : 'kaido86', mode: saved.mode, manual: saved.manual },
   view: null, acc: 0, shift: 0,
+  traffic: true,               // a run alone among the traffic, if the track has any (setup row Traffic)
   finished: false, finishTimer: 0, lapSum: 0, result: null,
 };
 const views = new Map(); // car views by id; only the current one is visible
+const warmed = new Set(); // cars whose programs warmUp() has compiled for a run
 /** Exhaust pops of the driven car (flame + bang) and the nitro envelope (distortion + nitro sounds). */
 let backfire = null;
 const nitroFx = createNitro();
@@ -372,6 +437,8 @@ const armsReady = loadArms(); // awaited before the first car is built
 loadPhotos(); // in the background; the pass uses them (js/world/photos.js)
 await buildInSteps(game.config.trackId);
 hud = createHud(ui, track, { zones });
+const finish = createFinish(), finishWipe = createWipe();
+hud.add(finish.el);
 hud.setRecord(save.best(track.def.id, game.config.mode, classOf(), roadNow())?.time ?? null);
 
 // The screen shows the car between the last two physics steps, so motion is smooth at any refresh rate.
@@ -442,7 +509,7 @@ function setupCar(config, stay = null) {
   if (!stay) race.reset();
   zoneJudge?.reset();
   game.finished = false;
-  game.finishTimer = 0;
+  game.finishTimer = 0; finish.clear();
   game.lapSum = 0;
   clearMotion();
 }
@@ -551,6 +618,9 @@ function signalStep(controls, dt) {
 
 /** Start a race with this setup on the loaded track. */
 function startRun(config) {
+  game.traffic = save.get().traffic !== false;
+  leaveCompany();
+  clearStage();
   startDay();
   setupCar(config);
   hud.setRecord(save.best(track.def.id, game.config.mode, classOf(), roadNow())?.time ?? null);
@@ -561,7 +631,7 @@ function startRun(config) {
   traffic?.sim.reset(cars[0].pos.x, cars[0].pos.z);
   hud.setSession(!!traffic || online.active); // endless laps
   chain.reset();
-  hud.setChain(traffic ? chain : null, bestChain());
+  hud.setChain(traffic && game.traffic ? chain : null, bestChain());
   audio.startEngine(cars[0].spec, game.parts);
 }
 
@@ -577,7 +647,7 @@ function closePump() { pump.close(); pumpPanel.close(); }
 
 /** Once per frame while driving. @returns {boolean} the choice is open: the car stands still and the keys belong to it */
 function pumpStep(controls, dt) {
-  if (!traffic || roomRace.on || !(inTraffic() || online.active)) { if (pump.spot) { pump.reset(); pumpPanel.close(); pumpPanel.hint(null); } return false; }
+  if (!traffic || roomRace.on || !(inTraffic() || online.active || game.state === 'run')) { if (pump.spot) { pump.reset(); pumpPanel.close(); pumpPanel.hint(null); } return false; }
   const was = pump.open, pad = input.device === 'gamepad';
   pump.update(track, cars[0], dt);
   if (was && !pump.open) pumpPanel.close(); // pushed away from the pump
@@ -596,7 +666,7 @@ async function switchCar(carId) {
   closePump(); pumpPanel.hint(null); pump.reset();
   if (!spot || game.state !== 'run' || carId === cars[0].spec.id) return;
   chainEvent(chain.finish());
-  const p = stationAt(track, spot.station, spot.u, spot.l), stay = { pos: { x: p.x, y: track.heightAt(p.x, p.z), z: p.z }, yaw: p.yaw + (spot.back ? Math.PI : 0) }, fresh = !views.has(carId);
+  const p = stationAt(track, spot.station, spot.u, spot.l), stay = { pos: { x: p.x, y: track.heightAt(p.x, p.z), z: p.z }, yaw: p.yaw + (spot.back ? Math.PI : 0) }, fresh = !warmed.has(carId);
   audio.stopEngine();
   game.state = 'loading';
   try {
@@ -671,7 +741,7 @@ function restart() {
   race.reset(true);             // the best lap stays as the time to beat
   zoneJudge?.reset();
   game.finished = false;
-  game.finishTimer = 0;
+  game.finishTimer = 0; finish.clear();
   game.lapSum = 0;
   setupGhost();                 // fresh recording, split count from 0, and the ghost of a record just set
   if (online.active) { ghost.player = null; ghost.view?.setVisible(false); } // no ghost in a room
@@ -692,6 +762,9 @@ const online = {
   net: null, remotes: null, tandem: null, active: false,
   /** What the world of the room goes by: { seed, age() s }, js/world/expressway/day.js; null outside a room and on a server without it. */
   clock: null,
+  /** The setup this run was started with (net.turn), and the count shown before the change to the next one. */
+  turn: 0, count: '',
+  link: '', setupTimer: 0, carTimer: 0, // the link for friends; changes on their way to the others (onlineHooks)
   /** Banked chains among the traffic: their sum, and the best one. */
   chainPoints: 0, bestChain: 0,
   zonePoints: 0, tandemPoints: 0, grades: { S: 0, A: 0, B: 0, C: 0 }, lastGrade: null,
@@ -737,6 +810,7 @@ async function connectNet(url) {
   await net.connect();
   online.net = net;
   const sync = () => online.remotes?.sync(net.players, net.id);
+  for (const type of ['joined', 'left', 'host', 'car', 'setup', 'drive', 'park', 'grid', 'over']) net.on(type, (e) => { if (online.net === net && (!online.active || game.state === 'paused')) menu.roomNews({ type: e?.id === net.id ? 'me' : type, name: e?.name ?? net.players.get(e?.id)?.name ?? '', id: e?.id }); });
   net.on('joined', (p) => { sync(); if (online.active) hud.notice(`${p.name} joined`, net.host === net.id && !net.race ? 'Esc, then Start race' : ''); });
   net.on('left', (e) => {
     const name = net.players.get(e.id)?.name ?? e.name;
@@ -745,6 +819,12 @@ async function connectNet(url) {
     if (online.active && name) hud.notice(`${name} left`, '');
   });
   net.on('car', sync);
+  net.on('park', (p) => { if (online.active && p.id !== net.id) hud.notice(`${p.name} is back in the room`, ''); });
+  net.on('setup', () => {
+    if (!online.active || net.turn === online.turn) return;
+    hud.notice(`Next: ${defOf(net.track).name}`, `${TIME_NAMES[net.time]}, ${WEATHER_NAMES[net.weather].toLowerCase()}. Everyone changes together.`);
+  });
+  for (const type of ['left', 'park']) net.on(type, () => { if (online.net === net && net.draft && !othersDrive()) sendSetup(); }); // nobody has to be taken along any more
   net.on('traffic', (m) => { if (online.active && online.net === net) traffic?.sim.room?.take(m.rows, m.late); });
   net.on('works', (m) => { if (online.active && online.net === net) traffic?.works.room?.take(m.rows, m.late, m.id); });
   net.on('grid', () => { if (online.active) toGrid(); });
@@ -759,20 +839,23 @@ async function connectNet(url) {
     if (e.grade in c) c[e.grade]++;
     online.counts.set(e.id, c);
   });
-  net.on('close', () => {
+  net.on('close', (e) => {
     if (online.net !== net) return;
     online.net = null;
-    if (!online.active) return;
-    roomLost();
+    if (e.left) return; // on purpose
+    if (online.active || menu.screen) roomLost(); // while a track loads, loadRun() sees it
   });
   return net;
 }
+
+/** Does anyone else in the room drive, or is on the way? */
+const othersDrive = () => !!online.net && [...online.net.players.values()].some((p) => p.drives && p.id !== online.net.id);
 
 /** The room's connection is gone: back to the online screen with a message. */
 function roomLost(error = 'Connection to the room was lost') {
   leaveRoom();
   game.attractReady = false;
-  menu.showTitle();
+  menu.showHome();
   menu.showOnline?.({ error });
 }
 
@@ -800,6 +883,7 @@ function enterSession() {
   hud.setChain(traffic?.sim.room ? chain : null, 0);
   hud.setRoom?.({ code: net.code, players: net.players.size, max: MAX_PLAYERS });
   net.sendCar(cars[0].spec.id, buildOf(cars[0].spec.id));
+  net.sendDrive(true); // on the grid of the next race, even if it is paused right now
   if (net.race) toGrid(); // came in during a race
 }
 
@@ -860,7 +944,9 @@ function leaveRace() {
 /** Over the line: time and drift points go to the server, which answers with 'result'. */
 function finishRoomRace(e) {
   if (traffic) chainEvent(chain.finish()); // a chain that still runs counts
-  hud.onRaceEvent(e);
+  hud.clear();
+  finish.show(formatCentis(toCentis(e.time)));
+  setTimeout(() => { if (online.active) finish.clear(); }, FINISH_TIME * 1000);
   audio.sfx('lap');
   online.net?.sendFinish(e.time, sessionScore() - roomRace.scoreAt);
   leaveRace();
@@ -900,15 +986,46 @@ function raceFrame(dt) {
   if (rr.hide > 0 && (rr.hide -= dt) <= 0) hud.setResult(null);
 }
 
+/**
+ * The host chose another setup for the room: 3, 2, 1, and everyone who drives changes at the same moment by the server's clock.
+ * At the end of every frame; a run that is still loading or in the pause comes along too.
+ */
+function changeFrame() {
+  const net = online.net;
+  if (!online.active || !net || net.turn === online.turn) return;
+  const left = net.toChange, count = left > 3000 ? defOf(net.track).name : left > 0 ? String(Math.ceil(left / 1000)) : '';
+  if (count !== online.count) { online.count = count; hud.setCount(count); if (count.length === 1) audio.sfx('count'); }
+  if (left <= 0 && (game.state === 'run' || game.state === 'paused')) changeRun();
+}
+async function changeRun() {
+  const paused = game.state === 'paused';
+  if (inTraffic()) chainEvent(chain.finish());
+  present(0); menu.keepPicture(canvas); // the picture stays while the next world loads
+  menu.hide();
+  endSession();
+  closePump(); pumpPanel.hint(null);
+  audio.stopEngine();
+  game.state = 'loading';
+  menu.loading(defOf(online.net.track).name, 'Loading');
+  await runInRoom(paused);
+  if (game.state !== 'loading') menu.loading(null);
+}
+
 /** Leave the room: the race becomes a normal one again at its next start. */
 function leaveRoom() {
+  clearTimeout(online.setupTimer); clearTimeout(online.carTimer); online.setupTimer = online.carTimer = 0; online.link = '';
+  endSession();
+  online.net?.leave();
+  online.net = null;
+}
+
+/** The run in the room is over, for a while or for good; the room itself stays. */
+function endSession() {
   online.active = false;
   roomConditions = null; // the next solo run uses the player's own choice again
   online.clock = null; if (world?.day) world.day.clock = null;
   traffic?.works.join(null);
   if (traffic?.sim.room) { traffic.sim.join(null); traffic.sim.reset(cars[0].pos.x, cars[0].pos.z); }
-  online.net?.leave();
-  online.net = null;
   online.remotes?.dispose();
   online.remotes = null;
   Object.assign(roomRace, { on: false, count: '', table: false, hide: 0 });
@@ -986,6 +1103,16 @@ function hearOthers(dt) {
     if (b.heardLook !== b.look) { b.heardLook = b.look; b.parts = audioParts(cleanBuild(b.spec.id, b.look)); }
   }
   audio.updateOthers(bodies.list, ear, dt);
+}
+
+/** The cars of the main menu's Online picture: heard on the main menu only, from some way behind the camera, so that they stay under the music. */
+const menuEar = { x: 0, y: 0, z: 0, rx: 1, rz: 0, vx: 0, vz: 0 }, MENU_BACK = 12;
+function hearCompany(dt) {
+  if (menu.screen !== 'home' || !(dt > 0)) return;
+  const e = camera.matrixWorld.elements;
+  menuEar.x = e[12] + e[8] * MENU_BACK; menuEar.y = e[13]; menuEar.z = e[14] + e[10] * MENU_BACK; menuEar.rx = e[0]; menuEar.rz = e[2];
+  for (const b of company.cars) b.parts ??= audioParts(b.player.look);
+  audio.updateOthers(company.cars, menuEar, dt, true);
 }
 
 /** After a fixed step: the traffic moves on. @returns {object|null} the hit of traffic.step */
@@ -1079,16 +1206,17 @@ window.addEventListener('blur', () => { online.tab = false; });
 const onlineHooks = {
   name: () => save.get().nick || '',
   setName(n) { const c = cleanName(n); if (c) save.set({ nick: c }); },
-  async create({ name, trackId, traffic: withCars = true }) {
+  /** A new room for what is chosen in the main menu, or for another track. */
+  async create({ name, trackId = menu.picked.trackId, traffic: withCars = save.get().traffic !== false }) {
     const nick = cleanName(name);
     if (!nick) throw new Error('Pick a nickname');
     save.set({ nick });
     const net = await connectOrFail(null);
-    const carId = game.config.carId;
+    const carId = menu.picked.carId;
     const id = defOf(trackId).id;
-    // The room takes the time and weather the creator picked for this track on the track screen.
     const w = await net.create({ name: nick, car: carId, look: buildOf(carId), track: id, ...save.conditions(id), traffic: withCars }).catch(netError);
-    return { code: w.code, link: await roomLink(w.code) };
+    online.link = await roomLink(w.code);
+    return { code: w.code, link: online.link };
   },
   async join({ name, code }) {
     const nick = cleanName(name);
@@ -1097,25 +1225,109 @@ const onlineHooks = {
     if (!isCode(code)) throw new Error('No room with this code');
     save.set({ nick });
     const net = await connectOrFail(code);
-    const carId = game.config.carId;
+    const carId = menu.picked.carId;
     const w = await net.join({ code, name: nick, car: carId, look: buildOf(carId) }).catch(netError);
+    online.link = await roomLink(w.code);
     return { code: w.code, trackId: w.track };
   },
+  /** The room as the menu shows it; null outside one. */
+  room() {
+    const net = online.net;
+    if (!net?.connected || net.id === null) return null;
+    return { code: net.code, link: online.link, track: net.track, time: net.time, weather: net.weather, traffic: net.traffic, max: MAX_PLAYERS,
+      race: !!net.race, draft: net.draft, changing: net.toChange > 0,
+      players: [...net.players.values()].map((p) => ({ id: p.id, name: p.name, car: p.car, look: p.look, me: p.id === net.id, host: p.id === net.host, drives: !!p.drives })) };
+  },
+  /** The host chose something else for the room: here at once, for the others once it rests. While others drive it waits for drive(), which takes them along. */
+  setup(patch) {
+    const net = online.net;
+    if (!net) return;
+    Object.assign(net, patch);
+    clearTimeout(online.setupTimer); online.setupTimer = 0;
+    if (!othersDrive()) online.setupTimer = setTimeout(sendSetup, 250);
+  },
   async drive() {
-    if (!online.net) return;
+    const { net } = online;
+    if (!net) return;
     menu.hide();
-    roomConditions = online.net.time && online.net.weather ? { time: online.net.time, weather: online.net.weather } : null;
-    const { net } = online; online.clock = net.seed === null ? null : { seed: net.seed, age: () => net.age(), others: () => bodies.list.map((b) => track.ringDist(track.project(b.car.pos.x, b.car.pos.z).dist)) };
-    await beginRun({ trackId: online.net.track }, true);
+    if (net.draft) sendSetup();
+    if (online.carTimer) sendCar();
+    await runInRoom();
+  },
+  /** Out of the run, back to the room page: other car, other parts, other track. The others go on. */
+  park() {
+    const { net } = online;
+    if (!online.active || !net) return;
+    if (inTraffic()) chainEvent(chain.finish());
+    endSession();
+    net.sendPark();
+    game.attractReady = false;
+    menu.show('room');
   },
   active: () => online.active,
   /** What the host can do with a race now: 'start', 'end', or null for everyone else. */
   race: () => (!online.active || !online.net || online.net.host !== online.net.id ? null : online.net.race ? 'end' : 'start'),
   toggleRace() { const net = online.net; if (net) net.sendRace(!net.race); },
-  leave() { leaveRoom(); game.attractReady = false; menu.showTitle(); },
-  /** Leave a room that was made or joined but not driven in (Back on the online screen); the menu navigates itself. */
+  leave() { leaveRoom(); game.attractReady = false; menu.showHome(); },
+  /** Leave a room that is not being driven in; the menu navigates itself. */
   cancel() { if (!online.active) leaveRoom(); },
 };
+
+/** Start driving with what the room is for now. */
+async function runInRoom(paused = false) {
+  const { net } = online;
+  // The server's answer says with which setup this run begins; what comes after it is a change for a driver (changeFrame). An old server does not answer.
+  await new Promise((done) => { const off = net.on('drive', (p) => { if (p.id === net.id) { off(); done(); } }); setTimeout(() => { off(); done(); }, 800); net.sendDrive(false); });
+  if (online.net !== net) { roomLost(); return; }
+  net.settle();
+  online.turn = net.turn; online.count = '';
+  roomConditions = net.time && net.weather ? { time: net.time, weather: net.weather } : null;
+  const { seed, born } = net; // of this setup, also while the next one is announced
+  online.clock = seed === null ? null : { seed, age: () => net.age(born), others: () => bodies.list.map((b) => track.ringDist(track.project(b.car.pos.x, b.car.pos.z).dist)) };
+  const { carId, mode, manual } = menu.picked;
+  await beginRun({ trackId: net.track, carId, mode, manual }, true, paused);
+}
+
+function sendSetup() { clearTimeout(online.setupTimer); online.setupTimer = 0; if (online.net?.draft) online.net.sendSetup(online.net); }
+/** Another car or paint: the others in the room see it, also before the run. */
+function tellCar() { if (!online.net || online.active) return; clearTimeout(online.carTimer); online.carTimer = setTimeout(sendCar, 250); }
+function sendCar() { clearTimeout(online.carTimer); online.carTimer = 0; const id = menu.picked.carId; online.net?.sendCar(id, buildOf(id)); menu.roomNews({ type: 'car' }); }
+
+/** Photos of cars without anything around them, for the Drive and the room page: taken in the hall one by one, each look once. */
+const photos = new Map(), photoJobs = new Map(), PHOTOS_KEPT = 12, PHOTO_PAGES = ['home', 'drive', 'room'];
+let photoRest = 0, photoBusy = false;
+const photoKey = (car, look) => `${car}${JSON.stringify(look)}`;
+function pastePhoto(from, to) { to.width = from.width; to.height = from.height; to.getContext('2d').drawImage(from, 0, 0); to._motif = null; }
+/** The photo of a car onto a canvas, now (true) or as soon as it is taken. */
+function photo({ car, look }, to) {
+  const key = photoKey(car, look), had = photos.get(key);
+  photoJobs.delete(to);
+  if (had) { photos.delete(key); photos.set(key, had); pastePhoto(had, to); } else photoJobs.set(to, { key, car, look });
+  return !!had;
+}
+/** The next one to take: what a page waits for, then the player's own cars, so that they are there at once. */
+function nextPhoto() {
+  for (const [to, job] of photoJobs) { if (to.isConnected) return job; photoJobs.delete(to); }
+  if (menu.screen === 'room') return null;
+  const ids = Object.keys(CAR_SPECS), at = ids.indexOf(menu.picked.carId), near = menu.screen === 'home' ? [0] : [0, 1, -1];
+  for (const d of near) { const car = ids.at((at + d) % ids.length), look = cleanBuild(car, buildOf(car)), key = photoKey(car, look); if (!photos.has(key)) return { key, car, look }; }
+  return null;
+}
+function takePhoto(dt) {
+  if (photoBusy || (photoRest -= dt) > 0 || !PHOTO_PAGES.includes(menu.screen) || game.state !== 'attract' || game.film || stage.on || !showroom) return;
+  const job = nextPhoto(), shot = job && showroom.photo(job.car, job.look);
+  if (!shot) { photoRest = 0.1; return; }
+  photoBusy = true;
+  shot.then((data) => {
+    const raw = new OffscreenCanvas(data.width, data.height), c = document.createElement('canvas');
+    raw.getContext('2d').putImageData(data, 0, 0);
+    c.width = data.width; c.height = data.height;
+    lift(c.getContext('2d'), raw, 0, 0, c.width, c.height, 7);
+    photos.set(job.key, c);
+    if (photos.size > PHOTOS_KEPT) photos.delete(photos.keys().next().value);
+    for (const [to, j] of photoJobs) if (j.key === job.key) { pastePhoto(c, to); photoJobs.delete(to); }
+  }).catch((e) => { console.warn('photo', e); for (const [to, j] of photoJobs) if (j.key === job.key) photoJobs.delete(to); }).finally(() => { photoBusy = false; photoRest = 0.15; });
+}
 
 /** A server error as a message the online screen can show. */
 const NET_ERRORS = { full: 'Room is full', 'no-room': 'No room with this code', 'bad-name': 'Pick another nickname', closed: 'Server not reachable' };
@@ -1140,41 +1352,220 @@ function weatherSound() {
   audio.setWeather({ rain: look?.rain ?? 0, wet: (look?.wet ?? 0) > 0 });
 }
 
-/** Title background: the autopilot drives the configured car on the loaded track. */
-function enterAttract() {
-  if (game.state === 'attract') return;
+/**
+ * Behind the title (film) the autopilot drives the configured car on the loaded track; behind the main menu
+ * the car stands at the start.
+ */
+function enterAttract(film = false) {
   const from = game.state;
+  if (from === 'attract' && game.film === film && game.attractReady) return;
+  if (game.film !== film) game.attractReady = false;
+  if (!film && game.film) showroom?.rehearse(game.config.carId, buildOf(game.config.carId)); // beneath the wipe
+  game.film = film;
   game.state = 'attract';
   hud.setVisible(false);
   audio.stopEngine();
   audio.resume();              // menu clicks after a pause
   audio.playMusic('menu');
   weatherSound();
-  if (from === 'showroom' && game.attractReady) return; // the drive just went on hold behind the turntable
+  if (from === 'showroom' && game.attractReady && game.config.carId === menu.picked.carId) return; // it only went on hold behind the turntable
+  if (from !== 'attract' && from !== 'showroom') startDay(); // the sky goes back to the chosen time
   setupCar({});
-  showView('chase');
+  if (film) showView('chase');
   driveBackground();
+  if (film) for (let i = Math.round(FILM_AHEAD / DT); i > 0 && attract.driving; i--) autoStep(); // the first picture is a drift, not a start
   game.attractReady = true;
 }
 
-let showroom = null;
-let showroomLoading = null;
-/** The turntable is built on first use; until then the title background stays. */
-function withShowroom(fn) {
-  if (showroom) { fn(showroom); return; }
-  showroomLoading ??= import('./menu/showroom.js').then(({ createShowroom }) => {
-    showroom = createShowroom(renderer, CAR_SPECS, { post });
-    return showroom;
-  });
-  showroomLoading.then(fn, (e) => console.error('showroom', e));
+/** Another car in the main menu: it takes its place as soon as it is ready; quick steps skip those in between. */
+let homeCarTimer = 0;
+function showHomeCar(carId, dir) {
+  save.set({ carId });
+  tellCar();
+  clearTimeout(homeCarTimer);
+  const ontoTable = () => { // it slides onto the turntable; outside it is set up later
+    game.config = { ...game.config, carId };
+    game.attractReady = false;
+    if (leaving) leaving.ready = false;
+    const show = () => withShowroom((s) => s.show(carId, dir, buildOf(carId)));
+    if (showroom.knows(carId)) show(); else homeCarTimer = setTimeout(() => behindCurtain(show), 160);
+  };
+  if (game.state === 'showroom') { ontoTable(); return; }
+  const garage = game.scene === 'garage';
+  const stale = () => game.state !== 'attract' || game.film || carId === cars[0].spec.id;
+  const inHall = () => game.state === 'showroom' && menu.picked.carId === carId && showroom.carId !== carId; // the hall was finished meanwhile
+  const swap = () => {
+    if (inHall()) ontoTable();
+    if (stale()) return;
+    lid.drop();
+    if (garage) showroom.build(carId, buildOf(carId));
+    setupCar({ carId });
+    standBackground(true);
+  };
+  homeCarTimer = setTimeout(() => {
+    if (inHall()) ontoTable();
+    if (stale()) return;
+    if (views.has(carId) && (game.scene !== 'online' || company.knows(carId)) && (!garage || showroom.knows(carId))) swap(); else behindCurtain(swap);
+  }, 160);
 }
 
-function enterShowroom() {
-  if (game.state !== 'attract' && game.state !== 'showroom') enterAttract();
-  game.state = 'showroom';
-  hud.setVisible(false);
-  weatherSound();
+// --- the garage on the road: js/menu/stage.js -----------------------------------------------------
+const stage = createStage(scene, renderer);
+let hallWanted = false;       // the hall builds itself as soon as the table stands
+let leaving = null;           // { ready } while the hall is on its way out; ready: the road behind it is set up
+/** The car on the road as the bonnet wants it; a new one for every build. */
+let roadCar = null;
+function carOnRoad() {
+  const id = cars[0].spec.id, build = buildOf(id), look = JSON.stringify(build), holder = views.get(id).group;
+  if (roadCar?.id !== id || roadCar.look !== look || roadCar.holder !== holder) roadCar = { id, build, look, holder };
+  return roadCar;
 }
+const lidTarget = new THREE.WebGLRenderTarget(4, 4);
+const lid = createBonnet({
+  create({ id, holder }, build) {
+    let skin = null;
+    holder.traverse((o) => { if (o.material?.name === 'carPaint' && !(skin?.geometry.index.count > o.geometry.index.count)) skin = o; });
+    return createEngineBay({ group: skin.parent, paint: skin.material, design: DESIGNS[id], id }, CAR_SPECS[id], build);
+  },
+  prepare(bay) {
+    const to = renderer.getRenderTarget();
+    renderer.setRenderTarget(post ? lidTarget : null); // the post effects draw into a target
+    const work = renderer.compileAsync(bay.group, camera, scene);
+    renderer.setRenderTarget(to);
+    return work;
+  },
+  still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+});
+const lidDone = () => lid.way === 1 || lid.bay?.available === false;
+const place = () => ({ track, onRoad: isOnRoad(track, track.spawn.pos) });
+/** keep: only another place of the main menu; the bonnet is built already and stays shut. */
+function clearStage(keep = false) {
+  stage.clear();
+  if (keep) lid.shut(); else lid.drop();
+  hallWanted = false; leaving = null;
+}
+/** From the parked car to its garage and back nothing is cut. */
+function flows(name) {
+  if ((name !== 'drive' && name !== 'garage') || (game.scene !== 'drive' && game.scene !== 'garage') || game.film) return false;
+  if ((name === 'drive' || game.scene === 'drive') && otherPlace()) return false; // the road of the picture is not there
+  return game.state === 'showroom' ? !!showroom?.drawn : game.state === 'attract' && game.attractReady && (name === 'drive' || showroom.knows(cars[0].spec.id));
+}
+/** Before a frame is drawn: table, bonnet and the change between road and hall. Returns what to do once it is drawn, or null. */
+function garageFrame(step) {
+  const dt = hallWanted ? step * 1.5 : step; // whoever clicks at once does not want to wait
+  if (game.state === 'showroom') {
+    if (!leaving) return null;
+    showroom.hold = true;
+    if (!showroom.resting || showroom.carId !== menu.picked.carId) return null;
+    if (!leaving.ready) { // nothing moves in the picture now, so nobody sees that this takes a moment
+      if (game.attractReady) standBackground(true); else { setupCar({}); game.attractReady = true; }
+      stage.stand(place(), cars[0], showroom.yaw, camera.aspect);
+      leaving.ready = true;
+    }
+    const open = showroom.lidUp;
+    lid.update(dt, open ? carOnRoad() : null, true);
+    return open && !lidDone() ? null : () => {
+      stage.change(false, () => { stage.hold = false; });
+      showroom.pause();
+      leaving = null;
+      enterAttract();
+    };
+  }
+  if (game.state !== 'attract' || game.film) {
+    if (stage.on) clearStage();
+    if (game.state === 'attract') showroom?.warm(); // the light of the hall, while the title drives
+    return null;
+  }
+  // Bonnet and hall are made ready while the player still looks at the menu.
+  const wanted = game.scene === 'garage', id = cars[0].spec.id;
+  showroom.warm();
+  lid.update(dt, carOnRoad(), false, !wanted || !stage.halfway);
+  if (stage.revealing || !lid.ready || !showroom.knows(id)) return null;
+  const ready = showroom.prepare(id, buildOf(id), lid.bay.available);
+  if (!wanted || !stage.built) return null;
+  stage.hold = hallWanted;
+  if (!lidDone() || !ready || !hallWanted || !stage.resting) return null;
+  return () => {
+    stage.change(true, () => { showroom.hold = false; });
+    showroom.arrive(stage.hallYaw);
+    lid.drop();
+    hallWanted = false;
+    game.state = 'showroom';
+  };
+}
+
+/** As setScene, but out of the hall behind a short dark moment where it does not flow. */
+function toScene(name) { if (game.state === 'showroom' && name !== 'garage' && !flows(name)) behindCurtain(() => setScene(name)); else setScene(name); }
+/** The picture behind the main menu, at once. */
+function setScene(name) {
+  clearTimeout(sceneTimer);
+  if (name === 'drive' && game.scene === name && game.state === 'attract' && !game.film && game.attractReady && menu.picked.carId === game.config.carId) { hallWanted = false; return; }
+  const smooth = flows(name);
+  game.scene = name;
+  hallWanted = false;
+  const carId = menu.picked.carId;
+  if (carId !== game.config.carId) { save.set({ carId }); game.config = { ...game.config, carId }; game.attractReady = false; }
+  if (smooth && game.state === 'showroom') { leaving ??= { ready: false }; return; }
+  if (smooth && game.attractReady) return; // garageFrame() does the rest
+  clearStage(true);
+  showroom?.pause();
+  if (name === 'garage') showroom.build(carId, buildOf(carId));
+  const there = game.attractReady && !game.film && (game.state === 'attract' || game.state === 'showroom'); // else enterAttract() sets everything up
+  enterAttract();
+  if (there) standBackground();
+}
+/** The car or garage screen: the hall builds itself around the car. */
+function openHall() {
+  clearTimeout(sceneTimer);
+  if (game.state === 'showroom') { leaving = null; game.scene = 'garage'; showroom.hold = false; return; }
+  if (game.scene === 'garage' && game.state === 'attract' && !game.film && game.attractReady) { hallWanted = true; return; }
+  if (game.scene === 'drive' && game.state === 'attract' && !game.film && otherPlace()) { behindCurtain(jumpToHall); return; }
+  const go = () => { setScene('garage'); hallWanted = true; };
+  if (flows('garage')) go(); else behindCurtain(go);
+}
+/** From the picture of another track (js/menu/plate.js) there is no road to build the hall on: a cut. */
+function jumpToHall() {
+  const id = menu.picked.carId;
+  clearStage();
+  plate.want(null);
+  game.scene = 'garage';
+  showroom.prepare(id, buildOf(id), false);
+  showroom.arrive(-0.6);
+  showroom.hold = false;
+  game.state = 'showroom';
+}
+/** Do something behind a short dark moment: a clean cut, and whatever has to be built for it is not seen as a hitch. */
+const curtain = document.createElement('div');
+curtain.className = 'menu-curtain';
+canvas.after(curtain);
+let sceneTimer = 0;
+function behindCurtain(work) {
+  clearTimeout(sceneTimer);
+  curtain.classList.add('is-on');
+  sceneTimer = setTimeout(() => {
+    work();
+    // It opens once the new picture runs smoothly: three quick frames, at the latest after 4 s.
+    const mine = sceneTimer, t0 = performance.now();
+    let last = t0, quick = 0;
+    const look = (now) => {
+      if (mine !== sceneTimer) return;
+      quick = now - last < 45 && (game.state !== 'showroom' || showroom?.drawn) ? quick + 1 : 0;
+      last = now;
+      if (quick >= 3 || now - t0 > 4000) curtain.classList.remove('is-on'); else requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  }, 110);
+}
+/** Another picture behind the main menu. */
+function cutTo(name) {
+  if (game.scene !== name && flows(name)) { clearTimeout(sceneTimer); curtain.classList.remove('is-on'); setScene(name); return; }
+  if (game.scene === name) { clearTimeout(sceneTimer); curtain.classList.remove('is-on'); return; }
+  behindCurtain(() => setScene(name));
+}
+
+/** The hall. Built at the start of the game, so that the garage never has to wait; its light follows while the title drives. */
+let showroom = null;
+function withShowroom(fn) { fn(showroom ??= createShowroom(renderer, CAR_SPECS, { post })); }
 
 function pause() {
   if (game.state !== 'run') return;
@@ -1198,6 +1589,7 @@ function toRun() {
   game.shift = 0;
   poseBeforeStep();
   game.state = 'run';
+  if (game.viewMode !== chase.mode) showView(chase.mode); // set up while the menu still filmed the car from outside
   weatherSound();
 }
 
@@ -1209,6 +1601,7 @@ const garageHooks = {
   set(carId, build) {
     const sound = JSON.stringify(audioParts(buildOf(carId)));
     save.setGarage(carId, build);
+    if (carId === menu.picked.carId) tellCar();
     const saved = buildOf(carId);
     withShowroom((s) => { if (s.carId === carId) s.setLook(saved); });
     // The title car behind the turntable is rebuilt with the new parts when the title shows again.
@@ -1219,27 +1612,16 @@ const garageHooks = {
       audio.preview(specOf(carId), audioParts(saved));
     }
   },
-  stats: garageStats,
+  numbers: carNumbers,
   /** Zoom the turntable camera to the part being changed ('overview' spins again). */
   focus(part) { withShowroom((s) => s.focus?.(part)); },
   recordClass: (build) => (recordClass(build) === 'tuned' ? 'Tuned' : 'Stock'),
 };
 
-/** Garage stats panel: the tuned car against the stock one, from the same specs the race uses. */
-function garageStats(carId, build) {
-  const stock = buildSpec(carId), tuned = buildSpec(carId, build);
-  const grip = (s) => 50 * (s.grip[0] + s.grip[1]);                    // 100 = stock tires
-  const ease = (s) => 100 * s.driftEase * s.grip[0] / s.grip[1];       // rear lets go easier: higher
-  const row = (label, f, unit, scale, fmt = (v) => Math.round(v)) => {
-    const v = f(tuned), b = f(stock), d = fmt(v) - fmt(b);
-    return { label, value: `${fmt(v)}${unit}`, delta: d ? `${d > 0 ? '+' : ''}${d}${unit}` : '', bar: Math.min(1, v / scale), stockBar: Math.min(1, b / scale) };
-  };
-  return [
-    row('Power', (s) => s.powerKw, ' kW', 420),
-    row('Grip', grip, '', 120),
-    row('Drift ease', ease, '', 120),
-    row('Weight', (s) => s.mass, ' kg', 2000),
-  ];
+/** A car with its parts in numbers, from the same specs the race uses. grip: 100 = stock tires; ease: of 10, a rear that lets go easier is higher. */
+function carNumbers(carId, build) {
+  const s = buildSpec(carId, build);
+  return { hp: Math.round(s.powerKw * 1.35962), kg: Math.round(s.mass), grip: Math.round(50 * (s.grip[0] + s.grip[1])), ease: Math.min(10, Math.round(10 * s.driftEase * s.grip[0] / s.grip[1])) };
 }
 
 /** Name of the graphics chip, '' when the browser hides it. */
@@ -1249,6 +1631,7 @@ function chipName() {
 }
 const gpuHint = createGpuHint({ chip: maybeSlowChip(chipName(), navigator.userAgent), seen: !save.get().gpuHint });
 
+let menuShot = 'drive'; // the picture that belongs to the chosen row of the main menu
 const menu = createMenu(ui, {
   tracks: TRACK_DEFS.map(trackCard),
   cars: CAR_SPECS,
@@ -1284,11 +1667,17 @@ const menu = createMenu(ui, {
     },
     onGraphics(tier) { setGraphics(tier); },
     motionBlur: () => save.get().motionBlur !== false,
+    hudMotion: () => save.get().hudMotion !== false,
+    /** A run alone on a track with traffic: with it or on an empty road, saved. */
+    traffic: () => save.get().traffic !== false,
+    onTraffic(on) { save.set({ traffic: !!on }); },
     dayRuns: () => save.get().dayRuns !== false,
     onDayRuns(on) { save.set({ dayRuns: !!on }); },
     onMotionBlur(on) { save.set({ motionBlur: !!on }); motionBlurOn = !!on; redraw = true; },
+    onHudMotion(on) { save.set({ hudMotion: !!on }); hudMotionOn = !!on; },
   },
   online: onlineHooks,
+  photo,
   notice: { get: () => (gpuHint.due ? GPU_HINT : null), close() { gpuHint.close(); save.set({ gpuHint: false }); } },
   async onStart(config) {
     save.set(config);
@@ -1302,25 +1691,32 @@ const menu = createMenu(ui, {
   },
   onQuit() { if (inTraffic()) chainEvent(chain.finish()); if (online.net) leaveRoom(); game.attractReady = false; },
   onScreen(name) {
-    const turntable = name === 'cars' || name === 'garage';
-    if (name !== 'garage') { audio.stopPreview(); showroom?.focus?.('overview'); }
-    if (!turntable) showroom?.pause();
-    if (name === 'title' || name === 'tracks') enterAttract();
-    else if (turntable) enterShowroom();
-    // settings and controls keep whatever they were opened over
+    const hall = !!name?.startsWith('garage');
+    if (!hall) { audio.stopPreview(); showroom?.focus?.('overview'); }
+    curtain.classList.remove('is-on');
+    if (name === 'title') { clearTimeout(sceneTimer); enterAttract(true); }
+    else if (name === 'home') toScene(menuShot);
+    else if (name === 'drive' || name === 'track') { toScene('drive'); preparePlates(); }
+    else if (name === 'room') { if (game.state !== 'attract') toScene('drive'); else cutTo('drive'); preparePlates(); }
+    else if (name === 'online' || name === 'join') { if (game.state === 'showroom') toScene('online'); else cutTo('online'); }
+    else if (hall) openHall();
+    else if (name && (game.state === 'attract' || game.state === 'showroom')) setScene('settings'); // from the pause the run stays behind them
   },
-  onCar(carId) { withShowroom((s) => s.show(carId, 1, buildOf(carId))); },
+  onHomeCar: showHomeCar,
+  onPlace: preparePlates,
+  onShot(name) { menuShot = name; if (!game.film && (game.state === 'attract' || game.state === 'showroom')) cutTo(name); },
   garage: garageHooks,
   onSound(name) { audio.sfx(name); },
 });
+ui.append(finishWipe.el); // over the menu
 
 /**
  * Start a run from the menu: build the track first if needed, behind the loading note.
- * session: an online room's drift session on this track.
+ * session: an online room's drift session on this track. paused: it stays in the pause.
  */
-async function beginRun(config, session = false) {
+async function beginRun(config, session = false, paused = false) {
   try {
-    await loadRun(config, session);
+    await loadRun(config, session, paused);
   } catch (e) {
     // Never leave the player on an endless loading note: say what failed, then back to a menu.
     console.error('DRIFTLINE: start failed', e);
@@ -1328,26 +1724,27 @@ async function beginRun(config, session = false) {
     await new Promise((done) => setTimeout(done, 4000));
     menu.loading(null);
     if (session) roomLost('Could not load the track: ' + (e?.message ?? e));
-    else { leaveRoom(); game.attractReady = false; menu.showTitle(); }
+    else { leaveRoom(); game.attractReady = false; menu.showHome(); }
   }
 }
 
-async function loadRun(config, session) {
+async function loadRun(config, session, paused) {
   audio.unlock();
   showroom?.pause();
   const other = track.def.id !== defOf(config.trackId).id;
   const rebuild = other || worldOutdated();
   // A car seen for the first time brings its own materials: compile them behind the note as well.
-  const newCar = !views.has(specOf(config.carId ?? game.config.carId).id);
+  const newCar = !warmed.has(specOf(config.carId ?? game.config.carId).id);
   if (rebuild || newCar) {
     // Another track, or the graphics tier asks for other scenery: build it now, never mid-race.
+    if (game.state === 'attract' && !game.film) { present(0); menu.keepPicture(canvas); } // the picture stays while it loads
     game.state = 'loading';
-    menu.loading(`Loading ${defOf(config.trackId).name}`);
+    menu.loading(defOf(config.trackId).name, 'Loading');
     await frames();          // let the note paint before the build blocks the page
-    if (rebuild) await buildInSteps(config.trackId, !other, (part) => menu.loading(`Loading ${defOf(config.trackId).name}`, part));
+    if (rebuild) await buildInSteps(config.trackId, !other, (part) => menu.loading(defOf(config.trackId).name, part));
     startRun(config);
     if (track.def.kind === 'pass' || track.def.place) await surfacesReady(6000); // its photo surfaces; the drawn stand-ins do if they are late
-    menu.loading(`Loading ${defOf(config.trackId).name}`, 'Light and surfaces');
+    menu.loading(defOf(config.trackId).name, 'Light and surfaces');
     await warmUp();          // every shader of the race, in parallel where the driver can
     menu.loading(null);
   } else startRun(config);
@@ -1357,7 +1754,7 @@ async function loadRun(config, session) {
   game.attractReady = false;
   toRun();
   // The window may have lost focus while the track was building: start paused then.
-  if (document.hidden || !document.hasFocus()) pause();
+  if (paused || document.hidden || !document.hasFocus()) pause();
 }
 
 /** Data for a track card. The outline is cheap; the full track is only built when raced. */
@@ -1389,7 +1786,7 @@ const lapsOf = () => track.laps ?? track.def.laps ?? 3;
 function finishRace(e) {
   if (game.finished) return;
   game.finished = true;
-  game.finishTimer = RESULT_DELAY;
+  game.finishTimer = FINISH_TIME;
   const { trackId, mode, carId } = { ...game.config, trackId: track.def.id };
   // The class of the spec the car raced with (a stock build drives CAR_SPECS itself), not of a later edit.
   const cls = cars[0].spec === CAR_SPECS[cars[0].spec.id] ? 'stock' : 'tuned';
@@ -1401,7 +1798,8 @@ function finishRace(e) {
     const run = ghost.recorder.finish(e.time, { carId: cars[0].spec.id, build: buildOf(cars[0].spec.id) }); // the look; a paint-only build keeps the stock spec
     save.setGhost(trackId, mode, cls, encodeGhost(run), road); // false when storage is full: the record stays, without a ghost
   }
-  hud.onRaceEvent(e);
+  hud.clear();
+  finish.show(newRecord ? 'New record' : formatCentis(toCentis(e.time)), newRecord);
   if (newRecord) hud.setRecord(e.time);
   audio.sfx('lap');
   game.result = {
@@ -1430,6 +1828,7 @@ function showResult() {
   audio.stopEngine();
   showView('chase');           // filmed from outside: no cockpit cut-away
   driveBackground({ cool: true });
+  finish.clear();
   menu.showResult(game.result);
 }
 
@@ -1596,7 +1995,14 @@ canvas.addEventListener('webglcontextlost', (e) => {
 resize();
 
 // Sound needs a user gesture; the first click or key anywhere is one.
-const unlockAudio = () => { audio.unlock(); window.removeEventListener('pointerdown', unlockAudio, true); window.removeEventListener('keydown', unlockAudio, true); };
+// Building the sounds takes about half a second: on the title it waits until the pink sweep covers the screen. A browser
+// that wants the sound started within the gesture itself gets it with the next one.
+let soundBuilt = false;
+const unlockAudio = () => {
+  if (!soundBuilt && menu.screen === 'title') { soundBuilt = true; setTimeout(() => audio.unlock(), 284); return; }
+  audio.unlock();
+  window.removeEventListener('pointerdown', unlockAudio, true); window.removeEventListener('keydown', unlockAudio, true);
+};
 window.addEventListener('pointerdown', unlockAudio, true);
 window.addEventListener('keydown', unlockAudio, true);
 
@@ -1611,7 +2017,9 @@ function frame(now) {
   last = now;
   if (building) return;
   frameMs += (raw * 1000 - frameMs) * 0.05;
-  const dt = Math.min(Math.max(raw, 0), MAX_STEPS * DT);
+  const real = Math.min(Math.max(raw, 0), MAX_STEPS * DT);
+  // Alone over the line the world nearly stands still for a moment; a room goes on for everyone else.
+  const dt = game.state === 'run' && game.finished && !calm.matches ? real * finishPace(FINISH_TIME - game.finishTimer) : real;
   const t0 = performance.now();
   if (game.state === 'run') {
     adaptResolution(raw);
@@ -1639,12 +2047,17 @@ function frame(now) {
       if (world.tunnels) audio.setTunnel(Math.max(1 - world.openAt(ear.x, ear.z), 0.55 * world.coverAt(ear.x, ear.z)));
       audio.updateNature(ear, world.kite, world.openAt ? 1 - world.openAt(ear.x, ear.z) : 0);
       if (online.active) sessionFrame(dt);
-      if (game.finished && (game.finishTimer -= dt) <= 0) showResult();
+      if (game.finished) {
+        game.finishTimer -= real;
+        if (game.finishTimer <= WIPE_TIME && !finishWipe.running) finishWipe.run(() => { if (game.state === 'run' && game.finished) showResult(); });
+      }
     }
   } else if (game.state === 'attract' || game.state === 'result') {
     game.acc += dt;
     while (game.acc >= DT) { game.acc -= DT; autoStep(); }
   }
+  takePhoto(dt);
+  const then = garageFrame(dt);
   if (game.state === 'showroom' && showroom) showroom.render(dt);
   else if (game.state !== 'paused' && game.state !== 'held' && game.state !== 'loading') present(dt);
   else if (redraw) {
@@ -1654,6 +2067,8 @@ function frame(now) {
     redraw = false;
     if (game.state !== 'loading') present(0);
   }
+  if (then) then(); else stage.draw(dt, camera.aspect);
+  changeFrame();
   workMs += (performance.now() - t0 - workMs) * 0.05;
 }
 
@@ -1691,15 +2106,24 @@ function present(dt) {
   const car = shownCar();
   const filming = game.state === 'attract' || game.state === 'result' || game.state === 'showroom';
   if (filming) signals.reset();
+  const parked = game.state === 'attract' && !game.film;
+  if (parked) car.handbrake = 0.05; // the brake holds, but the driver keeps both hands on the wheel, quite still (js/car/steeringHands.js, driverMotion.js)
+  if (parked) stage.update(car, hallWanted ? dt * 1.5 : dt, game.scene === 'garage', place());
+  if (parked) plateFrame(dt); else if (plate.wanted) { plate.want(null); game.view.setHeadlights(!!world.headlights); }
+  const look = plate.on ? plate.note : world.look;
   game.view.signals = signals.lamps;
   game.view.update(car, dt);
-  if (dt > 0) fx.update(car, dt, camera, online.active && !filming ? bodies.list : null, lightSmoke());
-  if (filming) attract.update(car, dt);
+  const seated = parked && game.scene === 'settings', others = online.active && !filming ? bodies.list : company?.shown ? company.cars : null;
+  if (dt > 0) fx.update(car, dt, camera, others, lightSmoke());
+  if (seated) fromTheSeat(() => chase.update(car, dt, track));
+  else if (filming) { attract.update(parked && stage.on ? stage.base : car, dt); if (parked) stage.film(camera, hallWanted ? dt * 1.5 : dt); }
   else if (dt > 0) chase.update(car, dt, track);
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
   carGlow.begin(camera, !!world.headlights, roadHeight);
   if (!filming && chase.mode !== 'cockpit' && chase.mode !== 'hood') carGlow.put(car, game.view.glowAt, signals.lamps);
   if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt, world.look);
+  carGlow.flat = !!company?.shown;
+  if (company?.shown) { company.update(camera, dt, world.look); hearCompany(dt); }
   carGlow.end();
   if (world.day) { world.day.running = dayRuns(); world.day.special.on = daySpecial(); }
   world.update(dt, car.pos);
@@ -1715,7 +2139,7 @@ function present(dt) {
     world.tunnels?.beacon(traffic.view.beacon);
   }
   glassWet = world.look.rain > 0 ? 8 : Math.max(0, glassWet - dt); // drops stay on the glass for a while
-  const inside = !filming && chase.mode === 'cockpit', glass = inside && !!rain && glassWet > 0;
+  const inside = seated || (!filming && chase.mode === 'cockpit'), glass = inside && !!rain && glassWet > 0;
   rain?.setInside(inside);
   rain?.setBeam({ x: car.pos.x, y: car.pos.y + 0.1, z: car.pos.z }, car.forward, world.headlights ? 1 : 0);
   const spray = world.sprayOver?.(car.pos.x, car.pos.z) ?? 0; // a sea that breaks over the bridge
@@ -1724,28 +2148,31 @@ function present(dt) {
   if (world.struck() && raceHeard()) audio.thunder?.(1.2, 1.1);
   leaves?.update(dt, camera, car, online.active && !filming ? bodies.list : null, world.look);
   const open = (world.openAt?.(car.pos.x, car.pos.z) ?? 1) * (1 - world.coverAt(car.pos.x, car.pos.z)); // 0 under a roof
-  game.view.rain = Math.min(1, world.look.rain + spray) * open;
-  game.view.road = world.look;
+  game.view.rain = plate.on ? look.rain : Math.min(1, look.rain + spray) * open;
+  game.view.road = look;
   if (rain) game.view.setDropTint(rainTint);
   game.view.setGlassScene(glass ? post?.view ?? null : null);
   world.streaks?.update(camera, wetSpots(car, filming), world.look.wet * open * (world.day ? world.day.weather.water.cover ** 2 : 1)); // patches hardly shine
   surroundings?.update(scene, car.pos, dt);
   if (inside) mirrors?.update(scene, car, dt);
   wetMarks.value = post?.ssr ? 1 : 0;
-  if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode, signals: signals.lamps });
+  if (!filming) hud.update({ car: cars[0], drift, race, manual: game.config.manual, mode: game.config.mode, signals: signals.lamps, motion: hudMotionOn ? game.view.cockpit.motion : null, yaw: car.yaw, dt });
   if (post) {
+    if (plate.on) plate.begin(camera, car, game.view.group);
     airLights.beam = game.view.beam; airLights.spotLight = game.view.spotLight; airLights.flash = world.flashLevel;
     post.render(scene, camera, {
       dt,
       eye: eyeNow(dt),
       lights: airLights,
-      movers: carMovers(car, online.active && !filming ? bodies.list : null),
+      movers: carMovers(car, others),
       boost: car.boosting ?? 0,
       motion: motionBlurOn,
       nitro: filming ? 0 : game.nitro ?? 0, // the title and result backgrounds stay calm
       cockpit: inside,
       glass,
+      ...(plate.on && { grade: plate.note.grade, eye: 1 }),
     });
+    if (plate.on) plate.end(camera);
   } else renderer.render(scene, camera);
 }
 
@@ -1767,6 +2194,7 @@ async function warmUp(wait = true) {
     } catch { /* no parallel compile: the frames below compile */ }
   }
   const view = game.view, mode = game.viewMode ?? 'chase';
+  warmed.add(cars[0].spec.id);
   const others = new Set([...views.values()].filter((v) => v !== view).map((v) => v.group));
   const lights = lightCount(scene);
   for (const warm of mode === 'cockpit' ? ['chase', 'cockpit'] : ['cockpit', mode]) {
@@ -1792,12 +2220,11 @@ await Promise.race([armsReady, new Promise((done) => setTimeout(done, ARMS_WAIT)
 import('./game/autopilot.js')
   .then((m) => {
     attract.setFactory(m.createAutopilot);
-    if (game.state === 'attract' || game.state === 'showroom') driveBackground();
+    if (game.film && (game.state === 'attract' || game.state === 'showroom')) { game.attractReady = false; enterAttract(true); }
   })
   .catch(() => { /* no autopilot: the title camera circles the parked car */ });
 
 game.state = 'menu';
-enterAttract();
 menu.showTitle();
 // A room link (?room=CODE) opens the online screen with the code filled in.
 {
@@ -1808,7 +2235,9 @@ menu.showTitle();
 boot?.step('Preparing shaders', 0.88);
 await nextPaint();
 if (track.def.kind === 'pass' || track.def.place) await surfacesReady(2500);
+(company = createCompany(scene, { glow: carGlow })).prepare(game.config.carId); // so that nothing waits at Online in the main menu
 await warmUp(); // the title drive, and with it the race shaders of this track and car
+withShowroom((s) => s.build(game.config.carId, buildOf(game.config.carId)));
 requestAnimationFrame((t) => { last = t; frame(t); });
 frames().then(() => boot?.done());
 
@@ -1826,6 +2255,8 @@ async function autopilotControls(options = {}) {
 
 // Debugging helpers for the console and automated checks.
 window.DRIFTLINE = {
+  /** Main menu: what the garage on the road is doing (checks). */
+  menuStage() { return { state: game.state, scene: game.scene, built: stage.built, lid: lidDone(), change: stage.revealing, hall: !!showroom?.warm() }; },
   get track() { return track; },
   /** Weather of the loaded world: time, weather, road and whether rain is falling (checks). */
   weather() { return world ? { ...world.conditions, road: roadNow(), rain: !!rain?.mesh.visible, puddles: track.puddles.length } : null; },
@@ -1849,6 +2280,8 @@ window.DRIFTLINE = {
   get showroom() { return showroom; },
   get post() { return post; },
   get mirrors() { return mirrors; },
+  /** What the car mirrors (js/car/carCube.js), or null on a tier without it. */
+  get surroundings() { return surroundings; },
   /** Switch the graphics tier like the Settings screen does; scenery follows at the next start(). */
   graphics(tier) { setGraphics(tier); return this.info().graphics; },
   cars, drift, chase, renderer, scene, save, attract, audio,
@@ -1873,7 +2306,7 @@ window.DRIFTLINE = {
     const id = config.trackId ? defOf(config.trackId).id : track.def.id;
     // time / weather: kept as the player's choice for that track, as the track screen does.
     if (config.time || config.weather) save.setConditions(id, { ...save.conditions(id), ...(config.time && { time: config.time }), ...(config.weather && { weather: config.weather }) });
-    const fresh = id !== track.def.id || worldOutdated() || !views.has(specOf(config.carId ?? game.config.carId).id);
+    const fresh = id !== track.def.id || worldOutdated() || !warmed.has(specOf(config.carId ?? game.config.carId).id);
     if (id !== track.def.id) loadTrack(id);
     else if (worldOutdated()) loadTrack(id, true); // the graphics tier changed since this world was built
     menu.hide();

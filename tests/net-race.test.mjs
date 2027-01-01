@@ -55,6 +55,7 @@ test('race start: host only, same GO time and grid for all, no second start', ()
 test('race start: a player who entered but has not moved yet (paused) is on the grid', () => {
   const { players: [a, b] } = room(2, 0);
   a.send({ t: 'car', car: 'kaido86', look });
+  a.send({ t: 'drive', on: 1 });
   a.send({ t: 'race', on: 1 });
   assert.deepEqual(b.all('grid')[0].slots, [a.id]);
 });

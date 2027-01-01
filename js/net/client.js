@@ -32,6 +32,7 @@ export const REQUEST_TIMEOUT = 10000;
 export const DRIFT_STALE = 500;
 
 const WS_OPEN = 1;
+const SETUP = ['track', 'time', 'weather', 'traffic'];
 const FAST_PINGS = 3;          // pings right after the socket opens, FAST_PING_GAP apart, to settle the clock
 const FAST_PING_GAP = 250;
 const round3 = (v) => Math.round(v * 1000) / 1000 + 0;
@@ -79,6 +80,7 @@ export function createNetClient({
   // State throttle and its reused message.
   const interval = 1000 / STATE_HZ;
   let nextStateAt = -Infinity;
+  let floor = -Infinity; // what was driven before this server time belongs to the setup before (settle())
   const stateMsg = { t: 'state', f: new Array(FRAME_SIZE).fill(0), d: 0, s: 0, p: 0, l: undefined };
 
   const client = {
@@ -87,6 +89,14 @@ export function createNetClient({
     time: null, weather: null,
     /** What its world is drawn from, and the server time it was made (welcome); null: a server from before them. */
     seed: null, born: null,
+    /** Which setup of the room this is, and the server time from which on everyone drives it. */
+    turn: 0, at: 0,
+    /** What the server knows of track, time, weather and traffic; the host's own choice may be ahead of it. */
+    settled: null,
+    /** Has the host chosen something the server does not know yet? */
+    get draft() { const s = client.settled; return !!s && SETUP.some((k) => s[k] !== client[k]); },
+    /** ms until everyone changes to the newest setup; 0 or less: it is driven already. */
+    get toChange() { return client.at - client.serverNow(); },
     /** Has the room traffic? */
     traffic: false,
     /** The running race: { go: server time of GO, slots: [id] in grid order, done: Map(id -> { time, score }) }, or null. */
@@ -193,6 +203,21 @@ export function createNetClient({
       return send({ t: 'car', car, look });
     },
 
+    /** The own run begins: its track is loading, or (ready) the car stands on it. */
+    sendDrive(ready) { const self = players.get(client.id); if (self) self.drives = true; return send({ t: 'drive', on: ready ? 1 : 0 }); },
+
+    /** Back from the run to the room page. */
+    sendPark() { const self = players.get(client.id); if (self) self.drives = false; return send({ t: 'drive', on: 2 }); },
+
+    /** The own run begins with the newest setup: what the others drove before it is forgotten. */
+    settle() { floor = client.at; for (const r of rings.values()) { r.count = 0; r.head = -1; } },
+
+    /** Host only, not in a race (the server checks and answers with 'setup'): what the room is for. */
+    sendSetup({ track, time, weather, traffic }) {
+      Object.assign(client, { track, time, weather, traffic });
+      return send({ t: 'setup', track, time, weather, traffic: traffic ? 1 : 0 });
+    },
+
     /**
      * Leave the room and close the socket. Emits 'close' with { left: true }. A connect() still running and a
      * create/join waiting for its answer reject with an Error whose code is 'closed'.
@@ -212,7 +237,7 @@ export function createNetClient({
       emit('close', { left: true, code: 1000 });
     },
 
-    /** Subscribe to 'traffic' (vehicles of a player: { id, rows, late s }) | 'works' (road events, the same) | 'welcome' | 'joined' | 'left' | 'host' | 'zone' | 'car' | 'error' | 'close'. Returns off(). */
+    /** Subscribe to 'traffic' (vehicles of a player: { id, rows, late s }) | 'works' (road events, the same) | 'welcome' | 'joined' | 'left' | 'host' | 'zone' | 'car' | 'drive' (a player's run begins) | 'park' (one is back in the room) | 'setup' (the room is for something else now) | 'error' | 'close'. Returns off(). */
     on(type, fn) {
       let set = listeners.get(type);
       if (!set) listeners.set(type, (set = new Set()));
@@ -223,8 +248,8 @@ export function createNetClient({
     /** Server time now (ms), from the local clock and the ping offset. */
     serverNow() { return now() + offset; },
 
-    /** Age of the room in s by the server's clock, or null. */
-    age() { return client.born === null || !haveOffset ? null : Math.max(0, (client.serverNow() - client.born) / 1000); },
+    /** Age of the room, or of an older setup of it born then, in s by the server's clock, or null. */
+    age(born = client.born) { return born === null || !haveOffset ? null : Math.max(0, (client.serverNow() - born) / 1000); },
 
     /** Smoothed clock offset, server − local (ms). */
     get offset() { return offset; },
@@ -363,16 +388,23 @@ export function createNetClient({
   function addPlayer(p) {
     const old = players.get(p.id);
     players.set(p.id, {
-      id: p.id, name: p.name, car: p.car, look: p.look, score: p.score ?? 0, raced: old?.raced ?? 0,
+      id: p.id, name: p.name, car: p.car, look: p.look, score: p.score ?? 0, raced: old?.raced ?? 0, drives: !!p.drives,
       lastGrade: old?.lastGrade ?? null, lastZone: old?.lastZone ?? null, zoneAt: old?.zoneAt ?? 0,
     });
     if (p.id !== client.id && !rings.has(p.id)) rings.set(p.id, createRing());
   }
 
+  function takeSetup(m) {
+    client.track = m.track; client.time = m.time; client.weather = m.weather; client.traffic = m.traffic === 1;
+    client.seed = m.seed ?? null; client.born = m.born ?? null; client.turn = m.turn ?? 0; client.at = m.at ?? 0;
+    client.settled = Object.fromEntries(SETUP.map((k) => [k, client[k]]));
+  }
+
   function reset() {
     players.clear();
     rings.clear();
-    client.id = client.code = client.track = client.host = client.race = client.time = client.weather = client.seed = client.born = null; client.traffic = false;
+    client.id = client.code = client.track = client.host = client.race = client.time = client.weather = client.seed = client.born = client.settled = null; client.traffic = false; client.turn = client.at = 0;
+    floor = -Infinity;
     nextStateAt = -Infinity;
   }
 
@@ -394,10 +426,10 @@ export function createNetClient({
         players.clear();
         rings.clear();
         client.race = null;
-        client.id = m.id; client.code = m.code; client.track = m.track; client.host = m.host;
-        client.time = m.time; client.weather = m.weather; client.seed = m.seed ?? null; client.born = m.born ?? null; client.traffic = m.traffic === 1;
+        client.id = m.id; client.code = m.code; client.host = m.host;
+        takeSetup(m); floor = -Infinity;
         for (const p of m.players) addPlayer(p);
-        if (!players.has(m.id)) players.set(m.id, { id: m.id, name: '', car: null, look: null, score: 0, lastGrade: null, lastZone: null, zoneAt: 0 });
+        if (!players.has(m.id)) players.set(m.id, { id: m.id, name: '', car: null, look: null, score: 0, drives: false, lastGrade: null, lastZone: null, zoneAt: 0 });
         emit('welcome', m);
         if (pending) { const p = pending; pending = null; p.resolve(m); }
         break;
@@ -423,6 +455,7 @@ export function createNetClient({
       case 'state': {
         const r = rings.get(m.id);
         if (!r) return; // own echo or an unknown player
+        if (m.ts < floor) return; // still on the road before the change
         if (r.count > 0 && m.ts < r.ts[r.head]) return; // out of order
         const i = r.count > 0 && m.ts === r.ts[r.head] ? r.head : (r.head + 1) % RING_SIZE;
         if (i !== r.head) { r.head = i; if (r.count < RING_SIZE) r.count++; }
@@ -431,6 +464,7 @@ export function createNetClient({
         r.d[i] = m.d;
         const p = players.get(m.id);
         if (p) { p.score = m.s; p.raced = m.p; p.carries = !!m.v; p.lamps = m.l ?? 0; }
+        if (p && !p.drives) { p.drives = true; emit('drive', p); } // from a server without that word
         if (m.v) emit('traffic', { id: m.id, rows: m.v, late: Math.max(0, client.serverNow() - m.ts) / 1000 });
         if (m.w?.length) emit('works', { id: m.id, rows: m.w, late: Math.max(0, client.serverNow() - m.ts) / 1000 });
         break;
@@ -465,6 +499,27 @@ export function createNetClient({
         emit('car', m);
         break;
       }
+      case 'drive': {
+        const p = players.get(m.id);
+        if (!p) return;
+        if (!m.on) { // back in the room, and out of a race
+          p.drives = false; p.raced = 0;
+          const r = rings.get(m.id), race = client.race;
+          if (r) { r.count = 0; r.head = -1; }
+          if (race && !race.done.has(m.id)) race.slots = race.slots.filter((id) => id !== m.id);
+          emit('park', p);
+          return;
+        }
+        if (p.drives && m.id !== client.id) return; // the own one: the server has it, the run begins with the setup of now
+        p.drives = true;
+        emit('drive', p);
+        break;
+      }
+      case 'setup':
+        if (client.id === null) return;
+        takeSetup(m);
+        emit('setup', m);
+        break;
       case 'pong': pong(m); break;
       case 'error':
         emit('error', m);

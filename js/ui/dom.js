@@ -20,6 +20,15 @@ export function h(tag, attrs, ...children) {
   return el;
 }
 
+const SVG = 'http://www.w3.org/2000/svg';
+/** Create an SVG element with its attributes. */
+export function svg(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.append(...children);
+  return el;
+}
+
 /** Wrap a setter so that it only runs when its value changes. */
 export function onChange(apply) {
   let last;

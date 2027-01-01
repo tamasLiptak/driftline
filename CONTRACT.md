@@ -364,6 +364,22 @@ bottom right. `createMinimap(track) -> { el, update(car, race), dispose }` is a 
 the road pre-rendered once per track. Styles: `css/base.css` (font faces for Barlow and Barlow Condensed, OFL, in
 `fonts/`; colour tokens), `css/hud.css`, `css/menu.css`.
 
+HUD in the look of the menu (2027-01-01): same API, replaces the picture above. Top left the time, with the
+record (pass), last and best lap (circuit) or this run and best chain (traffic) under it; top right the way to go (lap, distance
+to the finish, distance driven, or the position in an online race); messages as slabs; bottom
+left the map, a slanted window about 420 m wide (CAR_X, CAR_Y, OVER and SLANT in `js/ui/minimap.js` match `css/hud.css`); bottom right
+gear, speed, rpm as a bar up to the redline (pink from 90 %) and boost. Sizes in `--u`; `--hud-map` and `--hud-gauge` scale map and gauge.
+
+```js
+// js/ui/finish.js: createFinish() -> { el, show(text, record), clear() }: "FINISH" over the line, a child of the HUD; FINISH_TIME (real s until the
+//   result), finishPace(t): how fast the world runs then. Alone only; in a room the word comes too, but time goes on.
+// js/ui/hudMotion.js: createHudMotion(el, parts) -> { update(motion, yaw, dt), reset(), dispose() }: each part of the display swings in springs of its own
+//   with what pushes the driver (motion = createDriverMotion(), given to hud.update with yaw and dt; null: off); createPush(), createPane(): the same without a page.
+// js/ui/boostBar.js: createBoostBar() -> { el, update(share, firing), dispose() }: the boost bar on a canvas (.g-fire), blue like the nitro flame; firing: hot end, orange fire, glow behind it
+// js/main.js: finishRace() -> FINISH_TIME -> finishWipe (pink sweep) -> showResult(); js/menu/attract.js setup(..., { cool: true }) lets the car
+//   slide to a stop and films it from the front ('hero').
+```
+
 
 ## Phase 3: cockpit, tracks and menu (2026-12-15)
 
@@ -497,7 +513,7 @@ export function createMenu(root, {
   tracks: Array<{ id, name, kind, laps, mood, blurb, lengthKm /* from the outline polyline */, outline }>,
   cars: CAR_SPECS, save, view: { min, max, fov(): number, onFov(deg) },
   onStart(config /* { trackId, carId, mode, manual } */), onResume(), onRestart(), onQuit(),
-  onScreen(name /* 'title'|'tracks'|'cars'|'settings'|'controls'|'pause'|'result'|null */)
+  onScreen(name /* 'title'|'home'|'drive'|'track'|'garage...'|'online'|'settings...'|'controls'|'pause'|'result'|null */)
 }): { showTitle(), showPause(), showResult(result), hide(), visible: boolean };
 /** result */ { trackId, trackName, mode, carId, carName, total, bestLap, laps, newRecord: boolean }
 
@@ -577,7 +593,7 @@ save.get().graphics                              // one of SAVE_GRAPHICS
 
 `view` gains `graphics(): tier` and `onGraphics(tier)`. Settings shows a "Graphics" row
 Low / Medium / High / Ultra (left/right on keyboard and pad, like the other toggles). `motionBlur()` and `onMotionBlur(on)` do the same for the
-Motion blur switch (`save.get().motionBlur`, default true).
+Motion blur switch (`save.get().motionBlur`, default true), `hudMotion()` and `onHudMotion(on)` for the swinging display (`save.get().hudMotion`, default true).
 
 ### Main and showroom
 
@@ -725,11 +741,10 @@ PREVIEW, previewRev(t, idle01)    // constants and rpm script of the preview
 
 ```js
 createMenu(root, { ...,
-  garage?: { get(carId) -> Build, set(carId, build, changed), stats(carId, build) -> Array<{ label, value, delta, bar, stockBar }>,
-             recordClass(build) -> 'Stock'|'Tuned' } })
-// screen 'garage': from the car screen by the Garage button, G or pad Y; back (Esc, pad B) returns to 'cars'.
-// Tabs Paint / Wheels / Body / Parts (Q/E, bumpers). Without o.garage the button is hidden. A row's values may be a
-// function of the car id (Body: the wing, front, bonnet and exhaust choices of that car).
+  garage?: { get(carId) -> Build, set(carId, build, changed), numbers(carId, build) -> { hp, kg, ease /* of 10 */, grip /* 100 = stock */ },
+             recordClass(build) -> 'Stock'|'Tuned', focus?(part) } })
+// Screens: 'garage-car' (one car: take it, its four pages, all cars), 'garage-paint' | '-wheels' | '-body' | '-parts', 'garage' (every car).
+// Without o.garage its rows and buttons are not there.
 showResult(r)   // r.recordClass ('Stock'|'Tuned') shows beside the record line
 ```
 
@@ -750,8 +765,7 @@ createMenu(root, { ...,
   view: { ..., volume() -> 0..1, onVolume(v) },     // Settings "Volume" slider, 0-100 % in 5 % steps
   // and view.hud() -> { map, gauge }, view.onHud({ map?, gauge? }): Settings "Map size" / "Gauge size", 80-150 %
   garage: { ..., focus?(part) } })                  // the garage zooms the turntable camera to the part being changed
-// The garage is also a title tile; back returns to where it came from. A "Car" row switches the car in the garage.
-// Q/E (and the bumpers) switch the mode on the tracks screen and the tile in the garage.
+// Q/E (and the bumpers) do what left and right do.
 showroom.focus(part)   // 'overview' | 'paint' | 'wheel' | 'suspension' | 'engine' | 'bonnet' | 'rear' | 'front' | 'exhaust': the table stops and turns,
                        // 'engine' opens the bonnet on the engine (js/car/engineBay.js, engines in js/car/engines/<car>.js); any other part or car and
                        // pause() shuts and frees it. A car without an engine file keeps its bonnet shut.
@@ -764,6 +778,64 @@ save.get().volume      // 0..1, default 0.8; main.js applies it with audio.setVo
 view.music() -> 0..1, view.onMusic(v)             // Settings "Music", 0 = off; save.get().music, default 0.7; applied with audio.setMusicVolume
 save.get().hudMap, .hudGauge  // 0.8..1.5, default 1; main.js sets the CSS variables --hud-map / --hud-gauge on <html>
 ```
+
+## Menu "Scene" (2026-12-31)
+
+Plan `docs/superpowers/plans/2026-12-31-menu-scene.md`. `js/ui/menu.js` keeps navigation, keys, mouse and pad for all screens.
+
+```js
+// js/ui/menu/list.js: big words one under the other, a white slab slides to the chosen one
+createList(rows, { name, wide?, line? /* beside each other */, sound, focusOn(el), onRow?(row, el) }) -> { el, items, refresh(), first(back) }
+  // row: { label, say?: text or () => text (the sentence in the foot), enter?(), step?(dir) -> changed, text?(), hint? (what Enter does), go?, hidden?(), fixed?() (the value is only shown),
+  //   input?: a text field { max?, hold, code?, clean?(v), get(), set(v), enter?() } }; items: what takes the focus (the field itself for a text row)
+choiceRow({ label, values: [[value, name, sentence?]], get, set }), rangeRow({ label, min, max, by, get, set, text? }), wrapStep(i, dir, n)
+// js/ui/menu/title.js: createTitle({ leave }), createWipe() -> { el, running, run(halfway), stop() }: a pink sweep, open again once the new picture is drawn
+// js/ui/menu/home.js: createHome(o); js/ui/menu/settings.js: createSettings(o) -> screens by name, MODES, GEARBOXES
+// Screens: 'title' (any key) -> 'home' (Drive, Online, Garage, Settings) -> 'drive' | 'room' -> 'track' | 'garage-car'; 'online' -> 'join'; both -> 'room' (Back leads home, the room stays); 'garage' -> 'garage-car'; 'settings' ->
+//   'settings-driving' | 'settings-picture' | 'settings-sound' | 'controls'. Back is always one step; the row it was left from has the focus again.
+menu.showTitle(), menu.showHome()      // home: after a run, a room, an error
+createMenu(root, { ..., onHomeCar?(carId, dir), onPlace?(), onShot?('drive'|'online'|'garage'|'settings') })   // another car is taken; track, time or weather of the setup changed; the picture that belongs to the row
+// view.traffic() / onTraffic(on): a run alone with or without traffic (save key traffic, default true; game.traffic while it lasts)
+// A row with more: 'See all', open() has a button that opens a screen; Enter presses it.
+// js/ui/menu/picks.js: a row whose choices are pictures side by side (cells(), at(), pick(i), extra: a switch that Enter flips). Rows of words may have a motif().
+// js/ui/menu/motif.js: drawMotif(canvas, { car?, name, hex? }), prepareMotifs(), carCells(id), partCells(): what lies on textures/menu/motif-<car|parts>.webp; lift(g, source, x, y, w, h, edge): a cut-out with a thin light edge.
+// js/ui/menu/portrait.js: createPortrait(photo?) -> { el, set(carId, look) }: a car with nothing around it, the small motif until its photo is there. On Drive and in the room.
+//   Painted things lie there in pearl and in black; tint() works out every other paint. Made by dev/motifs.mjs: run it again when a car, a rim or a body part looks different.
+// js/ui/menu/drive.js: setupRows(o) (car, track, time, weather, traffic, mode: for a run and for a room; held(): why the place is only shown), createDrive(o) -> screens drive, track; roundsOf, kindOf (pure)
+// js/ui/menu/online.js: createOnline(o) -> { screens: online, join, room, refresh(), setCode(c) }; setupHeld(room), setupFor(room), driveSay(room, trackName), placesText(room), roomNews(event, room, trackName) (pure), cleanNickname, cleanRoomCode, isRoomCode, defaultNickname
+//   The room page: the setup on the left, everyone's car cut out on the right, before a plain wall (.menu-shade::after; Drive alone shows the own car so), which makes way for the picture of the place on the rows about it.
+// menu.roomNews({ type, name? }): something happened in the room; a short word shows above the foot (tell(text, error) in js/ui/menu.js)
+// js/menu/showroom.js photo(carId, build) -> Promise<ImageData> | null (not now): any car in any build in the light of the hall, cut out, PHOTO.w x PHOTO.h; drawn into its own target, the canvas is not touched. js/main.js takePhoto(): one at a time on home, drive and room
+// js/ui/menu/garage.js: PAGES (rows of the four pages), resetPage(page, carId, build), createGarage(o) -> the garage screens
+// js/ui/menu/pause.js: createPause(o) -> the pause: Resume, (room: Start race | End race), Restart, Car and track | Back to room, Settings, Leave room | Main menu; roomLine(room) (pure)
+// js/ui/menu/result.js: createResult(o) -> the result: Again, Car and track, Main menu in one line; track, time counting up, gap to the record, a grade per drift zone and the big one, one after the other (.is-coming; the first key shows all); resultLines(r, { pass, carName }) -> { title, gap, line, run } (pure)
+//   Car and track ends the run and opens the setup of the next one; Back from there is the main menu.
+// A list knows its number of rows (--n in css/menu.css): the cars of the garage get lower rows when there are more of them (checked with nine cars, six tracks, eight drivers, 390 to 2560 px).
+// js/ui/menu/sign.js: createSign(turn?) -> { el, set(name, line, more), bars([{ name, part, stock }]) }: the big name at the bottom right, bars of power, weight or grip, and drift
+// js/menu/plate.js: a picture stands in for a track that is not loaded, so choosing never waits; Drive loads it. createPlate(scene, renderer, { base, still }) ->
+//   has(key) (null until plates.json is there), want(key|null), prepare(keys), on, note, update(dt), begin(camera, car, group), end(camera). plateKey(trackId, { time, weather }).
+//   textures/menu/<key>.webp: linear light before bloom and tone curve (packLight), plus a strip of six cube faces for the car's reflections; plates.json: camera, sun, lamps, grade.
+//   The car is the real one, lit with the numbers of the picture. Made by dev/plates.mjs: run it again when a track, a mood or the weather looks different (NEW=1: only missing ones).
+// menu.keepPicture(canvas): what is on the canvas stays behind the next menu.loading(name, part)
+// js/menu/attract.js: setup() films the drive (title, result), park(track, car, 'drive'|'online') lets the car stand, parked; isOnRoad(track, pos)
+// js/main.js: game.film = true behind the title (the drive runs FILM_AHEAD s ahead), false behind every other screen (standBackground).
+//   game.scene = 'drive' | 'online' | 'garage' | 'settings': setScene(name) at once, cutTo(name) behind a short dark moment (.menu-curtain).
+//   settings: the driver's seat of the parked car. online: js/menu/company.js. garage: js/menu/stage.js, flows on from 'drive' without a cut.
+//   warmed = cars whose race programs warmUp() has compiled
+// js/menu/company.js: createCompany(scene, { glow }) -> { prepare(carId), knows(carId), enter({ track, start, onRoad, carId, lights, still }),
+//   leave(), shown, cars, update(camera, dt, look), dispose() }: every car but the player's drifts up the road, lines up beside it and stands still (flashAt: now and then one flashes), drawn by
+//   js/net/remote.js, heard through audio.updateOthers(cars, ear, dt, true) on the main menu only (hearCompany in js/main.js);
+//   ownPlace(track, start, onRoad) = where the player's own car stands among them, and view { angle, far } for attract.park(track, car, 'online', view, still)
+// js/menu/stage.js: createStage(scene, renderer): the turntable of the hall on the road, and the change between the two scenes.
+//   update(car, dt, want, { track, onRoad }) before the car is drawn (puts it on the table), film(camera, dt) after the menu camera, draw(dt, aspect) after
+//   the picture; change(hall, done) keeps the picture on the canvas and lays it over the other scene panel by panel; stand(...) table complete at once;
+//   on, built, resting, revealing, hallYaw, base (the car as it is parked), hold, clear()
+//   Car, table and camera stand in both scenes at the same place: overviewView(), SPIN and FOV of js/menu/showroom.js. Who changes one changes both.
+// js/menu/showroom.js for it: warm(), build(carId, build), knows(carId), prepare(carId, build, open), rehearse(), arrive(angle), hold, resting, yaw, lidUp;
+//   createBonnet().update(dt, entry, jump?, shut?), ready, shut(). The hall is built at the start of the game, its light while the title drives.
+// js/main.js: openHall() (car and garage screen), garageFrame(dt) before every frame; DRIFTLINE.menuStage() for checks
+```
+Mode and gearbox are also rows in Settings, Driving (saved at once; not offered from the pause).
 
 ## Boot screen (2026-12-17)
 
@@ -938,7 +1010,7 @@ Far things are clamped in depth (`FAR_DEPTH`: sky > mountain > sea > land). What
 
 The group of the expressway works out the places of its parts once (`updateMatrixWorld` in expressway.js). A new part that moves has to be named there.
 
-The mode has its own tile in the main menu (Traffic); Race does not offer tracks with `lanes`; a room does, with or without traffic.
+The track screen offers it beside the other tracks; a room does too, with or without traffic.
 
 ```js
 // js/game/chain.js, pure JS: drifts and close passes in a row
@@ -990,14 +1062,17 @@ relays (`npm start`, WebSocket `/net`; same Wi-Fi: `http://<host-ip>:5174`). No 
 NET_PATH, MAX_PLAYERS, NAME_MAX, CODE_LENGTH, STATE_HZ, MAX_MESSAGE_BYTES, MAX_MSGS_PER_SEC, CODE_ALPHABET, TRACK_IDS
 makeCode(random), isCode(s), cleanName(s), cleanLook(look, carId), cleanFrame(f), parseClient(text), parseServer(text)
 // client -> server: create {name,car,look,track} | join {code,name,car,look} | state {f,d,s,p,l?} | zone {zone,grade,points} | car {car,look} | ping {c} | race {on} | finish {time,score}
+//                   | drive {on: 0 the run loads, 1 in it, 2 back in the room} | setup {track,time,weather,traffic} (host only, not in a race)
 // server -> client: welcome {id,code,track,host,players[] incl. self} | joined {player} | left {id} | host {id}
 //                   | state {id,f,d,s,p,ts,l?} | grid {go,slots} | result {id,time,score} | over {results} | zone {id,...} | car {id,...} | pong {c,ts} | error {code: full|no-room|bad-name|bad-message}
+//                   | drive {id, on: 1 drives, 0 back in the room} (also to the sender: its run begins with the setup of now) | setup {track,time,weather,traffic,seed,born,turn,at} (a refused host hears what still is)
+//                   players[] have drives: 1 once their run began. car only says which car; drive or the first state puts a player on the next grid.
 // l: turn signals and headlight flash, bits of js/car/signals.js (1 left, 2 right, 4 flash), left out while all is off; nonsense counts as off
 // server/rooms.mjs: createRooms({now, random}) -> { connect(send, close) -> { receive(text), disconnect() }, stats() }
 // server/ws.cjs: attachWebSocket(server, path, onConnection, {maxPayload, idleMs}); server/index.cjs: startServer(port), lanUrls(port)
 // GET /net/info -> { lan: ['http://<ip>:<port>', ...] }; any path segment starting with '.' -> 403
 // js/net/client.js
-createNetClient({ url }) -> { connect(), create(o), join(o), sendState(frame, drifting, score, raced), sendRace(on), sendFinish(time, score), sendZone(o), sendCar(car, look), leave(),
+createNetClient({ url }) -> { connect(), create(o), join(o), sendState(frame, drifting, score, raced), sendRace(on), sendFinish(time, score), sendZone(o), sendCar(car, look), sendDrive(ready), sendPark(), settle(), sendSetup({ track, time, weather, traffic }), leave(),
   on(type, fn) -> off, id, code, track, host, players: Map, frameAt(id, out) -> bool, drifting(id), connected, serverNow() }
 // create/join reject after REQUEST_TIMEOUT (10 s) with code 'closed'; drifting(id) is false once its newest state is DRIFT_STALE (500 ms) old
 // js/net/remote.js
@@ -1009,7 +1084,10 @@ createRemoteCars(scene, overlay, { glow }?) -> { sync(players, selfId), update(n
 createTandem(track) -> { reset(), update(car, drift, others, dt) -> points, active, partner, gap }
 // pays only on fresh forward ground at >= TANDEM_MIN_SPEED (5 m/s), and only behind a partner also moving forward that fast
 // js/ui: menu option o.online = { name(), setName(n), create({name,trackId}) -> {code,link}, join({name,code}) -> {code,trackId},
-//   drive(), active(), leave() (and show the title), cancel() (leave a room not driven in, no navigation) };
+//   room() -> null | { code, link, track, time, weather, traffic, max, race, draft, changing, players: [{ id, name, car, look, me, host, drives }] }, setup(patch) (host), park() (pause item "Back to room"),
+//   drive() (waits for the server's 'drive', then loads), active(), leave() (and show the main menu), cancel() (leave a room not driven in, no navigation) };
+//   menu option o.photo({ car, look }, canvas) -> drawn already? (js/main.js photo(): PHOTOS_KEPT looks are kept, the newest used stay)
+//   another car or paint in the menu goes to the room at once (tellCar in js/main.js)
 //   menu.showOnline({code, error}); hud.setPlayers(list), hud.showScoreboard(on), hud.setRoom(o|null), hud.setSession(on)
 // js/save.js: setting nick ('' = none)
 ```
@@ -1018,7 +1096,7 @@ main.js: `beginRun(config, session)` starts any run from the menu; `enterSession
 its start 2.5 s after the finish), turns the ghost off, builds the other cars and sends the own car. Each step adds zone points
 (sent to the room on every graded exit) and tandem points; each frame sends the car state (the client throttles to 20 Hz),
 refreshes the player list 4 times a second, and Tab or the pad's View button shows the scoreboard. `leaveRoom()` on Leave room,
-Quit, a normal race start, or a lost connection. `?room=CODE` opens the online screen with the code. Debug: `DRIFTLINE.online()`
+Quit, a normal race start, or a lost connection. `?room=CODE` opens Join with the code. Debug: `DRIFTLINE.online()`
 (its `players` list each player's car and look).
 
 ### Rooms on Cloudflare (2026-12-19)
@@ -1106,7 +1184,10 @@ Contact is not a wall event: it does not end a drift.
 Spec `docs/superpowers/specs/2026-12-19-online-race-design.md`. The host starts it from the pause menu; the server sets the time of GO.
 
 ```js
-// js/net/protocol.js: RACE_COUNTDOWN, RACE_GRACE, RACE_MAX (ms)
+// A new setup while others drive: on the room page it is only the host's draft (net.draft) until Drive sends it. turn counts the setups of a room; whoever
+//   drives changes at the server time `at` (SETUP_COUNTDOWN later; now when nobody drives): js/main.js changeFrame() -> changeRun() -> runInRoom(), the pause stays
+//   a pause. The server passes on a state only from cars on the setup of that moment (inStep), net.settle() forgets the old road. Check: dev/soak-change.mjs
+// js/net/protocol.js: SETUP_COUNTDOWN, RACE_COUNTDOWN, RACE_GRACE, RACE_MAX (ms)
 // js/net/client.js: race = { go, slots: [id], done: Map(id -> { time, score }) } | null; events 'grid', 'result', 'over'; player.raced
 // js/game/grid.js: gridSpot(track, i, n) -> { pos, yaw } like track.spawn; GRID_FRONT, GRID_PITCH
 // js/game/race.js: run { dist, time } = m and s since the car first rolled (HUD in traffic); launch() starts the clock where the car stands (the first line crossing is then no lap), raced = m in race order, respawn(home)
@@ -1123,7 +1204,7 @@ with every message. A player counts as driving from the first `car` message, sen
 
 ## Time of day and weather (2026-12-20)
 
-Spec `docs/superpowers/specs/2026-12-20-time-weather-design.md`. The player picks a time and a weather per track on the tracks screen;
+Spec `docs/superpowers/specs/2026-12-20-time-weather-design.md`. The player picks a time and a weather per track on the drive screen;
 the choice is saved and used by the next run there. Rain and storm wet the road for the physics too (approved: "Mit Grip").
 
 ```js

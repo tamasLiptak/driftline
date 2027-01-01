@@ -1,289 +1,196 @@
 /* --- HUD ------------------------------------------------------------------------------- */
-/* Calm race HUD (docs/superpowers/specs/2026-12-17-ui-redesign-design.md): white type straight on the
-   picture with a soft shadow, thin lines, big italic numbers. Colour is an accent only: teal boost,
-   yellow drift points, red shift zone and warnings, violet best. No plates behind text: only the
-   message band, the map disc and a faint darkening behind the gauge. Nothing that changes per frame
-   carries a filter or a shadow that must be repainted with it. */
+/* The look of the menu (css/menu.css) over the road: big slanted words, white slabs with a pink edge, dark only in
+   the corners. Pink is the accent, violet the best, blue the boost, red a warning. Sizes in --u, a hundredth of the
+   window height. Nothing that changes per frame carries a filter or a shadow that must be repainted with it. */
 .hud {
+  --v: min(1vh, 0.6vw);
+  --u: var(--v);
+  --m: calc(4.5 * var(--u));            /* margin to the edge of the screen */
   position: absolute;
   inset: 0;
-  font: 500 clamp(13px, min(1.8vh, 1.27vw), 30px)/1.2 var(--display);
+  font: 600 max(2.5 * var(--u), 12px)/1.1 var(--display);
   font-variant-numeric: tabular-nums;
   color: var(--text);
   text-shadow: var(--shadow-text);
   user-select: none;
 }
+.hud { perspective: calc(130 * var(--v)); }
 .hud > * { position: absolute; }
 /* An open panel owns the screen. */
 #ui:has(> .menu:not([hidden])) > .hud, #ui:has(> .menu-loading:not([hidden])) > .hud { visibility: hidden; }
-
-.hud-label {
-  display: block;
-  font: 600 max(10px, 0.74em)/1.2 var(--body);
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--text);
-  opacity: 0.86;
-}
-
-/* Top left: lap (a pass: distance to the finish), lap times. */
-.hud-laps { top: 1.5em; left: 2em; contain: layout paint; padding: 0.2em 0.4em 0.4em 0; }
-.lap-big { display: flex; align-items: baseline; gap: 0.12em; margin-top: 0.1em; }
-.lap-now { font-size: 4.6em; font-style: italic; font-weight: 800; line-height: 0.9; letter-spacing: -0.01em; }
-.lap-of { font-size: 1.7em; font-style: italic; font-weight: 700; color: var(--dim); }
-.hud-laps dl {
-  display: grid;
-  grid-template-columns: auto auto;
-  justify-content: start;
-  align-items: baseline;
-  gap: 0.05em 0.9em;
-  margin: 0.45em 0 0;
-}
-.hud-laps dt { font: 600 max(10px, 0.74em)/1.2 var(--body); letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.86; }
-.hud-laps dd { margin: 0; font-size: 1.2em; font-style: italic; font-weight: 700; }
-.hud-laps dd.is-best { color: var(--best); }
-
-/* Top right: progress big, total time beneath. */
-.hud-race { top: 1.5em; right: 2em; contain: layout paint; padding: 0.2em 0 0.4em 0.4em; text-align: right; }
-.race-big { display: flex; align-items: baseline; justify-content: flex-end; gap: 0.08em; margin-top: 0.1em; }
-.race-pct { font-size: 4.6em; font-style: italic; font-weight: 800; line-height: 0.9; letter-spacing: -0.01em; }
-.race-unit { font-size: 1.7em; font-style: italic; font-weight: 700; color: var(--dim); }
-.race-row { display: flex; align-items: baseline; justify-content: flex-end; gap: 0.75em; margin-top: 0.45em; }
-.race-row .hud-label { display: inline; }
-.race-time { font-size: 1.6em; font-style: italic; font-weight: 700; }
-
-/* Top centre: one band for messages. Blue, translucent, fading out at both ends, hairlines above and below. */
-.hud-band, .hud-drift { left: 50%; transform: translateX(-50%); white-space: nowrap; }
-.hud-band { top: 1.7em; width: 40em; height: 2.75em; contain: strict; }
-.band {
-  position: absolute;
+.hud-shade {
   inset: 0;
+  will-change: transform; /* own layer: numbers that change do not repaint it */
+  background:
+    radial-gradient(ellipse calc(62 * var(--u)) calc(34 * var(--u)) at 0 0, rgb(6 6 11 / 0.62), rgb(6 6 11 / 0)),
+    radial-gradient(ellipse calc(62 * var(--u)) calc(34 * var(--u)) at 100% 0, rgb(6 6 11 / 0.62), rgb(6 6 11 / 0)),
+    radial-gradient(ellipse calc(92 * var(--u)) calc(46 * var(--u)) at 100% 100%, rgb(6 6 11 / 0.74), rgb(6 6 11 / 0));
+}
+.hud-big { font: italic 900 calc(9 * var(--u))/0.8 var(--display); letter-spacing: -0.01em; }
+
+/* The parts swing with the car (js/ui/hudMotion.js), each around the edge of the screen it hangs at. What touches the edge of
+   the screen reaches 5 --v beyond it. */
+.hud > :is(.hud-time, .hud-way, .hud-players, .hud-map, .hud-gauge, .hud-band, .hud-drift) { will-change: translate, rotate; }
+.hud-time { transform-origin: 0 0; }
+.hud-way, .hud-players { transform-origin: 100% 0; }
+.hud-map { transform-origin: 0 100%; }
+.hud-gauge { transform-origin: 100% 100%; }
+
+/* Top left: the time, the times to beat under it. */
+.hud-time { left: 0; top: calc(4 * var(--u)); padding-left: var(--m); contain: layout; }
+.hud-time .hud-big { display: block; width: calc(30 * var(--u)); height: calc(7.2 * var(--u)); contain: size layout; white-space: nowrap; } /* changes every frame: nothing around it moves */
+.hud-time dl { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: baseline; gap: calc(0.5 * var(--u)) calc(1.8 * var(--u)); margin: calc(2.2 * var(--u)) 0 0; }
+.hud-time dd { margin: 0; font: italic 900 max(3.2 * var(--u), 13px)/1 var(--display); }
+.hud-time dd:last-child { color: var(--best); }
+
+/* Top right: the way to go. */
+.hud-way { right: 0; top: calc(4 * var(--u)); min-width: calc(40 * var(--u)); contain: layout; }
+.hud-way p { display: flex; align-items: baseline; justify-content: flex-end; margin: 0; padding-right: var(--m); }
+.way-label { margin-right: calc(2 * var(--u)); }
+.hud-unit { margin-left: calc(0.7 * var(--u)); font: italic 900 calc(4.4 * var(--u))/0.8 var(--display); }
+.hud-unit:empty { display: none; }
+
+/* Top centre: one message. What it is on a white slab, the rest on a dark one. */
+.hud-band, .hud-drift { left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.hud-band { top: calc(4 * var(--u)); display: grid; justify-items: center; }
+.band {
+  --tone: #fff;
+  grid-area: 1 / 1;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.85em;
+  height: calc(6.4 * var(--u));
   opacity: 0;
-  background: linear-gradient(90deg, transparent, rgb(14 32 70 / 0.6) 24%, rgb(14 32 70 / 0.6) 76%, transparent);
+  text-shadow: none;
+  clip-path: polygon(calc(1.3 * var(--u)) 0, 100% 0, calc(100% - 1.3 * var(--u)) 100%, 0 100%);
 }
-.band::before, .band::after {
-  content: "";
-  position: absolute;
-  left: 12%;
-  right: 12%;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.32), transparent);
-}
-.band::before { top: 0; }
-.band::after { bottom: 0; }
-.band strong { font-size: 1.55em; font-style: italic; font-weight: 700; letter-spacing: 0.01em; text-transform: uppercase; }
-.band-detail { font: 500 0.95em/1.2 var(--body); color: var(--dim); white-space: pre; }
-.band-toast.is-bank strong { color: var(--boost); }
-.band-toast.is-lost strong { color: var(--alert); }
-.band-toast.is-best .band-detail { color: var(--best); }
-/* Drift zones (js/ui/hud.js onZoneEvent): the name on entry with a pink note, like the gate on the road;
-   on exit the grade letter big, then zone name and points. S violet, A white, B dim white, C dim, none dimmer. */
-.band-toast.is-zone .band-detail { color: var(--accent); }
-.band-toast.is-grade strong { font-size: 2.35em; font-weight: 800; line-height: 1; letter-spacing: 0; }
-.band-toast.is-grade .band-detail { color: var(--text); font-weight: 600; }
-.is-grade-s strong { color: var(--best); }
-.is-grade-b strong { color: var(--dim); }
-.is-grade-c strong { color: var(--dim); opacity: 0.72; }
-.is-grade-none strong { color: var(--dim); opacity: 0.6; }
-.band-toast.is-grade-none .band-detail { color: var(--dim); }
-/* Gap to the ghost (js/ui/hud.js showToast): green when ahead, red when behind. */
-.band-gap { font-size: 1.25em; font-style: italic; font-weight: 800; }
+.band strong, .band span { display: flex; align-items: center; }
+.band strong { padding: 0 calc(2.4 * var(--u)) 0 calc(3 * var(--u)); background: var(--tone); color: #0b0c11; font: italic 900 calc(4.6 * var(--u))/1 var(--display); text-transform: uppercase; }
+.band-detail { padding: 0 calc(3.2 * var(--u)) 0 calc(2 * var(--u)); border-left: calc(0.9 * var(--u)) solid var(--accent); background: rgb(6 6 11 / 0.84); font-size: max(2.6 * var(--u), 13px); white-space: pre; }
+.band-detail:empty { padding: 0 calc(0.6 * var(--u)) 0 0; }
+.band-gap { margin-left: -1px; padding-right: calc(3.2 * var(--u)); background: rgb(6 6 11 / 0.84); font: italic 900 calc(4 * var(--u))/1 var(--display); }
 .band-gap:empty { display: none; }
 .band-gap.is-ahead { color: #4fe08a; }
 .band-gap.is-behind { color: var(--alert); }
+.band-toast.is-best { --tone: var(--best); }
+.band-toast.is-lost, .band-hint { --tone: var(--alert); }
+/* Drift zones (js/ui/hud.js onZoneEvent): the name on entry, pink like the gate on the road; on exit the grade. */
+.band-toast.is-zone { --tone: var(--accent); }
+.band-toast.is-zone .band-detail { border-color: #fff; }
+.band-toast.is-grade strong { font-size: calc(6.4 * var(--u)); }
+.band-toast.is-grade-s { --tone: var(--best); }
+.band-toast:is(.is-grade-c, .is-grade-none) { --tone: #a9abb0; }
 .has-hint .band-toast { visibility: hidden; }
 .has-hint .band-hint { opacity: 1; }
-.band-hint strong { color: var(--alert); }
-.band-hint::after { background: linear-gradient(90deg, transparent, var(--alert), transparent); height: 2px; }
 
-/* Drift points under the band: plain numbers, the multiplier in yellow. */
-.hud-drift { top: 5.2em; opacity: 0; transition: opacity 0.18s; }
+@media (max-aspect-ratio: 3/2) { .hud-band { top: calc(23 * var(--u)); } .hud .hud-drift { top: calc(32 * var(--u)); } } /* no room between the corners */
+@media (max-aspect-ratio: 1/1) { .hud:has(> .hud-players:not([hidden])) > .hud-band { top: calc(62 * var(--u)); } .hud:has(> .hud-players:not([hidden])) > .hud-drift { top: calc(72 * var(--u)); } }
+
+/* Drift points under the band, the multiplier on a pink slab. */
+.hud-drift { top: calc(13 * var(--u)); opacity: 0; transition: opacity 0.18s; }
 .hud-drift.is-on { opacity: 1; }
 .drift-pop { text-align: center; transform-origin: 50% 40%; }
-.drift-line { display: flex; align-items: baseline; justify-content: center; gap: 0.35em; }
-.drift-score { font-size: 3em; font-style: italic; font-weight: 800; line-height: 1; }
-.drift-mult { font-size: 1.75em; font-style: italic; font-weight: 700; color: var(--drift); }
-.drift-sub { display: flex; justify-content: center; gap: 1.1em; margin-top: 0.15em; font: 600 0.85em/1.2 var(--body); letter-spacing: 0.04em; }
-.drift-angle { color: var(--dim); }
+.drift-line { display: flex; align-items: center; justify-content: center; gap: calc(1.4 * var(--u)); }
+.drift-score { font: italic 900 calc(9 * var(--u))/0.86 var(--display); letter-spacing: -0.01em; }
+.drift-mult { padding: calc(0.3 * var(--u)) calc(1.8 * var(--u)) calc(0.4 * var(--u)); background: var(--accent); color: #0b0c11; font: italic 900 calc(4.4 * var(--u))/1 var(--display); text-shadow: none; clip-path: polygon(calc(0.9 * var(--u)) 0, 100% 0, calc(100% - 0.9 * var(--u)) 100%, 0 100%); }
+.drift-sub { display: flex; justify-content: center; gap: 1.1em; margin-top: calc(0.8 * var(--u)); }
 /* Traffic mode: the last close pass beside the angle, and the time until the chain is banked. */
-.chain-note { color: var(--boost); }
 .chain-note:empty, .drift-angle:empty { display: none; }
 .chain-time { display: none; }
-.is-chain .drift-sub { min-height: 1.2em; font-size: 1.1em; font-weight: 700; }
-.is-chain .chain-time { display: block; width: 13em; height: 3px; margin: 0.45em auto 0; background: rgb(255 255 255 / 0.22); overflow: hidden; }
-.chain-left { display: block; height: 100%; background: var(--drift); transform-origin: 0 50%; }
+.is-chain .drift-sub { min-height: 1.2em; }
+.is-chain .chain-time { display: block; width: calc(30 * var(--u)); height: max(0.7 * var(--u), 3px); margin: calc(0.8 * var(--u)) auto 0; background: rgb(255 255 255 / 0.3); overflow: hidden; }
+.chain-left { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; }
 .is-low .chain-left { background: var(--alert); }
-.is-chain .lap-now { font-size: 2.9em; }
 
-/* Bottom left: round heading-up map. */
-/* --hud-map (Settings, 0.8..1.5) scales the whole block, its margins included. */
-.hud-map { left: 1.8em; bottom: 1.2em; width: 12.5em; font-size: calc(var(--hud-map, 1) * 1em); }
+/* Bottom left: the map, heading up, a slab out of the edge of the screen. --hud-map (Settings, 0.8..1.5) scales it. */
+.hud-map { --u: calc(var(--v) * var(--hud-map, 1)); left: 0; bottom: calc(3.4 * var(--v)); width: calc(41 * var(--u)); }
 .map-disc {
   position: relative;
-  width: 12.5em;
-  height: 12.5em;
-  border-radius: 50%;
-  overflow: hidden;
+  margin-left: calc(-5 * var(--u));
+  height: calc(25 * var(--u));
   contain: strict;
-  background: radial-gradient(circle closest-side, rgb(10 16 28 / 0.5), rgb(10 16 28 / 0.66));
+  background: rgb(6 6 11 / 0.6);
+  clip-path: polygon(0 0, 100% 0, 84.85% 100%, 0 100%); /* SLANT in js/ui/minimap.js */
 }
 .map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-/* Fade the road into the rim, then a thin white ring. */
-.map-shade {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 1.5px solid rgb(255 255 255 / 0.82);
-  background: radial-gradient(circle closest-side, transparent 72%, rgb(10 16 28 / 0.7) 100%);
-}
-/* The car: fixed, pointing up, a little below the centre (CAR_Y in js/ui/minimap.js). */
-.map-car {
-  position: absolute;
-  left: 50%;
-  top: 59%;
-  width: 0.95em;
-  height: 1.15em;
-  translate: -50% -50%;
-  background: var(--text);
-  clip-path: polygon(50% 0, 100% 100%, 50% 80%, 0 100%);
-}
-.map-name {
-  margin-top: 0.6em;
-  text-align: center;
-  font: 600 max(10px, 0.74em)/1.2 var(--body);
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  color: var(--dim);
-}
+/* The car: fixed, pointing up (CAR_X, CAR_Y in js/ui/minimap.js). */
+.map-car { position: absolute; left: 51.9%; top: 66%; width: calc(2.6 * var(--u)); height: calc(3.1 * var(--u)); translate: -50% -50%; background: var(--accent); clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%); }
+.map-name { margin: calc(1.5 * var(--u)) 0 0 calc(4.5 * var(--v)); font: italic 900 max(3.4 * var(--u), 13px)/0.9 var(--display); text-transform: uppercase; white-space: nowrap; }
 
-/* Bottom right: gauge. SVG in a 232 x 200 unit box; speed and gear are HTML on top. */
-/* --hud-gauge (Settings, 0.8..1.5) scales the gauge like --hud-map scales the map. */
-.hud-gauge {
-  font-size: calc(var(--hud-gauge, 1) * 1em);
-  right: 1.6em;
-  bottom: 1em;
-  width: 16em;
-  height: 13.8em;
-  contain: strict;
-  background: radial-gradient(closest-side at 43% 50%, rgb(0 0 0 / 0.34), rgb(0 0 0 / 0.14) 62%, transparent);
-}
-.g-svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
-.g-live { will-change: transform; } /* own layer: a frame repaints only the fills */
-.g-svg path { fill: none; }
-.g-case { stroke: rgb(0 0 0 / 0.26); stroke-width: 7; }
-.g-line { stroke: rgb(255 255 255 / 0.5); stroke-width: 1.5; }
-.g-redline { stroke: var(--alert); stroke-width: 3; }
-.g-ticks { stroke: var(--text); stroke-width: 1.6; }
-.g-minor { stroke-width: 1; stroke-opacity: 0.7; }
-.g-rpm { stroke: var(--text); stroke-width: 5; }
-.g-zone { stroke: var(--alert); stroke-width: 5; }
-.g-bar-track { stroke: rgb(255 255 255 / 0.18); stroke-width: 5; }
-.g-boost { stroke: var(--boost); stroke-width: 5; }
-.is-firing .g-boost { stroke: var(--text); }
-.g-ready { stroke: rgb(255 255 255 / 0.35); stroke-width: 1.5; }
-.is-ready .g-ready { stroke: var(--text); }
-
-:where(.g-svg) text { font-family: var(--display); fill: var(--text); paint-order: stroke; stroke: rgb(0 0 0 / 0.35); stroke-width: 2.5px; }
-.g-num { font-size: 13px; font-style: italic; font-weight: 700; }
-.g-num.is-red { fill: var(--alert); }
-.g-bar-label { font: 600 7.5px var(--body); letter-spacing: 1.6px; text-transform: uppercase; fill: var(--dim); stroke-width: 2px; }
-.g-boost-value { font-size: 12px; font-style: italic; font-weight: 800; fill: var(--boost); }
-
-.g-read, .g-gearbox { position: absolute; left: 43.1%; translate: -50% 0; display: flex; flex-direction: column; align-items: center; }
-.g-read { top: 30%; }
-.g-speed { font-size: 4.3em; font-style: italic; font-weight: 800; line-height: 0.9; letter-spacing: -0.01em; }
-.g-unit { font: 600 max(9px, 0.68em)/1.2 var(--body); letter-spacing: 0.16em; color: var(--dim); }
-.g-gearbox { top: 76%; }
-.g-gear { font-size: 2.1em; font-style: italic; font-weight: 800; line-height: 1; }
-.is-shift .g-gear { color: var(--alert); }
-/* Turn signals: an arrow on either side over the speed, there only while its lamp burns. */
-.g-turn { position: absolute; top: 20.5%; width: 1.15em; height: 1.05em; opacity: 0; background: #4be37a; filter: drop-shadow(0 0 0.25em rgb(0 0 0 / 0.6)); }
-.g-turn.is-left { left: 30%; clip-path: polygon(0 50%, 52% 0, 52% 28%, 100% 28%, 100% 72%, 52% 72%, 52% 100%); }
-.g-turn.is-right { left: 49%; clip-path: polygon(100% 50%, 48% 0, 48% 28%, 0 28%, 0 72%, 48% 72%, 48% 100%); }
+/* Bottom right: gear and speed over the rpm bar, the boost under it. --hud-gauge scales it like --hud-map the map. */
+.hud-gauge { --u: calc(var(--v) * var(--hud-gauge, 1)); right: calc(4.5 * var(--v)); bottom: calc(3.4 * var(--v)); width: calc(52 * var(--u)); contain: layout; }
+.g-read { display: flex; align-items: flex-end; justify-content: flex-end; height: calc(13.6 * var(--u)); }
+.g-speed { width: calc(25 * var(--u)); height: calc(13.6 * var(--u)); contain: size layout; text-align: right; font: italic 900 calc(18 * var(--u))/0.76 var(--display); letter-spacing: -0.02em; }
+.g-unit { margin-left: calc(1.2 * var(--u)); }
+.g-gear { width: calc(9.4 * var(--u)); height: calc(10.4 * var(--u)); display: grid; place-items: center; padding-bottom: calc(0.3 * var(--u)); background: #fff; color: #0b0c11; font: italic 900 calc(9.4 * var(--u))/1 var(--display); text-shadow: none; clip-path: polygon(20% 0, 100% 0, 80% 100%, 0 100%); }
+.is-shift .g-gear { background: var(--accent); }
+/* Turn signals: an arrow on either side of the gear, there only while its lamp burns. */
+.g-turn { flex: none; width: calc(3 * var(--u)); height: calc(3.4 * var(--u)); margin: 0 calc(0.8 * var(--u)) calc(3.5 * var(--u)); background: #4be37a; opacity: 0; clip-path: polygon(0 50%, 100% 0, 100% 100%); }
+.g-turn.is-right { clip-path: polygon(100% 50%, 0 0, 0 100%); }
 .g-turn.is-lit { opacity: 1; }
-.g-mode { margin-top: 0.15em; font: 600 max(8px, 0.58em)/1.2 var(--body); letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); }
+/* Leaning steps that grow to the redline; the last tenth is the time to shift. */
+.g-rpm { position: relative; height: calc(4 * var(--u)); margin-top: calc(1.5 * var(--u)); transform: skewX(-16deg); clip-path: polygon(0 62%, 100% 0, 100% 100%, 0 100%); }
+.g-rpm::before, .g-rpm i { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #fff 90%, var(--accent) 90%); mask: repeating-linear-gradient(90deg, #000 0 1.9%, transparent 1.9% 2.5%); }
+.g-rpm::before { opacity: 0.28; }
+.g-boost { position: relative; height: calc(1.3 * var(--u)); margin-top: calc(1 * var(--u)); transform: skewX(-16deg); background: rgb(255 255 255 / 0.25); }
+/* Bar and fire, js/ui/boostBar.js: the numbers there are these in --u. Leans with its track. */
+.g-fire { position: absolute; left: calc(-4 * var(--u)); top: calc(-11 * var(--u)); width: calc(64 * var(--u)); height: calc(14 * var(--u)); }
+.g-foot { display: flex; justify-content: space-between; margin-top: calc(1.2 * var(--u)); line-height: 1; }
+.g-charge { opacity: 0.7; }
+.is-ready .g-charge { opacity: 1; }
 
-/* Online (js/ui/hud.js setRoom / setPlayers): a small list at the right edge under the race box, the room
-   label above it. Plain rows on a faint shade that fades to the left; the own row carries a white bar,
-   a tandem row a small pink tag. */
-.hud-players { top: 10.6em; right: 2em; width: 17.5em; contain: layout paint; text-align: left; }
+/* Online (js/ui/hud.js setRoom / setPlayers): everyone at the right edge, the own row a white slab with a pink edge. */
+.hud-players { top: calc(17 * var(--u)); right: calc(-5 * var(--u)); width: calc(max(42 * var(--u), 200px) + 5 * var(--u)); contain: layout paint; }
 .hud-players[hidden] { display: none; }
 .hud:has(> .hud-board:not([hidden], .race-result)) > .hud-players { visibility: hidden; } /* the scoreboard replaces the list */
-.players-room { text-align: right; margin-bottom: 0.35em; letter-spacing: 0.16em; }
-.players-rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  background: linear-gradient(270deg, rgb(10 16 28 / 0.42), rgb(10 16 28 / 0.26) 70%, rgb(10 16 28 / 0));
-}
-.pl-row {
-  display: grid;
-  grid-template-columns: 1.3em minmax(0, 1fr) 1.1em 4.4em;
-  align-items: baseline;
-  column-gap: 0.45em;
-  padding: 0.18em 0.6em 0.2em 0.5em;
-  border-top: 1px solid rgb(255 255 255 / 0.1);
-}
-.pl-row:first-child { border-top: 0; }
+.players-room { display: block; padding-right: calc(var(--m) + 5 * var(--u)); margin-bottom: calc(1.2 * var(--u)); text-align: right; }
+.players-rows { margin: 0; padding: 0; list-style: none; background: linear-gradient(270deg, rgb(6 6 11 / 0.62), rgb(6 6 11 / 0.4) 70%, rgb(6 6 11 / 0)); }
+.pl-row { display: grid; grid-template-columns: 1.4em minmax(0, 1fr) 1.1em 4.6em; align-items: center; column-gap: 0.45em; height: max(4.4 * var(--u), 20px); padding: 0 calc(var(--m) + 5 * var(--u)) 0 calc(1.6 * var(--u)); }
 .pl-row[hidden] { display: none; }
-.pl-rank { font-style: italic; font-weight: 700; color: var(--dim); text-align: right; }
-.pl-who { display: flex; align-items: center; gap: 0.4em; min-width: 0; }
-.pl-name { min-width: 0; font: 600 0.92em/1.3 var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pl-who .pl-tag { flex: 0 0 auto; }
-.pl-tag {
-  display: none;
-  padding: 0 0.35em;
-  border: 1px solid var(--accent);
-  color: var(--accent);
-  font: 700 max(8px, 0.58em)/1.35 var(--body);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  text-shadow: none;
-}
+.pl-rank, .pl-grade, .pl-score { font-style: italic; font-weight: 900; }
+.pl-rank, .pl-score { text-align: right; }
+.pl-grade { text-align: center; }
+.pl-who { display: flex; align-items: center; gap: 0.5em; min-width: 0; }
+.pl-name { min-width: 0; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-tag { display: none; flex: none; padding: 0.05em 0.45em; background: var(--accent); color: #0b0c11; font: 600 max(1.8 * var(--u), 10px)/1.3 var(--display); text-shadow: none; }
 .is-tandem .pl-tag { display: inline-block; }
-.pl-grade { font-style: italic; font-weight: 800; text-align: center; }
 .pl-grade.is-grade-s { color: var(--best); }
-.pl-grade.is-grade-b, .pl-grade.is-grade-c { color: var(--dim); }
-.pl-score { font-style: italic; font-weight: 700; text-align: right; }
-.pl-row.is-me { background: rgb(255 255 255 / 0.1); box-shadow: inset 0.2em 0 0 var(--text); }
-.pl-row.is-me .pl-rank { color: var(--text); }
+.pl-grade:is(.is-grade-b, .is-grade-c) { opacity: 0.7; }
+.pl-row.is-me { background: #fff; border-left: calc(1.1 * var(--u)) solid var(--accent); color: #0b0c11; text-shadow: none; }
+.pl-row.is-me .pl-grade.is-grade-s { color: #7a3fd0; }
 
-/* Scoreboard (Tab / View): a dark translucent panel in the centre. */
+/* Scoreboard (Tab / View) and the table after an online race. */
 .hud-board {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: min(30em, calc(100% - 4em));
-  max-height: calc(100% - 4em);
+  width: min(84 * var(--u), 100% - 2 * var(--m));
+  max-height: calc(100% - 2 * var(--m));
   overflow: hidden;
-  padding: 1em 1.3em 1.1em;
-  background: rgb(10 12 18 / 0.8);
-  border-top: 1px solid rgb(255 255 255 / 0.18);
+  padding: calc(4 * var(--u)) 0 calc(3 * var(--u));
+  background: rgb(6 6 11 / 0.88);
+  border-right: calc(1.3 * var(--u)) solid var(--accent);
   text-shadow: none;
 }
 .hud-board[hidden] { display: none; }
-.board-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1em; margin-bottom: 0.6em; }
-.board-title, .board-clock { display: flex; flex-direction: column; gap: 0.15em; }
-.board-clock { align-items: flex-end; }
-.board-room { font-size: 1.5em; font-style: italic; font-weight: 800; text-transform: uppercase; }
-.board-time { font-size: 1.5em; font-style: italic; font-weight: 700; }
+.board-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1em; margin: 0 calc(4 * var(--u)) calc(2.6 * var(--u)); }
+.board-title, .board-room { font: italic 900 max(6.4 * var(--u), 20px)/0.8 var(--display); text-transform: uppercase; }
+.board-title .hud-label { display: none; }
+.board-clock { display: flex; align-items: baseline; gap: calc(1.4 * var(--u)); }
+.board-time { font: italic 900 calc(4.4 * var(--u))/0.8 var(--display); }
 .board-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.board-table th { font: 600 max(10px, 0.74em)/1.2 var(--body); letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); padding: 0 0.3em 0.45em; }
-.board-table td { padding: 0.32em 0.3em; border-top: 1px solid rgb(255 255 255 / 0.12); }
+.board-table th { padding: 0 0.4em 0.5em; font-weight: 600; }
+.board-table td { height: max(5.4 * var(--u), 22px); padding: 0 0.4em; font-size: max(2.9 * var(--u), 13px); }
+.board-table tr > :first-child { padding-left: calc(2.9 * var(--u)); }
+.board-table tr > :last-child { padding-right: calc(4 * var(--u)); }
 .board-table tr[hidden] { display: none; }
-.b-rank { width: 2em; text-align: right; font-style: italic; font-weight: 700; color: var(--dim); }
-.b-name { text-align: left; font: 600 1em/1.3 var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.b-name .pl-tag { margin-left: 0.5em; vertical-align: 0.15em; }
-th.b-name { font-family: var(--body); }
-.b-g { width: 2.2em; text-align: center; font-weight: 700; }
+.b-rank { width: calc(8.5 * var(--u)); text-align: left; }
+.board-table :is(td.b-rank, td.b-g, td.b-score, td.r-time) { font-style: italic; font-weight: 900; }
+.b-name { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.b-name .pl-tag { margin-left: 0.5em; vertical-align: 0.1em; }
+.b-g { width: 2.4em; text-align: center; }
 th.b-g.is-grade-s { color: var(--best); }
-.b-score { width: 6em; text-align: right; font-size: 1.15em; font-style: italic; font-weight: 800; }
-.board-table tr.is-me td { background: rgb(255 255 255 / 0.08); }
-.board-table tr.is-me td:first-child { box-shadow: inset 0.2em 0 0 var(--text); color: var(--text); }
+.b-score { width: 6.4em; text-align: right; }
+.board-table tr.is-me td { background: #fff; box-shadow: 1px 0 0 #fff; color: #0b0c11; }
+.board-table tr.is-me td:first-child { box-shadow: 1px 0 0 #fff, inset calc(1.1 * var(--u)) 0 0 var(--accent); }
 
 @media (prefers-reduced-motion: reduce) {
   .hud-drift { transition: none; }
@@ -292,45 +199,38 @@ th.b-g.is-grade-s { color: var(--best); }
 /* Fuel stop of the traffic mode (js/ui/pumpPanel.js): a line at the lower edge, and the choice between the cars. */
 .pump-prompt {
   left: 50%;
-  bottom: 5.2em;
+  bottom: calc(11 * var(--u));
   transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 0.6em;
-  padding: 0.45em 1em;
-  background: rgb(10 12 18 / 0.72);
-  font-size: 1.25em;
-  font-weight: 600;
+  padding: calc(1.2 * var(--u)) calc(3 * var(--u));
+  background: #fff;
+  color: #0b0c11;
+  font-size: max(3 * var(--u), 14px);
+  text-shadow: none;
   white-space: nowrap;
+  clip-path: polygon(calc(1.2 * var(--u)) 0, 100% 0, calc(100% - 1.2 * var(--u)) 100%, 0 100%);
   opacity: 0;
   transition: opacity 0.18s;
 }
 .pump-prompt.is-on { opacity: 1; }
-.pump-prompt kbd, .pump-foot kbd { padding: 0.05em 0.5em; background: var(--text); color: var(--ink); font: 700 0.86em/1.4 var(--display); text-shadow: none; }
+.pump-prompt kbd { border: 0; background: #0b0c11; }
 .pump-panel {
-  left: 50%;
-  bottom: 3em;
-  transform: translateX(-50%);
-  width: min(58em, calc(100% - 4em));
-  padding: 0.9em 1.1em;
-  background: rgb(10 12 18 / 0.82);
-  border-top: 1px solid rgb(255 255 255 / 0.18);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: calc(3.4 * var(--u)) var(--m) calc(2.6 * var(--u));
+  background: rgb(6 6 11 / 0.9);
   text-shadow: none;
   pointer-events: auto;
 }
-.pump-cars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6em; margin: 0.7em 0 0.6em; }
-.pump-car {
-  position: relative;
-  display: grid;
-  gap: 0.25em;
-  padding: 0.75em 0.85em 0.7em 1.15em;
-  background: rgb(255 255 255 / 0.07);
-  color: var(--text);
-  cursor: pointer;
-}
-.pump-car strong { font-size: 1.35em; font-style: italic; font-weight: 800; line-height: 1.05; overflow-wrap: anywhere; }
-.pump-car.is-on { background: var(--text); color: var(--ink); }
-.pump-paint { position: absolute; left: 0; top: 0; bottom: 0; width: 0.4em; }
-.pump-data { display: flex; gap: 0.9em; font: 600 0.86em/1.3 var(--body); opacity: 0.86; }
-.pump-now { font: 600 max(10px, 0.72em)/1.2 var(--body); opacity: 0.86; }
-.pump-foot { margin: 0; font: 500 0.86em/1.3 var(--body); color: var(--dim); }
+.pump-panel .hud-label { font: italic 900 calc(5 * var(--u))/0.8 var(--display); text-transform: uppercase; }
+.pump-cars { display: flex; margin: calc(2.4 * var(--u)) calc(-1 * var(--m)) calc(2 * var(--u)); }
+.pump-car { position: relative; flex: 1 1 0; min-width: 0; display: grid; align-content: start; gap: calc(0.8 * var(--u)); min-height: calc(13 * var(--u)); padding: calc(1.8 * var(--u)) calc(2 * var(--u)) calc(1.6 * var(--u)) calc(4.5 * var(--u)); cursor: pointer; }
+.pump-car strong { font: italic 900 calc(4.4 * var(--u))/0.95 var(--display); text-transform: uppercase; overflow-wrap: anywhere; }
+.pump-car.is-on { background: #fff; box-shadow: inset calc(-1.3 * var(--u)) 0 0 var(--accent); color: #0b0c11; }
+.pump-paint { position: absolute; left: calc(1.8 * var(--u)); top: calc(1.9 * var(--u)); bottom: calc(1.9 * var(--u)); width: calc(1.2 * var(--u)); }
+.pump-data { display: flex; gap: 0.9em; }
+.pump-foot { margin: 0; }
+.hud:has(> .pump-panel:not([hidden])) > :is(.hud-map, .hud-gauge) { visibility: hidden; }
