@@ -55,14 +55,24 @@ function soften(g, w, h) {
   g.globalCompositeOperation = 'source-over';
 }
 
+/** A pool of light on the ground, behind the picture of a car. */
+function shineUnder(g, hex, w, h) {
+  g.save();
+  g.translate(w / 2, h * 0.74); g.scale(1, 0.3);
+  const f = g.createRadialGradient(0, 0, 0, 0, 0, w * 0.5); f.addColorStop(0, hex); f.addColorStop(0.55, `${hex}cc`); f.addColorStop(1, `${hex}00`);
+  g.fillStyle = f; g.fillRect(-w / 2, -w / 2, w, w);
+  g.restore();
+}
+
 let pad = null;
 /**
  * Draw a motif on a canvas (it gets the size of a cell and a little room around it). Nothing happens when it shows that one already.
  * @param {HTMLCanvasElement} canvas
- * @param {{ car?: string, name: string, hex?: string }} m car: from the sheet of this car, else from the shared one; hex: paint of a painted thing
+ * @param {{ car?: string, name: string, hex?: string, under?: string, lit?: boolean }} m car: from the sheet of this car, else from the shared one; hex: paint of a
+ *   painted thing; under: colour of the light under the car, lit: it is on
  */
-export async function drawMotif(canvas, { car = null, name, hex = null }) {
-  const key = `${car}|${name}|${hex}`;
+export async function drawMotif(canvas, { car = null, name, hex = null, under = null, lit = false }) {
+  const key = `${car}|${name}|${hex}|${lit && under}`;
   if (canvas._motif === key) return;
   canvas._motif = key;
   const sheet = await sheetOf(car ?? 'parts');
@@ -78,5 +88,6 @@ export async function drawMotif(canvas, { car = null, name, hex = null }) {
   } else cut(pad, name);
   if (PIECE.test(name)) soften(pad, w, h);
   canvas.width = w + 2 * ROOM; canvas.height = h + 2 * ROOM;
+  if (lit) shineUnder(canvas.getContext('2d'), under, canvas.width, canvas.height);
   lift(canvas.getContext('2d'), pad.canvas, ROOM, ROOM, w, h, 5);
 }

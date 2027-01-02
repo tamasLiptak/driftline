@@ -26,6 +26,19 @@ export const PAINTS = Object.freeze([
 export const FINISHES = Object.freeze(['gloss', 'matte', 'pearl']);
 export const FINISH_NAMES = Object.freeze({ gloss: 'Gloss', matte: 'Matte', pearl: 'Pearl' });
 
+/** Light under the car (js/car/underglow.js): off, or a steady colour. Builds store the index: new colours go at the end. */
+export const UNDERGLOWS = Object.freeze([
+  { id: 'off', name: 'Off', hex: '#23262b' },
+  { id: 'white', name: 'White', hex: '#f4f1ea' },
+  { id: 'ice', name: 'Ice Blue', hex: '#7fd0ff' },
+  { id: 'blue', name: 'Blue', hex: '#1e50ff' },
+  { id: 'teal', name: 'Teal', hex: '#00d8c0' },
+  { id: 'green', name: 'Green', hex: '#22e040' },
+  { id: 'amber', name: 'Amber', hex: '#ff9a1a' },
+  { id: 'red', name: 'Red', hex: '#ff2018' },
+  { id: 'violet', name: 'Violet', hex: '#8a35ff' },
+]);
+
 /** Parts that can be bare carbon instead of paint or black trim, one by one. */
 export const CARBON_KEYS = Object.freeze(['carbonWing', 'carbonFront', 'carbonBonnet']);
 
@@ -80,7 +93,7 @@ export const PART_NAMES = Object.freeze({
 /**
  * @typedef {{ paint: number, finish: 'gloss'|'matte'|'pearl', livery: boolean, wheel: string, wheelColor: number,
  *   wing: string, front: string, bonnet: string, exhaust: string,
- *   carbonWing: boolean, carbonFront: boolean, carbonBonnet: boolean, turbo: boolean,
+ *   carbonWing: boolean, carbonFront: boolean, carbonBonnet: boolean, underglow: number, turbo: boolean,
  *   intake: 'stock'|'cold-air', suspension: 'stock'|'coilover', tires: 'street'|'grip'|'drift' }} Build
  */
 
@@ -89,7 +102,7 @@ export function defaultBuild(carId) {
   return {
     paint: DEFAULT_PAINT[carId] ?? 0, finish: 'gloss', livery: false, wheel: 'stock', wheelColor: 0,
     wing: 'stock', front: 'stock', bonnet: 'stock', exhaust: 'stock',
-    carbonWing: false, carbonFront: false, carbonBonnet: false,
+    carbonWing: false, carbonFront: false, carbonBonnet: false, underglow: 0,
     turbo: false, intake: 'stock', suspension: 'stock', tires: 'street',
   };
 }
@@ -110,6 +123,7 @@ const VALID = {
   carbonWing: (v) => typeof v === 'boolean',
   carbonFront: (v) => typeof v === 'boolean',
   carbonBonnet: (v) => typeof v === 'boolean',
+  underglow: (v) => index(v, UNDERGLOWS.length),
   turbo: (v) => typeof v === 'boolean',
   intake: (v) => INTAKES.includes(v),
   suspension: (v) => SUSPENSIONS.includes(v),
@@ -120,6 +134,9 @@ const VALID = {
 export const BUILD_KEYS = Object.freeze(Object.keys(VALID));
 /** Keys that change how the car drives (and which record class it races in). */
 export const PERFORMANCE_KEYS = Object.freeze(['turbo', 'intake', 'suspension', 'tires']);
+
+/** Keys that are light and not shape or paint: the model of a car is the same whatever they say. */
+export const LIGHT_KEYS = Object.freeze(['underglow']);
 
 /** Repair anything invalid, field by field, to the car's default. Never throws. @returns {Build} */
 export function cleanBuild(carId, raw) {

@@ -2177,8 +2177,9 @@ function present(dt) {
   else if (dt > 0 || intro.on) chase.update(car, dt, track);
   if (intro.on && !filming) intro.film(camera, car, track);
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
-  carGlow.begin(camera, !!world.headlights, roadHeight);
+  carGlow.begin(camera, !!world.headlights, roadHeight, parked && stage.on);
   if (!filming && chase.mode !== 'cockpit' && chase.mode !== 'hood') carGlow.put(car, game.view.glowAt, signals.lamps);
+  carGlow.putUnder(car, game.view.glowAt);
   if (online.remotes && online.net && !filming) online.remotes.update(roomView(online.net), camera, dt, world.look);
   carGlow.flat = !!company?.shown;
   if (company?.shown) { company.update(camera, dt, world.look); hearCompany(dt); }
@@ -2211,7 +2212,10 @@ function present(dt) {
   if (rain) game.view.setDropTint(rainTint);
   game.view.windows.setTint(world.look.fog.color);
   game.view.setGlassScene(glass ? post?.view ?? null : null);
-  world.streaks?.update(camera, wetSpots(car, filming), world.look.wet * open * (world.day ? world.day.weather.water.cover ** 2 : 1)); // patches hardly shine
+  const shine = world.look.wet * open * (world.day ? world.day.weather.water.cover ** 2 : 1); // patches hardly shine
+  world.streaks?.update(camera, wetSpots(car, filming), shine);
+  carGlow.under.wet = plate.on ? look.wet : shine;
+  carGlow.under.sky = plate.on ? look.skyLight[1] : look.skyLight.g * open;
   surroundings?.update(scene, car.pos, dt);
   if (inside) mirrors?.update(scene, car, dt);
   wetMarks.value = post?.ssr ? 1 : 0;
@@ -2233,7 +2237,7 @@ function present(dt) {
     });
     if (plate.on) plate.end(camera);
   } else renderer.render(scene, camera);
-  if (intro.covers && !filming) intro.draw(camera);
+  if (intro.covers && !filming) intro.draw(camera, carGlow.under);
 }
 
 /**
@@ -2271,7 +2275,7 @@ async function warmUp(wait = true) {
   view.setView(mode);
   surroundings?.fill(scene, cars[0].pos); // now that the shadow map is there
   mirrors?.warm(scene, cars[0]);
-  intro.warm(view, LAMPS[cars[0].spec.id] ?? LAMPS.kaido86, camera);
+  intro.warm(view, LAMPS[cars[0].spec.id] ?? LAMPS.kaido86, camera, carGlow.under);
   redraw = true;
 }
 
@@ -2337,6 +2341,8 @@ window.DRIFTLINE = {
   get chain() { return chain; },
   get world() { return world; },
   get view() { return game.view; },
+  /** Glow of the lamps and light under the cars (js/car/carGlow.js). */
+  get carGlow() { return carGlow; },
   get menu() { return menu; },
   get showroom() { return showroom; },
   get post() { return post; },

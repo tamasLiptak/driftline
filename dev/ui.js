@@ -1,5 +1,5 @@
 // Bench for HUD, start panel, input and sound with fake state, no physics needed.
-// ?scene=title|menu|drive|track|garage|garage-car|garage-paint|garage-wheels|garage-body|garage-parts|settings|controls|online|paused|result|loading|idle|drift|full|boost|missed|wrongway|players (default menu),
+// ?scene=title|menu|drive|track|garage|garage-car|garage-paint|garage-wheels|garage-body|garage-light|garage-parts|settings|controls|online|paused|result|loading|idle|drift|full|boost|missed|wrongway|players (default menu),
 // online: &code=ABCDE opens it as from a ?room link, &latency=ms (default 700) delays create/join, &fail=server makes both fail;
 // join codes FULLX → "Room is full", ZZZZZ → "No room with this code". &online=1 (paused) shows "Leave room".
 // players: 6 players in a session, &board=1 opens the scoreboard (Tab toggles it on this page).
@@ -57,7 +57,7 @@ const car = {
 const drift = { active: false, angleDeg: 0, side: 0, time: 0, score: 0, multiplier: 1, boost: 0 };
 const race = { running: true, lap: 1, lapTime: 0, lastLap: null, bestLap: null, nextCheckpoint: 0, missed: false, wrongWay: false, progress: 0 };
 const SCENES = {
-  title: {}, menu: {}, drive: {}, track: {}, garage: {}, 'garage-car': {}, 'garage-paint': {}, 'garage-wheels': {}, 'garage-body': {}, 'garage-parts': {}, settings: {}, controls: {}, online: {}, result: {}, loading: {},
+  title: {}, menu: {}, drive: {}, track: {}, garage: {}, 'garage-car': {}, 'garage-paint': {}, 'garage-wheels': {}, 'garage-body': {}, 'garage-light': {}, 'garage-parts': {}, settings: {}, controls: {}, online: {}, result: {}, loading: {},
   players: {
     car: { speed: 27.2, rpm: 0.82, gear: 3 },
     drift: { active: true, angleDeg: 38.4, score: 4250, multiplier: 3, boost: 41 },
@@ -326,7 +326,7 @@ bench.append(
   h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: 0.8, 'aria-label': 'Volume', on: { input: (e) => audio.setVolume(Number(e.target.value)) } })
 );
 
-const MENU_SCENES = ['title', 'menu', 'drive', 'track', 'garage', 'garage-car', 'garage-paint', 'garage-wheels', 'garage-body', 'garage-parts', 'settings', 'controls', 'online', 'paused', 'result', 'loading'];
+const MENU_SCENES = ['title', 'menu', 'drive', 'track', 'garage', 'garage-car', 'garage-paint', 'garage-wheels', 'garage-body', 'garage-light', 'garage-parts', 'settings', 'controls', 'online', 'paused', 'result', 'loading'];
 if (sceneName === 'menu') panel.showHome();
 else if (sceneName === 'loading') panel.loading('Building track'); // full-screen note, menu closed
 else if (sceneName === 'paused') panel.showPause({ trackName: 'Kurogane Pass', mode: 'arcade', carName: 'Kaido 86' });

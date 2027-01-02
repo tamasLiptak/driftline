@@ -5,6 +5,7 @@ import { createCar } from '../physics/car.js';
 import { createCarView } from '../car/carView.js';
 import { tierOf } from '../world/quality.js';
 import { DESIGNS } from '../car/designs.js';
+import { createUnderglow } from '../car/underglow.js';
 import { closingAt, createEngineBay, openingAt } from '../car/engineBay.js';
 import { createHall } from './hall.js';
 
@@ -30,11 +31,15 @@ export const SLIDE_WAY = 9;   // m a car slides in from the side
 /** Picture the floor mirrors, per graphics tier: share of the screen size, samples of the blur. */
 const MIRROR = Object.freeze({ low: { scale: 0.3, taps: 6 }, medium: { scale: 0.5, taps: 10 }, high: { scale: 0.5, taps: 16 }, ultra: { scale: 0.75, taps: 20 } });
 /** Colour grade of the hall for the post effects (same shape as Mood.grade in js/world/moods.js). */
-const HALL_GRADE = Object.freeze({
+const HALL_GRADE = {
   exposure: 1.05, contrast: 1.12, saturation: 1.06,
   lift: [0.0, 0.001, 0.003], gain: [1.0, 1.0, 1.0], vignette: 0.38,
   bloom: { strength: 0.22, radius: 0.45, threshold: 1.8 },
-});
+};
+/** The hall while one looks at the light under the car: so much of its light is left, over s the lamps go down and up. */
+const DUSK = { left: 0.2, time: 0.7 };
+/** Its grade is made for bright lamps: the strips shine so much more here than on a road at night. */
+const HALL_UNDER = 1.3;
 
 // --- Bonnet ----------------------------------------------------------------------------------------
 
@@ -108,7 +113,7 @@ export function createBonnet({ create, prepare, still = () => false }) {
 // --- Garage camera: pure math, exported for the tests ---------------------------------------------
 
 /** Parts the camera can show; anything else means 'overview'. */
-export const FOCUS_PARTS = Object.freeze(['overview', 'paint', 'wheel', 'suspension', 'engine', 'bonnet', 'rear', 'front', 'exhaust']);
+export const FOCUS_PARTS = Object.freeze(['overview', 'paint', 'wheel', 'suspension', 'engine', 'bonnet', 'rear', 'front', 'exhaust', 'under']);
 export const FOCUS_TIME = 0.6;  // s for the ease between views
 export const FOV = 28;                 // vertical, degrees
 const DEG = Math.PI / 180;
@@ -169,6 +174,7 @@ export function focusView(part, d, aspect, out) {
     case 'rear':       ty = 0.45 * H; tz = mid - 0.12 * L; az = 148; el = 13; dist = 1.7 * L; break;    // rear three-quarter
     case 'front':      ty = 0.24 * H; tz = mid + 0.42 * L; az = 32; el = 5; dist = 1.0 * L; break;      // nose low: lip and splitter
     case 'exhaust':    ty = 0.22 * H; tz = mid - 0.42 * L; az = 150; el = 7; dist = 1.15 * L; break;     // tail low: pipes and diffuser
+    case 'under':      ty = 0.3 * H; tz = mid; az = 58; el = 15; dist = 2.1 * L; break;                 // whole car and the floor around it
     default:           ty = 0.42 * H; tz = mid; az = 66; el = 10; dist = 2.25 * L;                      // paint: whole car, three-quarter side
   }
   const wide = aspect > 1.05;
@@ -201,6 +207,17 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
   scene.background = new THREE.Color('#05070a');
   const hall = createHall(renderer);
   scene.add(hall.group);
+  const under = createUnderglow(scene, { most: 2, grain: 0.25 }), stands = { pos: new THREE.Vector3(), left: new THREE.Vector3(), up: new THREE.Vector3(), forward: new THREE.Vector3() };
+  under.wet = 0.35; // the floor is sealed
+  let dusk = 0; // 0 bright, 1 the lamps are down
+  const grade = { ...HALL_GRADE };
+  /** The light under a car as it stands on the table. */
+  function lightUnder(entry) {
+    entry.holder.updateMatrixWorld();
+    const m = entry.view.group.matrixWorld;
+    stands.pos.setFromMatrixPosition(m); m.extractBasis(stands.left, stands.up, stands.forward);
+    under.put(stands, entry.view.glowAt);
+  }
 
   /** One car on show. Built on first use, then kept. */
   const shown = new Map();
@@ -407,6 +424,7 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
       const entry = carEntry(carId, build), own = entry.build, other = JSON.stringify(build) !== JSON.stringify(own), L = specs[carId].length;
       const wear = (look) => { if (entry.view.setLook(look)) { entry.view.update(entry.state, 0); hall.reflectIn(entry.holder); } };
       dark ??= darkroom();
+      under.begin(); under.end(); // no light without the floor
       bonnet.shut();
       if (other) wear(build);
       // The lamps stay: another count of them would compile every material again.
@@ -507,13 +525,23 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
         if (slide >= 1) { leaving.holder.visible = false; leaving = null; hall.place(1, null); }
       }
       bonnet.update(dt, focusPart === 'engine' || (lid && focusPart === 'overview') ? cur : null);
+      // The lamps of the hall go down for the light under the car. For the eye that is one brightness for the whole picture, and the strips as much stronger.
+      dusk = reducedMotion?.matches ? +(focusPart === 'under') : Math.min(1, Math.max(0, dusk + (focusPart === 'under' ? dt : -dt) / DUSK.time));
+      const left = post ? DUSK.left ** easeInOut(dusk) : 1;
+      if (grade.exposure !== HALL_GRADE.exposure * left) { grade.exposure = HALL_GRADE.exposure * left; post?.regrade(); }
+      under.power = HALL_UNDER / left;
+      under.begin(camera.position);
+      if (cur) lightUnder(cur);
+      if (leaving) lightUnder(leaving);
+      under.end();
+      under.mesh.visible = true; // drawn even while it is dark: the first colour must not hold up the picture
       hall.mirror(scene, camera, MIRROR[tierOf(post?.tier)]);
-      if (post) post.render(scene, camera, { grade: HALL_GRADE });
+      if (post) post.render(scene, camera, { grade });
       else renderer.render(scene, camera);
     },
 
     /** Stop reacting to drags; the bonnet is shut and freed; call when the car screen closes. */
-    pause() { active = drawn = held = lid = false; spin = 1; after = null; dragX = null; bonnet.drop(); },
+    pause() { active = drawn = held = lid = false; spin = 1; dusk = 0; after = null; dragX = null; bonnet.drop(); },
     /** A picture has been drawn since the last pause(). */
     get drawn() { return drawn; },
 
@@ -528,6 +556,7 @@ export function createShowroom(renderer, specs, { colors = {}, post = null } = {
       window.removeEventListener('blur', onUp);
       for (const e of shown.values()) e.view.dispose();
       shown.clear();
+      under.dispose();
       hall.dispose();
     },
   };

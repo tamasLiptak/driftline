@@ -1,9 +1,10 @@
 // The lamps of the players' cars as light, for a room and for the own car: a glow on every lamp that looks at the camera (head, tail,
 // turn signals, headlight flash), one on burning exhausts, and the light on the road under and before the car. No light sources: two draw
-// calls for all cars together (js/fx/lampGlow.js), so a car that joins changes no shader.
+// calls for all cars together (js/fx/lampGlow.js) and one for the lights under them (underglow.js), so a car that joins changes no shader.
 import { createLampGlow } from '../fx/lampGlow.js';
 import { LAMPS } from './carView.js';
 import { lampColor } from './beam.js';
+import { createUnderglow } from './underglow.js';
 
 const HEAD = Object.fromEntries(Object.keys(LAMPS).map((id) => [id, lampColor(id).toArray()]));
 const TAIL = [1, 0.035, 0.02], AMBER = [1, 0.36, 0.03], POP = [1, 0.42, 0.1], NITRO = [0.3, 0.45, 1], FLAME = [0, 0, 0];
@@ -16,11 +17,14 @@ const POOL_FAR = 220, POOL_FADE = 70;
 /** m before the lamps where the road is looked up, and how far (m) it may lie off the plane of the car: a bend at a slope has no road there. */
 const POOL_LOOK = 9, POOL_OFF = 0.9;
 
+/** No road in reach: js/car/underglow.js takes the plane the wheels stand on. */
+const LEVEL = () => Infinity;
+
 /** @param {THREE.Scene} scene */
 export function createCarGlow(scene) {
   const glow = createLampGlow(scene, { most: 96, sheets: 8, size: 150 });
   glow.points.name = 'car glow'; glow.pools.name = 'car light';
-  const e = new Array(16).fill(0), eye = { x: 0, y: 0, z: 0 };
+  const under = createUnderglow(scene), e = new Array(16).fill(0), eye = { x: 0, y: 0, z: 0 };
   e[15] = 1;
   let on = 0, ground = null, car = null, at = null;
 
@@ -40,18 +44,19 @@ export function createCarGlow(scene) {
     glow.pool(e, front, fade, beam, red);
   }
 
-  glow.begin(); glow.end();
+  glow.begin(); glow.end(); under.end();
   return {
     /**
      * Start of a frame.
      * @param {THREE.Camera} camera @param {boolean} lights the headlights burn
      * @param {((x: number, z: number) => number)|null} [heightAt] the road, for the light on it
+     * @param {boolean} [table] the own car stands on something level above the road (js/menu/stage.js): the light under it lies there
      */
-    begin(camera, lights, heightAt = null) {
+    begin(camera, lights, heightAt = null, table = false) {
       const m = camera.matrixWorld.elements;
       eye.x = m[12]; eye.y = m[13]; eye.z = m[14];
       on = lights ? 1 : 0; ground = heightAt;
-      glow.begin();
+      glow.begin(); under.begin(eye, table ? LEVEL : heightAt);
     },
 
     /**
@@ -71,6 +76,7 @@ export function createCarGlow(scene) {
         if (signals.right > 0.02) lamp(-t[0], t[1], t[2], GLOW.turn[1], AMBER, s * signals.right);
       }
       if (!other) return;
+      under.put(state, place);
       const flash = signals && signals.flash > 0.02 ? signals.flash : 0, brake = other.brake ?? 0, [lx, ly, lz] = LAMPS[at.id] ?? LAMPS.kaido86;
       const s = sees * (ahead ? on * GLOW.head[0] * sees + GLOW.flash[0] * flash : on * GLOW.tail[0] + GLOW.brake[0] * (on ? IN_BEAM.brake : 1) * brake);
       if (s > 0.01) {
@@ -87,13 +93,17 @@ export function createCarGlow(scene) {
       if ((on || flash) && d < POOL_FAR) pool(d, lz, 0.7 * on + 0.9 * flash, on + 2 * brake);
     },
 
+    /** The light under the own car (js/car/underglow.js): also in the views in which put() is left out. Of the others put() does it. */
+    putUnder(state, place) { under.put(state, place); },
+    under,
+
     /** Cars seen from close by on a flat place (main menu). */
     set flat(on) { glow.flat = on; },
 
     /** End of a frame: hand it to the graphics card. */
-    end: glow.end,
+    end() { glow.end(); under.end(); },
     /** Points and pools of the last frame (checks). */
     get count() { return { points: glow.points.geometry.drawRange.count, pools: glow.pools.count }; },
-    dispose() { glow.points.removeFromParent(); glow.pools.removeFromParent(); glow.dispose(); },
+    dispose() { under.dispose(); glow.points.removeFromParent(); glow.pools.removeFromParent(); glow.dispose(); },
   };
 }

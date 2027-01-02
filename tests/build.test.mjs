@@ -97,7 +97,7 @@ test('build: finish and carbon are the look only, filled in and repaired', () =>
   for (const id of CAR_IDS) {
     // A save or a remote player from before: gloss without carbon, and a livery that was on stays on.
     const old = { paint: 3, livery: true, wheel: 'mesh', wheelColor: 1, wing: 'stock', front: 'stock', bonnet: 'stock', exhaust: 'stock', turbo: false, intake: 'stock', suspension: 'stock', tires: 'street' };
-    assert.deepEqual(cleanBuild(id, old), { ...old, finish: 'gloss', carbonWing: false, carbonFront: false, carbonBonnet: false });
+    assert.deepEqual(cleanBuild(id, old), { ...old, finish: 'gloss', carbonWing: false, carbonFront: false, carbonBonnet: false, underglow: 0 });
     const all = { ...defaultBuild(id), finish: 'pearl', carbonWing: true, carbonFront: true, carbonBonnet: true };
     assert.deepEqual(cleanBuild(id, all), all);
     assert.ok(isStock(all));

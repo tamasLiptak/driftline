@@ -1,11 +1,11 @@
-// DRIFTLINE garage in two steps: first a car, then its paint, wheels, body and parts, each a page with a few rows. Every
+// DRIFTLINE garage in two steps: first a car, then its paint, wheels, body, light and parts, each a page with a few rows. Every
 // change counts at once and is saved; the camera in the hall goes to the part of the chosen row. Every choice is a small picture
 // (motif.js), cars and body parts in the player's own paint.
 import { h } from '../dom.js';
 import { createList, wrapStep } from './list.js';
 import { createSign } from './sign.js';
 import { prepareMotifs } from './motif.js';
-import { PAINTS, FINISHES, FINISH_NAMES, WHEELS, WHEEL_NAMES, WHEEL_COLORS, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BODY_NAMES, bodyParts, defaultBuild, sameBuild } from '../../car/build.js';
+import { PAINTS, FINISHES, FINISH_NAMES, WHEELS, WHEEL_NAMES, WHEEL_COLORS, INTAKES, SUSPENSIONS, TIRES, PART_NAMES, BODY_NAMES, UNDERGLOWS, bodyParts, defaultBuild, sameBuild } from '../../car/build.js';
 
 const LOOK = 'Only the look.';
 const ON_OFF = [[false, 'Off'], [true, 'On']];
@@ -31,6 +31,9 @@ export const PAGES = [
     { key: 'bonnet', label: 'Bonnet', part: 'bonnet', values: body('bonnet'), motif: (v, b, car) => wears(`bonnet:${v}`)(b, car), carbon: 'carbonBonnet' },
     { key: 'exhaust', label: 'Exhaust', part: 'exhaust', values: body('exhaust'), motif: (v, b, car) => wears(`exhaust:${v}`)(b, car) },
   ] },
+  { id: 'light', name: 'Light', say: 'Light under the car. Only the look.', rows: [
+    { key: 'underglow', label: 'Underglow', part: 'under', values: UNDERGLOWS.map((c, i) => [i, c.name]), dot: (v) => UNDERGLOWS[v]?.hex, none: 0, say: 'Shines on the road around the car, best at night. Friends see it too.' },
+  ] },
   { id: 'parts', name: 'Parts', say: 'Turbo, suspension, tires. These change how it drives.', drives: true, rows: [
     { key: 'turbo', label: 'Turbo', part: 'engine', values: [[false, PART_NAMES.turbo.false], [true, PART_NAMES.turbo.true]], say: 'More power at high revs.', motif: () => ({ name: 'turbo' }), none: false },
     { key: 'intake', label: 'Intake', part: 'engine', values: named(INTAKES, PART_NAMES.intake), say: 'A little more power.', motif: (v) => ({ name: `intake:${v}` }) },
@@ -47,7 +50,7 @@ export function resetPage(page, carId, build) {
 }
 
 /**
- * The screens 'garage' (all cars), 'garage-car' and 'garage-paint', '-wheels', '-body', '-parts'.
+ * The screens 'garage' (all cars), 'garage-car' and 'garage-paint', '-wheels', '-body', '-light', '-parts'.
  * @param {{ cars: object[], picked: { carId }, garage: object, info(carId): { tag, line }, go(name): void, take(): void, toDrive(): boolean, chooseCar(id): void,
  *   changeCar(dir): boolean, numbers(carId): { hp, kg, ease, grip }, sound, focusOn, onRow }} o
  *   garage: see CONTRACT.md "Menu"; take: with this car to the setup of a run; toDrive: the garage was opened from there
@@ -60,7 +63,7 @@ export function createGarage(o) {
   /** What stands for a page on the page of the car: the part that is on it now. */
   const SYMBOLS = {
     paint: (b) => ({ name: `finish:${b.finish}`, hex: PAINTS[b.paint].hex }), wheels: (b, id) => rim(b.wheel, b.wheelColor, id),
-    body: (b, id) => wears(`wing:${b.wing}`)(b, id), parts: () => ({ name: 'turbo' }),
+    body: (b, id) => wears(`wing:${b.wing}`)(b, id), light: (b, id) => ({ ...wears('car:plain')(b, id), under: UNDERGLOWS[b.underglow].hex, lit: b.underglow > 0 }), parts: () => ({ name: 'turbo' }),
   };
   let part = null;
   /** The camera of the hall; the same part again does not restart it. */
@@ -101,7 +104,7 @@ export function createGarage(o) {
     sign.bars(barsOf(c.id));
   }
 
-  // 3: paint, wheels, body, parts
+  // 3: paint, wheels, body, light, parts
   function page(p) {
     const label = createSign();
     const set = (next, key) => { garage.set?.(picked.carId, next, key); refresh(); };

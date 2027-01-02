@@ -749,7 +749,7 @@ PREVIEW, previewRev(t, idle01)    // constants and rpm script of the preview
 createMenu(root, { ...,
   garage?: { get(carId) -> Build, set(carId, build, changed), numbers(carId, build) -> { hp, kg, ease /* of 10 */, grip /* 100 = stock */ },
              recordClass(build) -> 'Stock'|'Tuned', focus?(part) } })
-// Screens: 'garage-car' (one car: take it, its four pages, all cars), 'garage-paint' | '-wheels' | '-body' | '-parts', 'garage' (every car).
+// Screens: 'garage-car' (one car: take it, its five pages, all cars), 'garage-paint' | '-wheels' | '-body' | '-light' | '-parts', 'garage' (every car).
 // Without o.garage its rows and buttons are not there.
 showResult(r)   // r.recordClass ('Stock'|'Tuned') shows beside the record line
 ```
@@ -1178,12 +1178,17 @@ Contact is not a wall event: it does not end a drift.
 // js/audio/others.js: reads those; levels HEAR_RANGE, NEAR, LEVEL, TURBO, POPS, NITRO, and MOST = the limit of all of them together, so a crowd does not drown the own car.
 // js/car/model.js: model.turn = { left, right: lit copies of the amber glass, drawn only while they burn, front, rear: [x, y, z] of the left lamps }, model.tailAt: the same for the tail lamp, lightTurn(mesh, v).
 //   A lamp part joins with the option turn (js/car/lamps.js). js/car/beam.js: setFlash(v).
-// js/car/carView.js: view.signals = lamps | null, view.glowAt = glowPlace(model, spec, drop), headGlow(on, flash).
+// js/car/carView.js: view.signals = lamps | null, view.glowAt = glowPlace(model, spec, drop, under), headGlow(on, flash).
 // js/fx/lampGlow.js: createLampGlow(group, { most, sheets, size }): lamps as points and light on the road, two draw calls. Used by trafficLights.js and
-// js/car/carGlow.js: createCarGlow(scene) -> { begin(camera, lights, heightAt), put(state, place, signals, other?), end(), count, dispose() }: head, tail and brake lamps, turn
+// js/car/carGlow.js: createCarGlow(scene) -> { begin(camera, lights, heightAt, table?), put(state, place, signals, other?), putUnder(state, place), under, end(), count, dispose() }: head, tail and brake lamps, turn
 //   signals, flash and flames of the other cars; of the own car the turn signals alone. Made once in main.js, so the warm-up compiles it. No light sources.
 // js/net/remote.js: every record has flames (js/car/flames.js without its light, drawn up to FLAME_DISTANCE = 150 m), own head, tail and turn materials, shown.
 // js/fx/fx.js: OTHERS_ALPHA thins the tire smoke of the others.
+// js/car/underglow.js: createUnderglow(group, { most, grain }) -> { mesh, begin(eye, heightAt), put(car, place), end(), wet, sky, power, count, dispose() }: the light under the cars,
+//   one draw call for all of them, no light source. place = glowPlace(): under is the colour (index into UNDERGLOWS of js/car/build.js, build key `underglow`, 0 = off), tubes
+//   where the strips sit (from the spec, so a new car has it at once). heightAt returning Infinity: the plane the wheels stand on. carGlow has the one of the road,
+//   js/menu/showroom.js its own for the hall, js/fx/intro.js draws that of the road in the dark. LIGHT_KEYS (build.js): keys that do not change the model of a car.
+//   Cost: node dev/play.mjs --script=dev/underglow-cost.mjs
 ```
 
 ### Online race (2026-12-19)

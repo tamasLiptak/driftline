@@ -33,7 +33,7 @@ const { cabinLight } = await import('../js/car/cabinMaterial.js');
 const { packFrame, FRAME_SIZE } = await import('../js/physics/frame.js');
 const { createCar } = await import('../js/physics/state.js');
 const { CAR_SPECS } = await import('../js/physics/specs.js');
-const { BUILD_KEYS, PERFORMANCE_KEYS, defaultBuild } = await import('../js/car/build.js');
+const { BUILD_KEYS, LIGHT_KEYS, PERFORMANCE_KEYS, defaultBuild } = await import('../js/car/build.js');
 
 test('tag scale: 1 near, TAG_MIN_SCALE at the far limit', () => {
   assert.equal(tagScale(3), 1);
@@ -301,8 +301,8 @@ test('lookKey: two cars share a model only if every key of the build that is see
   assert.deepEqual(Object.keys(look).sort(), [...BUILD_KEYS].sort());
   for (const key of BUILD_KEYS) {
     const same = lookKey('kaido86', { ...look, [key]: other(look[key]) }) === lookKey('kaido86', look);
-    // Parts that change how a car drives are not seen on its model; how low it sits is set per car.
-    assert.equal(same, PERFORMANCE_KEYS.includes(key), `${key}: a new key of a build belongs into lookKey or PERFORMANCE_KEYS`);
+    // Parts that change how a car drives are not seen on its model; how low it sits and the light under it are set per car.
+    assert.equal(same, PERFORMANCE_KEYS.includes(key) || LIGHT_KEYS.includes(key), `${key}: a new key of a build belongs into lookKey, LIGHT_KEYS or PERFORMANCE_KEYS`);
   }
   assert.notEqual(lookKey('raijinGt', look), lookKey('kaido86', look));
 });

@@ -13,6 +13,7 @@ import { createFlames } from './flames.js';
 import { PAINTS, cleanBuild } from './build.js';
 import { createBeam, lampColor } from './beam.js';
 import { castPart } from '../world/sunShadow.js';
+import { tubesOf } from './underglow.js';
 
 const DEFAULT_COLOR = { kaido86: '#e8e4da', brawlerV8: '#c2181b', raijinGt: '#0f1f57', valkor: '#0a5a41' };
 const LEAN_MAX = 0.02;                       // rad of extra body lean on top of the simulated one
@@ -30,14 +31,16 @@ export const COILOVER_DROP = 0.015;
 /**
  * Where the lamps and pipes of a car sit.
  * @param {object} model buildModel() @param {object} spec @param {number} drop m the body sits lower than simulated
+ * @param {number} [under] light under the car: index into UNDERGLOWS (js/car/build.js)
  */
-export function glowPlace(model, spec, drop) {
+export function glowPlace(model, spec, drop, under = 0) {
   // One place per side with pipes: two pipes side by side are one fire.
   const tips = [1, -1].map((side) => model.tips.filter((t) => t.x * side > 0)).filter((l) => l.length).map((l) => ['x', 'y', 'z'].map((k) => l.reduce((s, t) => s + t[k], 0) / l.length));
   return {
     id: model.id, scale: model.group.scale, rest: spec.restHeight ?? 0.5, low: (spec.restHeight ?? 0.5) + drop,
     back: spec.axleFront !== undefined ? spec.axleFront - spec.wheelbase / 2 : 0,
     front: model.turn.front, rear: model.turn.rear, tail: model.tailAt, tips,
+    under, tubes: tubesOf(spec),
   };
 }
 
@@ -303,7 +306,7 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
     flames: exhaust,
 
     /** Where the glow of the lamps sits (js/car/carGlow.js). */
-    get glowAt() { return glowAt ??= glowPlace(model, { ...spec, restHeight: rest }, drop); },
+    get glowAt() { return glowAt ??= glowPlace(model, { ...spec, restHeight: rest }, drop, look?.underglow); },
 
     /** Low beams: the light and the glowing lenses. */
     setHeadlights(on) {

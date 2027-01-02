@@ -305,7 +305,7 @@ export function createRemoteCars(scene, overlay, { glow = null } = {}) {
     group.visible = false;
     scene.add(group);
     Object.assign(rec, {
-      carId, look: p.look, key: tpl.key, spec, tpl, group, lean, body, tail, head, turn, flames, at: glowPlace(model, spec, drop), wheels, rest, drop, design: d, scale: s, tireR,
+      carId, look: p.look, key: tpl.key, spec, tpl, group, lean, body, tail, head, turn, flames, at: glowPlace(model, spec, drop, b.underglow), wheels, rest, drop, design: d, scale: s, tireR,
       figure, detail, far, shut, parts, near: true, mid: true, closed: true, wear: createWear(),
       car: rec.car && rec.car.spec === spec ? rec.car : createCar(spec, 'arcade', { pos: { x: 0, y: 0, z: 0 }, yaw: 0 }),
       primed: false, wait: 0, roll: 0, pitch: 0, lastF: 0, lastL: 0, lastYaw: 0, brake: 0,
@@ -360,7 +360,7 @@ export function createRemoteCars(scene, overlay, { glow = null } = {}) {
     else if (rec.carId !== carIdOf(p.car) || rec.look !== p.look) {
       const carId = carIdOf(p.car), b = cleanBuild(carId, p.look);
       if (lookKey(carId, b) !== rec.key || buildSpec(carId, b) !== rec.spec) { dropView(rec); buildView(rec, p); }
-      else rec.look = p.look;
+      else { rec.look = p.look; rec.at.under = b.underglow; }
     }
     if (rec.name !== p.name) { rec.name = p.name; if (rec.nameEl) rec.nameEl.textContent = p.name ?? ''; }
     rec.gen = gen;

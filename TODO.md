@@ -26,7 +26,6 @@ Cars:
   - Supra MK4
   - Porsche GT3 RS
   - Mazda RX-7
-- Underbody lighting.
 - Cockpit: windows that can be rolled down, which lets in more sound from outside.
 
 Akagane Expressway:

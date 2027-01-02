@@ -432,6 +432,8 @@ export function createPost(renderer, { tier = 'medium' } = {}) {
     /** The world on show for the light in the air: { look, sunShadow, lamps } (js/fx/air.js setWorld). */
     setAir(world) { air.setWorld(world); },
 
+    /** The numbers of a grade have changed in place. */
+    regrade() { regrade = true; },
     /** The day of the world on show has moved on (js/world/expressway/day.js): call it every frame it runs. The grade changes in place. */
     followDay(world) { regrade = true; air.follow(world); lens.setSun(world.look.sunDir, world.look.sky.disc); },
 

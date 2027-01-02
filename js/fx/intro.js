@@ -16,6 +16,8 @@ export const AMBIENT = Object.freeze({ cool: { shape: [0.86, 0.93, 1], road: [0.
 export const AMBIENT_IN_USE = 'paint';
 /** Share by which the lamps go down on the way from white to their own colour. */
 const TINT_DIP = 0.5;
+/** Light under the car in the dark, a share of that on the road: nothing else is lit there. */
+const UNDER = 0.35;
 /** Share of the redline the rev reaches. */
 const REV_TOP = 0.8;
 /** The picture before the swing: m in front of the car and above the road, m nearer by then, vertical degrees. side: m beside the car on the way round. */
@@ -155,7 +157,7 @@ export function createIntro(renderer) {
   }
 
   /** The car alone into its own picture. */
-  function drawCar(camera) {
+  function drawCar(camera, under) {
     const g = view.group, was = renderer.getRenderTarget(), alpha = renderer.getClearAlpha(), { autoClear } = renderer, { autoUpdate, needsUpdate } = renderer.shadowMap;
     renderer.getClearColor(cleared);
     renderer.getDrawingBufferSize(size);
@@ -166,7 +168,15 @@ export function createIntro(renderer) {
     dress();
     renderer.shadowMap.autoUpdate = renderer.shadowMap.needsUpdate = false; // the lights of the car keep the shadows of the world
     renderer.setRenderTarget(target); renderer.setClearColor(black, 0); renderer.autoClear = true;
-    try { renderer.render(g, camera); } finally {
+    try {
+      renderer.render(g, camera);
+      if (under) { // the light under the car comes on with the lamps
+        const { sky } = under;
+        under.sky = 0; under.power = UNDER * power.value; renderer.autoClear = false;
+        renderer.render(under.mesh, camera);
+        under.sky = sky; under.power = 1;
+      }
+    } finally {
       undress(); g.remove(floor);
       renderer.setRenderTarget(was); renderer.setClearColor(cleared, alpha); renderer.autoClear = autoClear;
       Object.assign(renderer.shadowMap, { autoUpdate, needsUpdate });
@@ -213,9 +223,9 @@ export function createIntro(renderer) {
     get covers() { return on || after > 0; },
 
     /** Build its programs behind a loading screen: draws the car once (js/main.js warmUp). */
-    warm(next, lamps, camera) {
+    warm(next, lamps, camera, under = null) {
       take(next, lamps);
-      drawCar(camera); u.uSeen.value = 1; u.uShow.value = 0; lay();
+      drawCar(camera, under); u.uSeen.value = 1; u.uShow.value = 0; lay();
       if (!on) free();
     },
     /**
@@ -271,15 +281,15 @@ export function createIntro(renderer) {
       camera.updateProjectionMatrix(); camera.updateMatrixWorld();
     },
 
-    /** After the frame of the game: the dark and the car in it. */
-    draw(camera) {
+    /** After the frame of the game: the dark and the car in it. under: js/car/underglow.js, filled for this frame. */
+    draw(camera, under = null) {
       const r = on ? revealAt(t, seat) : 1 - after / INTRO.after, dark = on ? 1 - soft(INTRO.reveal[0], INTRO.reveal[1], t) : 0;
       if (r >= 1) return;
       const rev = (revAt(t, 0, idle).rpm) / REV_TOP;
       light.value = soft(INTRO.shape[0], INTRO.shape[1], t) * (1 + 0.35 * rev);
       power.value = lampsAt(t) * (1 + 0.15 * rev);
       u.uSeen.value = r; u.uShow.value = dark;
-      if (dark > 0) drawCar(camera);
+      if (dark > 0) drawCar(camera, under);
       lay();
     },
     dispose() { free(); for (const m of [skin, glass, rest, lamp, floor.material, over.material]) m.dispose(); floor.geometry.dispose(); over.geometry.dispose(); },

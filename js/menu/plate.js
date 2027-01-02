@@ -88,6 +88,7 @@ export function createPlate(scene, renderer, { base = 'textures/menu/', still = 
     name: 'menu.plate', vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false, toneMapped: false, fog: false,
     uniforms: { uNow: { value: white }, uOld: { value: white }, uPart: { value: new THREE.Vector4(0, 0, 1, 1) }, uMix: { value: 1 }, uRain: { value: 0 }, uTime: { value: 0 }, uAspect: { value: 1 }, uRainColor: { value: new THREE.Color() } },
   }));
+  scene.getObjectByName('underglow')?.layers.enable(LAYER); // the light under the car lies on the road of the picture
   quad.name = 'menu plate'; quad.frustumCulled = false; quad.renderOrder = -1000; quad.layers.set(LAYER); quad.visible = false;
   scene.add(quad);
   const u = quad.material.uniforms;
