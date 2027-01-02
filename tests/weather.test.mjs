@@ -35,6 +35,18 @@ test('who begins at dusk sees rain within some minutes', () => {
   assert.ok(at[100] < 6 && at.at(-1) < 11, `half within ${at[100].toFixed(1)} min, the last after ${at.at(-1).toFixed(1)}`);
 });
 
+test('after a rain it stays dry for a good while: hardly more than one rain a day', () => {
+  let spells = 0; const days = 40;
+  for (let i = 1; i <= 5; i++) {
+    const w = make('clear', i * 991); let dry = 0, rained = false;
+    for (let s = 0; s < DAY * 60 * days; s++) {
+      w.step(1, hourAt(s / 60));
+      if (w.rain > 0) { if (dry > 0 && rained) assert.ok(dry >= 480, `dry for ${dry} s only`); if (dry > 0) spells++; dry = 0; rained = true; } else dry++;
+    }
+  }
+  assert.ok(spells / 5 / days > 0.8 && spells / 5 / days < 1.5, `${spells / 5 / days} rains a day`);
+});
+
 test('new clouds come as a front: the old ones stay until it has passed', () => {
   const day = createDay({ time: 'noon', weather: 'clear', random: seeded(3) }); day.running = true;
   const old = [...day.look.sky.coverOld]; let front = 0;
@@ -51,8 +63,8 @@ test('fair by day, storms in the night and the early morning', () => {
     if (storm) nights++;
   }
   assert.ok(n.day.clear + n.day.cloudy > 0.6 * n.day.all, `fair ${(n.day.clear + n.day.cloudy) / n.day.all}`);
-  assert.ok(n.day.storm < 0.03 * n.day.all && n.night.storm > 0.08 * n.night.all, `storm ${n.day.storm / n.day.all} / ${n.night.storm / n.night.all}`);
-  assert.ok(nights > 0.35 * days && nights < 0.85 * days, `${nights} of ${days} days with a storm`);
+  assert.ok(n.day.storm < 0.03 * n.day.all && n.night.storm > 0.05 * n.night.all, `storm ${n.day.storm / n.day.all} / ${n.night.storm / n.night.all}`);
+  assert.ok(nights > 0.2 * days && nights < 0.6 * days, `${nights} of ${days} days with a storm`);
 });
 
 test('clouds first, then rain, then the wet road; the road dries last', () => {

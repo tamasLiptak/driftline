@@ -11,7 +11,7 @@ may come. Random roadworks, broken-down cars and other weather events. Everythin
 
 | Question | Answer |
 |---|---|
-| Length of a day | about 24 minutes (6 to 7 laps) |
+| Length of a day | 29 minutes (24 until 2026-12-31, the user wanted 5 more) |
 | Weather | random but logical: always through the neighbouring state, storms rather at night until early morning, then it clears up |
 | Events | roadworks, broken-down cars, accident with blue lights, fog bank over the bay, storm waves at the bridge, lightning with a blackout |
 | Hitting roadworks | cones and beacons fly and cost nothing; only a hard hit on a barrier truck or machine loses the chain |
@@ -25,7 +25,7 @@ Only on the expressway. Kurogane Pass, Hagane Harbor and online rooms keep the f
 
 ## Day
 
-- One clock in game hours. Shares of the 24 minutes: afternoon 5, dusk 4, night 7, morning 5, noon 3.
+- One clock in game hours. Shares of the 29 minutes: afternoon 6, dusk 5, night 8.5, morning 6, noon 3.5.
 - The five approved looks of `moods.js` (through `seaAir`) stay as fixed points: at its hour each looks as it does today. Between them all
   values are blended (colours in linear light), with extra points for blue hour and dawn where a plain blend would look grey.
 - The sun gets one path of its own for this track that sets where it sets today. Sun and moon never jump: one fades out below the horizon before
@@ -38,6 +38,7 @@ Only on the expressway. Kurogane Pass, Hagane Harbor and online rooms keep the f
 ## Weather
 
 - States clear, cloudy, drizzle, rain, storm; each lasts about 1 to 3 minutes, a change takes 55 to 95 s and comes over the sky as a front (shortened 2026-12-26: the user saw no rain in a whole night). A dry spell in the evening or at night ends in rain after some minutes at the latest. The chances depend on the hour.
+- Fewer rains (user, 2026-12-31): after a rain it stays dry for at least 8 to 15 minutes, and after 7 minutes of rain it only eases off. About 1.2 rains a day instead of 1.9, rain in 28 % of the time instead of 53 %, a storm in about every third day. The first rain of a run comes as early as before.
 - Order of a change: clouds and wind first, then rain, then the wet road; when it clears up the road dries last, in patches, the wheel tracks first.
 - Grip: the physics knows dry, damp, wet and puddle. Where the road is already wet grows in patches (the same pattern the picture shows), so the
   grip changes slowly under four wheels without a new value in the physics.

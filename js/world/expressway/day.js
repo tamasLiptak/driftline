@@ -17,10 +17,10 @@ const clamp01 = (x) => Math.min(1, Math.max(0, x)), mix = (a, b, k) => a + (b - 
 const smooth = (x, a, b) => { const k = clamp01((x - a) / (b - a)); return k * k * (3 - 2 * k); };
 
 // ---- the clock
-/** Hour of the day against minutes of play: a day takes 24 minutes, the evening and the morning more of them than noon. */
-const RUN = [[0, 4.4], [5, 9.5], [8, 14.5], [13, 17], [17, 19.5], [24, 28.4]];
+/** Hour of the day against minutes of play: a day takes 29 minutes, the evening and the morning more of them than noon. */
+const RUN = [[0, 4.4], [6, 9.5], [9.5, 14.5], [15.5, 17], [20.5, 19.5], [29, 28.4]];
 /** Minutes of play in a day. */
-export const DAY = 24;
+export const DAY = 29;
 /** Hour at which a chosen time of day begins. */
 export const HOUR = Object.freeze({ morning: 7.2, noon: 12, afternoon: 15.6, dusk: 17.81, night: 20.5 });
 const wrap = (x, n) => ((x % n) + n) % n;

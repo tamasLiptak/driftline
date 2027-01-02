@@ -20,8 +20,8 @@ const numbers = (o, path = '', out = {}) => {
   return out;
 };
 
-test('the clock goes round in 24 minutes and never back', () => {
-  assert.equal(DAY, 24);
+test('the clock goes round in 29 minutes and never back', () => {
+  assert.equal(DAY, 29);
   for (let m = 0; m < DAY; m += 0.25) {
     assert.ok(Math.abs(minutesAt(hourAt(m)) - m) < 1e-6, `${m} min`);
     const ahead = (hourAt(m + 0.25) - hourAt(m) + 24) % 24;

@@ -31,8 +31,6 @@ Cars:
 
 Akagane Expressway:
 
-- Fewer rain cycles.
-- Day cycle 5 minutes longer in total (24 minutes on 2026-12-27, so 29).
 - 4 traffic modes: none, low, medium and high. Today's number of cars is medium.
 - Extend the map.
 

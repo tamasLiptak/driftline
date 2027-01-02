@@ -57,7 +57,7 @@ test('the other carriageway drives by the clock of the room', () => {
 
 test('lightning takes the power from the same quarter for everyone, also for who comes in while it is dark', () => {
   let strikes = 0, late = 0;
-  for (let seed = 1; seed <= 6; seed++) {
+  for (let seed = 1; seed <= 9; seed++) {
     let age = 0; const day = (at = 0) => { const d = createDay({ weather: 'storm' }); d.special.aim = (u, v) => ({ x: u * 3000, z: v * 300 }); d.clock = { seed, age: () => age + at }; d.start(); return d; }, A = day(), B = day(0.03); let was = 0;
     for (let k = 0; k < 1200; k++) {
       age += 0.5; A.step(0.5); if (k % 3) B.step(0.5);

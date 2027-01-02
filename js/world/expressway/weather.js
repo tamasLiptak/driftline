@@ -11,6 +11,8 @@ const smooth = (x, a, b) => { const k = clamp01((x - a) / (b - a)); return k * k
 const STAY = { clear: [90, 200], cloudy: [45, 110], drizzle: [45, 95], rain: [60, 130], storm: [80, 150] };
 /** Seconds without rain after which clouds always bring some: in the evening and at night, and by day; drawn anew for every dry spell. */
 const DRY = { late: [60, 280], day: [420, 900] };
+/** Seconds it stays dry at least after a rain (the times of DRY begin after them), and seconds of rain after which it only eases off. */
+const REST = [480, 900], ENOUGH = 420;
 /** Seconds a change takes. */
 const TURN = [55, 95];
 /** Chance to get worse (else it gets better) by the time of day, for cloudy, drizzle and rain. Clear can only cloud over, a storm only ease off. */
@@ -18,7 +20,7 @@ const WORSE = [
   { from: 4.8, cloudy: 0.12, drizzle: 0.1, rain: 0.08 },   // morning: it clears up
   { from: 9, cloudy: 0.2, drizzle: 0.12, rain: 0.04 },     // day
   { from: 15, cloudy: 0.45, drizzle: 0.35, rain: 0.15 },   // evening
-  { from: 19.5, cloudy: 0.6, drizzle: 0.6, rain: 0.65 }, // night
+  { from: 19.5, cloudy: 0.6, drizzle: 0.85, rain: 0.9 }, // night: rain is rare, but then often a storm
 ];
 export function worse(weather, hour) {
   if (weather === 'clear') return 1;
@@ -42,24 +44,25 @@ const THIN = 0.5;
  *   sky: 0..1 on the way from `from` to `to`; storm: share of a full storm; water: js/track/water.js, pools 0..1: how full the puddles are; the object stays the same
  */
 export function createWeather({ weather = 'clear', rainOf, windOf, random = Math.random }) {
-  const overdue = (hour) => { const [a, b] = hour >= 15 || hour < 4.8 ? DRY.late : DRY.day; return a + (b - a) * patience; };
+  const overdue = (hour) => { const [a, b] = hour >= 15 || hour < 4.8 ? DRY.late : DRY.day; return rest + a + (b - a) * patience; };
   const between = ([a, b]) => a + (b - a) * random();
-  let left = 0, t = 0, long = 0, dry = 0, patience = 0;
+  let left = 0, t = 0, long = 0, dry = 0, wet = 0, rest = 0, patience = 0;
   const w = {
     from: weather, to: weather, sky: 0, rain: 0, wind: 0, storm: 0, water: { film: 0, cover: 0, pools: 0 },
     /** Back to the chosen weather, as if it had been like that for long. The first change does not keep one waiting. */
     start() {
-      w.from = w.to = weather; t = long = dry = 0; patience = random(); left = 25 + 30 * random(); show();
+      w.from = w.to = weather; t = long = dry = wet = rest = 0; patience = random(); left = 25 + 30 * random(); show();
       const { water } = w; water.film = FILM(w.rain); water.cover = water.film > 0 ? 1 : 0; water.pools = w.rain > 0.55 ? 1 : 0;
     },
     /** Begin a change now. */
     turn(to, seconds = between(TURN)) { w.from = w.to; w.to = to; t = 0; long = Math.max(0.01, seconds); show(); },
     step(dt, hour) {
       if (!(dt > 0)) return;
-      if (w.rain > 0) { if (dry > 0) patience = random(); dry = 0; } else dry += dt;
+      if (w.rain > 0) { if (dry > 0) { patience = random(); rest = between(REST); } dry = 0; wet += dt; } else { dry += dt; wet = 0; }
       if (w.to === 'clear' && dry > overdue(hour)) left = Math.min(left, 20); // then a clear sky does not last either
       if (long > 0) { t += dt; if (t >= long) { w.from = w.to; long = t = 0; left = between(STAY[w.to]); } } else if ((left -= dt) <= 0) {
-        const i = WEATHERS.indexOf(w.to); w.turn(WEATHERS[i + (random() < worse(w.to, hour) || (w.to === 'cloudy' && dry > overdue(hour)) ? 1 : -1)]);
+        const i = WEATHERS.indexOf(w.to), cloudy = w.to === 'cloudy', eases = cloudy ? dry < rest : wet > ENOUGH && w.to !== 'clear', chance = random();
+        w.turn(WEATHERS[i + (!eases && (chance < worse(w.to, hour) || (cloudy && dry > overdue(hour))) ? 1 : -1)]);
       }
       show(); flow(dt);
     },
