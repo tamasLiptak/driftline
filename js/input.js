@@ -13,7 +13,7 @@ const HELD_KEYS = {
 };
 const EDGE_KEYS = {
   KeyE: 'shiftUp', KeyQ: 'shiftDown', KeyV: 'camera', Backspace: 'reset',
-  KeyT: 'restart', KeyR: 'radio', KeyN: 'song', KeyJ: 'signalLeft', KeyL: 'signalRight', KeyK: 'signalBoth', Escape: ['pause', 'back'], KeyP: 'pause', Enter: 'use', NumpadEnter: 'use',
+  KeyT: 'restart', KeyR: 'radio', KeyN: 'song', KeyB: 'window', KeyJ: 'signalLeft', KeyL: 'signalRight', KeyK: 'signalBoth', Escape: ['pause', 'back'], KeyP: 'pause', Enter: 'use', NumpadEnter: 'use',
   // Also held keys: a press moves the choice at a pump.
   KeyA: 'prev', ArrowLeft: 'prev', KeyD: 'next', ArrowRight: 'next'
 };
@@ -245,7 +245,7 @@ export function createInput(target = window) {
         boost: isHeld('boost'),
         lookX: 0, lookY: 0, lookBack: isHeld('lookBack'),
         shift: 0, camera: false, reset: false, restart: false, pause: false, back: false,
-        radio: false, song: false, flash: isHeld('flash'), signal: null, bumper: null,
+        radio: false, song: false, window: false, flash: isHeld('flash'), signal: null, bumper: null,
         use: false, accept: false, choose: 0
       };
       const current = pollPads();
@@ -274,6 +274,7 @@ export function createInput(target = window) {
       out.back = edges.has('back');
       out.radio = edges.has('radio');
       out.song = edges.has('song');
+      out.window = edges.has('window');
       out.signal = edges.has('signalBoth') ? 'hazard' : edges.has('signalLeft') ? 'left' : edges.has('signalRight') ? 'right' : null;
       out.use = edges.has('use');
       out.accept = out.use || edges.has('accept');

@@ -38,6 +38,8 @@ const INTRO_IDLE = 0.3;     // the engine under it until it revs
 const radioVolume = (v) => Math.sqrt(0.7 * v);
 /** Everything but the radio steps back while it plays: at most by this share (0.6 = -8 dB), reached at the default Music setting. */
 const RADIO_DUCK = 0.6;
+/** Wind at an open side window: m/s where it is at its loudest, level of the rush at each ear and of the rumble in the cabin. */
+const GUST = { full: 62, rush: 0.16, rumble: 0.34 };
 const VIEW_FADE = 0.15;    // s, crossfade between outside and cockpit sound
 /**
  * Curb stripe length in m: one red or one white block of the curb texture (js/world/road.js maps the
@@ -296,6 +298,8 @@ export function createAudio(opts = {}) {
   let loading = null;    // Promise of loadSamples()
   let envKind = 'open', envTimer = 0;
   let view = 'outside';  // 'outside' | 'cockpit'
+  let windowOpen = 0, windowHeard = 0, windowRuns = 0; // setWindow(): side windows 0..1, as far as the filters follow them, motor -1..1
+  let lift = null;       // the window motor while it runs: { level, out, srcs }
   let parts = {};        // engine parts, see setParts()
   let preview = null;    // garage preview: { voice, bus, end }
   const previewVoices = new Set(); // preview voices not stopped yet (one at most)
@@ -326,7 +330,7 @@ export function createAudio(opts = {}) {
     comp: null, lastBottom: [-1, -1, -1, -1], lastBump: [-1, -1, -1, -1],
     puddle: false, lastSplash: -1, gripped: true, lastChirp: -9,
   };
-  const counts = { thunder: 0, firework: 0, splash: 0, wipe: 0, handbrake: 0, release: 0, knock: 0, bottom: [0, 0, 0, 0], land: 0, chirp: 0, grains: { tireSqueal: 0, tireSqueal2: 0, tireSqueal3: 0 }, nitro: { start: 0, resume: 0, end: 0, empty: 0 } };
+  const counts = { window: 0, thunder: 0, firework: 0, splash: 0, wipe: 0, handbrake: 0, release: 0, knock: 0, bottom: [0, 0, 0, 0], land: 0, chirp: 0, grains: { tireSqueal: 0, tireSqueal2: 0, tireSqueal3: 0 }, nitro: { start: 0, resume: 0, end: 0, empty: 0 } };
   const running = () => ac !== null && !paused && (ac === opts.context || ac.state === 'running');
 
   // --- graph -----------------------------------------------------------------------------
@@ -451,7 +455,8 @@ export function createAudio(opts = {}) {
     g.nitroBus = gain(1, g.sfx);                    // nitro one-shots, cut by stopEngine()
     g.open = open;
     g.others = gain(0, master);                     // other cars of an online room, see updateOthers()
-    g.view.others = filter('lowpass', open, -3, g.others);
+    g.view.othersUp = gain(1, g.others);
+    g.view.others = filter('lowpass', open, -3, g.view.othersUp);
     g.others.connect(gain(0.5, verbIn));
     // Nature along the road (updateNature): water and birds have their own cockpit filter, the birds also ring in the valley.
     g.nature = gain(0, master);
@@ -493,6 +498,10 @@ export function createAudio(opts = {}) {
     g.grass = layer([filter('lowpass', 150, 0.8)], 2.2);
     g.wind = layer([filter('bandpass', 420, 0.55)], 2.4, g.view.windLp);
     g.road = layer([filter('lowpass', 190, 0.6)], 2.6);
+    // Open side windows: air that rushes past both ears, each side its own, and a rumble in the cabin. Only in the cockpit.
+    const atEar = (side) => { const p = ac.createStereoPanner?.() ?? ac.createGain(); if (p.pan) p.pan.value = side; p.connect(loops); return p; };
+    g.gusts = [-0.75, 0.75].map((side, k) => layer([filter('bandpass', 620, 0.5)], 0.4 + 1.3 * k, atEar(side)));
+    g.rumble = layer([filter('lowpass', 85, 0.9)], 1.9);
 
     // Nitro burn: a hiss band whose tone rises over the burn, a little high air, and a low flame roar
     // (the recording once loaded, until then lowpassed noise).
@@ -518,8 +527,28 @@ export function createAudio(opts = {}) {
   }
 
   // --- cockpit view --------------------------------------------------------------------------
-  /** Target of every cockpit stage for a view. */
+  /** How much of the outside gets in, 0..1: the first hand's width of an open window lets in the most. */
+  const letIn = () => (view === 'cockpit' ? 1 - (1 - windowOpen) ** 1.7 : 0);
+
+  /** Target of every cockpit stage for a view, with the side windows open. Gains go over evenly, cutoffs by their ratio. */
   function viewTargets(kind) {
+    const c = kind === 'cockpit', w = letIn(), shut = closedTargets(kind);
+    if (!c || w === 0) return shut;
+    const wide = new Map([
+      [g.view.engineLp.frequency, 6500], [g.view.engineLp2.frequency, 9000], [g.view.boom.gain, 3.5], [g.view.engine.gain, 1.25],
+      [g.view.intakeLp.frequency, 3200], [g.view.turboLp.frequency, 9000], [g.view.turbo.gain, 1.3],
+      [g.view.tires.gain, 1], [g.view.tiresLp.frequency, 8000], [g.view.windLp.frequency, 1600], [g.view.others.frequency, 9000], [g.view.othersUp.gain, 1.35],
+      [g.view.waterLp.frequency, 8000], [g.view.water.gain, 1.1], [g.view.birdsLp.frequency, 10000], [g.view.birds.gain, 1.15],
+      [g.view.rainLp.frequency, 6000], [g.view.rain.gain, 1.15], [g.verbView.gain, 0.85], [g.tunnelView.gain, 1.3],
+    ]);
+    return shut.map(([param, v, log]) => {
+      const to = wide.get(param);
+      return to === undefined ? [param, v, log] : [param, log ? v * (Math.min(to, g.open) / v) ** w : v + (to - v) * w, log];
+    });
+  }
+
+  /** The same with the windows closed. */
+  function closedTargets(kind) {
     const c = kind === 'cockpit';
     return [
       [g.view.engineLp.frequency, c ? 1700 : g.open, true],
@@ -535,6 +564,7 @@ export function createAudio(opts = {}) {
       [g.view.tiresLp.frequency, c ? 2600 : g.open, true],
       [g.view.windLp.frequency, c ? 800 : g.open, true],
       [g.view.others.frequency, c ? 2000 : g.open, true], // from outside through the glass
+      [g.view.othersUp.gain, 1],
       [g.view.waterLp.frequency, c ? 1200 : g.open, true],
       [g.view.water.gain, c ? 0.7 : 1],
       [g.view.birdsLp.frequency, c ? 2800 : g.open, true], // higher than the water, or nothing would be left of them
@@ -710,6 +740,51 @@ export function createAudio(opts = {}) {
     burst(sweep, { type: 'lowpass', freq: 190, q: 1, level: 0.06, attack: sweep * 0.2, bus, offset: spot() });
   }
 
+  /** Filters, echo and rasp for how far the side windows are open. */
+  function applyWindow() {
+    windowHeard = windowOpen;
+    if (!g || view !== 'cockpit') return;
+    applyView(false); tuneRasp(); applyEcho();
+  }
+
+  /** Wind at the open windows: grows with the square of the speed and swells a little, so that it is never a steady hiss. */
+  function updateGusts(speed, step) {
+    const w = letIn(), v = clamp01(speed / GUST.full), t = ac.currentTime;
+    gustTime += step;
+    for (const k of [0, 1]) {
+      const swell = 1 + 0.16 * Math.sin(gustTime * (1.7 + 0.6 * k) + 2 * k) + 0.12 * Math.sin(gustTime * (4.3 - 0.9 * k));
+      g.gusts[k].level.setTargetAtTime(w * v * v * GUST.rush * swell, t, 0.08);
+      g.gusts[k].filters[0].frequency.setTargetAtTime(420 + 520 * v, t, 0.15);
+    }
+    g.rumble.level.setTargetAtTime(w * v * v * GUST.rumble * (1 + 0.3 * Math.sin(gustTime * 7.1) * Math.sin(gustTime * 1.3)), t, 0.05);
+  }
+  let gustTime = 0;
+
+  /** Motor of the side windows: a small whirr behind the door card, a little slower and lower going up (dir -1). */
+  function startLift(dir) {
+    const t = ac.currentTime, up = dir < 0, out = gain(0, g.mechShot), body = filter('bandpass', 620, 0.8, out), srcs = [];
+    for (const [f, v] of [[up ? 96 : 108, 0.5], [up ? 193 : 217, 0.3]]) {
+      const o = ac.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f * 0.6, t); o.frequency.setTargetAtTime(f, t, 0.05);
+      o.connect(gain(v, body)); o.start(); srcs.push(o);
+    }
+    const n = ac.createBufferSource(); // the glass in its rubber guide
+    n.buffer = g.noise; n.loop = true; n.connect(filter('bandpass', up ? 1500 : 1250, 1.4, gain(0.5, out))); n.start(0, 2.9 * rand()); srcs.push(n);
+    lift = { dir, out, srcs };
+    counts.window++;
+  }
+  /** end: it has reached the sill or the frame, a soft knock; else the switch was let go. */
+  function stopLift(end) {
+    if (!lift) return;
+    const { out, srcs, dir } = lift, t = ac.currentTime;
+    lift = null;
+    out.gain.cancelScheduledValues(t); out.gain.setTargetAtTime(0, t, 0.02);
+    for (const s of srcs) s.stop(t + 0.15);
+    srcs[0].onended = () => out.disconnect();
+    if (end) { tone(dir > 0 ? 92 : 128, 0.09, { level: 0.1, to: 55, attack: 0.003, bus: g.mechShot }); burst(0.06, { type: 'lowpass', freq: dir > 0 ? 420 : 700, q: 0.8, level: 0.08, bus: g.mechShot }); }
+  }
+
   /** Cut nitro one-shots that are still ringing (stopEngine): a fresh bus takes over. */
   function cutNitro() {
     const old = g.nitroBus, t = ac.currentTime;
@@ -733,11 +808,12 @@ export function createAudio(opts = {}) {
   }
 
   const tunePops = () => engine?.setPopLevel?.(1 + (TUNNEL.pops - 1) * tunnel);
-  const tuneRasp = () => set(g.engineRasp.gain, (view === 'cockpit' ? TUNNEL.raspCockpit : TUNNEL.rasp) * tunnel, 0.07);
+  // An open window lets the rasp through by itself.
+  const tuneRasp = () => set(g.engineRasp.gain, (view === 'cockpit' ? TUNNEL.raspCockpit + (TUNNEL.rasp + 2 - TUNNEL.raspCockpit) * letIn() : TUNNEL.rasp) * tunnel, 0.07);
 
   /** Echo of the own exhaust pops for the surroundings and the view. */
   function applyEcho() {
-    const inside = view === 'cockpit' ? ECHO_INSIDE : 1;
+    const inside = view === 'cockpit' ? ECHO_INSIDE + (0.8 - ECHO_INSIDE) * letIn() : 1;
     engine?.setEcho?.(ECHOES[inTunnel ? 'tunnel' : surround()].map(([delay, level, dull]) => [delay, level * inside, dull]));
   }
 
@@ -1459,6 +1535,7 @@ export function createAudio(opts = {}) {
       updateTires(car, speed01, step);
       set(g.wind.level, speed01 * speed01 * 0.22, 0.1);
       set(g.wind.filters[0].frequency, 320 + 900 * speed01, 0.1);
+      updateGusts(Number.isFinite(car.speed) ? car.speed : 0, step);
       set(g.road.level, (car.groundedCount ?? 4) > 0 ? Math.sqrt(speed01) * 0.1 : 0, 0.06);
 
       updateNitro(car, speed01, step);
@@ -1548,6 +1625,23 @@ export function createAudio(opts = {}) {
       if (g) { applyView(false); tuneRasp(); }
       radio?.setInside(view === 'cockpit');
       applyEcho();
+    },
+
+    /**
+     * Front side windows, once per frame while driving: open 0..1, moving 1 (down), -1 (up) or 0. In the cockpit the outside gets
+     * clearer and louder with it and the wind comes in; the radio stays in the car. Remembered before unlock().
+     */
+    setWindow(open, moving = 0) {
+      const next = clamp01(open), dir = Math.sign(moving) || 0;
+      if (next === windowOpen && dir === windowRuns && !lift) return;
+      const ended = dir === 0 && (next === 0 || next === 1) && windowRuns !== 0 && next !== windowOpen;
+      windowOpen = next; windowRuns = dir;
+      // The filters follow in small steps, each faded over VIEW_FADE.
+      if (Math.abs(windowOpen - windowHeard) > 0.03 || (dir === 0 && windowOpen !== windowHeard)) applyWindow();
+      if (!running()) return;
+      if (lift && lift.dir !== dir) stopLift(ended);
+      if (dir && !lift) startLift(dir);
+      if (lift) keepUp(lift.out.gain, view === 'cockpit' ? 0.05 : 0.015, ac.currentTime);
     },
 
     /**

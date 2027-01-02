@@ -32,6 +32,7 @@ const CONTROLS = [
   ['Hazard lights', ['K'], 'LB + RB (automatic only)'],
   ['Radio on, off', ['R'], 'D-pad left'],
   ['Radio: next song', ['N'], 'D-pad right'],
+  ['Side windows down, up', ['B'], ''],
   ['Reset car', ['Backspace'], 'B'],
   ['Restart', ['T'], 'Y'],
   ['Switch car at a pump', ['Enter'], 'D-pad down'],

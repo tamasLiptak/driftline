@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { Body, Bucket, buildCabin } from './shell.js';
 import { buildGlasshouse } from './glasshouse.js';
+import { doorUniforms, openGlass } from './doorWindows.js';
 import { DESIGNS } from './designs.js';
 import { gapField, paintTexture, repaintTexture, ART } from './paint.js';
 import { createCarPaint, createCarbon } from './carPaint.js';
@@ -273,6 +274,8 @@ export function buildModel(spec, color, livery = false, parts) {
   };
 
   if (id === 'raijinGt') { mats.plate.emissive.set('#fff2dc'); mats.plate.emissiveMap = tex.plate; mats.plate.emissiveIntensity = 0.06; } // what its two plate lamps give, lost in daylight
+  const door = doorUniforms(d.cabin);
+  openGlass(mats.glass, door.uniforms);
   mats.bonnetParts = mats.dark; // louvre wells and washer jets: a mesh of their own, so that they can go with the open bonnet
   // Brawler stickers sit on the sticker sheet, which the plate material carries: same material, own mesh to hide.
   if (id === 'brawlerV8') mats.sticker = mats.plate;
@@ -322,7 +325,7 @@ export function buildModel(spec, color, livery = false, parts) {
   let look = { color, livery: livery !== false, finish: paint.userData.finish };
 
   return {
-    group, cabin: cabinGroup, inner, seat, paint, tail: tailMat, reverse: reverseMat, head: mats.head, design: d, id, sticker, gaps, carbon: meshes.carbon,
+    group, cabin: cabinGroup, inner, seat, door, paint, tail: tailMat, reverse: reverseMat, head: mats.head, design: d, id, sticker, gaps, carbon: meshes.carbon,
     /** Turn signals: { left, right } meshes for lightTurn(), front and rear: middle of the left ones there in body space (the right ones mirrored). */
     turn: { left: meshes.turnLeft, right: meshes.turnRight, front: lampAt(first.out.turnLeft, 1), rear: lampAt(first.out.turnLeft, -1) },
     /** The same for the left tail lamp. */

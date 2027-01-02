@@ -222,7 +222,7 @@ export function createInput(target = window): {
     flash: boolean,                                                     // headlight flash, held
     signal: 'left'|'right'|'hazard'|null,                               // turn signal key, one read
     bumper: 'left'|'right'|'hazard'|null,                               // the same from LB and RB; main.js drops it with a manual gearbox
-    camera, reset, restart, pause, back, radio, song },                               // edges, true for exactly one read
+    camera, reset, restart, pause, back, radio, song, window },                          // edges, true for exactly one read
   lookSpeed: number /* sensitivity of looking around, 1 = normal */,
   device: 'keyboard'|'gamepad', release() /* drop all held input */, dispose() };
 ```
@@ -266,6 +266,7 @@ export function createAudio(opts?: { context?: BaseAudioContext /* offline tests
   pop(intensity 0..1, when, first, lift), // one exhaust pop (from js/car/backfire.js); lift: a hard shot, the engine steps back (LIFT in engine.js); no-op before unlock or without an engine
   nitro(moment: 'start'|'resume'|'end'|'empty'),          // nitro sounds (from js/fx/nitro.js); the burn loop follows car.boosting
   setView(kind: 'outside'|'cockpit'),                     // interior sound, 150 ms crossfade; remembered before unlock()
+  setWindow(open 0..1, moving -1|0|1),                    // side windows, once per frame: lets the outside into the cockpit, wind by speed, motor; remembered before unlock()
   setParts({ turbo?: boolean, intake?: 'stock'|'cold-air' }),  // prepared engine parts, off by default
   loaded(): Promise<{[key]: AudioBuffer}>,                 // the recordings that loaded ({} before unlock() or if none did)
   debug: { graph, habit, env, counts } };                  // debug and offline tests only
@@ -1265,9 +1266,12 @@ the choice is saved and used by the next run there. Rain and storm wet the road 
 //   setBeam(pos, dir, power) (headlights light the drops), splashes (only with groundAt), dispose; RAIN_COUNTS. Streaks follow the
 //   speed of the drop relative to the camera; a camera cut (> 140 m/s) is ignored.
 // js/world/storm.js: createStorm({ random, onFlash(power), onThunder(power, delay) }) -> update(dt), reset(); a strike every 8-20 s
-// js/car/glassDrops.js: createGlassDrops(parent, seat) -> update(dt, intensity, speed), setTint, setScene(texture|null), setVisible, onWipe(sweep)|null, dispose;
+// js/car/glassDrops.js: createGlassDrops(parent, seat, doorUniforms) -> update(dt, intensity, speed), setTint, setScene(texture|null), setVisible, onWipe(sweep)|null, dispose;
 //   wiperTiming(intensity) -> { sweep, period }. Lies on windscreen and side windows (seat.cabin.pillarA, .windows, .point); wipers are
 //   drawn in its shader. carView: view.rain, setDropTint(c), setGlassScene(t), setOnWipe(fn). post.render({ glass: true }) copies the frame into post.view for it.
+// js/car/doorWindows.js: the two front side windows, key B, TRAVEL s from closed to open, closed for every new run and car, not for a respawn.
+//   view.windows { press(), close(), open 0..1, moving, setTint(c) }; doorUniforms(design.cabin) -> { full, uniforms } (model.door), one set per car shared by
+//   the dark glass outside (openGlass), the clear pane seen from the seat and the drops: DOOR_GLSL doorGlass(body place) < 0 is no glass. Not sent online.
 // js/fx/ssr.js: SsrPass (High and Ultra, wet roads); js/fx/post.js: PASSES.high + 'ssr', ssrOn(tier, wet), post.setWet(on), post.ssr
 // js/audio/audio.js: setWeather({ rain 0..1, wet }), thunder(power, delay), splash(power), wipe(sweep s); rainMix(rain);
 //   counts.thunder, counts.splash, counts.wipe, debug.weather { rain, wet, voices, recorded, splashes }

@@ -3,6 +3,7 @@
 // the glasshouse itself; a procedural shader draws everything, so there is no picture to load. A drop is a lens:
 // it shows the scene behind the glass small and upside down, from a little copy of the last frame (js/fx/post.js view).
 import * as THREE from 'three';
+import { DOOR_GLSL } from './doorWindows.js';
 
 /** Wiper sweep in the plane of the glass: angle from "lying toward the passenger" (rad), at rest and at the end. */
 const REST = 0.035, END = 1.72;
@@ -21,8 +22,10 @@ const VERT = /* glsl */`
   attribute vec3 aGlass;            // metres along the glass (to the left on the windscreen, rearward on a side), metres up, 1 = side
   varying vec3 vGlass;
   varying vec4 vClip;
+  varying vec3 vDoorAt;
   void main() {
     vGlass = aGlass;
+    vDoorAt = position;
     vClip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     gl_Position = vClip;
   }
@@ -35,6 +38,8 @@ const FRAG = /* glsl */`
   uniform sampler2D uScene;
   varying vec3 vGlass;
   varying vec4 vClip;
+  varying vec3 vDoorAt;
+  ${DOOR_GLSL}
   float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 
   // Single drops on a grid: each lands, sits for a while, dries and lands elsewhere. Returns lens normal and cover.
@@ -101,6 +106,7 @@ const FRAG = /* glsl */`
   void main() {
     vec2 m = vGlass.xy;
     bool side = vGlass.z > 0.5;
+    if (side && doorGlass(vDoorAt) < 0.0) discard;  // rolled down
     float since = 1e3, arms = 0.0;
     if (!side) {
       since = min(sinceWipe(m, uArmA), sinceWipe(m, uArmB));
@@ -173,10 +179,11 @@ function glassGeometry(cabin) {
  * @param {THREE.Object3D} parent the car model group (car space: +x left, +y up, +z forward)
  * @param {{cabin: {point(i: number, t: number, out: THREE.Vector3): THREE.Vector3, pillarA: number[], windows: number[][]}}} seat
  *   cabin measurements from buildModel; `cabin` is the glasshouse of js/car/shell.js buildCabin
+ * @param {object} door uniforms of js/car/doorWindows.js: no drops where the side window is rolled down
  * @returns {{update(dt: number, intensity: number, speed: number): void, setVisible(on: boolean): void,
  *   setTint(c: THREE.ColorRepresentation): void, setScene(t: THREE.Texture|null): void, dispose(): void, mesh: THREE.Mesh}}
  */
-export function createGlassDrops(parent, { cabin }) {
+export function createGlassDrops(parent, { cabin }, door) {
   const geometry = glassGeometry(cabin);
   // Two wipers, the driver's one sweeping up to the left pillar; as long as the glass is high.
   const corner = cabin.point(cabin.pillarA[0], 0.03, new THREE.Vector3()), foot = cabin.point(0, 0.03, new THREE.Vector3());
@@ -187,7 +194,7 @@ export function createGlassDrops(parent, { cabin }) {
     uWipe: { value: new THREE.Vector3(0, 2, 1) },
     uArmA: { value: new THREE.Vector4(half * 0.76, -0.01, reach * 0.16, reach) },
     uArmB: { value: new THREE.Vector4(-half * 0.12, -0.01, reach * 0.16, reach * 0.94) },
-    uTint: { value: new THREE.Color('#aab4c0') }, uScene: { value: null }, uHasScene: { value: 0 },
+    uTint: { value: new THREE.Color('#aab4c0') }, uScene: { value: null }, uHasScene: { value: 0 }, ...door,
   };
   const material = new THREE.ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,

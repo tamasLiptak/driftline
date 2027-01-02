@@ -53,7 +53,8 @@ const GLASS = 0.006;
 /**
  * @param {import('./shell.js').Body} body
  * @param {object} c design.cabin
- * @returns the same as buildCabin(): { paint, trim, glass, base, roofAt, point, columns, sideColumn, pillarA, windows }
+ * @returns the same as buildCabin(): { paint, trim, glass, base, roofAt, point, columns, sideColumn, pillarA, windows }; also sideLine,
+ *   the outline of the side windows as [column, height]
  */
 export function buildGlasshouse(body, c) {
   const base = plan(c.base, c.round), top = plan(c.top, c.round * 1.2), roofY = profile(c.roof), r = c.fillet;
@@ -212,7 +213,7 @@ export function buildGlasshouse(body, c) {
   const half = holes[0].line, edgeAt = (l, pick) => pick(...l.filter((q) => q[1] > 0.3 && q[1] < 0.7).map((q) => q[0]));
   const front = edgeAt(S.line, Math.min), span = post.w / 2 / (point(foot[0] + 1, 0.5, v1).distanceTo(point(foot[0], 0.5, v2)) || 1), cut = (foot[0] + head[0]) / 2;
   return { paint: out.paint.build(), trim: out.trim.build(), glass: out.glass.build(), base: Array.from(base.x, (x, i) => [x, base.z[i]]), roofAt, point, edge, columns: N, sideColumn: A + COUNT[1] * 0.3,
-    pillarA: [edgeAt(half, Math.max), front], windows: [[front, cut - span], [cut + span, edgeAt(S.line, Math.max)]], height: [tLow, tHigh] };
+    pillarA: [edgeAt(half, Math.max), front], windows: [[front, cut - span], [cut + span, edgeAt(S.line, Math.max)]], height: [tLow, tHigh], sideLine: S.line };
 }
 
 /** Adds to every point of a line its direction q and the way m into what it goes round (left of it, seen from outside). */

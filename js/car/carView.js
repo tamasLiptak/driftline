@@ -7,6 +7,7 @@ import { createCockpit } from './cockpit.js';
 import { createDriverFigure } from './driverFigure.js';
 import { createMirrorGlass, mirrorCrop } from './mirrors.js';
 import { createGlassDrops } from './glassDrops.js';
+import { createDoorWindows } from './doorWindows.js';
 import { stanceOf } from './stance.js';
 import { createFlames } from './flames.js';
 import { PAINTS, cleanBuild } from './build.js';
@@ -93,7 +94,7 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
   const figure = driver ? createDriverFigure(model.id, model.seat, spec, { controls: cockpit.controls }) : null;
   if (figure) model.group.add(figure.mesh);
   // Rain on the windscreen and side windows, and the wipers; drawn only from the driver's seat.
-  const drops = createGlassDrops(model.group, model.seat);
+  const drops = createGlassDrops(model.group, model.seat, model.door.uniforms), windows = createDoorWindows(model.group, model.seat, model.door);
   let inCockpit = false;
   // Driver's eye in car space (+x left, +y up, +z forward, from the center of mass).
   const s = model.group.scale, e = model.seat.eye;
@@ -162,6 +163,8 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
     signals: null,
     /** Tint of the drops: the light outside. */
     setDropTint(c) { drops.setTint(c); },
+    /** The front side windows (js/car/doorWindows.js): press(), close(), open 0..1, moving -1..1. */
+    windows,
     /** Called at the start of every wiper sweep with its length in s, or null. */
     setOnWipe(fn) { drops.onWipe = fn; },
     /** Small copy of the last frame that the drops bend (post.view), or null. */
@@ -173,6 +176,7 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
       group.quaternion.set(car.quat.x, car.quat.y, car.quat.z, car.quat.w);
       cockpit.update(car, dt);
       figure?.update(car, dt);
+      windows.update(dt);
       drops.update(dt, inCockpit ? this.rain : 0, car.speed);
       model.showWipers(!drops.mesh.visible);
       wear.update(car, dt, this.road);
@@ -348,6 +352,7 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
       cockpit.setActive(view === 'cockpit');
       figure?.setVisible(view !== 'cockpit' && view !== 'hood');
       inCockpit = view === 'cockpit';
+      windows.setVisible(inCockpit);
       exhaust.setHidden(view === 'cockpit');
       clipping = view === 'cockpit';
       model.paint.clippingPlanes = clipping ? clipWorld : null;
@@ -364,6 +369,7 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
       figure?.dispose();
       doorGlass.dispose(); innerGlass.dispose();
       drops.dispose();
+      windows.dispose();
       wheelSet.dispose();
       blob.geometry.dispose(); blob.material.dispose(); blobTex.dispose();
       exhaust.dispose();

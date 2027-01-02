@@ -245,6 +245,17 @@ test('radio: R and N, D-pad left and right, once per press', () => {
   }
 });
 
+test('side windows: B, once per press; no gamepad button yet (the left stick press is kept for the horn)', () => {
+  const t = fakeTarget(), pad = fakePad();
+  t.pads.push(pad);
+  const input = createInput(t);
+  input.read(DT, 20);
+  t.down('KeyB');
+  assert.deepEqual([input.read(DT, 20).window, input.read(DT, 20).window], [true, false]);
+  press(pad, 10);
+  assert.equal(input.read(DT, 20).window, false);
+});
+
 test('device follows the last used one and survives a disconnect', () => {
   const t = fakeTarget();
   const input = createInput(t);

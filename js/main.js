@@ -508,6 +508,7 @@ function setupCar(config, stay = null) {
   applyHeadlights();
   online.remotes?.setHeadlights(!!world.headlights);
   signals.reset();
+  closeWindows();
   drift.reset(!!stay);
   if (!stay) race.reset();
   zoneJudge?.reset();
@@ -608,6 +609,14 @@ function radioKeys(controls) {
   save.set({ radio: audio.radio.on });
   radioNotice();
 }
+
+/** The front side windows (js/car/doorWindows.js). The sound follows them: the more they are open, the more gets in. */
+function windowStep(controls) {
+  const w = game.view.windows;
+  if (controls.window) w.press();
+  audio.setWindow(w.open, w.moving);
+}
+function closeWindows() { game.view?.windows.close(); audio.setWindow(0, 0); }
 
 /** Turn signals and headlight flash of the own car (js/car/signals.js). LB and RB belong to the gears when they are shifted by hand. */
 const signals = createSignals();
@@ -771,6 +780,7 @@ function restart() {
   if (roomRace.on) { respawn(); return; } // a race goes on: back to the last checkpoint
   if (traffic) { chainEvent(chain.finish()); chain.reset(); } // what was driven counts
   startDay();
+  closeWindows();
   resetCar(cars[0], track.spawn);
   drift.reset();
   race.reset(true);             // the best lap stays as the time to beat
@@ -1201,6 +1211,7 @@ function sessionFrame(dt) {
   online.since += dt;
   if (online.again > 0 && (online.again -= dt) <= 0) {
     // A pass: back to the start for the next run; the session score stays.
+    closeWindows();
     resetCar(cars[0], track.spawn);
     drift.reset();
     race.reset(true);
@@ -2075,6 +2086,7 @@ function frame(now) {
     else if (controls.reset) respawn();
     radioKeys(controls);
     signalStep(controls, dt);
+    windowStep(controls);
     if (controls.camera) {
       showView(chase.cycle());
       hud.notice(VIEW_NAMES[chase.mode] ?? chase.mode, 'V or D-pad up: next camera');
@@ -2195,6 +2207,7 @@ function present(dt) {
   game.view.rain = plate.on ? look.rain : Math.min(1, look.rain + spray) * open;
   game.view.road = look;
   if (rain) game.view.setDropTint(rainTint);
+  game.view.windows.setTint(world.look.fog.color);
   game.view.setGlassScene(glass ? post?.view ?? null : null);
   world.streaks?.update(camera, wetSpots(car, filming), world.look.wet * open * (world.day ? world.day.weather.water.cover ** 2 : 1)); // patches hardly shine
   surroundings?.update(scene, car.pos, dt);
