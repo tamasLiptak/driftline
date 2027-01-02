@@ -20,7 +20,7 @@ export function driver(track, net, o) {
   p.put();
   net.on('traffic', (m) => { if (!p.old) sim.room?.take(m.rows, m.late); });
   net.on('works', (m) => { if (!p.old) works?.room?.take(m.rows, m.late, m.id); });
-  p.enter = () => { if (!p.old) sim.join({ me: net.id, seed: net.seed, age: () => net.age() }); bodies.update(net, 0); sim.room?.meet(others(), net.players.size - 1); if (!p.old) works?.join({ me: net.id, seed: net.seed, age: () => net.age(), share: sim.room }); if (!p.old) works?.reset(car.pos.x, car.pos.z); if (!p.old) sim.reset(car.pos.x, car.pos.z); };
+  p.enter = () => { if (!p.old) sim.setLevel(net.traffic); if (!p.old) sim.join({ me: net.id, seed: net.seed, age: () => net.age() }); bodies.update(net, 0); sim.room?.meet(others(), net.players.size - 1); if (!p.old) works?.join({ me: net.id, seed: net.seed, age: () => net.age(), share: sim.room }); if (!p.old) works?.reset(car.pos.x, car.pos.z); if (!p.old) sim.reset(car.pos.x, car.pos.z); };
   p.jump = (s) => { p.s = s; p.put(); if (!p.old) sim.makeRoom(car.pos.x, car.pos.z); };
   p.frame = (t) => {
     if (p.paused || p.off) return;

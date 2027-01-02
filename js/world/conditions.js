@@ -9,6 +9,11 @@ export const ROADS = Object.freeze(['dry', 'damp', 'wet']);
 export const TIME_NAMES = Object.freeze({ morning: 'Morning', noon: 'Noon', afternoon: 'Afternoon', dusk: 'Dusk', night: 'Night' });
 export const WEATHER_NAMES = Object.freeze({ clear: 'Clear', cloudy: 'Cloudy', drizzle: 'Drizzle', rain: 'Heavy rain', storm: 'Storm' });
 
+/** How much traffic an expressway has (js/game/traffic.js). none: an empty road, also without road events. */
+export const TRAFFICS = Object.freeze(['none', 'low', 'medium', 'high']);
+/** A safe traffic mode; yes and no are from before there were four. */
+export const cleanTraffic = (v) => (TRAFFICS.includes(v) ? v : v === false ? 'none' : 'medium');
+
 const ROAD = { clear: 'dry', cloudy: 'dry', drizzle: 'damp', rain: 'wet', storm: 'wet' };
 
 /** @returns {'dry'|'damp'|'wet'} the road state of a weather; unknown weather is dry */

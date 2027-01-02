@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createChain, gapBetween, HOLD, CLOSE, MAX_FACTOR } from '../js/game/chain.js';
 import { HARD } from '../js/game/traffic.js';
 import { createSave } from '../js/save.js';
+import { TRACK_DEFS } from '../js/track/trackDefs.js';
 
 const DT = 1 / 120, SIZE = { length: 4.4, width: 1.8 };
 const idle = { active: false, score: 0 };
@@ -102,4 +103,13 @@ test('the best chain is kept per mode, class and road, and survives broken data'
   const mended = createSave(storage);
   assert.equal(mended.bestChain(id, 'arcade'), null);
   assert.equal(mended.bestChain(id, 'sim').total, 77);
+});
+
+test('each amount of traffic has its own best chain; those from before count for medium', () => {
+  let text = null; const id = TRACK_DEFS.find((d) => d.lanes).id, store = { getItem: () => text, setItem(k, v) { text = v; } }, save = createSave(store);
+  assert.equal(save.recordChain(id, 'arcade', 5000, 'kaido86'), true);
+  assert.equal(save.recordChain(id, 'arcade', 3000, 'valkor', 'stock', 'dry', 'high'), true); assert.equal(save.recordChain(id, 'arcade', 900, 'valkor', 'tuned', 'wet', 'low'), true);
+  assert.equal(save.recordChain(id, 'arcade', 9000, 'valkor', 'stock', 'dry', 'none'), false);
+  const again = createSave(store), best = (...a) => again.bestChain(id, 'arcade', ...a)?.total;
+  assert.deepEqual([best(), best('stock', 'dry', 'medium'), best('stock', 'dry', 'high'), best('tuned', 'wet', 'low'), best('stock', 'dry', 'low')], [5000, 5000, 3000, 900, undefined]);
 });

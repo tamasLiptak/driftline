@@ -13,9 +13,9 @@ const TRACKS = [{ id: 'kurogane-pass', name: 'Kurogane Pass', kind: 'pass', leng
 
 function setup(more = {}) {
   const save = createSave({ getItem: () => null, setItem() {} }), picked = { trackId: 'kurogane-pass', carId: 'kaido86', mode: 'arcade' }, went = [];
-  let changes = 0, on = true;
+  let changes = 0, traffic = 'medium';
   const rows = setupRows({ picked, trackId: () => picked.trackId, tracks: TRACKS, carName: () => 'Kaido 86', conditions: { get: (id) => save.conditions(id), set: (id, c) => save.setConditions(id, c) }, changeCar: () => true,
-    setTrack(id) { picked.trackId = id; changes++; }, savePicked() {}, traffic: { get: () => on, set(v) { on = v; } }, go: (name) => went.push(name), has: { garage: true }, changed() { changes++; }, ...more });
+    setTrack(id) { picked.trackId = id; changes++; }, savePicked() {}, traffic: { get: () => traffic, set(v) { traffic = v; } }, go: (name) => went.push(name), has: { garage: true }, changed() { changes++; }, ...more });
   return { save, picked, went, rows, row: (label) => rows.find((r) => r.label === label), get changes() { return changes; } };
 }
 
@@ -24,6 +24,8 @@ test('the setup shows car, track, time, weather, traffic and mode, traffic only 
   assert.deepEqual(shown(), ['Car', 'Track', 'Time', 'Weather', 'Mode']);
   s.picked.trackId = 'akagane-expressway';
   assert.deepEqual(shown(), ['Car', 'Track', 'Time', 'Weather', 'Traffic', 'Mode']);
+  const names = []; for (let k = 0; k < 4; k++) { names.push(s.row('Traffic').text()); assert.ok(s.row('Traffic').say()); s.row('Traffic').step(1); }
+  assert.deepEqual(names, ['Medium', 'High', 'None', 'Low']);
 });
 
 test('in a room the place counts for everyone; held back, it is only shown', () => {

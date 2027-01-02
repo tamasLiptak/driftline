@@ -90,7 +90,7 @@ test('eight in one place: small messages, everybody sees the same', async () => 
 
 test('an old page in the room disturbs nobody; a room without traffic passes none on', async () => {
   const { rig, ps } = await room([at(300, 1.75, 30), { s: 360, lat: -1.75, v: 30, old: true }]); drive(rig, ps, 15); assert.ok(ps[0].sim.list.length > 8, 'the old page is not waited for'); assert.ok(ps[0].sim.list.every((o) => o.owner === ps[0].net.id));
-  const none = await room([at(300, 1.75, 30), at(330, 0, 30)], { create: { traffic: false } }); let heard = 0; assert.equal(none.ps[1].net.traffic, false); none.ps[1].net.on('traffic', () => { heard++; }); drive(none.rig, none.ps, 2); assert.equal(heard, 0);
+  const none = await room([at(300, 1.75, 30), at(330, 0, 30)], { create: { traffic: 'none' } }); let heard = 0; assert.equal(none.ps[1].net.traffic, 'none'); none.ps[1].net.on('traffic', () => { heard++; }); drive(none.rig, none.ps, 2); assert.equal(heard, 0);
 });
 
 test('rows that pass the protocol but make no sense on the track change nothing and break nothing', async () => {
@@ -126,4 +126,14 @@ test('a turn beyond all reason is refused, so a vehicle can always be taken over
   const { rig, ps } = await room([at(300, 1.75, 30), at(330, -1.75, 30)]); drive(rig, ps, 4); const [a] = ps, o = a.sim.list.find((x) => x.state === 'drive'), had = [o.owner, o.turn, a.sim.list.length];
   const row = (id) => [id, 9, 1e9, 128, Math.round(o.s * 100), 0, 2000, 0]; a.sim.room.take([row(o.id), row(987654321)], 0);
   assert.deepEqual([o.owner, o.turn, a.sim.list.length], had);
+});
+
+test('low and high traffic belong to the room: both friends see the same, more or less of it', async () => {
+  const mean = {};
+  for (const traffic of ['low', 'medium', 'high']) {
+    const { rig, ps } = await room([at(300, 1.75, 42), at(292, -1.75, 42)], { create: { traffic } }); let n = 0, sum = 0; assert.equal(ps[1].net.traffic, traffic);
+    const r = watch(rig, ps, 30, (t, k) => { if (k % 30 === 0) { n++; sum += ps[1].sim.list.length; } }); mean[traffic] = sum / n;
+    assert.ok(r.only <= r.both * 0.02, `${traffic}: ${r.only} of ${r.both} seen by one`); assert.ok(share(r.apart, 0.95) < 0.6, `${traffic}: ${share(r.apart, 0.95)} m`); assert.equal(r.overlaps, 0);
+  }
+  assert.ok(mean.low < mean.medium * 0.8 && mean.high > mean.medium * 1.5, JSON.stringify(mean));
 });

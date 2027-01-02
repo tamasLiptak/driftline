@@ -334,3 +334,12 @@ test('a room keeps the time and weather it was created with and welcomes joiners
   assert.equal(old.last().time, 'dusk');
   assert.equal(old.last().weather, 'clear');
 });
+
+test('the room keeps how much traffic its host chose, for who is there and who comes', () => {
+  const { create, join } = setup(), a = create(), { code } = a.last(), b = join(code), next = { t: 'setup', track: 'akagane-expressway', time: 'night', weather: 'clear', traffic: 1 };
+  for (const [level, name] of [['high', 'Cy'], ['low', 'Di'], [undefined, 'Ed']]) {
+    b.take(); a.send({ ...next, level });
+    assert.equal(b.take()[0].level, level);
+    const w = join(code, name).inbox[0]; assert.deepEqual([w.traffic, w.level], [1, level]);
+  }
+});

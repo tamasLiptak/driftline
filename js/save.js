@@ -5,7 +5,7 @@
 // blocked storage just means nothing survives a reload.
 import { CAR_IDS, cleanBuild } from './car/build.js';
 import { GRADES } from './game/zones.js';
-import { ROADS, cleanConditions } from './world/conditions.js';
+import { ROADS, TRAFFICS, cleanConditions, cleanTraffic } from './world/conditions.js';
 import { TIERS } from './world/quality.js';
 import { TRACK_DEFS, ALL_TRACKS } from './track/trackDefs.js';
 
@@ -33,7 +33,7 @@ const layoutOf = (trackId) => TRACK_LAYOUTS[trackId] ?? 1;
 /** Record classes (js/car/build.js recordClass): a tuned time never replaces a stock one. */
 export const RECORD_CLASSES = Object.freeze(['stock', 'tuned']);
 
-const DEFAULTS = Object.freeze({ trackId: TRACK_DEFS[0].id, carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, music: 0.7, radio: false, gpuHint: true, hudMap: 1, hudGauge: 1, hudMotion: true, ghost: true, motionBlur: true, traffic: true, dayRuns: true, nick: '' });
+const DEFAULTS = Object.freeze({ trackId: TRACK_DEFS[0].id, carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, music: 0.7, radio: false, gpuHint: true, hudMap: 1, hudGauge: 1, hudMotion: true, ghost: true, motionBlur: true, traffic: 'medium', dayRuns: true, nick: '' });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
@@ -62,7 +62,7 @@ const VALID = {
   hudMotion: (v) => typeof v === 'boolean',
   ghost: (v) => typeof v === 'boolean',
   motionBlur: (v) => typeof v === 'boolean',
-  traffic: (v) => typeof v === 'boolean', // traffic in a run alone, on a track that has it (expressway)
+  traffic: (v) => TRAFFICS.includes(v), // traffic in a run alone, on a track that has it (expressway)
   dayRuns: (v) => typeof v === 'boolean', // the time of day goes on while driving, on a track that has a day (expressway)
   gpuHint: (v) => typeof v === 'boolean', // false: the hint about the slow graphics chip was closed (js/ui/gpuHint.js)
   // Online nickname (js/net/protocol.js cleans it before sending); '' = none chosen yet.
@@ -105,15 +105,19 @@ function cleanBest(raw) {
   return out;
 }
 
-/** Best chains of the traffic mode, keyed like the best times: { total, carId, layout }. Anything broken is dropped. */
+/** A best chain counts for how much traffic there was; medium has the key from before there were other modes. */
+const chainKey = (trackId, mode, cls, road, traffic) => (traffic === 'medium' ? keyOf(trackId, mode, cls, road) : `${trackId}|${mode}|${cls}|${road}|${traffic}`);
+const hasChains = (traffic) => TRAFFICS.includes(traffic) && traffic !== 'none';
+
+/** Best chains of the traffic mode, keyed by chainKey: { total, carId, layout }. Anything broken is dropped. */
 function cleanChains(raw) {
   const out = {};
   if (!isObject(raw)) return out;
   for (const [key, r] of Object.entries(raw)) {
-    const [trackId, mode, cls, road = 'dry', ...rest] = key.split('|');
-    if (rest.length || !zoneKeyValid(trackId, mode, cls) || !ROADS.includes(road) || !isObject(r) || !isTotal(r.total) || typeof r.carId !== 'string') continue;
+    const [trackId, mode, cls, road = 'dry', traffic = 'medium', ...rest] = key.split('|');
+    if (rest.length || !zoneKeyValid(trackId, mode, cls) || !ROADS.includes(road) || !hasChains(traffic) || !isObject(r) || !isTotal(r.total) || typeof r.carId !== 'string') continue;
     if ((r.layout ?? 1) !== layoutOf(trackId)) continue;
-    out[keyOf(trackId, mode, cls, road)] = { total: r.total, carId: r.carId, layout: layoutOf(trackId) };
+    out[chainKey(trackId, mode, cls, road, traffic)] = { total: r.total, carId: r.carId, layout: layoutOf(trackId) };
   }
   return out;
 }
@@ -180,7 +184,7 @@ export function createSave(storage = defaultStorage()) {
   let conditions = {};
   const saved = read(KEY);
   if (isObject(saved)) {
-    merge(settings, saved);
+    merge(settings, { ...saved, traffic: cleanTraffic(saved.traffic) });
     best = cleanBest(saved.best);
     garage = cleanGarage(saved.garage);
     zones = cleanZones(saved.zones);
@@ -268,16 +272,16 @@ export function createSave(storage = defaultStorage()) {
       return true;
     },
 
-    /** Best chain of the traffic mode on a track, keyed like best(). @returns {{ total: number, carId: string } | null} */
-    bestChain(trackId, mode, cls = 'stock', road = 'dry') {
-      const r = chains[keyOf(trackId, mode, cls, road)];
+    /** Best chain of the traffic mode on a track, keyed like best() and by how much traffic there is. @returns {{ total: number, carId: string } | null} */
+    bestChain(trackId, mode, cls = 'stock', road = 'dry', traffic = 'medium') {
+      const r = chains[chainKey(trackId, mode, cls, road, traffic)];
       return r ? { total: r.total, carId: r.carId } : null;
     },
 
     /** Offer a banked chain. Stores it and returns true if it beats the best one. @returns {boolean} */
-    recordChain(trackId, mode, total, carId, cls = 'stock', road = 'dry') {
-      if (!zoneKeyValid(trackId, mode, cls) || !ROADS.includes(road) || !isTotal(total)) return false;
-      const key = keyOf(trackId, mode, cls, road);
+    recordChain(trackId, mode, total, carId, cls = 'stock', road = 'dry', traffic = 'medium') {
+      if (!zoneKeyValid(trackId, mode, cls) || !ROADS.includes(road) || !hasChains(traffic) || !isTotal(total)) return false;
+      const key = chainKey(trackId, mode, cls, road, traffic);
       if (chains[key]?.total >= total) return false;
       chains[key] = { total, carId: String(carId), layout: layoutOf(trackId) };
       write();

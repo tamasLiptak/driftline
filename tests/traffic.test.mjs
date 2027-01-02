@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { TRACK_DEFS } from '../js/track/trackDefs.js';
 import { buildTrack } from '../js/track/buildTrack.js';
 import { createTraffic, laneAt, AHEAD, BEHIND, CLEAR_AHEAD, CLEAR_BACK, GAP, HARD, MOST } from '../js/game/traffic.js';
+import { createWayThrough } from '../js/game/wayThrough.js';
 import { overlap } from '../js/game/contact.js';
+import { createRoadEvents } from '../js/game/roadEvents.js';
 import { createCar } from '../js/physics/car.js';
 import { buildSpec } from '../js/physics/specs.js';
 
@@ -246,4 +248,50 @@ test('alone the traffic drives as it always did, to the centimetre (the rooms sh
     for (let k = 0; k < 20 / DT; k++) { c.move(); t.step(c.car, DT); if (k % 240 === 0) for (const o of t.list) { add(o.s); add(o.lat); add(o.v); add(o.yaw); } }
   }
   assert.equal(sum, 206849700);
+});
+
+test('high traffic in front of closed lanes: a queue, but it never stands for good', () => {
+  for (const [seed, kind, count] of [[1, 'breakdown', 1], [2, 'roadworks', 1], [3, 'roadworks', 2], [4, 'accident', 2]]) {
+    const random = seeded(seed), w = createRoadEvents(track, { random }), t = createTraffic(track, { random, works: w }), spot = w.spots.filter((p) => p.right && p.where === 'open' && p.room > 200 && p.s > 5200 && p.s < 8500)[seed * 5], c = carrier(spot.s - 60, 30, 0); let passed = 0;
+    t.setLevel('high'); w.reset(c.car.pos.x, c.car.pos.z); w.make(spot, { kind, side: -1, count }); t.reset(c.car.pos.x, c.car.pos.z); const was = new Map(), still = new Map();
+    for (let i = 0; i < 150 * 120; i++) {
+      t.step(c.car, DT); if (i % 60) continue;
+      for (const o of t.list) { if (i > 90 * 120 && was.get(o.id) < 0 && wrap(o.s - spot.s) >= 0) passed++; was.set(o.id, wrap(o.s - spot.s)); const s = o.v < 0.3 ? (still.get(o.id) ?? 0) + 0.5 : 0; still.set(o.id, s); assert.ok(s < 20, `${kind}, ${count} closed: one stands for ${s} s`); }
+    }
+    assert.ok(passed > 7, `${kind}, ${count} closed: ${passed} got past in the last minute`);
+  }
+});
+
+test('none, low, medium, high: fewer or more vehicles; up to medium a lane is always free, at high many drive staggered and there is a way through', () => {
+  const mean = {};
+  for (const level of ['none', 'low', 'medium', 'high']) {
+    let n = 0, sum = 0, passed = 0, looks = 0, open = 0, bare = 0, road = 0, cars = 0, pairs = 0, tight = 0; const way = createWayThrough(lanes, 160);
+    for (const seed of [1, 2]) {
+      const random = seeded(seed), w = createRoadEvents(track, { random }), t = createTraffic(track, { random, works: w }), c = carrier(5200, 30, 38);
+      t.setLevel(level); w.reset(c.car.pos.x, c.car.pos.z); t.reset(c.car.pos.x, c.car.pos.z);
+      for (let i = 0; i < 90 * 120; i++) {
+        c.move(); w.step(c.car, t.list, DT); t.step(c.car, DT); if (i % 40) continue;
+        n++; sum += t.list.length; assert.ok(t.list.length <= (level === 'high' ? 98 : MOST));
+        if (level === 'high' && !t.ownRoad.route && i > 1200) { // no stretch without anybody, also past closed lanes
+          let from = 0; for (const o of t.list.filter((v) => v.road === t.ownRoad && v.rel > 0 && v.rel < 450).sort((a, b) => a.rel - b.rel)) { if (o.rel - from > 65) bare += o.rel - from; from = o.rel; } if (450 - from > 65) bare += 450 - from; road += 450;
+        }
+        if (!w.zones.length && t.ownRoad.lanes === lanes) { looks++; way.clear(); for (const o of t.list) if (o.road === t.ownRoad) way.block(o.rel - 20, o.lat, o.spec, lanes, laneAt); open += way.reach(lanes, 1) === 160; }
+        for (const o of t.list) {
+          if (o.road.route || o.lane < 0) continue;
+          const z = w.zones.find((q) => { const d = wrap(o.s - q.from); return d >= 0 && d <= q.length; }); if (z) { passed++; assert.ok(!(z.mask & (1 << o.lane)) || o.state !== 'drive', 'through closed lanes'); }
+          const beside = new Set([o.lane]); for (const p of t.list) if (p.road === o.road && p.lane >= 0 && Math.abs(wrap(p.s - o.s)) < 8) beside.add(p.lane);
+          assert.ok(level === 'high' || beside.size < lanes, `${level}: no gap at ${o.s}`);
+          if (level === 'high' && i > 1200) { cars++; let g = 99; for (const p of t.list) if (p.road === o.road && p.lane >= 0 && Math.abs(p.lane - o.lane) === 1 && wrap(p.s - o.s) >= 0) g = Math.min(g, wrap(p.s - o.s) - (p.spec.length + o.spec.length) / 2); if (g < 0) pairs++; else if (g > 3 && g < 9) tight++; }
+          for (const p of t.list) assert.ok(p === o || p.road !== o.road || p.lane !== o.lane || Math.abs(wrap(p.s - o.s)) > (p.spec.length + o.spec.length) / 2, `${level}: two in one place`);
+        }
+      }
+    }
+    mean[level] = sum / n; assert.ok(!road || bare / road < 0.03, `${level}: ${bare} m of ${road} without traffic`); assert.ok(!looks || open / looks > 0.9, `${level}: a way through in ${open} of ${looks}`); if (level === 'high') assert.ok(pairs && pairs / cars < 0.2 && tight / cars > 0.12, `of ${cars}: ${pairs} side by side, ${tight} staggered with a narrow gap`); if (level === 'high') assert.ok(passed > 20 && looks > 100, `${passed} passed an event, ${looks} looks`);
+  }
+  assert.equal(mean.none, 0); assert.ok(mean.low < mean.medium * 0.75 && mean.high > mean.medium * 1.7, JSON.stringify(mean));
+});
+
+test('the way through: between two rows, but not where the gap is too short', () => {
+  const way = createWayThrough(lanes, 100), car = { length: 4.5, width: 1.8 }, put = (rows) => { way.clear(); for (const [d, free] of rows) for (let k = 0; k < lanes; k++) if (k !== free) way.block(d, laneAt(k, lanes), car, lanes, laneAt); return way.reach(lanes, 6); };
+  assert.equal(put([[30, 1], [60, 1]]), 100); assert.equal(put([[30, 1], [52, 2]]), 100); assert.ok(put([[30, 1], [42, 2]]) < 50); assert.ok(put([[30, -1]]) < 30);
 });

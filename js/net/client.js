@@ -4,7 +4,7 @@
 // extrapolation by velocity when the next snapshot is late, then hold).
 // No automatic reconnect: a lost socket emits 'close' and the game shows a message.
 // Spec: docs/superpowers/specs/2026-12-18-online-rooms-design.md.
-import { parseServer, NET_PATH, STATE_HZ } from './protocol.js';
+import { parseServer, packTraffic, readTraffic, NET_PATH, STATE_HZ } from './protocol.js';
 import { FRAME_SIZE, lerpFrame } from '../physics/frame.js';
 import { GRID_FRONT, GRID_PITCH } from '../game/grid.js';
 
@@ -97,8 +97,8 @@ export function createNetClient({
     get draft() { const s = client.settled; return !!s && SETUP.some((k) => s[k] !== client[k]); },
     /** ms until everyone changes to the newest setup; 0 or less: it is driven already. */
     get toChange() { return client.at - client.serverNow(); },
-    /** Has the room traffic? */
-    traffic: false,
+    /** How much traffic the room has (TRAFFICS of js/world/conditions.js). */
+    traffic: 'none',
     /** The running race: { go: server time of GO, slots: [id] in grid order, done: Map(id -> { time, score }) }, or null. */
     race: null,
     players,
@@ -137,10 +137,10 @@ export function createNetClient({
      * Make a room. Resolves with the welcome message; rejects with an Error whose `code` is the server's, or
      * 'closed' when the socket fails, leave() runs meanwhile, or no answer comes within REQUEST_TIMEOUT.
      */
-    create({ name, car, look, track, time, weather, traffic = true }) {
+    create({ name, car, look, track, time, weather, traffic = 'medium' }) {
       return timed(async () => {
         await client.connect();
-        return request({ t: 'create', name, car, look, track, time, weather, traffic: traffic ? 1 : 0 });
+        return request({ t: 'create', name, car, look, track, time, weather, ...packTraffic(traffic) });
       });
     },
 
@@ -215,7 +215,7 @@ export function createNetClient({
     /** Host only, not in a race (the server checks and answers with 'setup'): what the room is for. */
     sendSetup({ track, time, weather, traffic }) {
       Object.assign(client, { track, time, weather, traffic });
-      return send({ t: 'setup', track, time, weather, traffic: traffic ? 1 : 0 });
+      return send({ t: 'setup', track, time, weather, ...packTraffic(traffic) });
     },
 
     /**
@@ -395,7 +395,7 @@ export function createNetClient({
   }
 
   function takeSetup(m) {
-    client.track = m.track; client.time = m.time; client.weather = m.weather; client.traffic = m.traffic === 1;
+    client.track = m.track; client.time = m.time; client.weather = m.weather; client.traffic = readTraffic(m);
     client.seed = m.seed ?? null; client.born = m.born ?? null; client.turn = m.turn ?? 0; client.at = m.at ?? 0;
     client.settled = Object.fromEntries(SETUP.map((k) => [k, client[k]]));
   }
@@ -403,7 +403,7 @@ export function createNetClient({
   function reset() {
     players.clear();
     rings.clear();
-    client.id = client.code = client.track = client.host = client.race = client.time = client.weather = client.seed = client.born = client.settled = null; client.traffic = false; client.turn = client.at = 0;
+    client.id = client.code = client.track = client.host = client.race = client.time = client.weather = client.seed = client.born = client.settled = null; client.traffic = 'none'; client.turn = client.at = 0;
     floor = -Infinity;
     nextStateAt = -Infinity;
   }

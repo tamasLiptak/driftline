@@ -5,7 +5,7 @@ import { createSave, DEFAULT_GRAPHICS, TRACK_LAYOUTS } from '../js/save.js';
 import { CAR_IDS, defaultBuild } from '../js/car/build.js';
 import { TRACK_DEFS, ARCHIVED_TRACKS } from '../js/track/trackDefs.js';
 
-const DEFAULTS = { traffic: true, dayRuns: true, trackId: 'kurogane-pass', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, music: 0.7, radio: false, hudMap: 1, hudGauge: 1, hudMotion: true, ghost: true, motionBlur: true, gpuHint: true, nick: '' };
+const DEFAULTS = { traffic: 'medium', dayRuns: true, trackId: 'kurogane-pass', carId: 'kaido86', mode: 'arcade', manual: false, camera: 'chase', fov: 90, lookSpeed: 1, graphics: DEFAULT_GRAPHICS, volume: 0.8, music: 0.7, radio: false, hudMap: 1, hudGauge: 1, hudMotion: true, ghost: true, motionBlur: true, gpuHint: true, nick: '' };
 
 /** Minimal stand-in for localStorage. */
 function fakeStorage(entries = {}) {
@@ -563,4 +563,10 @@ test('save: look around sensitivity 0.2..3, default 1, invalid values ignored', 
   s.set({ lookSpeed: 1.704 });
   for (const lookSpeed of [0, 3.1, NaN, '2', null]) s.set({ lookSpeed });
   assert.equal(createSave(storage).get().lookSpeed, 1.7);
+});
+
+test('traffic: four modes, and a save from before them keeps its choice', () => {
+  const load = (o) => { let text = JSON.stringify(o); return createSave({ getItem: (k) => (k.startsWith('driftline') && !k.includes('ghost') ? text : null), setItem(k, v) { text = v; } }); };
+  for (const [was, is] of [[true, 'medium'], [false, 'none'], [undefined, 'medium'], ['low', 'low'], ['high', 'high'], ['full', 'medium']]) assert.equal(load({ traffic: was }).get().traffic, is, String(was));
+  const s = load({}); s.set({ traffic: 'high' }); assert.equal(s.get().traffic, 'high'); s.set({ traffic: 'full' }); assert.equal(s.get().traffic, 'high');
 });

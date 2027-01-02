@@ -801,7 +801,7 @@ choiceRow({ label, values: [[value, name, sentence?]], get, set }), rangeRow({ l
 //   'settings-driving' | 'settings-picture' | 'settings-sound' | 'controls'. Back is always one step; the row it was left from has the focus again.
 menu.showTitle(), menu.showHome()      // home: after a run, a room, an error
 createMenu(root, { ..., onHomeCar?(carId, dir), onPlace?(), onShot?('drive'|'online'|'garage'|'settings') })   // another car is taken; track, time or weather of the setup changed; the picture that belongs to the row
-// view.traffic() / onTraffic(on): a run alone with or without traffic (save key traffic, default true; game.traffic while it lasts)
+// view.traffic() / onTraffic(mode): how much traffic a run alone has: 'none' | 'low' | 'medium' | 'high' (TRAFFICS of js/world/conditions.js; save key traffic, default 'medium'; game.traffic while it lasts)
 // A row with more: 'See all', open() has a button that opens a screen; Enter presses it.
 // js/ui/menu/picks.js: a row whose choices are pictures side by side (cells(), at(), pick(i), extra: a switch that Enter flips). Rows of words may have a motif().
 // js/ui/menu/motif.js: drawMotif(canvas, { car?, name, hex? }), prepareMotifs(), carCells(id), partCells(): what lies on textures/menu/motif-<car|parts>.webp; lift(g, source, x, y, w, h, edge): a cut-out with a thin light edge.
@@ -901,6 +901,7 @@ The ring keeps its metres 0 .. length; a place on route k (1..) is `ROUTE * k + 
 createTraffic(track, { random?, works? }) -> {   // works: createRoadEvents(); vehicles slow down, change lanes in time and never enter closed ones
 // The ring and every route from ring to ring has a stream of its own (vehicle.road.route: null on the ring). Vehicles on a route keep to the speed its bends allow. Lane -1 of the ring runs beside it at fork and joint: some turn off there, all of a route merge there.
   list,                       // vehicles there now (reused): { id, kind, paint 0..1, spec, x, y, z, yaw, v, vel, state 'drive'|'loose'|'wreck', braking, hazard, rel }
+  setLevel(mode),             // how much there is (TRAFFICS), from the next join() and reset() on; before closed lanes high comes thinner and slowly
   reset(x, z), makeRoom(x, z),  // new traffic around a start; room around a respawn
   step(car, dt),              // after stepCars; changes the car by contact.js; -> null or { impact, hard, pos, nx, nz, vehicle } (reused)
   settle(),                   // once per frame: ground height of the far vehicles
@@ -1016,7 +1017,7 @@ Far things are clamped in depth (`FAR_DEPTH`: sky > mountain > sea > land). What
 
 The group of the expressway works out the places of its parts once (`updateMatrixWorld` in expressway.js). A new part that moves has to be named there.
 
-The track screen offers it beside the other tracks; a room does too, with or without traffic.
+The track screen offers it beside the other tracks; a room does too. Both have four traffic modes, none (also no road events), low, medium and high.
 
 ```js
 // js/game/chain.js, pure JS: drifts and close passes in a row
@@ -1025,13 +1026,13 @@ createChain() -> {
   update(car, drift, driftEvent, vehicles, hit, events, dt), // after drift.update -> { type 'pass', points, gap, drift } | { type 'bank', total, best } | { type 'lost', total } | null
   finish(), drop(), reset(),  // bank now (restart, quit) | lose it (respawn) | new run
 }
-save.bestChain(trackId, mode, cls, road) -> { total, carId } | null;  save.recordChain(trackId, mode, total, carId, cls, road) -> boolean
+save.bestChain(trackId, mode, cls, road, traffic = 'medium') -> { total, carId } | null;  save.recordChain(trackId, mode, total, carId, cls, road, traffic = 'medium') -> boolean   // one best per traffic mode
 hud.setChain(chain | null, best), hud.onChainEvent(e)     // shown instead of laps, progress and drift points
 ```
 
 A chain is banked `HOLD` s after its last drift or close pass (gap under `CLOSE` m). A hit or a wall of `HARD` m/s or more loses it, a spin only its drift.
 
-One lane is always free (`GAP`). A hit of `HARD` m/s or more ends the drift like a wall (js/main.js trafficStep). In a room the traffic is shared, see "The expressway in a room".
+One lane is always free (`GAP`); in high traffic all may be taken, side by side too, but mostly they drive staggered (`skips`, `spotIn`, `evenOut` in traffic.js): many as a pair in neighbouring lanes with a gap of about a car's length to drift through. Where nobody gets through, one makes way (`js/game/wayThrough.js`, `openUp`), and no stretch is empty (`evenOut`, and `refill`, which adds vehicles 330 m and more ahead of every player). A hit of `HARD` m/s or more ends the drift like a wall (js/main.js trafficStep). In a room the traffic is shared, see "The expressway in a room".
 A circuit of more than 6000 samples is baked from the road near each block (js/track/terrain.js); shorter tracks keep the full sum, bit for bit.
 
 ## Drift zones (2026-12-18)
@@ -1068,10 +1069,10 @@ relays (`npm start`, WebSocket `/net`; same Wi-Fi: `http://<host-ip>:5174`). No 
 NET_PATH, MAX_PLAYERS, NAME_MAX, CODE_LENGTH, STATE_HZ, MAX_MESSAGE_BYTES, MAX_MSGS_PER_SEC, CODE_ALPHABET, TRACK_IDS
 makeCode(random), isCode(s), cleanName(s), cleanLook(look, carId), cleanFrame(f), parseClient(text), parseServer(text)
 // client -> server: create {name,car,look,track} | join {code,name,car,look} | state {f,d,s,p,l?} | zone {zone,grade,points} | car {car,look} | ping {c} | race {on} | finish {time,score}
-//                   | drive {on: 0 the run loads, 1 in it, 2 back in the room} | setup {track,time,weather,traffic} (host only, not in a race)
+//                   | drive {on: 0 the run loads, 1 in it, 2 back in the room} | setup {track,time,weather,traffic,level?} (host only, not in a race). traffic 0 or 1, level 'low'|'high' beside 1, left out for medium: an old page or server takes both for medium (packTraffic, readTraffic; net.traffic is the mode)
 // server -> client: welcome {id,code,track,host,players[] incl. self} | joined {player} | left {id} | host {id}
 //                   | state {id,f,d,s,p,ts,l?} | grid {go,slots} | result {id,time,score} | over {results} | zone {id,...} | car {id,...} | pong {c,ts} | error {code: full|no-room|bad-name|bad-message}
-//                   | drive {id, on: 1 drives, 0 back in the room} (also to the sender: its run begins with the setup of now) | setup {track,time,weather,traffic,seed,born,turn,at} (a refused host hears what still is)
+//                   | drive {id, on: 1 drives, 0 back in the room} (also to the sender: its run begins with the setup of now) | setup {track,time,weather,traffic,level?,seed,born,turn,at} (a refused host hears what still is)
 //                   players[] have drives: 1 once their run began. car only says which car; drive or the first state puts a player on the next grid.
 // l: turn signals and headlight flash, bits of js/car/signals.js (1 left, 2 right, 4 flash), left out while all is off; nonsense counts as off
 // server/rooms.mjs: createRooms({now, random}) -> { connect(send, close) -> { receive(text), disconnect() }, stats() }

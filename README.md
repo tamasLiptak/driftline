@@ -52,7 +52,7 @@ The Mood column is each track's default. On the track screen, Time (morning, noo
 Weather (clear, cloudy, drizzle, heavy rain, storm) can be picked per track and are saved. Drizzle makes the road
 damp (and can bring a rainbow by day), heavy rain and storm make it wet with puddles: less grip, so records and ghosts are kept per road state.
 Storms bring lightning and thunder. On High and Ultra, wet roads get real reflections; Medium and Low fake the shine.
-An online room begins with the time and weather its creator picked; on Akagane Expressway the day goes on from there, the same for everyone. So are its traffic, roadworks, accidents and lightning; the creator can switch the traffic off, and the road events with it.
+An online room begins with the time and weather its creator picked; on Akagane Expressway the day goes on from there, the same for everyone. So are its traffic, roadworks, accidents and lightning; the creator chooses how much traffic there is (none, low, medium, high), and without traffic there are no road events either.
 
 ## Run
 

@@ -149,7 +149,7 @@ let onlineName = query.get('name') ?? '';
 let inRoom = query.get('online') === '1'; // drives in it
 let room = null;
 const others = [['Mika', 'raijinGt', 11], ['Jun', 'valkor', 8]].map(([name, car, paint], i) => ({ id: i + 2, name, car, look: { paint }, me: false, host: false, drives: false }));
-const enter = (code, host) => { room = { code, link: `${location.origin}/?room=${code}`, track: 'kurogane-pass', time: 'night', weather: 'clear', traffic: true, max: 8, players: others.map((p, i) => ({ ...p, host: !host && !i })) }; room.host = host; };
+const enter = (code, host) => { room = { code, link: `${location.origin}/?room=${code}`, track: 'kurogane-pass', time: 'night', weather: 'clear', traffic: 'medium', max: 8, players: others.map((p, i) => ({ ...p, host: !host && !i })) }; room.host = host; };
 const online = {
   name: () => onlineName,
   setName: (n) => { onlineName = n; console.info('online.setName', JSON.stringify(n)); },

@@ -412,7 +412,7 @@ function loadTraffic() {
 /** Drifts and close passes in a row among the traffic, js/game/chain.js. */
 const chain = createChain();
 /** Is the player among the traffic? Not in a room without it and not behind the menu. */
-const inTraffic = () => !!traffic && (online.active ? !!traffic.sim.room : game.traffic) && game.state !== 'attract' && game.state !== 'result';
+const inTraffic = () => !!traffic && (online.active ? !!traffic.sim.room : game.traffic !== 'none') && game.state !== 'attract' && game.state !== 'result';
 
 function applyHeadlights() {
   const on = lightsWere = !!world?.headlights;
@@ -427,7 +427,7 @@ const game = {
   scene: 'drive',              // main menu: 'drive', 'online' (others come), 'garage' (the hall) or 'settings' (in the seat)
   config: { trackId: defOf(saved.trackId).id, carId: CAR_SPECS[saved.carId] ? saved.carId : 'kaido86', mode: saved.mode, manual: saved.manual },
   view: null, acc: 0, shift: 0,
-  traffic: true,               // a run alone among the traffic, if the track has any (setup row Traffic)
+  traffic: 'medium',           // how much traffic a run alone has, if the track has any (setup row Traffic)
   finished: false, finishTimer: 0, lapSum: 0, result: null,
 };
 const views = new Map(); // car views by id; only the current one is visible
@@ -661,7 +661,7 @@ const raceCalls = () => roomRace.on && online.net.race.go - online.net.serverNow
 /** Start a race with this setup on the loaded track. */
 function startRun(config) {
   endIntro();
-  game.traffic = save.get().traffic !== false;
+  game.traffic = save.get().traffic;
   leaveCompany();
   clearStage();
   startDay();
@@ -671,10 +671,11 @@ function startRun(config) {
   setupGhost();
   traffic?.oncoming.draw(online.clock ? seeded(online.clock.seed ^ 0x2545f491) : Math.random);
   traffic?.works.reset(cars[0].pos.x, cars[0].pos.z);
+  traffic?.sim.setLevel(game.traffic);
   traffic?.sim.reset(cars[0].pos.x, cars[0].pos.z);
   hud.setSession(!!traffic || online.active); // endless laps
   chain.reset();
-  hud.setChain(traffic && game.traffic ? chain : null, bestChain());
+  hud.setChain(traffic && game.traffic !== 'none' ? chain : null, bestChain());
   audio.startEngine(cars[0].spec, game.parts);
 }
 
@@ -731,7 +732,7 @@ async function switchCar(carId) {
   if (document.hidden || !document.hasFocus()) pause();
 }
 
-const bestChain = () => (online.active ? online.bestChain : save.bestChain(track.def.id, game.config.mode, classOf(), roadNow())?.total ?? 0);
+const bestChain = () => (online.active ? online.bestChain : save.bestChain(track.def.id, game.config.mode, classOf(), roadNow(), game.traffic)?.total ?? 0);
 /** What the chain just did: message and sound; a banked one is offered as the best. */
 function chainEvent(e) {
   if (!e) return;
@@ -739,7 +740,7 @@ function chainEvent(e) {
     online.chainPoints += e.total;
     if (e.total > online.bestChain) { online.bestChain = e.total; hud.setChain(chain, bestChain()); }
   } else if (e.type === 'bank') {
-    e.record = save.recordChain(track.def.id, game.config.mode, e.total, cars[0].spec.id, classOf(), roadNow());
+    e.record = save.recordChain(track.def.id, game.config.mode, e.total, cars[0].spec.id, classOf(), roadNow(), game.traffic);
     if (e.record) hud.setChain(chain, bestChain());
   }
   hud.onChainEvent(e);
@@ -936,7 +937,8 @@ function enterSession() {
 /** The traffic of the room, if it has any: everyone drives a part of it (js/game/trafficShare.js). */
 function shareTraffic(net) {
   if (!traffic) return;
-  const { sim, works } = traffic, o = online.clock && net.traffic ? { me: net.id, seed: net.seed, age: online.clock.age } : null;
+  const { sim, works } = traffic, o = online.clock && net.traffic !== 'none' ? { me: net.id, seed: net.seed, age: online.clock.age } : null;
+  sim.setLevel(net.traffic);
   sim.join(o);
   bodies.update(net, 0);
   sim.room?.meet(drivers(net), net.players.size - 1);
@@ -1255,14 +1257,14 @@ const onlineHooks = {
   name: () => save.get().nick || '',
   setName(n) { const c = cleanName(n); if (c) save.set({ nick: c }); },
   /** A new room for what is chosen in the main menu, or for another track. */
-  async create({ name, trackId = menu.picked.trackId, traffic: withCars = save.get().traffic !== false }) {
+  async create({ name, trackId = menu.picked.trackId, traffic: amount = save.get().traffic }) {
     const nick = cleanName(name);
     if (!nick) throw new Error('Pick a nickname');
     save.set({ nick });
     const net = await connectOrFail(null);
     const carId = menu.picked.carId;
     const id = defOf(trackId).id;
-    const w = await net.create({ name: nick, car: carId, look: buildOf(carId), track: id, ...save.conditions(id), traffic: withCars }).catch(netError);
+    const w = await net.create({ name: nick, car: carId, look: buildOf(carId), track: id, ...save.conditions(id), traffic: amount }).catch(netError);
     online.link = await roomLink(w.code);
     return { code: w.code, link: online.link };
   },
@@ -1717,9 +1719,9 @@ const menu = createMenu(ui, {
     onGraphics(tier) { setGraphics(tier); },
     motionBlur: () => save.get().motionBlur !== false,
     hudMotion: () => save.get().hudMotion !== false,
-    /** A run alone on a track with traffic: with it or on an empty road, saved. */
-    traffic: () => save.get().traffic !== false,
-    onTraffic(on) { save.set({ traffic: !!on }); },
+    /** How much traffic a run alone has on a track with traffic (TRAFFICS of js/world/conditions.js), saved. */
+    traffic: () => save.get().traffic,
+    onTraffic(traffic) { save.set({ traffic }); },
     dayRuns: () => save.get().dayRuns !== false,
     onDayRuns(on) { save.set({ dayRuns: !!on }); },
     onMotionBlur(on) { save.set({ motionBlur: !!on }); motionBlurOn = !!on; redraw = true; },

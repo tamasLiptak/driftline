@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import {
   NET_PATH, MAX_PLAYERS, NAME_MAX, CODE_LENGTH, STATE_HZ, MAX_MESSAGE_BYTES, MAX_MSGS_PER_SEC,
   CODE_ALPHABET, TRACK_IDS, makeCode, isCode, cleanName, cleanLook, cleanFrame, parseClient, parseServer,
+  packTraffic, readTraffic,
 } from '../js/net/protocol.js';
+import { TRAFFICS } from '../js/world/conditions.js';
 import { FRAME_SIZE } from '../js/physics/frame.js';
 import { defaultBuild } from '../js/car/build.js';
 import { ARCHIVED_TRACKS } from '../js/track/trackDefs.js';
@@ -215,6 +217,15 @@ test('create and welcome carry time and weather, cleaned against the track', () 
   const born = { seed: 77, born: 1734500000000 }, full = { ...w, time: 'dusk', weather: 'clear' };
   assert.deepEqual(parseServer(JSON.stringify({ ...w, ...born })), { ...full, ...born, traffic: 0 }, 'a server that says nothing of traffic passes none on');
   assert.equal(parseServer(JSON.stringify({ ...w, ...born, traffic: 1 })).traffic, 1);
+  for (const mode of TRAFFICS) {
+    const sent = packTraffic(mode);
+    assert.deepEqual(parseClient(JSON.stringify({ ...base, ...sent })), { ...base, time: 'dusk', weather: 'clear', ...sent });
+    assert.equal(readTraffic(parseServer(JSON.stringify({ ...w, ...born, ...sent }))), mode);
+    assert.equal(sent.traffic, mode === 'none' ? 0 : 1, 'what an old page understands');
+  }
+  assert.deepEqual([packTraffic('medium'), packTraffic('none')], [{ traffic: 1 }, { traffic: 0 }], 'as before there were four');
+  for (const level of ['medium', 'none', 7, null, {}]) assert.equal(readTraffic(parseServer(JSON.stringify({ ...w, ...born, traffic: 1, level }))), 'medium');
+  assert.equal(readTraffic(parseServer(JSON.stringify({ ...w, ...born, traffic: 0, level: 'high' }))), 'none');
   for (const bad of [{ seed: 7 }, { ...born, seed: -1 }, { ...born, seed: 1.5 }, { ...born, seed: 2 ** 40 }, { ...born, born: '5' }, { ...born, born: 1e300 }]) assert.deepEqual(parseServer(JSON.stringify({ ...w, ...bad })), full, JSON.stringify(bad));
 });
 

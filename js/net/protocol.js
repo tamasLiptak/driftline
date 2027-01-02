@@ -176,7 +176,7 @@ export const MAX_SEED = 0x7fffffff;
 /** Seed and birth (server time) of a room, and whether it has traffic: what happens in its world by chance is the same for everyone. Left out by a server from before them. */
 /** Which setup of the room this is, counted up with every change, and the server time from which on it is driven. */
 const turnOf = (o) => { const n = Number.isInteger(o.turn) && o.turn >= 0 && o.turn <= MAX_ID ? o.turn : null, at = time(o.at); return n === null || at === null ? {} : { turn: n, at }; };
-const birthOf = (o) => { const seed = Number.isInteger(o.seed) && o.seed >= 0 && o.seed <= MAX_SEED ? o.seed : null, born = time(o.born); return seed === null || born === null ? {} : { seed, born, traffic: o.traffic === 1 ? 1 : 0 }; };
+const birthOf = (o) => { const seed = Number.isInteger(o.seed) && o.seed >= 0 && o.seed <= MAX_SEED ? o.seed : null, born = time(o.born); return seed === null || born === null ? {} : { seed, born, traffic: o.traffic === 1 ? 1 : 0, ...(o.traffic === 1 && levelOf(o)) }; };
 
 /** Vehicles of the traffic in one state message at most (js/game/trafficShare.js sends fewer). */
 export const MAX_VEHICLES = 16;
@@ -196,15 +196,20 @@ const WORKS = { 2: [EVENT, [0, 1]], 11: THING, 17: [...THING, [-12000, 12000], [
 const works = (o) => (Array.isArray(o.w) ? { w: o.w.slice(0, MAX_WORKS).filter((r) => isRow(r, WORKS)) } : {});
 /** Turn signals and headlight flash in a state message: { l: bits of js/car/signals.js }; {} when all is off, from an old page, or for nonsense. */
 const lamps = (o) => (Number.isInteger(o.l) && o.l > 0 && o.l <= ALL_LAMPS ? { l: o.l } : {});
-/** Does the room have traffic? 1 unless its host said no. */
-const trafficOf = (o) => (o.traffic === 0 ? 0 : 1);
+/** The traffic of a room: { traffic: 1 unless its host said no, level: 'low' or 'high' when it is not the usual }. An old page or server knows only the first: medium. */
+const LEVELS = ['low', 'high'];
+const levelOf = (o) => (o.traffic !== 0 && LEVELS.includes(o.level) ? { level: o.level } : {});
+const trafficOf = (o) => ({ traffic: o.traffic === 0 ? 0 : 1, ...levelOf(o) });
+/** A traffic mode (TRAFFICS) as these fields, and back. */
+export const packTraffic = (mode) => trafficOf({ traffic: mode === 'none' ? 0 : 1, level: mode });
+export const readTraffic = (o) => (o.traffic !== 1 ? 'none' : o.level ?? 'medium');
 
 const carAndLook = (o) => { const car = carId(o.car); return { car, look: car === null ? null : cleanLook(o.look, car) }; };
 
-const setupOf = (o) => ({ track: trackId(o.track), ...conditionsFor(o), traffic: trafficOf(o) });
+const setupOf = (o) => ({ track: trackId(o.track), ...conditionsFor(o), ...trafficOf(o) });
 
 const CLIENT = {
-  create: (o) => msg('create', { name: cleanName(o.name), ...carAndLook(o), track: trackId(o.track), ...conditionsFor(o), traffic: trafficOf(o) }),
+  create: (o) => msg('create', { name: cleanName(o.name), ...carAndLook(o), track: trackId(o.track), ...conditionsFor(o), ...trafficOf(o) }),
   join: (o) => msg('join', { code: code(o.code), name: cleanName(o.name), ...carAndLook(o) }),
   state: (o) => msg('state', { f: cleanFrame(o.f), d: drift(o.d), s: score(o.s), p: raced(o.p), ...lamps(o), ...vehicles(o), ...works(o) }),
   race: (o) => msg('race', { on: drift(o.on) }),

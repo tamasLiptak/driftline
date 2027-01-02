@@ -13,7 +13,7 @@ const TIME_SLACK = 5;
  *   room (a Cloudflare Durable Object is one room) instead of picking codes
  */
 export function createRooms({ now = Date.now, random = Math.random, code: only = null } = {}) {
-  /** @type {Map<string, { code: string, track: string, time: string, weather: string, seed: number, born: number, traffic: 0|1, host: number, players: Map<number, object>, turn: number, at: number }>} turn, at: which setup this is, and from when on it is driven */
+  /** @type {Map<string, { code: string, track: string, time: string, weather: string, seed: number, born: number, traffic: 0|1, level?: 'low'|'high', host: number, players: Map<number, object>, turn: number, at: number }>} turn, at: which setup this is, and from when on it is driven */
   const rooms = new Map();
   let clients = 0;
   let nextId = 1;
@@ -122,17 +122,17 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
     /** Does this player drive where the others are? Around a change each one comes over when its world is ready. */
     const inStep = () => me.turn === (now() < room.at ? room.turn - 1 : room.turn);
 
-    const setupText = () => JSON.stringify({ t: 'setup', track: room.track, time: room.time, weather: room.weather, traffic: room.traffic, seed: room.seed, born: room.born, turn: room.turn, at: room.at });
+    const setupText = () => JSON.stringify({ t: 'setup', track: room.track, time: room.time, weather: room.weather, traffic: room.traffic, level: room.level, seed: room.seed, born: room.born, turn: room.turn, at: room.at });
     /** Host only, not in a race and not twice at once; refused, the host hears what still is. */
     function setup(msg) {
       if (room.host !== me.id || room.race || now() < room.at) { out(setupText()); return; }
       const at = now() + ([...room.players.values()].some((p) => p.going) ? SETUP_COUNTDOWN : 0);
-      Object.assign(room, { turn: room.turn + 1, at, track: msg.track, time: msg.time, weather: msg.weather, traffic: msg.traffic, seed: Math.floor(random() * MAX_SEED), born: now() });
+      Object.assign(room, { turn: room.turn + 1, at, track: msg.track, time: msg.time, weather: msg.weather, traffic: msg.traffic, level: msg.level, seed: Math.floor(random() * MAX_SEED), born: now() });
       broadcast(room, setupText());
     }
 
     function welcome() {
-      reply({ t: 'welcome', id: me.id, code: room.code, track: room.track, time: room.time, weather: room.weather, seed: room.seed, born: room.born, traffic: room.traffic, turn: room.turn, at: room.at, host: room.host,
+      reply({ t: 'welcome', id: me.id, code: room.code, track: room.track, time: room.time, weather: room.weather, seed: room.seed, born: room.born, traffic: room.traffic, level: room.level, turn: room.turn, at: room.at, host: room.host,
         players: [...room.players.values()].map(publicPlayer) });
       if (!room.race) return;
       out(gridText(room)); // a race is on: the new player sees it from outside
@@ -161,7 +161,7 @@ export function createRooms({ now = Date.now, random = Math.random, code: only =
           if (room) { reply({ t: 'error', code: 'bad-message' }); return; }
           const code = newCode();
           if (!code) { reply({ t: 'error', code: 'full' }); return; }
-          const r = { code, track: msg.track, time: msg.time, weather: msg.weather, seed: Math.floor(random() * MAX_SEED), born: now(), traffic: msg.traffic, host: 0, players: new Map(), race: null, order: [], turn: 0, at: 0 };
+          const r = { code, track: msg.track, time: msg.time, weather: msg.weather, seed: Math.floor(random() * MAX_SEED), born: now(), traffic: msg.traffic, level: msg.level, host: 0, players: new Map(), race: null, order: [], turn: 0, at: 0 };
           rooms.set(code, r);
           enter(r, msg);
           r.host = me.id;

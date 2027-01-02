@@ -255,11 +255,11 @@ test('the own run is told and answered; a setup of the host changes the room', a
   ws.recv({ t: 'drive', id: 1 });
   ws.recv({ t: 'drive', id: 2 }); ws.recv({ t: 'drive', id: 2 });
   assert.equal(net.players.get(2).drives, true);
-  net.sendSetup({ track: 'hagane-harbor', time: 'noon', weather: 'rain', traffic: false });
+  net.sendSetup({ track: 'hagane-harbor', time: 'noon', weather: 'rain', traffic: 'none' });
   assert.deepEqual(ws.of('setup')[0], { t: 'setup', track: 'hagane-harbor', time: 'noon', weather: 'rain', traffic: 0 });
   assert.equal(net.track, 'hagane-harbor', 'shown at once');
   ws.recv({ t: 'setup', track: 'kurogane-pass', time: 'dusk', weather: 'clear', seed: 9, born: 5, traffic: 1 });
-  assert.deepEqual([net.track, net.time, net.weather, net.seed, net.born, net.traffic], ['kurogane-pass', 'dusk', 'clear', 9, 5, true], 'the server has the last word');
+  assert.deepEqual([net.track, net.time, net.weather, net.seed, net.born, net.traffic], ['kurogane-pass', 'dusk', 'clear', 9, 5, 'medium'], 'the server has the last word');
   assert.deepEqual(seen, [['drive', 1], ['drive', 2], ['setup', 'kurogane-pass']]);
   assert.equal(net.draft, false);
   net.time = 'night';

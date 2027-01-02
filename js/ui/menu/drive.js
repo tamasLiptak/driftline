@@ -15,7 +15,8 @@ const TRACKS = {
 };
 const TIME_SAY = { morning: 'Low sun, long shadows.', noon: 'Bright, you see everything.', afternoon: 'Warm light.', dusk: 'Sunset, headlights on.', night: 'Dark, only lamps and headlights.' };
 const WEATHER_SAY = { clear: 'Dry road, full grip.', cloudy: 'Dry road, full grip.', drizzle: 'Damp road, a little less grip.', rain: 'Wet road, much less grip.', storm: 'Wet road, lightning and thunder.' };
-const TRAFFIC = [[true, 'On', 'Cars all around. Close passes and drifts make a chain.'], [false, 'Off', 'Empty road, only you.']];
+const TRAFFIC = [['none', 'None', 'Empty road, only you.'], ['low', 'Low', 'A few cars, long free stretches.'], ['medium', 'Medium', 'Cars all around. Close passes and drifts make a chain.'],
+  ['high', 'High', 'Packed road. Squeeze through the gaps.']];
 
 /** "3 laps", "1 run" or "Endless". */
 export const roundsOf = (t) => (t.endless ? 'Endless' : t.kind === 'pass' ? '1 run' : `${t.laps ?? 3} laps`);
@@ -27,7 +28,7 @@ const sayOf = (t) => TRACKS[t.id]?.[2] ?? t.blurb ?? '';
  * The rows of a setup, the same for a run alone and for a room.
  * @param {{ picked: { carId, mode }, trackId(): string, held?(): a sentence why track, time, weather and traffic only show what is chosen (''  when they can
  *   change), shared?(): a sentence for whom and when they count, '' for a run alone, tracks: object[], carName(): string, conditions: { get(id), set(id, c) }, changeCar(dir): void, setTrack(id): void,
- *   savePicked(): void, traffic?: { get(): boolean, set(on: boolean): void }, go(name): void, has: { garage: boolean }, changed(): void }} o
+ *   savePicked(): void, traffic?: { get(): string, set(mode: string): void } of TRAFFICS, go(name): void, has: { garage: boolean }, changed(): void }} o
  */
 export function setupRows(o) {
   const { picked, tracks } = o, track = () => tracks.find((t) => t.id === o.trackId()) ?? tracks[0], held = o.held ?? (() => '');

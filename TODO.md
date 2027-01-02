@@ -31,7 +31,6 @@ Cars:
 
 Akagane Expressway:
 
-- 4 traffic modes: none, low, medium and high. Today's number of cars is medium.
 - Extend the map.
 
 Menus and flow:

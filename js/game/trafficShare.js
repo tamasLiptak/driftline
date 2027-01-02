@@ -13,6 +13,8 @@ export const CROWD = 110;
 const EDGE = 60;
 /** s after a jump during which a player has no traffic of its own around it yet. */
 const FRESH = 2;
+/** s after which everybody knows the vehicles around a player who came or jumped. */
+const SETTLED = 5;
 /** s: the seed of the stream changes, so a place met again has other cars; removed ones are remembered; a mistake in the place is made up for. */
 const ERA = 240, BURIED = 4, EASE = 0.13;
 /** s that a newcomer waits for the first word of the others; s for which a vehicle counts as just made; s between two looks for vehicles in one place; m behind and ahead of a driver where nothing vanishes. */
@@ -142,6 +144,7 @@ export function createShare(kit, { me, seed, age }) {
     }
     return row[wrap(k, 512)];
   }
+  const make = (o) => { o.owner = me; o.turn = 0; o.since = t; o.due = false; o.sent = -99; o.paint = Math.round(o.paint * 255) / 255; o.offS = o.offL = o.offX = o.offZ = o.offYaw = o.acc = 0; };
   function fill(road, k, keepClear) {
     const index = roads.indexOf(road), count = road.route ? 4096 : Math.round(track.length / kit.chunk), size = road.route ? kit.chunk : track.length / count, piece = wrap(k, count), flow = road.stream * t, u = k * size + flow, era = Math.floor(t / ERA) % 512;
     // Somebody else drives in the middle of it, and has been there: that traffic comes from there.
@@ -153,17 +156,18 @@ export function createShare(kit, { me, seed, age }) {
       const rel = past(on, place); if (rel < -kit.behind + EDGE || rel > kit.ahead - EDGE) continue;
       if (!keepClear || t - c.since >= FRESH || c.id < me) return;
     }
-    const mood = road.mood = moodAt(index, era, piece), rnd = seeded(seed ^ Math.imul((era * 8 + index) * 4096 + piece + 1, 0x85ebca6b)), first = Math.floor(rnd() * road.lanes), turn = rnd() < 0.5 ? 1 : road.lanes - 1;
+    const mood = road.mood = moodAt(index, era, piece), rnd = seeded(seed ^ Math.imul((era * 8 + index) * 4096 + piece + 1, 0x85ebca6b)), first = Math.floor(rnd() * road.lanes), turn = rnd() < 0.5 ? 1 : road.lanes - 1; let came = 0;
     for (let n = 0; n < road.lanes; n++) {
       const lane = (first + n * turn) % road.lanes, go = rnd(), spot = rnd(), its = seeded(Math.floor(rnd() * 0x7fffffff)), id = ((era * 8 + index) * 4096 + piece) * 4 + lane + 1;
-      if (go >= kit.fillOf[mood] * road.share) continue;
-      const s = u + (0.1 + 0.8 * spot) * size, rel = s - road.way, grave = buried.get(id);
+      const s = u + kit.spotIn(spot, piece + seed % 512) * size, rel = s - road.way, grave = buried.get(id);
+      if (go >= kit.fillOf(mood, road, s, came) * kit.shareIn(piece + seed % 512, lane)) continue;
+      came++;
       if (road.route && (s < road.base + road.clear || s > road.base + road.length - road.line)) continue;
       if (keepClear && rel > -kit.clear[0] && rel < kit.clear[1]) continue;
       if (still && quiet(over(s))) continue;
       if ((grave && grave.until > t) || list.some((o) => o.id === id)) continue;
       const o = kit.add(road, s, lane, its, id);
-      if (o) { o.owner = me; o.turn = 0; o.since = t; o.due = false; o.sent = -99; o.paint = Math.round(o.paint * 255) / 255; o.offS = o.offL = o.offX = o.offZ = o.offYaw = o.acc = 0; }
+      if (o) make(o);
     }
   }
 
@@ -172,6 +176,10 @@ export function createShare(kit, { me, seed, age }) {
     crowd,
     get me() { return me; },
     claim, kill, settle,
+    /** May this player put a new vehicle at s, besides the stream? Not in sight of somebody else, and of those who have it ahead only the nearest, who knows best what is there; not while one of them has just come and does not know it all yet. */
+    mayAdd(s) { if ((still && quiet(s)) || (crowd.length && t - since < SETTLED)) return false; for (let i = 0; i < crowd.length; i++) { const c = crowd[i], d = past(s, c.s); if (c.live && ((t - c.since < SETTLED && Math.abs(d) < kit.ahead + kit.behind) || Math.abs(d) < kit.far || (c.carries && d > -kit.behind && d < kit.ahead + EDGE && d < past(s, kit.me())))) return false; } return true; },
+    /** A vehicle made that way: it is this player's, with a number of its own. */
+    own(o) { make(o); rename(o); o.due = true; },
 
     /**
      * Once per frame, before the fixed steps: where the others are.

@@ -119,17 +119,20 @@ export function createMenu(root, o) {
     chooseCar(cars[wrapStep(cars.findIndex((c) => c.id === picked.carId), dir, cars.length)].id, dir);
     return true;
   }
-  /** The best the player has done there: on this kind of road, with this mode and class of car. */
+  /** How much traffic the room or the next run alone has. */
+  const trafficNow = () => online?.room?.()?.traffic ?? view.traffic?.() ?? 'medium';
+  /** The best the player has done there: on this kind of road, with this mode and class of car, among as much traffic. */
   function bestText(t) {
     const cls = garage?.recordClass?.(buildOf(picked.carId)) === 'Tuned' ? 'tuned' : 'stock', road = roadOf(conditionsOfTrack(t).weather);
-    const b = (t.endless ? o.save?.bestChain?.(t.id, picked.mode, cls, road) : o.save?.best?.(t.id, picked.mode, cls, road)) ?? null;
+    const b = (t.endless ? o.save?.bestChain?.(t.id, picked.mode, cls, road, trafficNow()) : o.save?.best?.(t.id, picked.mode, cls, road)) ?? null;
+    if (t.endless && trafficNow() === 'none') return 'No chains on an empty road';
     if (!b) return `No best ${t.endless ? 'chain' : 'time'}${ROAD_NAMES[road]} yet`;
     return `Best${t.endless ? ' chain' : ''}${ROAD_NAMES[road]}: ${t.endless ? formatInt(b.total) : formatTime(b.time)}, ${carOf(b.carId)?.name ?? ''}`;
   }
   const setup = {
     picked, tracks, savePicked, trackId, held, shared: () => setupFor(online?.room?.()), go: (name) => go(name), has: { garage: !!garage },
     conditions: { get: (id) => conditionsOfTrack(trackOf(id)), set(id, c) { o.conditions?.set?.(id, c); if (inRoom()) online.setup(c); } },
-    traffic: view.onTraffic && { get: () => online?.room?.()?.traffic ?? view.traffic?.() !== false, set(on) { view.onTraffic(on); if (inRoom()) online.setup({ traffic: on }); } },
+    traffic: view.onTraffic && { get: trafficNow, set(traffic) { view.onTraffic(traffic); if (inRoom()) online.setup({ traffic }); } },
     carName: () => carOf(picked.carId)?.name ?? '', changeCar,
     setTrack(id) { picked.trackId = id; o.save?.set?.({ trackId: id }); if (inRoom()) online.setup({ track: id, ...cleanConditions(o.conditions?.get?.(id), trackOf(id)) }); o.onPlace?.(); },
     changed() { o.onPlace?.(); },
