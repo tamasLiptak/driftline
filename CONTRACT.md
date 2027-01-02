@@ -259,7 +259,7 @@ export function createAudio(opts?: { context?: BaseAudioContext /* offline tests
   update(car, dt),                  // engine, tires, wind, boost from CarState
   sfx(name: 'wall'|'contact'|'shift'|'land'|'bank'|'lost'|'lap'|'checkpoint'|'click'|'relay', intensity = 1), // relay: of the turn signals, 1 closes, 0 opens
   setVolume(v 0..1), suspend(), resume(),
-  playMusic('menu'), stopMusic(), setMusicVolume(v 0..1), hushMusic(hidden), // js/audio/music.js: intro once, then the loop; remembered before unlock()
+  playMusic('menu'), stopMusic(quiet) /* quiet: no radio yet, until the next stopMusic() */, playIntro(), stopIntro(), setMusicVolume(v 0..1), hushMusic(hidden), // js/audio/music.js: intro once, then the loop; remembered before unlock()
   setRadio(on), nextSong(), radio: { on, station, title, playing }, // js/audio/radio.js, see below; remembered before unlock()
   setTunnel(inside 0..1),   // every frame on a track with tunnels: exhaust and turbo louder and harder (TUNNEL), own reverb and echo
   setEnvironment(kind: 'open'|'forest'|'rock'|'stands'|'hall', tunnels = false /* prepare the reverb for setTunnel */),  // reverb surroundings; unknown -> 'open'; remembered before unlock()
@@ -378,6 +378,11 @@ gear, speed, rpm as a bar up to the redline (pink from 90 %) and boost. Sizes in
 // js/ui/boostBar.js: createBoostBar() -> { el, update(share, firing), dispose() }: the boost bar on a canvas (.g-fire), blue like the nitro flame; firing: hot end, orange fire, glow behind it
 // js/main.js: finishRace() -> FINISH_TIME -> finishWipe (pink sweep) -> showResult(); js/menu/attract.js setup(..., { cool: true }) lets the car
 //   slide to a stop and films it from the front ('hero').
+// js/fx/intro.js: createIntro(renderer) -> { on, time, covers, warm(view, lamps, camera), start(view, lamps, { inside, calm }), step(dt) -> true when over, stop(fade), voice(car),
+//   film(camera, car, track), draw(camera), dispose() }: a run begins in the dark: headlights, outline and one rev of the own car, then the place around it appears and the
+//   camera goes round to the player's view. Drawn over the finished frame, so it changes no light of the world. INTRO has the times, AMBIENT the light around the car ('paint': its own colour, 'cool': the first one, kept). The lamps are white first and come on with the hit of the sound (audio/intro.wav). When it is over the radio starts and the display fades in (hud.setVisible(true, true)).
+// js/main.js: loadRun() -> beginIntro() (from the menu, a room or a new track of the room; not on restart, respawn or a run that begins in the pause) -> endIntro(true).
+//   It cannot be skipped, Esc still pauses. The car is held, a room race ends it at '3', and the room only sees the car stand there.
 ```
 
 

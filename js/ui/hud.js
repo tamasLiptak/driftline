@@ -262,6 +262,7 @@ function createOnline() {
  * @param {{zones?: Array<{start: number, end: number}>}} [o] drift zones shown on the map
  */
 export function createHud(root, track, { zones = [] } = {}) {
+  let arriving = 0;         // timer while the display fades in
   let map = createMinimap(track, { zones });
   let shape = raceShape(track);
   let record = null;   // best total time on this track and mode, shown on a pass
@@ -550,7 +551,12 @@ export function createHud(root, track, { zones = [] } = {}) {
       calls = new Set();
     },
 
-    setVisible(v) { el.hidden = !v; },
+    /** @param {boolean} [softly] it fades in (after the intro); css/hud.css has the time */
+    setVisible(v, softly = false) {
+      el.hidden = !v;
+      clearTimeout(arriving); el.classList.toggle('is-arriving', v && softly);
+      if (v && softly) arriving = setTimeout(() => el.classList.remove('is-arriving'), 1200); // what appears later has its own way in
+    },
 
     /** Put more elements into the HUD: they hide with it. */
     add(...nodes) { el.append(...nodes); },

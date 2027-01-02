@@ -65,6 +65,7 @@ import { createChain } from './game/chain.js';
 import { createPumpStop } from './game/pumpStop.js';
 import { createPumpPanel } from './ui/pumpPanel.js';
 import { FINISH_TIME, createFinish, finishPace } from './ui/finish.js';
+import { INTRO, createIntro } from './fx/intro.js';
 import { createWipe } from './ui/menu/title.js';
 import { createTrafficView } from './world/expressway/cars.js';
 import { createOncoming } from './world/expressway/oncoming.js';
@@ -213,6 +214,8 @@ function eyeNow(dt) {
   eye += (to - eye) * (dt > 0 ? 1 - Math.exp(-dt / (to > eye ? 0.9 : 0.5)) : 1);
   return eye;
 }
+/** The car in the dark at the start of a run (js/fx/intro.js). */
+const intro = createIntro(renderer);
 /** Lamps that light the smoke (js/fx/fx.js smokeLamps), reused every frame. */
 const smokeLights = { headlights: false, lampOf: LAMPS, beam: null, streetLights: [] };
 function lightSmoke() {
@@ -414,7 +417,7 @@ const inTraffic = () => !!traffic && (online.active ? !!traffic.sim.room : game.
 function applyHeadlights() {
   const on = lightsWere = !!world?.headlights;
   traffic?.view.setHeadlights(on);
-  if (typeof game.view?.setHeadlights === 'function') game.view.setHeadlights(on);
+  if (typeof game.view?.setHeadlights === 'function') game.view.setHeadlights(on || intro.on);
   game.view?.setBeamShadow(on || world?.day ? tierSettings(worldTier).beamShadow : 0); // set before the warm-up: it changes the shaders
 }
 
@@ -616,8 +619,39 @@ function signalStep(controls, dt) {
   if (signals.lamps.tick) audio.sfx('relay', signals.lamps.tick > 0 ? 1 : 0);
 }
 
+/** The run begins in the dark (js/fx/intro.js): the car stands, its lights are on, and the camera is outside whatever the player's view is. */
+let viewAfter = null; // the player's view, when it is one from inside the car
+let introHeard = true; // its sound has begun
+function beginIntro() {
+  const inside = chase.mode === 'cockpit' || chase.mode === 'hood';
+  viewAfter = inside ? chase.mode : null;
+  if (inside) chase.mode = 'chase';
+  chase.snap(cars[0], track);
+  introHeard = false;
+  intro.start(game.view, LAMPS[cars[0].spec.id] ?? LAMPS.kaido86, { inside, calm: calm.matches, paint: PAINTS[buildOf(cars[0].spec.id).paint]?.hex });
+  game.view.setHeadlights(true);
+}
+/** over: by itself; else because something else begins. */
+function endIntro(over = false) {
+  if (!intro.on) { intro.stop(); return; }
+  intro.stop(over);
+  audio.stopIntro();
+  if (viewAfter) { chase.mode = viewAfter; viewAfter = null; }
+  game.view.setHeadlights(!!world.headlights);
+  if (!over) return;
+  showView(chase.mode);
+  chase.snap(cars[0], track);
+  bodies.release();
+  hud.setVisible(true, true);
+  audio.stopMusic(); // now the radio
+  if (online.net?.race && !roomRace.on) hud.notice('Race running', 'You are in the next one'); // said in the dark before
+}
+/** A race of the room that is about to count down ends it early: everyone starts in step. */
+const raceCalls = () => roomRace.on && online.net.race.go - online.net.serverNow() <= 3000;
+
 /** Start a race with this setup on the loaded track. */
 function startRun(config) {
+  endIntro();
   game.traffic = save.get().traffic !== false;
   leaveCompany();
   clearStage();
@@ -733,6 +767,7 @@ function respawn() {
 }
 
 function restart() {
+  endIntro();
   if (roomRace.on) { respawn(); return; } // a race goes on: back to the last checkpoint
   if (traffic) { chainEvent(chain.finish()); chain.reset(); } // what was driven counts
   startDay();
@@ -772,8 +807,9 @@ const online = {
   /** Zone grade counts of the other players, by id. */
   counts: new Map(),
 };
+const INTRO_FREE = 6; // m around the own car that are empty in its intro: others may stand at the same start
 /** What js/net/remote.js reads: the players, at the tracked poses. */
-const roomPlayers = { id: null, players: null, frameAt: (id, out) => bodies.frameAt(id, out), of: (id) => bodies.of(id) };
+const roomPlayers = { id: null, players: null, frameAt: (id, out) => bodies.frameAt(id, out) && !(intro.on && Math.hypot(out[0] - cars[0].pos.x, out[2] - cars[0].pos.z) < INTRO_FREE), of: (id) => bodies.of(id) };
 function roomView(net) { roomPlayers.id = net.id; roomPlayers.players = net.players; return roomPlayers; }
 /**
  * Race in the room (docs/superpowers/specs/2026-12-19-online-race-design.md). net.race is the server's side of it.
@@ -1021,6 +1057,7 @@ function leaveRoom() {
 
 /** The run in the room is over, for a while or for good; the room itself stays. */
 function endSession() {
+  endIntro();
   online.active = false;
   roomConditions = null; // the next solo run uses the player's own choice again
   online.clock = null; if (world?.day) world.day.clock = null;
@@ -1358,6 +1395,7 @@ function weatherSound() {
  */
 function enterAttract(film = false) {
   const from = game.state;
+  endIntro();
   if (from === 'attract' && game.film === film && game.attractReady) return;
   if (game.film !== film) game.attractReady = false;
   if (!film && game.film) showroom?.rehearse(game.config.carId, buildOf(game.config.carId)); // beneath the wipe
@@ -1583,8 +1621,8 @@ function toRun() {
   input.release();             // buttons used in the menu must not act in the game
   audio.unlock();
   audio.resume();
-  audio.stopMusic();
-  hud.setVisible(true);
+  audio.stopMusic(intro.on);
+  hud.setVisible(!intro.on);
   game.acc = 0;
   game.shift = 0;
   poseBeforeStep();
@@ -1752,6 +1790,7 @@ async function loadRun(config, session, paused) {
   if (session) enterSession();
   else if (online.net) leaveRoom(); // a normal race from the menu ends the room
   game.attractReady = false;
+  if (!paused && !(session && raceCalls())) beginIntro();
   toRun();
   // The window may have lost focus while the track was building: start paused then.
   if (paused || document.hidden || !document.hasFocus()) pause();
@@ -1834,6 +1873,7 @@ function showResult() {
 
 /** Nothing but the handbrake: the choice at a pump is open. */
 const PUMP_HOLD = { throttle: 0, brake: 0, steer: 0, handbrake: 1, boost: false, shift: 0, lookX: 0, lookY: 0, lookBack: false, camera: false, reset: false, restart: false, pause: false };
+const INTRO_HOLD = { ...PUMP_HOLD };
 const GRID_HOLD = { throttle: 0, brake: 0, steer: 0, handbrake: 1, boost: false, shift: 0 };
 /** One fixed simulation step. quiet: no sound and no HUD (title background, result). */
 function step(controls, quiet = false) {
@@ -1850,7 +1890,7 @@ function step(controls, quiet = false) {
   i.boost = drift.boostInput;
   poseBeforeStep();
   const events = stepCars(cars, inputs, track, DT);
-  if (online.active && !quiet && !grid) contactStep(car);
+  if (online.active && !quiet && !grid && !intro.on) contactStep(car); // nobody is pushed in the dark
   const among = !quiet && inTraffic(), hit = among ? trafficStep(car) : null;
   for (const e of events) {
     if (e.type === 'wall') {
@@ -2022,9 +2062,12 @@ function frame(now) {
   const dt = game.state === 'run' && game.finished && !calm.matches ? real * finishPace(FINISH_TIME - game.finishTimer) : real;
   const t0 = performance.now();
   if (game.state === 'run') {
-    adaptResolution(raw);
+    if (!intro.covers) adaptResolution(raw);
+    if (intro.step(dt) || (intro.on && raceCalls())) endIntro(true);
+    else if (!introHeard && intro.on) { introHeard = true; audio.playIntro(INTRO.rev[0]); } // with the first picture, not with the work before it
     gpuHint.frame(raw);
-    const read = input.read(dt, cars[0].speed), controls = pumpStep(read, dt) ? PUMP_HOLD : read;
+    const read = input.read(dt, cars[0].speed), controls = intro.on ? INTRO_HOLD : pumpStep(read, dt) ? PUMP_HOLD : read;
+    INTRO_HOLD.pause = read.pause;
     chase.look(controls.lookX, controls.lookY, controls.lookBack);
     if (controls.shift) game.shift = controls.shift;
     if (controls.pause) pause();
@@ -2042,7 +2085,7 @@ function frame(now) {
       game.stepInFrame = 0;
       if (online.active && online.net) roomBefore(dt);
       while (game.acc >= DT) { game.acc -= DT; step(controls); game.stepInFrame++; }
-      audio.update(cars[0], dt);
+      audio.update(intro.on ? intro.voice(cars[0]) : cars[0], dt);
       placeEar();
       if (world.tunnels) audio.setTunnel(Math.max(1 - world.openAt(ear.x, ear.z), 0.55 * world.coverAt(ear.x, ear.z)));
       audio.updateNature(ear, world.kite, world.openAt ? 1 - world.openAt(ear.x, ear.z) : 0);
@@ -2117,7 +2160,8 @@ function present(dt) {
   if (dt > 0) fx.update(car, dt, camera, others, lightSmoke());
   if (seated) fromTheSeat(() => chase.update(car, dt, track));
   else if (filming) { attract.update(parked && stage.on ? stage.base : car, dt); if (parked) stage.film(camera, hallWanted ? dt * 1.5 : dt); }
-  else if (dt > 0) chase.update(car, dt, track);
+  else if (dt > 0 || intro.on) chase.update(car, dt, track);
+  if (intro.on && !filming) intro.film(camera, car, track);
   updateGhost(dt);              // after the camera moved: the fade uses this frame's distance
   carGlow.begin(camera, !!world.headlights, roadHeight);
   if (!filming && chase.mode !== 'cockpit' && chase.mode !== 'hood') carGlow.put(car, game.view.glowAt, signals.lamps);
@@ -2166,7 +2210,7 @@ function present(dt) {
       lights: airLights,
       movers: carMovers(car, others),
       boost: car.boosting ?? 0,
-      motion: motionBlurOn,
+      motion: motionBlurOn && !intro.on,
       nitro: filming ? 0 : game.nitro ?? 0, // the title and result backgrounds stay calm
       cockpit: inside,
       glass,
@@ -2174,6 +2218,7 @@ function present(dt) {
     });
     if (plate.on) plate.end(camera);
   } else renderer.render(scene, camera);
+  if (intro.covers && !filming) intro.draw(camera);
 }
 
 /**
@@ -2211,6 +2256,7 @@ async function warmUp(wait = true) {
   view.setView(mode);
   surroundings?.fill(scene, cars[0].pos); // now that the shadow map is there
   mirrors?.warm(scene, cars[0]);
+  intro.warm(view, LAMPS[cars[0].spec.id] ?? LAMPS.kaido86, camera);
   redraw = true;
 }
 
@@ -2316,13 +2362,15 @@ window.DRIFTLINE = {
     game.attractReady = false;
     toRun();
   },
+  /** The start in the dark (js/fx/intro.js), and begin it in a run (checks). */
+  get intro() { return intro; }, beginIntro() { beginIntro(); hud.setVisible(false); showView(chase.mode); },
   /** Ghost state: loaded run, its time and splits, whether it is drawn, the next split index. */
   ghost() {
     return { loaded: !!ghost.player, time: ghost.player?.time ?? null, splits: ghost.player?.splits.length ?? 0, drawn: !!ghost.view?.group.visible,
       opacity: ghost.view?.opacity ?? 0, at: ghost.car ? [ghost.car.pos.x, ghost.car.pos.z] : null, nextSplit: ghost.split,
       group: ghost.view ? [...ghost.view.group.position.toArray(), ghost.view.group.parent === scene, ghost.view.group.children.length] : null };
   },
-  hold() { game.state = 'held'; redraw = true; },     // stop the live loop so sim() has full control
+  hold() { endIntro(); game.state = 'held'; redraw = true; },     // stop the live loop so sim() has full control
   /** Back to the live loop after hold(). */
   run() { if (game.state === 'held') toRun(); },
   restart, respawn,

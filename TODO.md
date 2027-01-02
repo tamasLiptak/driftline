@@ -39,7 +39,6 @@ Akagane Expressway:
 Menus and flow:
 
 - Rework the UI: simpler and more logical choice of car, map, online and customization.
-- Intro with the current car when a map starts or a room is joined.
 - Outro (finish) for maps with laps.
 
 ## Ideas and small points

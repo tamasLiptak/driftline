@@ -173,6 +173,21 @@ test('radio in the game: never together with the menu music, held in the pause, 
   assert.deepEqual([audio.debug.music, audio.radio.playing], ['menu', false]);
 });
 
+test('radio waits for the end of the intro, also after a run with radio', async () => {
+  const ac = new TestAudioContext({ sampleRate: SR }), state = {}, song = ac.createBuffer(1, SR * 80, SR);
+  const audio = createAudio({ context: ac, samples: { intro: ac.createBuffer(2, SR, SR) }, music: async () => song, radio: fakeOpen(ac, state) });
+  audio.setRadio(true); audio.playMusic('menu'); audio.unlock(); await wait(5);
+  audio.startEngine(CAR_SPECS.raijinGt);
+  audio.stopMusic(true); audio.playIntro();
+  await wait(1700);
+  assert.deepEqual([audio.debug.music, audio.radio.playing], [null, false]);
+  audio.stopMusic(); assert.equal(audio.radio.playing, true);
+  audio.stopMusic(true); await wait(200); // a new track of the room
+  assert.equal(audio.radio.playing, false);
+  audio.stopIntro(); audio.stopMusic();
+  assert.equal(audio.radio.playing, true);
+});
+
 test('radio: every song file is there and small enough for the page', () => {
   for (const { url } of RADIO_SONGS) { const { size } = statSync(new URL(`../${url}`, import.meta.url)); assert.ok(size > 1e6 && size < 8e6, url); }
 });

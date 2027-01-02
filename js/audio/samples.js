@@ -42,6 +42,8 @@ export const SAMPLES = {
   tireSqueal3: { url: 'audio/tire-squeal-3.wav', pitch: 688, gain: 1.03 },
   /** Tires letting go: six short chirps from corners and a start, `cuts` as below. */
   tireChirp: { url: 'audio/tire-chirp.wav', cuts: [[0, 0.4], [0.412, 0.5], [0.924, 0.4], [1.336, 0.5], [1.848, 0.4], [2.26, 0.45]] },
+  /** The start of a run (js/fx/intro.js), stereo, 4.7 s: swells, a hit at `hit` s, dies away. */
+  intro: { url: 'audio/intro.wav', hit: 0.918 },
   /** Nitro ignition: steam valve "pssht", 0.87 s, almost all energy above 4 kHz. */
   nitroIgnite: { url: 'audio/nitro-ignite.wav' },
   /** Nitrous oxide rushing out of a valve, 0.8 s, almost all energy above 3 kHz. */

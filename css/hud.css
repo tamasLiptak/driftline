@@ -16,6 +16,9 @@
 }
 .hud { perspective: calc(130 * var(--v)); }
 .hud > * { position: absolute; }
+/* After the intro the display fades in; the count of a race is there at once. */
+.hud.is-arriving > :not(.race-count) { animation: hud-arrive 0.9s ease-out backwards; }
+@keyframes hud-arrive { from { opacity: 0; } }
 /* An open panel owns the screen. */
 #ui:has(> .menu:not([hidden])) > .hud, #ui:has(> .menu-loading:not([hidden])) > .hud { visibility: hidden; }
 .hud-shade {

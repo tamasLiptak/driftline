@@ -319,6 +319,9 @@ export function createCarView(scene, spec, { build, color, driver = true } = {})
       blob.material.needsUpdate = true;
     },
 
+    /** Material of the head lamps (js/fx/intro.js). */
+    lampGlass: model.head,
+
     /** The light of the headlights itself (its shadow map: js/fx/air.js). */
     spotLight: lamps.light,
 

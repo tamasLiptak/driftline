@@ -6,7 +6,7 @@ The recordings in this folder come from OpenGameArt and Freesound and are used u
 [CC0](https://creativecommons.org/publicdomain/zero/1.0/) as listed.
 
 The music (`music-menu.mp3` and the songs of the car radio, `radio-driftline.mp3`, `radio-eurobeat.mp3`,
-`radio-house.mp3`) was composed for DRIFTLINE by its author.
+`radio-house.mp3`) was composed for DRIFTLINE by its author. So was the sound of the intro, `intro.wav` (cut to 4.7 s, 16-bit).
 
 All other sounds in DRIFTLINE are synthesized in code. Every recording has a synthesized stand-in that
 plays if the file fails to load.
